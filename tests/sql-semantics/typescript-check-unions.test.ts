@@ -71,6 +71,7 @@ declare function expectType<T>(value: T): void
 const int4 = (value: number) => pg.int4.must(value).value
 const int4Member = <L extends number>(value: L) => int4(value) as L & pg.Int4
 const int8Member = <L extends bigint>(value: L) => pg.int8.must(value).value as L & pg.Int8
+const day = pg.date.must(2024, 1, 1)
 declare const row: GetPaymentRow
 expectType<'open' | 'closed'>(row.status)
 // An integer literal set narrows the integer type and keeps it.
@@ -78,7 +79,7 @@ expectType<1 | 2 | null>(row.level)
 expectType<-5n | 7n | null>(row.delta)
 expectType<pg.Int4 | null>(row.level)
 expectType<pg.Int8 | null>(row.delta)
-if (row.kind === 'paid') expectType<string>(row.paid_at)
+if (row.kind === 'paid') expectType<pg.Date>(row.paid_at)
 else expectType<null>(row.paid_at)
 if (!row.settled) expectType<null>(row.note)
 // @ts-expect-error A paid row has a payment date.
@@ -86,12 +87,12 @@ const unpaid: GetPaymentRow = { ...row, kind: 'paid', paid_at: null }
 void unpaid
 
 declare const owned: OwnerPaymentsRow
-if (owned.kind === 'paid') expectType<string>(owned.paid_at)
+if (owned.kind === 'paid') expectType<pg.Date>(owned.paid_at)
 if (owned.kind === null) expectType<null>(owned.paid_at)
 
 // A set operation's rows come from either branch: literals join, and cases are not read.
 declare const either: EitherRow
-expectType<string | null>(either.paid_at)
+expectType<pg.Date | null>(either.paid_at)
 expectType<'open' | 'closed'>(either.status)
 declare const mixed: MixedRow
 expectType<string>(mixed.status)
@@ -99,7 +100,7 @@ expectType<string>(mixed.status)
 expectType<'open' | 'closed'>(mixed.status)
 
 const add: AddPaymentParams = {
-  id: int4(1), status: 'open', kind: 'paid', paid_at: '2024-01-01', level: int4Member(1), delta: int8Member(-5n), settled: false, note: null,
+  id: int4(1), status: 'open', kind: 'paid', paid_at: day, level: int4Member(1), delta: int8Member(-5n), settled: false, note: null,
 }
 void add
 // @ts-expect-error The level CHECK admits 1 and 2 only.
@@ -110,14 +111,14 @@ void [badLevel, badDelta]
 // @ts-expect-error The status CHECK admits open and closed only.
 const badStatus: AddPaymentParams = { ...add, status: 'other' }
 // @ts-expect-error A pending payment has no payment date.
-const badPending: AddPaymentParams = { ...add, kind: 'pending', paid_at: '2024-01-01' }
+const badPending: AddPaymentParams = { ...add, kind: 'pending', paid_at: day }
 // @ts-expect-error An unsettled payment has no note.
 const badNote: AddPaymentParams = { ...add, settled: false, note: 'n' }
 void [badStatus, badPending, badNote]
 const setPaid: SetPaidParams = { id: int4(1), kind: 'refunded', paid_at: null }
 void setPaid
 // @ts-expect-error A refunded payment has no payment date.
-const badSetPaid: SetPaidParams = { id: int4(1), kind: 'refunded', paid_at: '2024-01-01' }
+const badSetPaid: SetPaidParams = { id: int4(1), kind: 'refunded', paid_at: day }
 void badSetPaid
 
 declare const stored: InferSelect<Payments>
@@ -134,7 +135,7 @@ const badUpdate: InferUpdate<Payments> = { status: 'other' }
 void badUpdate
 
 declare const viewed: InferSelect<PaidView>
-if (viewed.kind === 'paid') expectType<string>(viewed.paid_at)
+if (viewed.kind === 'paid') expectType<pg.Date>(viewed.paid_at)
 
 // A domain's CHECKs narrow its alias, and so every value of the domain.
 declare const member: GetMemberRow

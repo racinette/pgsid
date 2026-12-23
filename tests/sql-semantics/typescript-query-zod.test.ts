@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { connected } from '../support/connected.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { acceptedNumeric } from './query-results.js'
 
 // zod v4 schemas of query parameters and rows: a field accepts what the query sends or reads, a
@@ -113,11 +114,12 @@ describe('zod v4 query schemas', () => {
     const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
       fromPglite(db: PGlite): unknown
     }
+    const { date } = await publicValueConstructors()
     const params = {
       id: 1,
       status: 'open',
       kind: 'paid',
-      paid_at: '2024-01-02',
+      paid_at: date('2024-01-02'),
       amount: numeric('12.50'),
       total: 5n,
       note: null,
@@ -128,9 +130,11 @@ describe('zod v4 query schemas', () => {
     expect(issues(add.addPaymentParamsSchema, { ...params, status: 'other' })).toEqual(['status'])
     expect(issues(add.addPaymentParamsSchema, { ...params, amount: '12.50' })).toEqual(['amount'])
     expect(issues(add.addPaymentParamsSchema, { ...params, total: 5 })).toEqual(['total'])
-    expect(issues(add.addPaymentParamsSchema, { ...params, paid_at: 'not a date' })).toEqual([
-      'paid_at',
-    ])
+    for (const malformed of ['not a date', '2024-01-02', new Date(0)]) {
+      expect(issues(add.addPaymentParamsSchema, { ...params, paid_at: malformed })).toEqual([
+        'paid_at',
+      ])
+    }
     expect(issues(get.getPaymentParamsSchema, [1])).toEqual([])
     expect(issues(get.getPaymentParamsSchema, ['1'])).toEqual(['0'])
     // A row the query reads is a row its schema accepts.

@@ -11,11 +11,35 @@ error type of each SQLSTATE an expression names, each expression's set of
 failures, and, without a schema output, the enums and composites its files
 name.
 
+## Dates and times of day
+
+A date is a struct around the server's own count of days, so it holds every date
+the server does, the two infinities among them, and its zero value is
+2000-01-01, the day the count starts from. A time is a count of microseconds
+from midnight to 24:00:00, and a time with time zone adds the offset east of UTC
+it was read at. The fields are unexported: each value is made from its parts, a
+time also from its count and a zoned one from a time and an offset, from what a
+Go time reads in its own location, or from ISO 8601 text, the one form the value
+prints. What the server refuses is returned as an error with its SQLSTATE and
+message, and a form of each panics instead. Years are astronomical, so 1 BC is
+year 0.
+
+`==` compares the counts and gives the server's equality, so two zoned times at
+different offsets are never equal, even when they name one moment; a method
+gives the server's order. JSON holds the text as a string, and a key gives it,
+the same in every target. A Go time is given back except where none is the same:
+for an infinity and for 24:00:00. pgx moves dates and times in its binary format
+and a time with time zone as its text; pgx has no codec for that type, so a
+connection the generated queries prepared or registered is given one, which its
+arrays and the composites that hold one need.
+Scanning a NULL goes through the null wrapper, and a CHECK reads the counts with
+no text between.
+
 ## Temporal values
 
-A date, a timestamp with or without time zone, and an interval are each a
+A timestamp with or without time zone and an interval are each a
 struct whose fields are unexported. A value is built only through a
-constructor, from a Go time for the dates and timestamps and from months, days
+constructor, from a Go time for the timestamps and from months, days
 and microseconds for an interval, or is one of the two infinities of its type.
 It is read only through methods that report whether it is finite before
 handing out its time or its parts. Infinity is therefore never a flag beside a
@@ -24,8 +48,8 @@ each type is the finite zero time or the empty interval.
 
 A zoned timestamp keeps the instant it was given and reads back as the
 instant the server stored. An unzoned timestamp keeps the wall clock of the time
-it was built from and holds it in UTC, and a date keeps its calendar day the
-same way, so neither carries a location the server never saw. An interval keeps
+it was built from and holds it in UTC, so it carries no location the server
+never saw. An interval keeps
 its months, days and microseconds apart, as the server does, since a month has
 no fixed number of days and a day no fixed number of microseconds across a
 time-zone change.
@@ -41,17 +65,8 @@ extreme, so a finite interval holding exactly those fields is refused before it
 is sent rather than read back as infinity.
 
 Each type also writes and reads a text form, which JSON encoding uses: the
-infinities as `infinity` and `-infinity`, timestamps and dates in RFC 3339
+infinities as `infinity` and `-infinity`, timestamps in RFC 3339
 layouts, and intervals as PostgreSQL's `iso_8601` interval style writes them.
-
-## Clocks
-
-A time is a clock reading from midnight to 24:00:00, which the server allows,
-and a time with time zone adds the offset east of UTC it was read at, within the
-fifteen hours fifty-nine minutes and fifty-nine seconds the server keeps. Both
-are built only through constructors that refuse anything outside those bounds,
-and both write and read the server's text for them. pgx registers no codec for
-time with time zone, so that value moves as its text.
 
 ## Geometric shapes
 

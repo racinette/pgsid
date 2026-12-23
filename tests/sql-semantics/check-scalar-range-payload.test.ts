@@ -52,7 +52,8 @@ const snapshot = (value: unknown): unknown =>
           : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, snapshot(item)]))
         : value
 
-// Each subtype's three sample values in their public shapes, in the order of the backend fixtures.
+// Each subtype's three sample values in the order of the backend fixtures: in their public shapes, or
+// what the constructors of a type with its own class make them of.
 const publicScalars = {
   'pg_catalog.int2': [-32768, 0, 32767],
   'pg_catalog.bool': [false, true, true],
@@ -73,15 +74,11 @@ const publicScalars = {
   ],
   'pg_catalog.float4': [-0, 0, 3],
   'pg_catalog.float8': [-0, 0, 3],
-  'pg_catalog."time"': [
-    { microseconds: 0 },
-    { microseconds: 45296123456 },
-    { microseconds: 86400000000 },
-  ],
+  'pg_catalog."time"': [0n, 45296123456n, 86400000000n],
   'pg_catalog.timetz': [
-    { microseconds: 0, offsetSeconds: 0 },
-    { microseconds: 3600000000, offsetSeconds: 0 },
-    { microseconds: 0, offsetSeconds: -7200 },
+    [0n, 0],
+    [3600000000n, 0],
+    [0n, -7200],
   ],
   'pg_catalog."interval"': [
     { months: 0, days: 0, microseconds: 0n },
@@ -295,7 +292,13 @@ it('validates public scalar range payloads, compiled support and snapshots indep
             ? publicScalars[backend.type]!.map((value) => constructors.json(value))
             : backend.type === 'pg_catalog.uuid'
               ? publicScalars[backend.type]!.map((value) => constructors.uuid(value as string))
-              : publicScalars[backend.type]!
+              : backend.type === 'pg_catalog."time"'
+                ? publicScalars[backend.type]!.map((value) => constructors.time(value as bigint))
+                : backend.type === 'pg_catalog.timetz'
+                  ? publicScalars[backend.type]!.map((value) =>
+                      constructors.timetz(...(value as [bigint, number])),
+                    )
+                  : publicScalars[backend.type]!
       const publicRow = {
           v: span(pa, pb),
           w: span(pb, pc),

@@ -2363,6 +2363,9 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustText',
         '_checkRustNumeric',
         '_checkRustUuid',
+        '_checkRustDate',
+        '_checkRustTime',
+        '_checkRustTimetz',
       ].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
@@ -2794,7 +2797,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           ),
           // The evaluator's constructors and input functions, which converters call as
           // PostgreSQL's input does, the runtime's conversion of text to the server's encoding,
-          // and its numeric and uuid, whose payloads their adapters read.
+          // and its opaque types, whose payloads their adapters read.
           ...(
             [
               ['_checkRustOperations', typescriptEvaluatorModule('pg_catalog/operations.ts')],
@@ -2802,6 +2805,9 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustText', typescriptRuntimeHelpersModule('text-encoding')],
               ['_checkRustNumeric', typescriptRuntimeHelpersModule('numeric-codec')],
               ['_checkRustUuid', typescriptRuntimeHelpersModule('uuid-codec')],
+              ['_checkRustDate', typescriptRuntimeHelpersModule('date-codec')],
+              ['_checkRustTime', typescriptRuntimeHelpersModule('time-codec')],
+              ['_checkRustTimetz', typescriptRuntimeHelpersModule('timetz-codec')],
             ] as const
           )
             .filter(([module]) => runtimeModules.has(module))
@@ -3220,28 +3226,8 @@ function checkRustPublicArray(value: unknown, name: string, elementType: string,
   }
   return parts.done() ?? _checkRust.finishArrayArguments(args)
 }
-// Public temporal values count from the Unix epoch; the server counts from 2000-01-01 and keeps
+// Public timestamps count from the Unix epoch; the server counts from 2000-01-01 and keeps
 // infinities at the integer extremes.
-function checkRustCivilDays(year: number, month: number, day: number): number {
-  const shifted = month <= 2 ? year - 1 : year
-  const era = Math.floor(shifted / 400)
-  const yearOfEra = shifted - era * 400
-  const dayOfYear = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1
-  return era * 146097 + yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear - 719468
-}
-function checkRustPublicDate(value: string, name: string): _checkRust.DateValue | CheckReadFault {
-  if (value === 'infinity') return _checkRust.makeStoredDateValue(2147483647)
-  if (value === '-infinity') return _checkRust.makeStoredDateValue(-2147483648)
-  const match = /^(?:([0-9]{4})|([+-][0-9]{6,}))-([0-9]{2})-([0-9]{2})$/u.exec(value)
-  if (!match || match[2] === '-000000') return checkRustMalformed(name)
-  const year = Number(match[1] ?? match[2]), month = Number(match[3]), day = Number(match[4])
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-  if (month < 1 || month > 12 || day < 1 || day > [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!)
-    return checkRustSqlFault('22008', 'date/time field value out of range: "' + value + '"')
-  const days = checkRustCivilDays(year, month, day) - 10957
-  if (days < -2451545 || days > 2145031948) return checkRustSqlFault('22008', 'date out of range: "' + value + '"')
-  return _checkRust.makeStoredDateValue(days)
-}
 function checkRustPublicInstant(value: object, field: string, name: string): bigint | CheckReadFault {
   if ('infinity' in value && (value.infinity === 1 || value.infinity === -1)) return value.infinity === 1 ? 9223372036854775807n : -9223372036854775808n
   const micros = (value as Record<string, unknown>)[field]
@@ -3406,28 +3392,20 @@ function checkRustPoint(row: object, name: string): _checkRust.PointValue {
   if (value && typeof value === 'object') return checkRustPublicPoint(value, name)
   return checkRustInvalid(name)
 }
+// Times are read as a uuid is, by their payloads.
 function checkRustTime(row: object, name: string): _checkRust.TimeValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timeUnknown()
   if (value === null) return _checkRust.timeNull()
-  if (!value || typeof value !== 'object' || !('microseconds' in value) || typeof value.microseconds !== 'number') return checkRustInvalid(name)
-  // A clock is sent as its fields, which a fraction or a negative count does not have.
-  if (!Number.isSafeInteger(value.microseconds) || value.microseconds < 0) return checkRustMalformed(name)
-  // A clock past 24:00:00 is sent as is, and time input rejects it with 22008.
-  if (value.microseconds > 86400000000) return { kind: 'Error', value: _checkRust.makeSqlError(3452552) }
-  return _checkRust.makeTimeValue(BigInt(value.microseconds))
+  if (_checkRustTime.isTime(value)) return _checkRustTime.wrapTime(value)
+  return checkRustInvalid(name)
 }
 function checkRustTimetz(row: object, name: string): _checkRust.TimetzValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timetzUnknown()
   if (value === null) return _checkRust.timetzNull()
-  if (!value || typeof value !== 'object' || !('microseconds' in value) || !('offsetSeconds' in value) || typeof value.microseconds !== 'number' || typeof value.offsetSeconds !== 'number') return checkRustInvalid(name)
-  if (!Number.isSafeInteger(value.microseconds) || value.microseconds < 0 || !Number.isSafeInteger(value.offsetSeconds)) return checkRustMalformed(name)
-  // Both are sent as is: timetz input rejects a zone beyond 15:59:59 with 22009, then a clock past
-  // 24:00:00 with 22008. The server keeps a time zone as seconds west of UTC, the negated offset.
-  if (Math.abs(value.offsetSeconds) > 57599) return { kind: 'Error', value: _checkRust.makeSqlError(3452553) }
-  if (value.microseconds > 86400000000) return { kind: 'Error', value: _checkRust.makeSqlError(3452552) }
-  return _checkRust.makeTimetzValue(BigInt(value.microseconds), -value.offsetSeconds)
+  if (_checkRustTimetz.isTimetz(value)) return _checkRustTimetz.wrapTimetz(value)
+  return checkRustInvalid(name)
 }
 function checkRustInterval(row: object, name: string): _checkRust.IntervalValue | CheckReadFault {
   const value = Reflect.get(row, name)
@@ -3524,12 +3502,14 @@ function checkRustNumeric(row: object, name: string): _checkRust.NumericValue {
   if (_checkRustNumeric.isNumeric(value)) return _checkRustNumeric.wrapNumeric(value)
   return checkRustInvalid(name)
 }
+// A date is read by its payload too, but for one the server holds and its input refuses.
 function checkRustDate(row: object, name: string): _checkRust.DateValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.dateUnknown()
   if (value === null) return _checkRust.dateNull()
-  if (typeof value === 'string') return checkRustPublicDate(value, name)
-  return checkRustInvalid(name)
+  if (!_checkRustDate.isDate(value)) return checkRustInvalid(name)
+  const refused = _checkRustDate.dateRefusal(value)
+  return refused === null ? _checkRustDate.wrapDate(value) : checkRustSqlFault('22008', refused)
 }
 // A number that is no safe integer is none a driver sends as an integer; another value is a type
 // error.

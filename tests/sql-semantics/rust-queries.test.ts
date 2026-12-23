@@ -99,13 +99,12 @@ mod queries {
     pub mod groups;
 }
 
-use chrono::NaiveDate;
 use db::pgsid::{Array1Or2, CheckError, CheckValue, Date, Numeric, QueryError, D2};
 use db::public::{BasketsCheckInput, Dnn, Dpos, PayKind};
 use queries::groups::*;
 
-fn day(year: i32, month: u32, date: u32) -> Date {
-    Date::Finite(NaiveDate::from_ymd_opt(year, month, date).unwrap())
+fn day(year: i32, month: i32, date: i32) -> Date {
+    Date::new(year, month, date).unwrap()
 }
 
 // The constraint a statement left unsent fails, as the server's message names it.

@@ -71,11 +71,11 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Bytea: 'globalThis.Uint8Array',
   Uuid: '_PgsidPg.Uuid',
   Json: '_PgsidJson<_PgsidJsonValue>',
-  Date: 'string',
+  Date: '_PgsidPg.Date',
   Timestamp: '{ readonly localMicroseconds: bigint } | { readonly infinity: 1 | -1 }',
   Timestamptz: '{ readonly epochMicroseconds: bigint } | { readonly infinity: 1 | -1 }',
-  Time: '{ readonly microseconds: number }',
-  Timetz: '{ readonly microseconds: number; readonly offsetSeconds: number }',
+  Time: '_PgsidPg.Time',
+  Timetz: '_PgsidPg.Timetz',
   Interval:
     '{ readonly months: number; readonly days: number; readonly microseconds: bigint } | { readonly infinity: 1 | -1 }',
   Point: point,
@@ -427,8 +427,6 @@ export type ParameterInputReading =
   | { readonly kind: 'accepts' }
   | { readonly kind: 'date' }
   | { readonly kind: 'timestamp' }
-  | { readonly kind: 'time' }
-  | { readonly kind: 'timetz' }
   | { readonly kind: 'interval' }
   | { readonly kind: 'line' }
   | { readonly kind: 'circle' }
@@ -463,14 +461,15 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   xidin: { kind: 'accepts' },
   cidin: { kind: 'accepts' },
   float4in: { kind: 'accepts' },
-  // A uuid and a numeric are made by their constructors, which read them as the server does.
+  // A uuid, a numeric and a clock are made by their constructors, which read them as the server
+  // does.
   uuid_in: { kind: 'accepts' },
   numeric_in: { kind: 'accepts' },
+  time_in: { kind: 'accepts' },
+  timetz_in: { kind: 'accepts' },
   date_in: { kind: 'date' },
   timestamp_in: { kind: 'timestamp' },
   timestamptz_in: { kind: 'timestamp' },
-  time_in: { kind: 'time' },
-  timetz_in: { kind: 'timetz' },
   interval_in: { kind: 'interval' },
   line_in: { kind: 'line' },
   circle_in: { kind: 'circle' },

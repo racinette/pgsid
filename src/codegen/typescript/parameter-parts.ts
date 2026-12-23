@@ -28,10 +28,8 @@ const kindObject = (kind: string, extra: readonly ts.PropertyAssignment[] = []):
 
 const scalarCallback = (
   reader:
-    | 'encodedDateRefusal'
+    | 'dateRefusal'
     | 'encodedTimestampRefusal'
-    | 'encodedTimeRefusal'
-    | 'encodedTimetzRefusal'
     | 'encodedIntervalRefusal'
     | 'encodedLineRefusal'
     | 'encodedCircleRefusal'
@@ -65,7 +63,9 @@ const scalarCallback = (
           value,
           factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
         )
-      : factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
+      : reader === 'dateRefusal'
+        ? value
+        : factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
   const sqlResult =
     code === null
       ? object([
@@ -375,8 +375,8 @@ export function typescriptParameterParts(
           case 'accepts':
             return kindObject('accepts')
           case 'date':
-            readers.add('encodedDateRefusal')
-            return scalarCallback('encodedDateRefusal', '22008', [], 'encodeDate')
+            readers.add('dateRefusal')
+            return scalarCallback('dateRefusal', '22008', [])
           case 'timestamp':
             readers.add('encodedTimestampRefusal')
             return scalarCallback(
@@ -385,12 +385,6 @@ export function typescriptParameterParts(
               [],
               type.name === 'pg_catalog.timestamptz' ? 'encodeTimestamptz' : 'encodeTimestamp',
             )
-          case 'time':
-            readers.add('encodedTimeRefusal')
-            return scalarCallback('encodedTimeRefusal', '22008', [], 'encodeTime')
-          case 'timetz':
-            readers.add('encodedTimetzRefusal')
-            return scalarCallback('encodedTimetzRefusal', null, [], 'encodeTimetz')
           case 'interval':
             readers.add('encodedIntervalRefusal')
             return scalarCallback('encodedIntervalRefusal', '22008', [], 'encodeInterval')

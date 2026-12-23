@@ -1,8 +1,8 @@
 //! Each type's public value, from the payload of the evaluator's value of it. An unwrap converts
 //! and cannot fail: the evaluator holds only values of the type.
 
-use crate::evaluator::checkruntime::{NumericVar, Uuid as UuidPayload};
-use crate::{Cid, Numeric, Oid, Uuid, Xid, Xid8};
+use crate::evaluator::checkruntime::{NumericVar, TimetzPayload, Uuid as UuidPayload};
+use crate::{Cid, Date, Numeric, Oid, Time, Timetz, Uuid, Xid, Xid8};
 
 pub fn boolean(payload: bool) -> bool {
     payload
@@ -46,6 +46,15 @@ pub fn xid8(payload: i64) -> Xid8 {
 }
 pub fn numeric(payload: NumericVar) -> Numeric {
     Numeric::of_payload(payload)
+}
+pub fn date(payload: i32) -> Date {
+    Date::of_payload(payload)
+}
+pub fn time(payload: i64) -> Time {
+    Time::of_payload(payload)
+}
+pub fn timetz(payload: TimetzPayload) -> Timetz {
+    Timetz::of_payload(payload)
 }
 pub fn uuid(payload: UuidPayload) -> Uuid {
     Uuid::of_payload(payload)

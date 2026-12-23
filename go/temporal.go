@@ -107,57 +107,6 @@ func (v Timestamp) TextValue() (pgtype.Text, error) {
 	return codecText(&pgtype.TimestampCodec{}, pgtype.TimestampOID, v)
 }
 
-// Date is a PostgreSQL date: a calendar day, held as its midnight in UTC, or one of the
-// infinities. Its zero value is the finite zero date.
-type Date struct {
-	time     time.Time
-	infinity int8
-}
-
-var (
-	DateInfinity    = Date{infinity: 1}
-	DateNegInfinity = Date{infinity: -1}
-)
-
-const dateLayout = "2006-01-02"
-
-// DateOf keeps the wall-clock day of t.
-func DateOf(t time.Time) Date {
-	return Date{time: time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)}
-}
-func (v Date) Time() (time.Time, bool) { return v.time, v.infinity == 0 }
-func (v Date) Infinity() int           { return int(v.infinity) }
-func (v Date) String() string {
-	return temporalString(v.infinity, func() string { return v.time.Format(dateLayout) })
-}
-func (v Date) MarshalText() ([]byte, error) { return []byte(v.String()), nil }
-func (v *Date) UnmarshalText(text []byte) error {
-	infinity, t, err := temporalParse(string(text), "date", dateLayout)
-	if err == nil {
-		*v = Date{time: t, infinity: infinity}
-	}
-	return err
-}
-func (v *Date) ScanDate(value pgtype.Date) error {
-	if !value.Valid {
-		return fmt.Errorf("cannot scan NULL into pgsid.Date")
-	}
-	infinity, err := infinityOf(value.InfinityModifier)
-	if err == nil {
-		*v = Date{infinity: infinity}
-		if infinity == 0 {
-			*v = DateOf(value.Time)
-		}
-	}
-	return err
-}
-func (v Date) DateValue() (pgtype.Date, error) {
-	return pgtype.Date{Time: v.time, InfinityModifier: pgtype.InfinityModifier(v.infinity), Valid: true}, nil
-}
-func (v Date) TextValue() (pgtype.Text, error) {
-	return codecText(pgtype.DateCodec{}, pgtype.DateOID, v)
-}
-
 // Interval is a PostgreSQL interval: months, days and microseconds, kept apart as PostgreSQL
 // keeps them, or one of the infinities. Its zero value is the finite empty interval.
 type Interval struct {

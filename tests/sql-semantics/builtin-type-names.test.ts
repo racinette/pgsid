@@ -319,19 +319,19 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
     )
     const tables = await read('ts/public/tables.ts')
     expect(field(tables, 'export type Bigint', 'n')).toBe('"n": _PgsidPg.Int8;')
-    expect(field(tables, 'export type Date', 'd')).toBe('"d": string;')
+    expect(field(tables, 'export type Date', 'd')).toBe('"d": _PgsidPg.Date;')
     expect(field(tables, 'export type Text', 't')).toBe('"t": string;')
     expect(field(tables, 'export type Int4', 'i')).toBe('"i": _PgsidPg.Int4;')
-    expect(field(tables, 'export type Uses', 'ds')).toBe('"ds": (string | null)[];')
+    expect(field(tables, 'export type Uses', 'ds')).toBe('"ds": (_PgsidPg.Date | null)[];')
     expect(field(tables, 'export type Uses', 'rowd')).toBe('"rowd": {')
     const query = await read('tsq/q/Q.ts')
     for (const [name, type] of [
-      ['d', 'string'],
-      ['ds', '(string | null)[]'],
+      ['d', '_PgsidPg.Date'],
+      ['ds', '(_PgsidPg.Date | null)[]'],
       ['t', 'string'],
       ['i', '_PgsidPg.Int4'],
       ['n', '_PgsidPg.Int8'],
-      ['c1', 'string'],
+      ['c1', '_PgsidPg.Date'],
       ['c2', 'string'],
       ['c3', '_PgsidPg.Int4'],
       ['c4', '_PgsidPg.Int8'],
@@ -339,7 +339,7 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
     ])
       expect(field(query, 'export type QRow', name!)).toBe(`"${name}": ${type};`)
     expect(field(query, 'export type QRow', 'rowd')).toBe('"rowd": {')
-    expect(await read('ts/public/domains.ts')).toContain('export type Dday = string & {')
+    expect(await read('ts/public/domains.ts')).toContain('export type Dday = _PgsidPg.Date & {')
 
     const goSchema = await read('go/schema/public/schema.go')
     expect(field(goSchema, 'type Bigint struct', 'N')).toMatch(/^N\s+int64\s/u)
@@ -399,8 +399,10 @@ SELECT $1::date AS v;
     )
     const tables = await read('ts/public/tables.ts')
     expect(field(tables, 'export type T2', 'rowd')).toBe('"rowd": {')
-    expect(field(tables, 'export type T2', 'real_d')).toBe('"real_d": string;')
-    expect(field(await read('tsq/q/Q.ts'), 'export type QRow', 'real_d')).toBe('"real_d": string;')
+    expect(field(tables, 'export type T2', 'real_d')).toBe('"real_d": _PgsidPg.Date;')
+    expect(field(await read('tsq/q/Q.ts'), 'export type QRow', 'real_d')).toBe(
+      '"real_d": _PgsidPg.Date;',
+    )
     expect(field(await read('tsq/q/P.ts'), 'export type PRow', 'v')).toBe('"v": {')
     const rustQuery = await read('rust/queries/q.rs')
     expect(field(rustQuery, 'pub struct PRow {', 'v')).toBe(

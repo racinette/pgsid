@@ -6,13 +6,13 @@ use pgsid_check_evaluator::checkruntime::{
     convert_client_text, make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
     make_int4_value, make_int8_value, make_name_text_value, make_oid_value,
     make_text_value, make_xid8_bits, make_xid_value, BoolValue,
-    ByteaValue, CidValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, NumericValue, OidValue,
-    TextConversion, TextValue, UuidValue, Xid8Value, XidValue, TEXT_ENCODING_LATIN1,
+    ByteaValue, CidValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, NumericValue, OidValue,
+    TextConversion, TextValue, TimeValue, TimetzValue, UuidValue, Xid8Value, XidValue, TEXT_ENCODING_LATIN1,
     TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
 use crate::text_arguments::TextArgument;
-use crate::{Cid, Numeric, Oid, ServerEncoding, Uuid, Xid, Xid8};
+use crate::{Cid, Date, Numeric, Oid, ServerEncoding, Time, Timetz, Uuid, Xid, Xid8};
 
 pub fn boolean(value: &bool) -> BoolValue {
     make_bool_value(*value)
@@ -51,6 +51,15 @@ pub fn xid8(value: &Xid8) -> Xid8Value {
 }
 pub fn numeric(value: &Numeric) -> NumericValue {
     NumericValue::Value(value.payload().clone())
+}
+pub fn date(value: &Date) -> DateValue {
+    DateValue::Value(value.payload())
+}
+pub fn time(value: &Time) -> TimeValue {
+    TimeValue::Value(value.payload())
+}
+pub fn timetz(value: &Timetz) -> TimetzValue {
+    TimetzValue::Value(value.payload())
 }
 pub fn uuid(value: &Uuid) -> UuidValue {
     UuidValue::Value(value.payload())

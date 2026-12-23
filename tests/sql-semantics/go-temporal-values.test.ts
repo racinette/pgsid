@@ -80,21 +80,21 @@ func TestTemporalRoundTrip(t *testing.T) {
 	cases := []moment{
 		{InsertMomentParams{
 			Id:          1,
-			Day:         pgsid.NullFromPtr(pointer(pgsid.DateOf(time.Date(2026, 11, 7, 23, 0, 0, 0, time.FixedZone("x", -3600))))),
+			Day:         pgsid.NullFromPtr(pointer(pgsid.MustDateFromTime(time.Date(2026, 11, 7, 23, 0, 0, 0, time.FixedZone("x", -3600))))),
 			Local:       pgsid.NullFromPtr(pointer(pgsid.TimestampOf(time.Date(2026, 10, 26, 7, 33, 20, 123456000, time.FixedZone("y", 7200))))),
 			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzOf(time.Unix(0, 0)))),
 			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalOf(14, -3, 14706000007))),
 			Instants:    array([]pgsid.Timestamptz{pgsid.TimestamptzOf(time.UnixMicro(-1)), pgsid.TimestamptzInfinity}),
-			RequiredDay: pgsid.DateOf(time.Date(2000, 2, 29, 0, 0, 0, 0, utc)),
+			RequiredDay: pgsid.MustDateFromTime(time.Date(2000, 2, 29, 0, 0, 0, 0, utc)),
 		}, [6]*string{text("2026-11-07"), text("2026-10-26 07:33:20.123456"), text("1970-01-01 00:00:00+00"), text("P1Y2M-3DT4H5M6.000007S"), text("{\\"1969-12-31 23:59:59.999999+00\\",infinity}"), text("2000-02-29")}},
 		{InsertMomentParams{
 			Id:          2,
-			Day:         pgsid.NullFromPtr(pointer(pgsid.DateOf(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc)))),
+			Day:         pgsid.NullFromPtr(pointer(pgsid.MustDateFromTime(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc)))),
 			Local:       pgsid.NullFromPtr(pointer(pgsid.TimestampOf(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc)))),
 			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzOf(time.Date(294276, 12, 31, 23, 59, 59, 999999000, utc)))),
 			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalOf(0, 0, -math.MaxInt64))),
 			Instants:    array([]pgsid.Timestamptz{}),
-			RequiredDay: pgsid.DateOf(time.Date(5874897, 12, 31, 0, 0, 0, 0, utc)),
+			RequiredDay: pgsid.MustDateFromTime(time.Date(5874897, 12, 31, 0, 0, 0, 0, utc)),
 		}, [6]*string{text("4714-11-24 BC"), text("4714-11-24 00:00:00 BC"), text("294276-12-31 23:59:59.999999+00"), text("PT-2562047788H-54.775807S"), text("{}"), text("5874897-12-31")}},
 		{InsertMomentParams{
 			Id:          3,
@@ -111,11 +111,11 @@ func TestTemporalRoundTrip(t *testing.T) {
 			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzInfinity)),
 			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalInfinity)),
 			RequiredDay: pgsid.Date{},
-		}, [6]*string{nil, text("infinity"), text("infinity"), text("infinity"), nil, text("0001-01-01")}},
+		}, [6]*string{nil, text("infinity"), text("infinity"), text("infinity"), nil, text("2000-01-01")}},
 		{InsertMomentParams{
 			Id:          5,
 			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalOf(-2147483647, 2147483647, 1))),
-			RequiredDay: pgsid.DateOf(time.Date(0, 2, 29, 0, 0, 0, 0, utc)),
+			RequiredDay: pgsid.MustDateFromTime(time.Date(0, 2, 29, 0, 0, 0, 0, utc)),
 		}, [6]*string{nil, nil, nil, text("P-178956970Y-7M2147483647DT0.000001S"), nil, text("0001-02-29 BC")}},
 	}
 	queries := New(conn)
@@ -198,7 +198,7 @@ func TestTemporalReads(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT 'infinity'::timestamptz, '-infinity'::timestamp, 'infinity'::date, '-infinity'::interval").Scan(&instant, &local, &day, &span); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := instant.Time(); ok || instant.Infinity() != 1 || local.Infinity() != -1 || day.Infinity() != 1 || span.Infinity() != -1 {
+	if _, ok := instant.Time(); ok || instant.Infinity() != 1 || local.Infinity() != -1 || day != pgsid.DateInfinity || span.Infinity() != -1 {
 		t.Fatalf("infinities read as %v %v %v %v", instant, local, day, span)
 	}
 	if _, _, _, ok := span.Parts(); ok {
@@ -231,7 +231,7 @@ func TestTemporalReads(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT $1::timestamptz, $2::timestamp, $3::date, $4::interval", pgx.QueryExecModeSimpleProtocol, pgsid.TimestamptzNegInfinity, pgsid.TimestampOf(time.Date(2001, 2, 3, 4, 5, 6, 7000, time.UTC)), pgsid.DateInfinity, pgsid.IntervalOf(0, 0, math.MinInt64)).Scan(&instant, &local, &day, &span); err != nil {
 		t.Fatal(err)
 	}
-	if months, days, micros, ok := span.Parts(); instant.Infinity() != -1 || local.String() != "2001-02-03T04:05:06.000007" || day.Infinity() != 1 || !ok || months != 0 || days != 0 || micros != math.MinInt64 {
+	if months, days, micros, ok := span.Parts(); instant.Infinity() != -1 || local.String() != "2001-02-03T04:05:06.000007" || day != pgsid.DateInfinity || !ok || months != 0 || days != 0 || micros != math.MinInt64 {
 		t.Fatalf("text values read as %v %v %v %v", instant, local, day, span)
 	}
 }

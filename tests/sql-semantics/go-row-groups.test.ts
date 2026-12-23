@@ -82,7 +82,7 @@ func connect(t *testing.T, ctx context.Context) *Queries {
 }
 
 func day(year int, month time.Month, date int) pgsid.Date {
-	return pgsid.DateOf(time.Date(year, month, date, 0, 0, 0, 0, time.UTC))
+	return pgsid.MustDateFromTime(time.Date(year, month, date, 0, 0, 0, 0, time.UTC))
 }
 
 func pointer[T any](value T) *T { return &value }

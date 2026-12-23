@@ -189,41 +189,17 @@ func checkPublicTextValue(value string, settings pgsid.Settings) (checkruntime.T
   return pgsid.WrapText(value), ""
 }`,
   },
-  checkPublicCivilDays: {
-    dependencies: [],
-    source: `// Days from 1970-01-01 to a day of the proleptic Gregorian calendar, year 0 being 1 BC.
-func checkPublicCivilDays(year, month, day int) int {
-  if month <= 2 { year-- }
-  era := year / 400
-  if year < 0 && year%400 != 0 { era-- }
-  yearOfEra := year - era*400
-  shifted := month + 9
-  if month > 2 { shifted = month - 3 }
-  dayOfYear := (153*shifted+2)/5 + day - 1
-  return era*146097 + yearOfEra*365 + yearOfEra/4 - yearOfEra/100 + dayOfYear - 719468
-}`,
-  },
   checkPublicDate: {
     values: ['Date'],
     dependencies: [],
-    packages: ['time'],
-    source: `// pgx sends a date as int32 days from 2000-01-01, wrapping out-of-int32 dates; date_recv takes
-// the int32 extremes as infinities and rejects dates outside [-4713-11-24, 5874897-12-31].
+    source: `// A date the server holds and date_recv refuses, a few days before 4714-11-24 BC, which a cast of a
+// timestamp in a zone west of UTC gives, reads as the refusal.
 func checkPublicDate(value pgsid.Date) checkruntime.DateValue {
-  day, finite := value.Time()
-  if !finite {
-    if value.Infinity() > 0 { return checkruntime.MakeStoredDateValue(2147483647) }
-    return checkruntime.MakeStoredDateValue(-2147483648)
-  }
-  tUnix := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC).Unix()
-  days := int32((tUnix - 946684800) / 86400)
-  if days == 2147483647 || days == -2147483648 {
-    return checkruntime.MakeStoredDateValue(int(days))
-  }
-  if days < -2451545 || days > 2145031948 {
+  read := pgsid.WrapDate(value)
+  if read.Value < -2451545 && value.IsFinite() {
     return checkruntime.DateValue{Kind: checkruntime.DateValueError, Error: checkruntime.MakeSqlErrorMessage(3452552, "date out of range")}
   }
-  return checkruntime.MakeStoredDateValue(int(days))
+  return read
 }`,
   },
   checkPublicInstant: {
@@ -288,17 +264,12 @@ func checkPublicInterval(value pgsid.Interval) (checkruntime.IntervalValue, bool
   checkPublicTime: {
     values: ['Time'],
     dependencies: [],
-    source: `func checkPublicTime(value pgsid.Time) checkruntime.TimeValue {
-  return checkruntime.MakeTimeValue(value.Microseconds())
-}`,
+    source: `func checkPublicTime(value pgsid.Time) checkruntime.TimeValue { return pgsid.WrapTime(value) }`,
   },
   checkPublicTimetz: {
     values: ['Timetz'],
     dependencies: [],
-    source: `// The server keeps a time zone as seconds west of UTC, the negated offset.
-func checkPublicTimetz(value pgsid.Timetz) checkruntime.TimetzValue {
-  return checkruntime.MakeTimetzValue(value.Microseconds(), -int(value.OffsetSeconds()))
-}`,
+    source: `func checkPublicTimetz(value pgsid.Timetz) checkruntime.TimetzValue { return pgsid.WrapTimetz(value) }`,
   },
   checkPublicFloatBits: {
     dependencies: [],
@@ -1104,7 +1075,7 @@ export function goCheckPublicConversion(
   }
   switch (runtimeType) {
     case 'DateValue':
-      return named('checkPublicDate', ['time'])
+      return named('checkPublicDate')
     case 'TimestampValue':
       return named('checkPublicTimestamp', ['time'])
     case 'TimestamptzValue':

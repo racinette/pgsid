@@ -120,8 +120,13 @@ import them. Keep schema-only helpers with their callables.
   clock then the offset. Interval values retain months, days and microseconds;
   comparisons use thirty-day months without changing the stored components.
   Infinity uses PostgreSQL's reserved component triples. Arithmetic preserves
-  component overflow, infinity errors and clock wrapping. Public clock and
-  interval inputs use checked payload wrappers rather than host date objects.
+  component overflow, infinity errors and clock wrapping. Public times hold the
+  payload, which a check wraps as it is; interval inputs use checked payload
+  wrappers rather than host date objects. `clock_fields.rs` makes a time from
+  integer fields, a count or an offset, refusing what `make_time_value` leaves
+  unresolved, and gives a count's fields; `clock_iso.rs` and `date_iso.rs` read
+  and write the one ISO 8601 text of the public types, sharing `iso_text.rs`,
+  and take no setting.
   Date, time, timestamp and interval text follow ParseDateTime and the Decode
   routines step by step, errors in their order included. Where the session zone,
   its abbreviation table, the date order, the IntervalStyle, the deployment's
@@ -390,10 +395,11 @@ import them. Keep schema-only helpers with their callables.
   minimum and maximum represent negative and positive infinity. Finite input
   ranges from -2451545 through 2145031948. Already SQL-coerced
   timezone projections retain earlier stored days without text-input revalidation.
-  Public CHECK inputs use this portable wrapper. Calendar construction and range
-  validation live in Rust and return
-  SQLSTATE 22008 for invalid values. Negative constructor years mean BC;
-  year zero is invalid. Native target date objects require caller conversion.
+  Public dates hold this payload, which a check wraps as it is. Calendar
+  construction and range validation live in Rust and return
+  SQLSTATE 22008 for invalid values. Negative `make_date` years mean BC and
+  year zero is invalid; `date_from_fields` and `date_fields` number years
+  astronomically, as the public types do.
 - Text-to-date casts and date literals share the timestamp parser's date grammar
   after their own Julian, epoch and infinity tokens. Year-first three-field dates
   need at least three year digits and one repeated hyphen, slash or period

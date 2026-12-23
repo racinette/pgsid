@@ -516,14 +516,13 @@ describe("the packages' state", () => {
         }),
       ),
     ).toEqual({
+      'go/date.go': ['DateInfinity', 'DateNegInfinity'],
       'go/range.go': ['textMapOnce', 'textMap'],
       'go/temporal.go': [
         'TimestamptzInfinity',
         'TimestamptzNegInfinity',
         'TimestampInfinity',
         'TimestampNegInfinity',
-        'DateInfinity',
-        'DateNegInfinity',
         'IntervalInfinity',
         'IntervalNegInfinity',
       ],
@@ -571,8 +570,8 @@ describe("the packages' state", () => {
       }
     expect(statics).toEqual({ 'crates/pgsid/src/uuid.rs': ['LAST_V7'] })
     // The TypeScript package's: a count the language runtime keeps of the lengths the engine
-    // refused, the time of the last version 7 uuid, and the functions the uuid and numeric classes
-    // give their modules once, as they are defined.
+    // refused, the time of the last version 7 uuid, and the functions the classes of values with a
+    // private payload give their modules once, as they are defined.
     const typescript: Record<string, string[]> = {}
     const sources = join(repository, 'packages/runtime/src')
     for (const entry of readdirSync(sources, { withFileTypes: true, recursive: true })) {
@@ -589,8 +588,11 @@ describe("the packages' state", () => {
       if (names.length) typescript[path.slice(sources.length + 1)] = names
     }
     expect(typescript).toEqual({
+      'date.ts': ['payloadOf', 'made'],
       'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'],
       'numeric.ts': ['payloadOf', 'received', 'made'],
+      'time.ts': ['payloadOf', 'made'],
+      'timetz.ts': ['payloadOf', 'made'],
       'uuid.ts': ['payloadOf', 'made', 'lastMilliseconds', 'lastFraction'],
     })
   })

@@ -87,7 +87,7 @@ async fn main() {
     let row = Scalars {
         id: 1,
         clock: Some(Time::from_microseconds(86_400_000_000).unwrap()),
-        zoned: Some(Timetz::new(Time::from_microseconds(45_296_000_001).unwrap(), -(5 * 3600 + 30 * 60)).unwrap()),
+        zoned: Some(Timetz::of(Time::from_microseconds(45_296_000_001).unwrap(), -(5 * 3600 + 30 * 60)).unwrap()),
         spot: Some(point(1.5, -2.0)),
         edge: Some(Line { a: 1.0, b: -1.0, c: 0.0 }),
         seg: Some(Lseg { start: point(0.0, 0.0), end: point(3.0, 4.0) }),
@@ -152,14 +152,20 @@ async fn main() {
         back.flags.as_ref().map(|value| value.to_string()), back.vflags.as_ref().map(|value| value.to_string()),
         back.doc.as_ref().map(|value| value.to_string()), back.path_expr.as_ref().map(|value| value.to_string()),
         back.words.as_ref().map(|value| value.to_string()), back.query.as_ref().map(|value| value.to_string()),
-        back.clock.map(|value| value.to_string()),
+        back.zoned.map(|value| value.to_string()),
     ];
-    let columns = [9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 0];
+    let columns = [9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 1];
     for (value, column) in shown.iter().zip(columns) {
         if value.as_deref() != stored[column].as_deref() {
             eprintln!("column {column} shows {value:?}, the server {:?}", stored[column]);
             failures += 1;
         }
+    }
+    // A time writes its fraction whole, which the server's output trims.
+    let clock = back.clock.map(|value| value.to_string());
+    if clock.as_deref() != Some("24:00:00.000000") {
+        eprintln!("the clock shows {clock:?}");
+        failures += 1;
     }
     if failures > 0 {
         std::process::exit(1);

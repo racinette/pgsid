@@ -6,6 +6,9 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors } from './public-value-constructors.js'
+
+const { date, time, timetz } = await publicValueConstructors()
 
 const schema = `CREATE DOMAIN workday AS date CHECK (extract(isodow FROM VALUE) < 6);
 CREATE TABLE windows (
@@ -33,13 +36,12 @@ const empty = {
 }
 // Each case sets one column; the others stay NULL, so only that column's CHECK can decide.
 const cases: Record<string, unknown>[] = [
-  { day: '2026-11-07' },
-  { day: '1999-12-31' },
-  { day: 'infinity' },
-  { day: '-infinity' },
-  { day: '-004713-11-24' },
-  { day: '2024-02-29' },
-  { day: '2023-02-29' },
+  { day: date('2026-11-07') },
+  { day: date('1999-12-31') },
+  { day: date('infinity') },
+  { day: date('-infinity') },
+  { day: date('-004713-11-24') },
+  { day: date('2024-02-29') },
   { local: { localMicroseconds: 0n } },
   { local: { localMicroseconds: 32_503_680_000_000_000n } },
   { local: { infinity: -1 } },
@@ -47,19 +49,19 @@ const cases: Record<string, unknown>[] = [
   { instant: { epochMicroseconds: 4_102_444_799_999_999n } },
   { instant: { epochMicroseconds: 4_102_444_800_000_000n } },
   { instant: { infinity: -1 } },
-  { clock: { microseconds: 43_199_999_999 } },
-  { clock: { microseconds: 43_200_000_000 } },
-  { clock: { microseconds: 86_400_000_000 } },
-  { zoned: { microseconds: 7_200_000_000, offsetSeconds: 3_600 } },
-  { zoned: { microseconds: 7_200_000_000, offsetSeconds: 7_200 } },
-  { zoned: { microseconds: 0, offsetSeconds: -7_200 } },
+  { clock: time(43_199_999_999n) },
+  { clock: time(43_200_000_000n) },
+  { clock: time(86_400_000_000n) },
+  { zoned: timetz(7_200_000_000n, 3_600) },
+  { zoned: timetz(7_200_000_000n, 7_200) },
+  { zoned: timetz(0n, -7_200) },
   { span: { months: 11, days: 30, microseconds: 0n } },
   { span: { months: 12, days: 0, microseconds: 0n } },
   { span: { months: 0, days: -1, microseconds: 1n } },
   { span: { months: 0, days: 0, microseconds: -86_400_000_000n } },
   { span: { infinity: 1 } },
-  { office: '2026-11-06' },
-  { office: '2026-11-07' },
+  { office: date('2026-11-06') },
+  { office: date('2026-11-07') },
 ]
 
 let root: string
@@ -153,8 +155,8 @@ describe('temporal CHECKs on public TypeScript values', () => {
           .evaluatePublicWindowsChecks(row)
           .map(({ constraint, result }) => [constraint, result]),
       )
-    expect(results({ day: '1999-12-31' })['modern_day']).toEqual({ ok: true, value: false })
-    expect(results({ day: '2000-01-01' })['modern_day']).toEqual({ ok: true, value: true })
+    expect(results({ day: date('1999-12-31') })['modern_day']).toEqual({ ok: true, value: false })
+    expect(results({ day: date('2000-01-01') })['modern_day']).toEqual({ ok: true, value: true })
     expect(results({ span: { infinity: 1 } })['short_span']).toEqual({ ok: true, value: false })
     expect(results({})['modern_day']).toMatchObject({
       ok: false,

@@ -9,6 +9,9 @@ import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors } from './public-value-constructors.js'
+
+const { date, time, timetz } = await publicValueConstructors()
 
 const schema = `CREATE TABLE moments (
   id integer PRIMARY KEY, day date, local timestamp, instant timestamptz, clock time, zoned timetz,
@@ -35,11 +38,11 @@ const cases: {
   {
     moment: {
       id: 1,
-      day: '2026-11-07',
+      day: date('2026-11-07'),
       local: { localMicroseconds: 1_793_000_000_123_456n },
       instant: { epochMicroseconds: 0n },
-      clock: { microseconds: 1 },
-      zoned: { microseconds: 47_655_000_001, offsetSeconds: 19_815 },
+      clock: time(1n),
+      zoned: timetz(47_655_000_001n, 19_815),
       span: { months: 14, days: -3, microseconds: 14_706_000_007n },
       instants: [{ epochMicroseconds: -1n }, null, { infinity: 1 }],
     },
@@ -52,11 +55,11 @@ const cases: {
   {
     moment: {
       id: 2,
-      day: '-004713-11-24',
+      day: date('-004713-11-24'),
       local: { localMicroseconds: -210_866_803_200_000_000n },
       instant: { epochMicroseconds: 9_224_318_015_999_999_999n },
-      clock: { microseconds: 86_400_000_000 },
-      zoned: { microseconds: 0, offsetSeconds: -57_540 },
+      clock: time(86_400_000_000n),
+      zoned: timetz(0n, -57_540),
       span: { months: 0, days: 0, microseconds: -9_223_372_036_854_775_807n },
       instants: [],
     },
@@ -69,7 +72,7 @@ const cases: {
   {
     moment: {
       id: 3,
-      day: '+5874897-12-31',
+      day: date('+5874897-12-31'),
       local: { infinity: -1 },
       instant: { epochMicroseconds: -210_866_803_200_000_000n },
       clock: null,
@@ -86,11 +89,11 @@ const cases: {
   {
     moment: {
       id: 4,
-      day: '0000-02-29',
+      day: date('0000-02-29'),
       local: { localMicroseconds: -62_135_596_800_000_001n },
       instant: { infinity: -1 },
-      clock: { microseconds: 0 },
-      zoned: { microseconds: 86_400_000_000, offsetSeconds: 0 },
+      clock: time(0n),
+      zoned: timetz(86_400_000_000n, 0),
       span: { months: 0, days: 0, microseconds: 0n },
       instants: [{ epochMicroseconds: 1_793_000_000_000_000n }],
     },
@@ -103,7 +106,7 @@ const cases: {
   {
     moment: {
       id: 5,
-      day: 'infinity',
+      day: date('infinity'),
       local: { localMicroseconds: 0n },
       instant: { epochMicroseconds: -62_135_596_800_000_001n },
       clock: null,
@@ -118,6 +121,17 @@ const cases: {
     instant: '0001-12-31 23:59:59.999999+00 BC',
   },
 ]
+
+// A row with its opaque values as their class and text: a date holds no field to compare it by.
+const shown = (row: unknown) =>
+  Object.fromEntries(
+    Object.entries(row as object).map(([name, value]: [string, unknown]) => [
+      name,
+      ['day', 'clock', 'zoned'].includes(name) && value !== null
+        ? `${(value as object).constructor.name} ${String(value)}`
+        : value,
+    ]),
+  )
 
 let root: string
 let db: PGlite
@@ -185,7 +199,9 @@ describe('TypeScript temporal codecs', () => {
     try {
       for (const { moment } of cases) await runtime['insertMoment']!(queryable, moment)
       for (const { moment, day, span, clock, local, instant } of cases) {
-        expect(await runtime['getMoment']!(queryable, { id: moment.id })).toEqual(moment)
+        expect(shown(await runtime['getMoment']!(queryable, { id: moment.id }))).toEqual(
+          shown(moment),
+        )
         expect(
           await serverText('SELECT day::text AS value FROM moments WHERE id = $1', moment.id),
         ).toBe(day)
@@ -205,15 +221,19 @@ describe('TypeScript temporal codecs', () => {
       for (const zone of ['Asia/Kathmandu', 'America/St_Johns', 'Europe/Amsterdam']) {
         await db.exec(`SET TIME ZONE '${zone}'`)
         for (const { moment } of cases)
-          expect(await runtime['getMoment']!(queryable, { id: moment.id })).toEqual(moment)
+          expect(shown(await runtime['getMoment']!(queryable, { id: moment.id }))).toEqual(
+            shown(moment),
+          )
       }
       await db.exec("SET intervalstyle = 'iso_8601'")
       for (const { moment } of cases)
-        expect(await runtime['getMoment']!(queryable, { id: moment.id })).toEqual(moment)
+        expect(shown(await runtime['getMoment']!(queryable, { id: moment.id }))).toEqual(
+          shown(moment),
+        )
       await db.exec("SET intervalstyle = 'sql_standard'")
       await expect(runtime['getMoment']!(queryable, { id: 1 })).rejects.toThrow(/IntervalStyle/u)
       await db.exec("RESET intervalstyle; SET datestyle = 'SQL, DMY'")
-      await expect(runtime['getMoment']!(queryable, { id: 1 })).rejects.toThrow(/DateStyle/u)
+      await expect(runtime['getMoment']!(queryable, { id: 1 })).rejects.toThrow(/dateStyle/iu)
     } finally {
       await db.exec('ROLLBACK')
       await db.exec('RESET ALL')
@@ -230,7 +250,9 @@ describe('TypeScript temporal codecs', () => {
       for (const { moment } of cases) await runtime['insertMoment']!(queryable, moment)
       await db.exec('RESET datestyle; RESET intervalstyle; RESET TIME ZONE')
       for (const { moment } of cases)
-        expect(await runtime['getMoment']!(queryable, { id: moment.id })).toEqual(moment)
+        expect(shown(await runtime['getMoment']!(queryable, { id: moment.id }))).toEqual(
+          shown(moment),
+        )
     } finally {
       await db.exec('ROLLBACK')
       await db.exec('RESET ALL')
@@ -241,14 +263,14 @@ describe('TypeScript temporal codecs', () => {
     const queryable = await connected(helpers.fromPglite(db))
     const base = { ...cases[0]!.moment, id: 9 }
     for (const [column, value] of [
-      ['day', '2026-1-1'],
-      ['day', '-000000-01-01'],
+      ['day', '2026-01-01'],
       ['day', new Date()],
       ['local', { epochMicroseconds: 0n }],
       ['instant', { epochMicroseconds: 0 }],
       ['instant', { infinity: 2 }],
-      ['clock', { microseconds: -1 }],
-      ['zoned', { microseconds: 1 }],
+      ['clock', { microseconds: 1n }],
+      ['zoned', { microseconds: 1n, offsetSeconds: 0 }],
+      ['zoned', time(1n)],
       ['span', { months: 1.5, days: 0, microseconds: 0n }],
     ] as const)
       await expect(

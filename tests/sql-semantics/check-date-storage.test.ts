@@ -22,6 +22,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { comparableOutcome, entryResult } from '../support/check-server-results.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 
@@ -245,6 +246,9 @@ it('admits projected dates through generated public row adapters and checked rec
       ),
       runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href),
       internal = internalCheckRows(ts.checks, runtime),
+      { decodeDate } = (await import(typescriptRuntimeModule('date-codec'))) as {
+        decodeDate(text: string): { toString(): string }
+      },
       cases: GoCheckCase[] = []
     for (const { zone, value } of parameters) {
       await pg.query("SELECT set_config('TimeZone',$1,false)", [zone])
@@ -261,8 +265,8 @@ it('admits projected dates through generated public row adapters and checked rec
         const result = entryResult(outcome)
         results.push({ constraint, result, outcome })
       }
-      // The projected date as a public value: ISO text with astronomical years, read from
-      // PostgreSQL's own fields of the same projection.
+      // The projected date as a public value, read from the server's text. It prints ISO text with
+      // astronomical years, as PostgreSQL's own fields of the same projection give it.
       const { text: projected, server } = (
         await pg.query<{ text: string | null; server: string | null }>(
           `SELECT CASE WHEN NOT isfinite(d) THEN d::text ELSE
@@ -277,16 +281,19 @@ it('admits projected dates through generated public row adapters and checked rec
           [value],
         )
       ).rows[0]!
+      const held = server === null ? null : decodeDate(server)
+      expect(held && String(held), `${zone} ${value}`).toBe(projected)
       // A projection below the first Julian day is stored, but PostgreSQL rejects its own output
-      // text as date input, so no public value carries it: the public API refuses it as the
-      // server refuses that text, and the stored value is checked through the evaluator entries.
+      // text as date input, so a public value holding it cannot be written: the public API refuses
+      // it as the server refuses that text, and the stored value is checked through the evaluator
+      // entries.
       let input: string | undefined
       try {
         await pg.query('SELECT $1::date', [server])
       } catch (cause) {
         input = (cause as { code: string }).code
       }
-      const actual = evaluate({ d: projected, expected: wire, bypass: false })
+      const actual = evaluate({ d: held, expected: wire, bypass: false })
       for (const r of results)
         expect(
           actual.find((k: { constraint: string }) => k.constraint === r.constraint)!.result,
@@ -318,7 +325,13 @@ it('admits projected dates through generated public row adapters and checked rec
       evaluate({ d: { kind: 'Value', value: 0.5 }, expected: '', bypass: false }),
     ).toThrow(TypeError)
     // The internal payload format is no longer a public value, even when well formed.
-    for (const d of [{ kind: 'Value', value: 0 }, { kind: 'Null' }, { kind: 'Unknown' }, 0])
+    for (const d of [
+      { kind: 'Value', value: 0 },
+      { kind: 'Null' },
+      { kind: 'Unknown' },
+      0,
+      '2000-01-01',
+    ])
       expect(() => evaluate({ d, expected: '', bypass: false })).toThrow(TypeError)
     const goRoot = join(root, 'go')
     await mkdir(goRoot)

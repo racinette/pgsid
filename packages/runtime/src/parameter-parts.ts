@@ -40,6 +40,11 @@ export type ParameterPart =
       readonly compare?: 'int4' | 'int8' | 'numeric' | 'date' | 'timestamp' | 'timestamptz'
     }
   | { readonly kind: 'multirange'; readonly range: ParameterPart }
+type Day = { readonly year: number; readonly month: number; readonly day: number }
+// The day of a bound of a date range; none for an infinity.
+const dateDay = (value: unknown): Day | null => (value as { ymd(): Day | null }).ymd()
+const lastDay = ({ year, month, day }: Day): boolean =>
+  year === 5874897 && month === 12 && day === 31
 // How the server's text input reads a container parameter part by part, in order, once its text
 // has converted from the client's encoding: checking array shape (ArrayCount), composite fields,
 // range bounds and each constrained domain through its generated checks.
@@ -191,12 +196,14 @@ export function checkParameterParts(value: unknown, part: ParameterPart): Parame
           (hi && hi.inclusive && hi.value === 9223372036854775807n))
       )
         return 'undecided'
-      if (
-        part.compare === 'date' &&
-        ((lo && !lo.inclusive && lo.value === '+5874897-12-31') ||
-          (hi && hi.inclusive && hi.value === '+5874897-12-31'))
-      )
-        return 'undecided'
+      if (part.compare === 'date') {
+        const [low, high] = [lo && dateDay(lo.value), hi && dateDay(hi.value)]
+        if (
+          (lo && !lo.inclusive && low && lastDay(low)) ||
+          (hi && hi.inclusive && high && lastDay(high))
+        )
+          return 'undecided'
+      }
       if (lo === null || hi === null) return undefined
       let gt = false
       switch (part.compare) {
@@ -207,25 +214,9 @@ export function checkParameterParts(value: unknown, part: ParameterPart): Parame
           gt = (lo.value as bigint) > (hi.value as bigint)
           break
         case 'numeric':
+        case 'date':
           gt = (lo.value as { compare(other: unknown): number }).compare(hi.value) > 0
           break
-        case 'date': {
-          const order = (d: string): number => {
-            if (d === '-infinity') return -Infinity
-            if (d === 'infinity') return Infinity
-            const m = /^(?:([0-9]{4})|([+-][0-9]{6,}))-([0-9]{2})-([0-9]{2})$/u.exec(d)!
-            const y = Number(m[1] ?? m[2]),
-              mo = Number(m[3]),
-              day = Number(m[4])
-            const sh = mo <= 2 ? y - 1 : y,
-              era = Math.floor(sh / 400),
-              yoe = sh - era * 400
-            const doy = Math.floor((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + day - 1
-            return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy
-          }
-          gt = order(lo.value as string) > order(hi.value as string)
-          break
-        }
         case 'timestamp':
         case 'timestamptz': {
           const field = part.compare === 'timestamp' ? 'localMicroseconds' : 'epochMicroseconds'

@@ -543,11 +543,14 @@ describe('portable Rust CHECK timestamptz', () => {
       join(root, 'consumer.ts'),
       `import { evaluatePublicTypedTemporalInputsChecks, evaluatePublicValidInstantDomainChecks } from './schema/public/checks.js'
 import type { NestedInstant, ValidInstant } from './schema/public/domains.js'
-evaluatePublicTypedTemporalInputsChecks({ event_day: '2000-01-01', occurred_at: { epochMicroseconds: 0n } as NestedInstant })
+import { pg } from '@pgsid/runtime'
+evaluatePublicTypedTemporalInputsChecks({ event_day: pg.date.must(2000, 1, 1), occurred_at: { epochMicroseconds: 0n } as NestedInstant })
 evaluatePublicTypedTemporalInputsChecks({ event_day: null, occurred_at: null })
 evaluatePublicValidInstantDomainChecks({}, { value: { epochMicroseconds: 0n } as ValidInstant })
 // @ts-expect-error native date objects need caller conversion
 evaluatePublicTypedTemporalInputsChecks({ occurred_at: new Date() })
+// @ts-expect-error a date's text needs caller conversion
+evaluatePublicTypedTemporalInputsChecks({ event_day: '2000-01-01' })
 // @ts-expect-error dates and instants have different shapes
 evaluatePublicTypedTemporalInputsChecks({ event_day: { epochMicroseconds: 0n } })
 // @ts-expect-error temporal domains take the instant shape

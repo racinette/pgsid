@@ -88,35 +88,6 @@ fn temporal_unit_code(value: &str) -> i32 {
     0
 }
 
-#[derive(Clone, Copy)]
-struct TemporalCalendarFields {
-    year: i32,
-    month: i32,
-    day: i32,
-}
-
-fn temporal_calendar_from_julian(day: i64) -> TemporalCalendarFields {
-    let mut julian = day + 32044i64;
-    let mut quad = julian / 146097i64;
-    let extra = (julian - quad * 146097i64) * 4i64 + 3i64;
-    julian = julian + 60i64 + quad * 3i64 + extra / 146097i64;
-    quad = julian / 1461i64;
-    julian = julian - quad * 1461i64;
-    let mut year = julian * 4i64 / 1461i64;
-    if year != 0i64 {
-        julian = (julian + 305i64) % 365i64 + 123i64;
-    } else {
-        julian = (julian + 306i64) % 366i64 + 123i64;
-    };
-    year = year + quad * 4i64;
-    quad = julian * 2141i64 / 65536i64;
-    TemporalCalendarFields {
-        year: (year - 4800i64) as i32,
-        month: ((quad + 10i64) % 12i64 + 1i64) as i32,
-        day: (julian - 7834i64 * quad / 256i64) as i32,
-    }
-}
-
 fn temporal_truncate_result(value: i64, projected: bool) -> TimestampValue {
     if projected {
         return TimestampValue::Value(value);

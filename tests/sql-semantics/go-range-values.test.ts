@@ -89,7 +89,7 @@ func numeric(text string) pgsid.Numeric {
 }
 func ints(lower, upper pgsid.Bound[int32]) pgsid.Range[int32] { return pgsid.RangeOf(lower, upper) }
 func day(year int, month time.Month, date int) pgsid.Date {
-	return pgsid.DateOf(time.Date(year, month, date, 0, 0, 0, 0, time.UTC))
+	return pgsid.MustDateFromTime(time.Date(year, month, date, 0, 0, 0, 0, time.UTC))
 }
 
 const textColumns = "ints::text, bigs::text, exact::text, days::text, local::text, instant::text, floats::text, short::text, words::text, many::text, many_days::text, float_many::text, list::text, required::text"

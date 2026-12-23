@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 
 // Every parameter no check reads is still read by the server before any check runs. Valid unread
 // parameters must not leave a later check undecided (the failing row is rejected unsent); invalid
@@ -141,7 +142,6 @@ const goTest = `package items
 import (
 	"context"
 	"errors"
-	"math"
 	"os"
 	"testing"
 	"time"
@@ -151,6 +151,7 @@ import (
 	schema "example.com/pgsid-unread-parameters/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func elements[T any](values []T) []pgsid.Null[T] {
@@ -207,7 +208,7 @@ func mustNumeric(text string) *pgsid.Numeric {
 }
 
 func mustTime(us int64) *pgsid.Time {
-	v, err := pgsid.TimeOf(us)
+	v, err := pgsid.TimeFromMicroseconds(us)
 	if err != nil {
 		panic(err)
 	}
@@ -215,7 +216,7 @@ func mustTime(us int64) *pgsid.Time {
 }
 
 func mustTimetz(us int64, offset int32) *pgsid.Timetz {
-	v, err := pgsid.TimetzOf(us, offset)
+	v, err := pgsid.TimetzOf(*mustTime(us), offset)
 	if err != nil {
 		panic(err)
 	}
@@ -233,6 +234,15 @@ func mustJson(text string) *pgsid.JSON[any] {
 func strPtr(s string) *string { return &s }
 func uuidPtr(text string) *pgsid.UUID { value := pgsid.MustParseUUID(text); return &value }
 
+// A date before the first that date_recv takes, as a cast of a timestamp in a zone west of UTC gives.
+func heldDate() pgsid.Date {
+	var held pgsid.Date
+	if err := held.ScanDate(pgtype.Date{Time: time.Date(-4713, 11, 17, 0, 0, 0, 0, time.UTC), Valid: true}); err != nil {
+		panic(err)
+	}
+	return held
+}
+
 func TestUnreadParameters(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
@@ -244,9 +254,9 @@ func TestUnreadParameters(t *testing.T) {
 		t.Fatal(err)
 	}
 	badX := int32(-1)
-	dOk := pgsid.DateOf(time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC))
-	dBad := pgsid.DateOf(time.Date(6000000, 1, 1, 0, 0, 0, 0, time.UTC))
-	dWrapInf := pgsid.DateOf(time.Unix(946684800+int64(math.MaxInt32)*86400, 0).UTC())
+	dOk := pgsid.MustNewDate(2024, 6, 15)
+	dBad := heldDate()
+	dInf := pgsid.DateInfinity
 	tsOk := pgsid.TimestampOf(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC))
 	tsBad := pgsid.TimestampOf(time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC))
 	tstzOk := pgsid.TimestamptzOf(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC))
@@ -297,8 +307,8 @@ func TestUnreadParameters(t *testing.T) {
 			func(q *Queries) error { return q.InsertNum(ctx, InsertNumParams{Num: pgsid.NullFromPtr(mustNumeric("123.45")), X: pgsid.NullFromPtr(&badX)}) }},
 		{"date valid", "INSERT INTO items (d, x) VALUES ($1, $2)", &dOk,
 			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(&dOk), X: pgsid.NullFromPtr(&badX)}) }},
-		{"date wrap inf", "INSERT INTO items (d, x) VALUES ($1, $2)", &dWrapInf,
-			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(&dWrapInf), X: pgsid.NullFromPtr(&badX)}) }},
+		{"date infinity", "INSERT INTO items (d, x) VALUES ($1, $2)", &dInf,
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(&dInf), X: pgsid.NullFromPtr(&badX)}) }},
 		{"date out of range", "INSERT INTO items (d, x) VALUES ($1, $2)", &dBad,
 			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(&dBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"timestamp valid", "INSERT INTO items (ts, x) VALUES ($1, $2)", &tsOk,
@@ -472,6 +482,12 @@ it('decides unread numeric, temporal, geometric, json, network and container par
     }
   }
   const numOf = (text: string) => numMod.numeric.must(text)
+  const temporal = await publicValueConstructors()
+  // The server holds the date and refuses to read it; only what decodes it gives one.
+  const { decodeDate } = (await import(typescriptRuntimeModule('date-codec'))) as {
+    decodeDate(text: string): unknown
+  }
+  const heldDate = decodeDate('4714-11-17 BC')
 
   const describeTs = (error: unknown): string => {
     const e = error as { code?: string; message?: string; constraint?: string } | undefined
@@ -500,24 +516,16 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'date valid',
       fn: 'insertD',
       sql: 'INSERT INTO items (d, x) VALUES ($1, $2)',
-      arg: '2024-06-15',
+      arg: temporal.date('2024-06-15'),
       wire: '2024-06-15',
-      key: 'd',
-    },
-    {
-      name: 'date bad month',
-      fn: 'insertD',
-      sql: 'INSERT INTO items (d, x) VALUES ($1, $2)',
-      arg: '2024-13-01',
-      wire: '2024-13-01',
       key: 'd',
     },
     {
       name: 'date out of range',
       fn: 'insertD',
       sql: 'INSERT INTO items (d, x) VALUES ($1, $2)',
-      arg: '+6000000-01-01',
-      wire: '6000000-01-01',
+      arg: heldDate,
+      wire: '4714-11-17 BC',
       key: 'd',
     },
     {
@@ -556,32 +564,16 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'time valid',
       fn: 'insertTm',
       sql: 'INSERT INTO items (tm, x) VALUES ($1, $2)',
-      arg: { microseconds: 3600000000 },
+      arg: temporal.time(3600000000n),
       wire: '01:00:00.000000',
-      key: 'tm',
-    },
-    {
-      name: 'time out of range',
-      fn: 'insertTm',
-      sql: 'INSERT INTO items (tm, x) VALUES ($1, $2)',
-      arg: { microseconds: 90000000000 },
-      wire: '25:00:00.000000',
       key: 'tm',
     },
     {
       name: 'timetz valid',
       fn: 'insertTz',
       sql: 'INSERT INTO items (tz, x) VALUES ($1, $2)',
-      arg: { microseconds: 3600000000, offsetSeconds: 3600 },
+      arg: temporal.timetz(3600000000n, 3600),
       wire: '01:00:00.000000+01:00:00',
-      key: 'tz',
-    },
-    {
-      name: 'timetz bad offset',
-      fn: 'insertTz',
-      sql: 'INSERT INTO items (tz, x) VALUES ($1, $2)',
-      arg: { microseconds: 3600000000, offsetSeconds: 20 * 3600 },
-      wire: '01:00:00.000000+20:00:00',
       key: 'tz',
     },
     {
@@ -813,7 +805,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'date array valid',
       fn: 'insertDa',
       sql: 'INSERT INTO items (da, x) VALUES ($1, $2)',
-      arg: ['2024-06-15'],
+      arg: [temporal.date('2024-06-15')],
       wire: '{"2024-06-15"}',
       key: 'da',
     },
@@ -821,15 +813,15 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'date array bad element',
       fn: 'insertDa',
       sql: 'INSERT INTO items (da, x) VALUES ($1, $2)',
-      arg: ['+6000000-01-01'],
-      wire: '{"6000000-01-01"}',
+      arg: [heldDate],
+      wire: '{"4714-11-17 BC"}',
       key: 'da',
     },
     {
       name: 'composite valid',
       fn: 'insertPr',
       sql: 'INSERT INTO items (pr, x) VALUES ($1, $2)',
-      arg: { d: '2024-06-15', n: 1 },
+      arg: { d: temporal.date('2024-06-15'), n: 1 },
       wire: '("2024-06-15","1")',
       key: 'pr',
     },
@@ -837,8 +829,8 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'composite bad field',
       fn: 'insertPr',
       sql: 'INSERT INTO items (pr, x) VALUES ($1, $2)',
-      arg: { d: '+6000000-01-01', n: 1 },
-      wire: '("6000000-01-01","1")',
+      arg: { d: heldDate, n: 1 },
+      wire: '("4714-11-17 BC","1")',
       key: 'pr',
     },
     {
@@ -869,7 +861,11 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'daterange valid',
       fn: 'insertDr',
       sql: 'INSERT INTO items (dr, x) VALUES ($1, $2)',
-      arg: { empty: false, lower: { value: '2024-06-15', inclusive: true }, upper: null },
+      arg: {
+        empty: false,
+        lower: { value: temporal.date('2024-06-15'), inclusive: true },
+        upper: null,
+      },
       wire: '["2024-06-15",)',
       key: 'dr',
     },
@@ -879,8 +875,8 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       sql: 'INSERT INTO items (dr, x) VALUES ($1, $2)',
       arg: {
         empty: false,
-        lower: { value: '2024-06-15', inclusive: true },
-        upper: { value: '2024-01-01', inclusive: true },
+        lower: { value: temporal.date('2024-06-15'), inclusive: true },
+        upper: { value: temporal.date('2024-01-01'), inclusive: true },
       },
       wire: '["2024-06-15","2024-01-01"]',
       key: 'dr',

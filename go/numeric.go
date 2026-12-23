@@ -405,17 +405,3 @@ func (numericBinaryPlan) Encode(value any, to []byte) ([]byte, error) {
 	}
 	return to, nil
 }
-
-// RegisterCodecs has a type map read and write this package's values as the server's own form of
-// them. A map without its codecs exchanges a Numeric as text. It changes how no other Go type is
-// read or written, and registering again changes nothing.
-func RegisterCodecs(m *pgtype.Map) {
-	known, ok := m.TypeForOID(pgtype.NumericOID)
-	if !ok {
-		return
-	}
-	if _, ok := known.Codec.(numericCodec); ok {
-		return
-	}
-	m.RegisterType(&pgtype.Type{Name: known.Name, OID: known.OID, Codec: numericCodec{known.Codec}})
-}

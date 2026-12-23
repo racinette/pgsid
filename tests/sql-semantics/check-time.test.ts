@@ -24,6 +24,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -368,6 +369,7 @@ describe('time, timetz and interval CHECK values', () => {
     const { evaluatePublicClockPublicChecks: evaluate } = evaluating(
       await import(pathToFileURL(join(folder, 'js/checks.js')).href),
     )
+    const temporal = await publicValueConstructors()
     const cases: GoCheckCase[] = []
     for (const [local, zoned, span] of [
       ['00:00', '00:00+02', '0'],
@@ -401,9 +403,8 @@ describe('time, timetz and interval CHECK values', () => {
         if (input.kind !== 'Value') return null
         const payload = input.value as
           bigint | { time: bigint; zone: number } | { time: bigint; days: number; months: number }
-        if (typeof payload === 'bigint') return { microseconds: Number(payload) }
-        if (index === 1 && 'zone' in payload)
-          return { microseconds: Number(payload.time), offsetSeconds: 0 - payload.zone }
+        if (typeof payload === 'bigint') return temporal.time(payload)
+        if (index === 1 && 'zone' in payload) return temporal.timetz(payload.time, 0 - payload.zone)
         if ('days' in payload)
           return { months: payload.months, days: payload.days, microseconds: payload.time }
         throw new Error('unexpected clock payload')
@@ -444,8 +445,8 @@ describe('time, timetz and interval CHECK values', () => {
     }
     for (const item of evaluate({}) as GoCheckCase['results'])
       expect(item.result).toMatchObject({ ok: false, error: { kind: 'database' } })
-    const midnight = { microseconds: 0 }
-    const zonedMidnight = { microseconds: 0, offsetSeconds: 0 }
+    const midnight = temporal.time(0n)
+    const zonedMidnight = temporal.timetz(0n, 0)
     const zeroSpan = { months: 0, days: 0, microseconds: 0n }
     // The valid neighbours decide the check, so each invalid input below is what leaves it open.
     expect(
@@ -459,9 +460,8 @@ describe('time, timetz and interval CHECK values', () => {
       new Date(),
       { kind: 'Value', value: -1n },
       { kind: 'Value', value: 86400000001n },
-      { microseconds: -1 },
       { microseconds: 0n },
-      { microseconds: 0.5 },
+      zonedMidnight,
     ])
       expectUndecidedOrRejected(
         () => evaluate({ local_time: invalid, zoned_time: zonedMidnight, span: zeroSpan }),
@@ -472,36 +472,26 @@ describe('time, timetz and interval CHECK values', () => {
       { kind: 'Value', value: { time: 0n, zone: 2147483648 } },
       { kind: 'Value', value: { time: 0n, zone: -2147483649 } },
       { kind: 'Value', value: { time: 0, zone: 0 } },
-      { microseconds: 0, offsetSeconds: 0.5 },
       { microseconds: 0n, offsetSeconds: 0 },
-      { microseconds: 0 },
+      midnight,
     ])
       expectUndecidedOrRejected(
         () => evaluate({ local_time: midnight, zoned_time: invalid }),
         undefined,
         ['local_equal'],
       )
-    // Well-formed values are sent as is, and the server's input rejects a clock past 24:00:00
-    // with 22008 and a zone beyond 15:59:59 with 22009, before any check runs.
-    const localEqual = (row: object) =>
-      evaluate(row).find(
-        (item: GoCheckCase['results'][number]) => item.constraint === 'local_equal',
-      ).result
-    expect(
-      localEqual({
-        local_time: { microseconds: 86400000001 },
-        zoned_time: zonedMidnight,
-        span: zeroSpan,
-      }),
-    ).toMatchObject({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22008' }) })
+    // The values are in range by their type: what the server's input refuses is refused where a value
+    // is made, with the server's code.
+    const refusal = (make: () => unknown): unknown => {
+      try {
+        return make()
+      } catch (error) {
+        return (error as { code?: string }).code
+      }
+    }
+    expect(refusal(() => temporal.time(86400000001n))).toBe('22008')
     for (const offsetSeconds of [57600, -57600])
-      expect(
-        localEqual({
-          local_time: midnight,
-          zoned_time: { microseconds: 0, offsetSeconds },
-          span: zeroSpan,
-        }),
-      ).toMatchObject({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22009' }) })
+      expect(refusal(() => temporal.timetz(0n, offsetSeconds))).toBe('22009')
     for (const [text, code] of [
       ['24:00:00.000001', '22008'],
       ['00:00:00+16', '22009'],

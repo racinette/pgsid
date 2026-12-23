@@ -32,8 +32,7 @@ subtype, and a multirange is the list of its ranges. A composite value, and a
 relation's row, is an object of its fields, each in its own type's shape. Timestamps are exact microsecond counts, an instant from the Unix
 epoch for a zoned timestamp and a wall-clock reading for an unzoned one, and an
 interval keeps its months, days and microseconds apart as the server does.
-Infinite timestamps and intervals are values of their own, and dates are ISO
-text whose years extend past four digits and below zero as astronomical years.
+Infinite timestamps and intervals are values of their own.
 Geometric values are objects of exact float coordinates. A JSON value is a
 container of the server's JSON text, `PgsidJson<T>`: `text` is that text,
 exactly, and `value()` parses it with `JSON.parse` on first use, so numbers
@@ -174,6 +173,28 @@ compile. A CHECK reads the bytes as they are, with no text between, which only a
 UUID made by the same copy of the runtime package offers; one made by another
 copy is refused as a value of the wrong shape.
 
+## Dates and times of day
+
+A date, a time and a time with time zone are opaque frozen objects holding the
+counts the server stores, with no public constructor. Each type's object makes
+one from its fields, from ISO 8601 text, a date also from the day a JavaScript
+date reads in UTC or in the process's zone, a time from a count of
+microseconds, and a zoned time from a time and an offset. Every one returns a
+result with the server's SQLSTATE and message for what the server refuses, and
+a form of each throws instead; a field that is no 32-bit integer is refused
+too. The text is the one form the value prints, since the others the server
+reads depend on the session. The object also holds the type's NULL, and for
+dates the two infinities.
+
+Years are astronomical everywhere: 1 BC is year 0. A date prints four-digit
+years plainly and others with a sign and six digits or more, a time always has
+six fraction digits, 24:00:00 is a value of its own after every other, and an
+offset is given in seconds east of UTC. The printed text is what JSON writes and
+the key of a map or a set. Equality and order are the server's, so two zoned
+times at different offsets are never equal, even when they name one moment; the
+operators throw rather than act on the text. No session setting changes any of
+this, and a CHECK reads the stored counts with no text between.
+
 ## Sending and reading
 
 Parameters are written in forms the server reads identically under every
@@ -183,8 +204,7 @@ error naming it before the server is contacted; the declared types already
 rule it out, so it signals a defect in the calling code rather than a failure
 to handle. A parameter its type allows that no driver sends, such as a
 fractional integer, text holding a lone surrogate, which UTF-8 has no form for,
-or a date in another spelling, is returned as a failure instead, and nothing is
-sent. A typed value is sent as the value it holds, and its NULL as NULL.
+is returned as a failure instead, and nothing is sent. A typed value is sent as the value it holds, and its NULL as NULL.
 
 Results are the server's output text, decoded by the shape of the column's
 type. Where the server offers more than one output format for a type, as for

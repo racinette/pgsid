@@ -2267,6 +2267,9 @@ func parameterDomainFailure(checks []checkEvaluation, printed string) (error, bo
 }
 func parameterDateDays(value any) (int32, bool, bool) {
 	switch raw := value.(type) {
+	case pgsid.Date:
+		days := int32(pgsid.WrapDate(raw).Value)
+		return days, days >= -2451545 || !raw.IsFinite(), true
 	case pgtype.DateValuer:
 		d, err := raw.DateValue()
 		if err != nil || !d.Valid {
@@ -2836,6 +2839,9 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		return nil, true
 	case 'M':
+		if _, ok := rawVal.(pgsid.Time); ok {
+			return nil, true
+		}
 		if valuer, ok := rawVal.(pgtype.TimeValuer); ok {
 			v, err := valuer.TimeValue()
 			if err == nil && v.Valid && v.Microseconds >= 0 && v.Microseconds <= 86400000000 {
@@ -2844,15 +2850,8 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		return nil, false
 	case 'Z':
-		if tz, ok := rawVal.(interface {
-			Microseconds() int64
-			OffsetSeconds() int32
-			TextValue() (pgtype.Text, error)
-		}); ok {
-			m, o := tz.Microseconds(), tz.OffsetSeconds()
-			if m >= 0 && m <= 86400000000 && o >= -57599 && o <= 57599 {
-				return nil, true
-			}
+		if _, ok := rawVal.(pgsid.Timetz); ok {
+			return nil, true
 		}
 		return nil, false
 	case 'I':

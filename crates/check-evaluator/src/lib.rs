@@ -215,6 +215,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/temporal_comparison.rs");
     include!("operations/pg_catalog/temporal_arithmetic.rs");
     include!("operations/pg_catalog/temporal_precision.rs");
+    include!("operations/pg_catalog/calendar_fields.rs");
     include!("operations/pg_catalog/temporal_fields.rs");
     include!("operations/pg_catalog/temporal_extract.rs");
     include!("operations/pg_catalog/temporal_timestamp_extract.rs");
@@ -399,6 +400,10 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/bytea_input.rs");
     include!("operations/pg_catalog/numeric_send.rs");
     include!("operations/pg_catalog/numeric_wire.rs");
+    include!("operations/pg_catalog/iso_text.rs");
+    include!("operations/pg_catalog/date_iso.rs");
+    include!("operations/pg_catalog/clock_fields.rs");
+    include!("operations/pg_catalog/clock_iso.rs");
     include!("operations/pg_catalog/bit.rs");
     include!("operations/pg_catalog/bit_bitwise.rs");
     include!("operations/pg_catalog/bit_cast.rs");

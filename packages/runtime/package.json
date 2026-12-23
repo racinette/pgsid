@@ -63,6 +63,18 @@
       "types": "./dist/pg/uuid.d.ts",
       "default": "./dist/pg/uuid.js"
     },
+    "./pg/date": {
+      "types": "./dist/pg/date.d.ts",
+      "default": "./dist/pg/date.js"
+    },
+    "./pg/time": {
+      "types": "./dist/pg/time.d.ts",
+      "default": "./dist/pg/time.js"
+    },
+    "./pg/timetz": {
+      "types": "./dist/pg/timetz.d.ts",
+      "default": "./dist/pg/timetz.js"
+    },
     "./pg/collation": {
       "types": "./dist/pg/collation.d.ts",
       "default": "./dist/pg/collation.js"

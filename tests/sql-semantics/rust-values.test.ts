@@ -32,7 +32,7 @@ CREATE TABLE task_holders (id integer PRIMARY KEY, held tasks, many tasks[]);
 // generated row, and written again to store the same.
 const main = `mod db;
 
-use chrono::{NaiveDate, TimeZone, Utc};
+use chrono::{TimeZone, Utc};
 use db::pgsid::{Bound, Date, Interval, Json, Multirange, Range, Timestamp, Timestamptz};
 use db::public::{row_types, Mood, NestedPositive, Pair, Positive, Priority, TaskHolders, Tasks, TasksLevel, TasksStatus, Things};
 
@@ -74,7 +74,7 @@ async fn main() {
     tokio::spawn(async move { connection.await.unwrap() });
     client.batch_execute("SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD'; SET IntervalStyle = 'postgres'").await.unwrap();
     let instant = Utc.with_ymd_and_hms(2026, 3, 1, 12, 30, 45).unwrap() + chrono::Duration::microseconds(123456);
-    let day = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+    let day = Date::new(2026, 3, 1).unwrap();
     let cases = vec![
         (
             Things {
@@ -85,7 +85,7 @@ async fn main() {
                 nested: Some(NestedPositive(Positive(6))),
                 instant: Some(Timestamptz::Finite(instant)),
                 local: Some(Timestamp::Finite(instant.naive_utc())),
-                day: Some(Date::Finite(day)),
+                day: Some(day),
                 gap: Some(Interval::Finite { months: 14, days: -3, microseconds: 3_600_000_001 }),
                 span: Some(Range::Bounds { lower: Bound::Excluded(1), upper: Bound::Included(9) }),
                 stamps: Some(Range::Bounds { lower: Bound::Included(Timestamptz::NegInfinity), upper: Bound::Unbounded }),
@@ -112,7 +112,7 @@ async fn main() {
             Things {
                 id: 2,
                 feeling: None, couple: Some(Pair { left_side: None, label: None }), amount: None, nested: None,
-                instant: Some(Timestamptz::Infinity), local: Some(Timestamp::NegInfinity), day: Some(Date::Infinity),
+                instant: Some(Timestamptz::Infinity), local: Some(Timestamp::NegInfinity), day: Some(Date::INFINITY),
                 gap: Some(Interval::NegInfinity), span: Some(Range::Empty), stamps: None, many: Some(Multirange(vec![])),
                 doc: Some(Json::from_text("null").unwrap()), plain: None, items: Some(vec![]), words: None, flag: false,
             },

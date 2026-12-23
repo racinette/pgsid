@@ -1816,48 +1816,44 @@ const renderWrapper = (
       return []
     const [reader, code, args]: readonly [string, string | null, readonly ts.Expression[]] =
       reading.kind === 'date'
-        ? ['encodedDateRefusal', '22008', []]
+        ? ['dateRefusal', '22008', []]
         : reading.kind === 'timestamp'
           ? ['encodedTimestampRefusal', '22008', []]
-          : reading.kind === 'time'
-            ? ['encodedTimeRefusal', '22008', []]
-            : reading.kind === 'timetz'
-              ? ['encodedTimetzRefusal', null, []]
-              : reading.kind === 'interval'
-                ? ['encodedIntervalRefusal', '22008', []]
-                : reading.kind === 'line'
-                  ? ['encodedLineRefusal', '22P02', []]
-                  : reading.kind === 'circle'
-                    ? ['encodedCircleRefusal', '22P02', []]
-                    : reading.kind === 'path'
-                      ? ['encodedPathRefusal', '22P02', []]
-                      : reading.kind === 'polygon'
-                        ? ['encodedPolygonRefusal', '22P02', []]
-                        : reading.kind === 'json'
-                          ? reading.binary
-                            ? [
-                                'encodedJsonbRefusal',
-                                null,
-                                [connectionReaders.argument('server_utf8')],
-                              ]
-                            : ['encodedJsonRefusal', '22P02', []]
-                          : reading.kind === 'network'
-                            ? [
-                                'encodedNetworkRefusal',
-                                '22P02',
-                                [reading.cidr ? factory.createTrue() : factory.createFalse()],
-                              ]
-                            : [
-                                'encodedMacaddrRefusal',
-                                '22P02',
-                                [reading.eight ? factory.createTrue() : factory.createFalse()],
-                              ]
+          : reading.kind === 'interval'
+            ? ['encodedIntervalRefusal', '22008', []]
+            : reading.kind === 'line'
+              ? ['encodedLineRefusal', '22P02', []]
+              : reading.kind === 'circle'
+                ? ['encodedCircleRefusal', '22P02', []]
+                : reading.kind === 'path'
+                  ? ['encodedPathRefusal', '22P02', []]
+                  : reading.kind === 'polygon'
+                    ? ['encodedPolygonRefusal', '22P02', []]
+                    : reading.kind === 'json'
+                      ? reading.binary
+                        ? ['encodedJsonbRefusal', null, [connectionReaders.argument('server_utf8')]]
+                        : ['encodedJsonRefusal', '22P02', []]
+                      : reading.kind === 'network'
+                        ? [
+                            'encodedNetworkRefusal',
+                            '22P02',
+                            [reading.cidr ? factory.createTrue() : factory.createFalse()],
+                          ]
+                        : [
+                            'encodedMacaddrRefusal',
+                            '22P02',
+                            [reading.eight ? factory.createTrue() : factory.createFalse()],
+                          ]
     readers.add(reader)
     const refused = factory.createIdentifier(`input${parameter}Refused`)
     return [
       constant(
         refused,
-        factory.createCallExpression(factory.createIdentifier(reader), undefined, [text, ...args]),
+        factory.createCallExpression(factory.createIdentifier(reader), undefined, [
+          // A date is read as it is, not as the text sent.
+          reading.kind === 'date' ? raw(parameter) : text,
+          ...args,
+        ]),
       ),
       factory.createIfStatement(
         factory.createLogicalAnd(

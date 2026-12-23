@@ -8,6 +8,7 @@ import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -44,15 +45,16 @@ const span = <T>(
 const empty = { empty: true as const }
 const tricky = 'a "quoted", \\ value (with) [brackets]'
 let numeric: (value: string) => { toString(): string }
+let date: (text: string) => { toString(): string }
 // Every value is already in the canonical form the server stores, so it reads back unchanged.
-// Numerics are numeric values, built once the generated numeric module is loaded.
+// Numerics and dates are values of their modules, built once those are loaded.
 const rows = () => [
   {
     id: 1,
     small: span(1, 10),
     wide: span(-9223372036854775808n, null, true, false),
     exact: span(numeric('1.5'), numeric('2.50'), true, true),
-    days: span('2026-01-01', '2026-02-01'),
+    days: span(date('2026-01-01'), date('2026-02-01')),
     local: span({ infinity: -1 }, { localMicroseconds: 1n }, false, true),
     instant: span(null, { epochMicroseconds: 0n }, false, false),
     words: span('', tricky, true, true),
@@ -96,15 +98,19 @@ const rows = () => [
     list: null,
   },
 ]
-// A numeric has no fields of its own to compare, so a numeric range is compared by its bounds' text.
+// A numeric and a date have no fields of their own to compare, so their ranges are compared by
+// their bounds' text.
 const comparable = (row: unknown) => {
-  const { exact } = row as { exact: ReturnType<typeof span<unknown>> | typeof empty | null }
-  if (!exact || exact.empty) return row
+  type Compared = ReturnType<typeof span<unknown>> | typeof empty | null
   const text = (bound: { value: unknown; inclusive: boolean } | null) =>
     bound && { ...bound, value: String(bound.value) }
+  const texts = (range: Compared) =>
+    !range || range.empty ? range : { ...range, lower: text(range.lower), upper: text(range.upper) }
+  const read = row as { exact?: Compared; days: Compared }
   return {
-    ...(row as object),
-    exact: { ...exact, lower: text(exact.lower), upper: text(exact.upper) },
+    ...read,
+    ...(read.exact === undefined ? {} : { exact: texts(read.exact) }),
+    days: texts(read.days),
   }
 }
 
@@ -149,6 +155,7 @@ sql:
       }
     ).numeric,
   )
+  date = (await publicValueConstructors()).date
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)
@@ -234,7 +241,8 @@ void [small, open, bareNumber, inclusive, bare, flat]
   )
 
   it('reads the server canonical form of discrete ranges and multiranges', async () => {
-    expect(await runtime['canonical']!(await connected(helpers.fromPglite(db)))).toEqual({
+    const read = await runtime['canonical']!(await connected(helpers.fromPglite(db)))
+    expect(comparable(read)).toEqual({
       small: span(1, 6),
       days: span('2026-01-01', '2026-02-01'),
       smalls: [span(1, 6), span(8, 9)],

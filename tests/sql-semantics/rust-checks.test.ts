@@ -65,7 +65,7 @@ const main = `mod db;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use chrono::{NaiveDate, TimeZone, Utc};
+use chrono::{TimeZone, Utc};
 use db::pgsid::*;
 use db::public::*;
 
@@ -80,7 +80,7 @@ fn base(id: i32) -> Items {
         kind: ItemsKind::Y,
         label: Some(Code::A),
         note: Some(Present("n".to_owned())),
-        at: Some(Date::Finite(NaiveDate::from_ymd_opt(2020, 1, 2).unwrap())),
+        at: Some(Date::new(2020, 1, 2).unwrap()),
         stamp: Some(Timestamptz::Finite(Utc.with_ymd_and_hms(2026, 5, 6, 7, 8, 9).unwrap())),
         span: Some(Interval::Finite { months: 0, days: 1, microseconds: 0 }),
         ratio: Some(0.5),
@@ -111,8 +111,8 @@ async fn main() {
         ("short name", Items { name: Some("a".to_owned()), ..base(8) }),
         ("name beyond its length", Items { name: Some("abcdef".to_owned()), ..base(9) }),
         ("name padded beyond its length", Items { name: Some("abc     ".to_owned()), ..base(10) }),
-        ("old date", Items { at: Some(Date::Finite(NaiveDate::from_ymd_opt(1999, 1, 1).unwrap())), ..base(11) }),
-        ("infinite date", Items { at: Some(Date::Infinity), ..base(12) }),
+        ("old date", Items { at: Some(Date::new(1999, 1, 1).unwrap()), ..base(11) }),
+        ("infinite date", Items { at: Some(Date::INFINITY), ..base(12) }),
         ("late stamp", Items { stamp: Some(Timestamptz::Finite(Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap())), ..base(13) }),
         ("empty span", Items { span: Some(Interval::Finite { months: 0, days: 0, microseconds: 0 }), ..base(14) }),
         ("NaN ratio", Items { ratio: Some(f64::NAN), ..base(15) }),
@@ -158,7 +158,7 @@ async fn main() {
             }
         }
     }
-    let day = |year, month, date| Date::Finite(NaiveDate::from_ymd_opt(year, month, date).unwrap());
+    let day = |year, month, date| Date::new(year, month, date).unwrap();
     let pair = |n: i32, label: &str, p: i32| Pair { n: Some(n), label: Some(label.to_owned()), p: Some(Positive(p)) };
     let full = |id: i32| Boxes {
         id,

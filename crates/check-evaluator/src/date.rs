@@ -1,8 +1,18 @@
 const DATE_FIELD_OVERFLOW: u32 = 3452552;
 
+// The date of make_date's fields: there is no year 0, and a negative year is BC.
 pub fn date_from_ymd(year: i32, month: i32, day: i32) -> DateValue {
+    calendar_date(calendar_days_from_ymd(year, month, day))
+}
+
+// The date of a year in astronomical numbering, which is the one make_date's errors print, a month
+// and a day.
+pub fn date_from_fields(year: i32, month: i32, day: i32) -> DateValue {
+    calendar_date(calendar_days_from_fields(year, month, day))
+}
+
+fn calendar_date(days: Int4Value) -> DateValue {
     let unresolved_flavor: i32 = 0;
-    let days = calendar_days_from_ymd(year, month, day);
     if let Int4Value::Error(error) = days {
         return DateValue::Error(error);
     }
@@ -35,6 +45,10 @@ fn calendar_days_from_ymd(year: i32, month: i32, day: i32) -> Int4Value {
     if year < 0 {
         calendar_year = year + 1;
     }
+    calendar_days_from_fields(calendar_year, month, day)
+}
+
+fn calendar_days_from_fields(calendar_year: i32, month: i32, day: i32) -> Int4Value {
     if month < 1 || month > 12 || day < 1 || day > 31 {
         return Int4Value::Error(sql_error_date_ymd(
             DATE_FIELD_OVERFLOW,

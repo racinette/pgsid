@@ -12,25 +12,6 @@ export function encodeInvalid(name: string, type: string): never {
 export function encodeRefused(name: string, type: string): { readonly refused: string } {
   return { refused: 'Parameter ' + name + ' holds a malformed ' + type + ' value' }
 }
-// date input reads ISO YYYY-MM-DD[ BC] identically under every DateStyle.
-export function encodedDateRefusal(text: string | null): string | null | undefined {
-  if (text === null || text === 'infinity' || text === '-infinity') return null
-  const match = /^([0-9]{4,})-([0-9]{2})-([0-9]{2})( BC)?$/u.exec(text)
-  if (!match) return undefined
-  const rawYear = Number(match[1]),
-    month = Number(match[2]),
-    day = Number(match[3])
-  if (!Number.isSafeInteger(rawYear) || rawYear > 2147483647)
-    return 'date/time field value out of range: "' + text + '"'
-  const year = match[4] ? 1 - rawYear : rawYear
-  if (month < 1 || month > 12) return 'date/time field value out of range: "' + text + '"'
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-  const dim =
-    month === 2 ? (leap ? 29 : 28) : [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month]!
-  if (day < 1 || day > dim) return 'date/time field value out of range: "' + text + '"'
-  const days = civilDays(year, month, day) - 10957
-  return days < -2451545 || days > 2145031948 ? 'date out of range: "' + text + '"' : null
-}
 // timestamp and timestamptz inputs check [MIN_TIMESTAMP, END_TIMESTAMP); encodeTimestamptz always sends +00.
 export function encodedTimestampRefusal(text: string | null): string | null | undefined {
   if (text === null || text === 'infinity' || text === '-infinity') return null
@@ -52,43 +33,6 @@ export function encodedTimestampRefusal(text: string | null): string | null | un
   return micros < -211813488000000000n || micros >= 9223371331200000000n
     ? 'timestamp out of range: "' + text + '"'
     : null
-}
-export function encodedTimeRefusal(text: string | null): string | null | undefined {
-  if (text === null) return null
-  const match = /^([0-9]{2,}):([0-9]{2}):([0-9]{2})\.([0-9]{6})$/u.exec(text)
-  if (!match) return undefined
-  const h = Number(match[1]),
-    mn = Number(match[2]),
-    s = Number(match[3]),
-    f = Number(match[4])
-  return h < 24 || (h === 24 && mn === 0 && s === 0 && f === 0)
-    ? null
-    : 'date/time field value out of range: "' + text + '"'
-}
-export function encodedTimetzRefusal(
-  text: string | null,
-): { readonly code: string; readonly message: string } | null | undefined {
-  if (text === null) return null
-  const match =
-    /^([0-9]{2,}):([0-9]{2}):([0-9]{2})\.([0-9]{6})([+-])([0-9]{2,}):([0-9]{2}):([0-9]{2})$/u.exec(
-      text,
-    )
-  if (!match) return undefined
-  const h = Number(match[1]),
-    mn = Number(match[2]),
-    s = Number(match[3]),
-    f = Number(match[4])
-  const badClock = !(h < 24 || (h === 24 && mn === 0 && s === 0 && f === 0))
-  const th = Number(match[6]),
-    tm = Number(match[7]),
-    ts = Number(match[8])
-  const badTz = th > 15 || tm > 59 || ts > 59
-  if (badClock && badTz) return undefined
-  if (badClock)
-    return { code: '22008', message: 'date/time field value out of range: "' + text + '"' }
-  if (badTz)
-    return { code: '22009', message: 'time zone displacement out of range: "' + text + '"' }
-  return null
 }
 export function encodedIntervalRefusal(text: string | null): string | null | undefined {
   if (text === null || text === 'infinity' || text === '-infinity') return null
@@ -942,29 +886,6 @@ export function decodedRow<Row>(read: () => Row): Result<Row, ConversionError> {
     throw error
   }
 }
-export function decodeDate(value: string | null): string | null {
-  if (value === null || value === 'infinity' || value === '-infinity') return value
-  const match = /^([0-9]{4,})-([0-9]{2})-([0-9]{2})( BC)?$/u.exec(value)
-  if (!match) return temporalOutput('date', value)
-  const year = match[4] ? 1 - Number(match[1]) : Number(match[1])
-  const text =
-    year >= 0 && year <= 9999
-      ? String(year).padStart(4, '0')
-      : (year < 0 ? '-' : '+') + String(Math.abs(year)).padStart(6, '0')
-  return text + '-' + match[2] + '-' + match[3]
-}
-export function encodeDate(
-  value: unknown,
-  name: string,
-): string | null | { readonly refused: string } {
-  if (value === null || value === undefined) return null
-  if (typeof value !== 'string') return encodeInvalid(name, 'date')
-  if (value === 'infinity' || value === '-infinity') return value
-  const match = /^(?:([0-9]{4})|([+-][0-9]{6,}))-([0-9]{2})-([0-9]{2})$/u.exec(value)
-  if (!match || match[2] === '-000000') return encodeRefused(name, 'date')
-  const year = Number(match[1] ?? match[2])
-  return serverDate(year, Number(match[3]), Number(match[4])) + (year <= 0 ? ' BC' : '')
-}
 export function decodeTimestamp(value: string | null): unknown {
   if (value === null) return null
   const read = readTimestamp(value, 'timestamp', false)
@@ -980,79 +901,6 @@ export function decodeTimestamptz(value: string | null): unknown {
 }
 export function encodeTimestamptz(value: unknown, name: string): string | null {
   return serverTimestamp(value, 'epochMicroseconds', name, 'timestamptz', '+00')
-}
-export function readClock(value: string, type: string): [number, number] {
-  const match =
-    /^([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,6}))?(?:([+-])([0-9]{2})(?::([0-9]{2}))?(?::([0-9]{2}))?)?$/u.exec(
-      value,
-    )
-  if (!match || Boolean(match[5]) !== (type === 'timetz')) return temporalOutput(type, value)
-  const microseconds =
-    (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000000 +
-    Number((match[4] ?? '').padEnd(6, '0'))
-  return [
-    microseconds,
-    match[5]
-      ? (match[5] === '-' ? -1 : 1) *
-        (Number(match[6]) * 3600 + Number(match[7] ?? 0) * 60 + Number(match[8] ?? 0))
-      : 0,
-  ]
-}
-export function decodeTime(value: string | null): unknown {
-  return value === null ? null : { microseconds: readClock(value, 'time')[0] }
-}
-export function encodeTime(
-  value: unknown,
-  name: string,
-): string | null | { readonly refused: string } {
-  if (value === null || value === undefined) return null
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('microseconds' in value) ||
-    typeof value.microseconds !== 'number'
-  )
-    return encodeInvalid(name, 'time')
-  if (!Number.isSafeInteger(value.microseconds) || value.microseconds < 0)
-    return encodeRefused(name, 'time')
-  return serverClock(BigInt(value.microseconds))
-}
-export function decodeTimetz(value: string | null): unknown {
-  if (value === null) return null
-  const [microseconds, offsetSeconds] = readClock(value, 'timetz')
-  return { microseconds, offsetSeconds }
-}
-export function encodeTimetz(
-  value: unknown,
-  name: string,
-): string | null | { readonly refused: string } {
-  if (value === null || value === undefined) return null
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('microseconds' in value) ||
-    !('offsetSeconds' in value) ||
-    typeof value.microseconds !== 'number' ||
-    typeof value.offsetSeconds !== 'number'
-  )
-    return encodeInvalid(name, 'timetz')
-  if (
-    !Number.isSafeInteger(value.microseconds) ||
-    value.microseconds < 0 ||
-    !Number.isSafeInteger(value.offsetSeconds)
-  )
-    return encodeRefused(name, 'timetz')
-  const offset = Math.abs(value.offsetSeconds)
-  const pad = (part: number) => String(part).padStart(2, '0')
-  return (
-    serverClock(BigInt(value.microseconds)) +
-    (value.offsetSeconds < 0 ? '-' : '+') +
-    pad(Math.floor(offset / 3600)) +
-    ':' +
-    pad(Math.floor(offset / 60) % 60) +
-    ':' +
-    pad(offset % 60)
-  )
 }
 export function decodeInterval(value: string | null): unknown {
   if (value === null) return null

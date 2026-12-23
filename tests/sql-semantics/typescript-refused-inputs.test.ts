@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { malformedInput } from './check-evaluations.js'
 import { typescriptSettings } from '../support/expression-settings.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // A value its TypeScript type allows that no driver sends, such as a fractional integer, a lone
-// surrogate in text, a date in another spelling, a clock before midnight, an interval of
-// fractional months or of the infinity's own fields, or a polygon without points, is returned as
+// surrogate in text, an interval of fractional months or of the infinity's own fields, or a
+// polygon without points, is returned as
 // an error, as a Go value its type allows and the server cannot read is. A value its type rules
 // out is still a type error. A domain column's parameter meets its domain's checks before the
 // query is sent, also where a mapping gives the column a JSON Schema's type and where no schema
@@ -150,9 +151,6 @@ describe('the schema-level CHECK API', () => {
     const checks = await load()
     for (const [input, value] of [
       ['label', 'a\ud800'],
-      ['day', '2000-1-1'],
-      ['clock', { microseconds: -1 }],
-      ['clock', { microseconds: 0.5 }],
       ['span', { months: 1.5, days: 0, microseconds: 0n }],
       ['span', { months: 2147483647, days: 2147483647, microseconds: 9223372036854775807n }],
       ['area', { points: [] }],
@@ -174,6 +172,9 @@ describe('the schema-level CHECK API', () => {
       ['label', 1],
       ['amount', '1'],
       ['day', new Date()],
+      ['day', '2000-01-01'],
+      ['clock', { microseconds: 0n }],
+      ['clock', '00:00:00'],
       ['area', '((0,0))'],
     ] as const)
       expect(() => checks['evaluatePublicItemsChecks']!({ [input]: value }), input).toThrow(
@@ -262,18 +263,19 @@ describe('generated queries', () => {
       expect(note.sent.count).toBe(0)
     }
     const day = counted()
-    for (const [params, input] of [
-      [{ id: 1, day: '2000-1-1', clock: null, span: null }, 'day'],
-      [{ id: 1, day: null, clock: { microseconds: -1 }, span: null }, 'clock'],
-      [{ id: 1, day: null, clock: null, span: { months: 0.5, days: 0, microseconds: 0n } }, 'span'],
-    ] as const)
-      expect(await insertDay(day.db, params), input).toEqual({
-        ok: false,
-        error: expect.objectContaining({ kind: 'conversion' }),
-      })
+    const span = { months: 0.5, days: 0, microseconds: 0n }
+    expect(await insertDay(day.db, { id: 1, day: null, clock: null, span })).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'conversion' }),
+    })
     expect([label.sent.count, day.sent.count]).toEqual([0, 0])
     // A value its type rules out is still a type error.
     await expect(noteItem(counted().db, { id: '1', note: 'a' })).rejects.toThrow(TypeError)
+    for (const typed of [{ day: '2000-01-01' }, { clock: { microseconds: 0n } }])
+      await expect(
+        insertDay(day.db, { id: 1, day: null, clock: null, span: null, ...typed }),
+      ).rejects.toThrow(TypeError)
+    expect(day.sent.count).toBe(0)
   })
 
   it('reject a domain parameter before sending, also mapped and without schema output', async () => {
@@ -349,11 +351,13 @@ describe('generated queries', () => {
     expect(
       schemas['insertItemParamsSchema']!.safeParse({ ...item, label: 'a\ud800' }).success,
     ).toBe(false)
-    const day = { id: 1, day: '2000-01-02', clock: null, span: null }
+    const { date } = await publicValueConstructors()
+    const day = { id: 1, day: date('2000-01-02'), clock: null, span: null }
     expect(schemas['insertDayParamsSchema']!.safeParse(day).success).toBe(true)
-    expect(schemas['insertDayParamsSchema']!.safeParse({ ...day, day: '2000-1-2' }).success).toBe(
-      false,
-    )
+    for (const malformed of ['2000-1-2', '2000-01-02'])
+      expect(schemas['insertDayParamsSchema']!.safeParse({ ...day, day: malformed }).success).toBe(
+        false,
+      )
   })
 })
 

@@ -163,7 +163,9 @@ it('validates range array and domain-cell profiles before copying public inputs,
                 ? { epochMicroseconds: BigInt(Date.parse(value.replace('+00', 'Z'))) * 1000n }
                 : metadata.subtype === 'pg_catalog."numeric"'
                   ? constructors.numeric(value)
-                  : value
+                  : metadata.subtype === 'pg_catalog.date'
+                    ? constructors.date(value)
+                    : value
       const [lowerText, upperText] = text.slice(1, -1).split(',') as [string, string]
       const publicHead = {
         empty: false,

@@ -84,6 +84,9 @@ describe('CHECK input nullness', () => {
   let runtime: Record<string, (...inputs: unknown[]) => unknown>
   let numeric: (value: string) => PublicNumeric
   let uuid: (text: string) => unknown
+  let date: (text: string) => unknown
+  let time: (microseconds: bigint) => unknown
+  let timetz: (microseconds: bigint, offsetSeconds: number) => unknown
 
   beforeAll(async () => {
     pg = await PGlite.create()
@@ -231,7 +234,7 @@ describe('CHECK input nullness', () => {
     ).evaluatePublicNullInputsChecks
     runtime = await import(pathToFileURL(join(directory, 'js/checks-rust/checks.js')).href)
     internal = internalCheckRows(ts.checks, runtime)
-    ;({ numeric, uuid } = await publicValueConstructors())
+    ;({ numeric, uuid, date, time, timetz } = await publicValueConstructors())
 
     for (const nulls of ['structs']) {
       const root = join(directory, nulls)
@@ -409,7 +412,7 @@ fn nullness() {
       // Public values: the shapes generated queries read and write; an int4[] value is its array.
       const portable = { ...item.row }
       const day = portable['day']
-      if (day instanceof Date) portable['day'] = day.toISOString().slice(0, 10)
+      if (day instanceof Date) portable['day'] = date(day.toISOString().slice(0, 10))
       const instant = portable['instant']
       if (instant instanceof Date)
         portable['instant'] = { epochMicroseconds: BigInt(instant.getTime()) * 1000n }
@@ -428,8 +431,8 @@ fn nullness() {
         portable[name] = name.includes('duration')
           ? { months: 0, days: 0, microseconds: 3_600_000_000n }
           : name === 'clock'
-            ? { microseconds: 43_200_000_000 }
-            : { microseconds: 43_200_000_000, offsetSeconds: 7200 }
+            ? time(43_200_000_000n)
+            : timetz(43_200_000_000n, 7200)
       }
       if (item.nullViaValue) {
         // SQL NULL is the public null; the payload that used to carry it is no public value. The
@@ -528,18 +531,11 @@ fn nullness() {
       for (const payload of [{ kind: 'Null' }, { kind: 'Unknown' }, failure])
         expect(() => evaluate({ [name]: payload }), name).toThrow(TypeError)
     }
-    // A public zone is any whole number of seconds, and the server's timetz input refuses one
-    // beyond its displacement limit, so the checks reading it are decided as that refusal.
+    // The fields of a zoned time are no value of it.
     for (const name of ['zoned_clock', 'domain_clock'])
-      expect(
-        evaluate({ [name]: { microseconds: 0, offsetSeconds: 2147483648 } })
-          .filter((item) => [name + '_null', name + '_present'].includes(item.constraint))
-          .map((item) => item.result),
-        name,
-      ).toEqual([
-        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22009' }) },
-        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22009' }) },
-      ])
+      expect(() => evaluate({ [name]: { microseconds: 0n, offsetSeconds: 0 } }), name).toThrow(
+        TypeError,
+      )
   })
 
   it('keeps composite row NULL semantics distinct from scalar nullness', async () => {

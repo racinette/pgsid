@@ -136,6 +136,7 @@ import (
 	schema "example.com/pgsid-query-column-inputs/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func elements[T any](values []T) []pgsid.Null[T] {
@@ -184,7 +185,7 @@ func describe(err error) string {
 }
 
 func clock(microseconds int64) *pgsid.Time {
-	value, err := pgsid.TimeOf(microseconds)
+	value, err := pgsid.TimeFromMicroseconds(microseconds)
 	if err != nil {
 		panic(err)
 	}
@@ -192,7 +193,7 @@ func clock(microseconds int64) *pgsid.Time {
 }
 
 func zoned(microseconds int64, offset int32) *pgsid.Timetz {
-	value, err := pgsid.TimetzOf(microseconds, offset)
+	value, err := pgsid.TimetzOf(*clock(microseconds), offset)
 	if err != nil {
 		panic(err)
 	}
@@ -211,6 +212,15 @@ func datePtr(value pgsid.Date) *pgsid.Date             { return &value }
 func tsPtr(value pgsid.Timestamp) *pgsid.Timestamp     { return &value }
 func tstzPtr(value pgsid.Timestamptz) *pgsid.Timestamptz { return &value }
 
+// A date before the first that date_recv takes, as a cast of a timestamp in a zone west of UTC gives.
+func heldDate() pgsid.Date {
+	var held pgsid.Date
+	if err := held.ScanDate(pgtype.Date{Time: time.Date(-4713, 11, 17, 0, 0, 0, 0, time.UTC), Valid: true}); err != nil {
+		panic(err)
+	}
+	return held
+}
+
 func TestColumnInputs(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
@@ -224,14 +234,11 @@ func TestColumnInputs(t *testing.T) {
 	const hour = int64(3600000000)
 	point := func(x, y float64) pgsid.Point { return pgsid.Point{X: x, Y: y} }
 	pointer := func(value pgsid.Point) *pgsid.Point { return &value }
-	dateOk := datePtr(pgsid.DateOf(time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC)))
-	dateEarly := datePtr(pgsid.DateOf(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)))
+	dateOk := datePtr(pgsid.MustNewDate(2024, 6, 15))
+	dateEarly := datePtr(pgsid.MustNewDate(2020, 1, 1))
 	dateInf := datePtr(pgsid.DateInfinity)
 	dateNegInf := datePtr(pgsid.DateNegInfinity)
-	dateOutOfRange := datePtr(pgsid.DateOf(time.Date(6000000, 1, 1, 0, 0, 0, 0, time.UTC)))
-	dateWrapInf := datePtr(pgsid.DateOf(time.Unix(946684800+int64(math.MaxInt32)*86400, 0).UTC()))
-	dateWrapOk := datePtr(pgsid.DateOf(time.Unix(946684800+((int64(1)<<32)+9000)*86400, 0).UTC()))
-	dateWrapEarly := datePtr(pgsid.DateOf(time.Unix(946684800+((int64(1)<<32)+100)*86400, 0).UTC()))
+	dateOutOfRange := datePtr(heldDate())
 
 	tsOk := tsPtr(pgsid.TimestampOf(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)))
 	tsEarly := tsPtr(pgsid.TimestampOf(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)))
@@ -322,12 +329,6 @@ func TestColumnInputs(t *testing.T) {
 			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(dateNegInf)}) }},
 		{"date out of range", "INSERT INTO shapes (d) VALUES ($1)", dateOutOfRange,
 			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(dateOutOfRange)}) }},
-		{"date int32 wrap to infinity", "INSERT INTO shapes (d) VALUES ($1)", dateWrapInf,
-			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(dateWrapInf)}) }},
-		{"date int32 wrap to recent", "INSERT INTO shapes (d) VALUES ($1)", dateWrapOk,
-			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(dateWrapOk)}) }},
-		{"date int32 wrap to early", "INSERT INTO shapes (d) VALUES ($1)", dateWrapEarly,
-			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(dateWrapEarly)}) }},
 		{"a recent timestamp", "INSERT INTO shapes (ts) VALUES ($1)", tsOk,
 			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: pgsid.NullFromPtr(tsOk)}) }},
 		{"an early timestamp", "INSERT INTO shapes (ts) VALUES ($1)", tsEarly,

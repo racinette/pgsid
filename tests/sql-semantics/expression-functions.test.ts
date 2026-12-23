@@ -164,6 +164,7 @@ let known: Record<string, unknown>
 let queriesModule: Record<string, (...args: unknown[]) => Promise<Outcome>>
 let numeric: (text: string) => unknown
 let uuid: (text: string) => unknown
+let date: (text: string) => unknown
 let json: (text: string) => unknown
 let queryable: unknown
 let UnansweredError: new (...args: never[]) => Error
@@ -264,6 +265,10 @@ sql:
     uuid: { must(text: string): unknown }
   }
   uuid = (text) => uuids.uuid.must(text)
+  const dates = (await import(typescriptRuntimeModule('pg/date'))) as {
+    date: { parse: { must(text: string): unknown } }
+  }
+  date = (text) => dates.date.parse.must(text)
   const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
     jsonText(text: string): unknown
   }
@@ -400,7 +405,7 @@ describe('expression functions in TypeScript', () => {
     ['Picked', [{ n: 1 }]],
     ['Picked', [{ n: null }]],
     ['Positional', [5, 7]],
-    ['Later', [{ day: '2024-02-28', days: 2 }]],
+    ['Later', [{ day: date('2024-02-28'), days: 2 }]],
     ['Stamp', [{ at: { localMicroseconds: 0n } }]],
     ['Doubled', [{ span: { months: 1, days: 2, microseconds: 3000000n } }]],
     ['Bytes', [{ data: new Uint8Array([1, 2, 3]) }]],
@@ -508,8 +513,8 @@ describe('expression functions in TypeScript', () => {
     ['FoldedWhen', [{ n: 1, m: 2 }]],
     ['FoldedWhen', [{ n: 1, m: 3 }]],
     ['FoldedWhen', [{ n: -1, m: 2 }]],
-    ['LeapOr', [{ day: '2024-02-29' }]],
-    ['LeapOr', [{ day: '2024-03-01' }]],
+    ['LeapOr', [{ day: date('2024-02-29') }]],
+    ['LeapOr', [{ day: date('2024-03-01') }]],
     ['PairAnd', [{ items: [1, 2] }]],
     ['PairAnd', [{ items: [1, null] }]],
     ['AboveAnd', [{ n: 2 }]],

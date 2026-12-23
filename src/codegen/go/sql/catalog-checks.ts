@@ -3837,8 +3837,13 @@ func parameterDomainFailure(checks []checkEvaluation, printed string) (error, bo
   }
   return nil, true
 }
+// The days from 2000-01-01 pgx sends for a date, whether date_recv takes them, and whether they are
+// read here, as those of a value a type mapping makes may not be.
 func parameterDateDays(value any) (int32, bool, bool) {
   switch raw := value.(type) {
+  case pgsid.Date:
+    days := int32(pgsid.WrapDate(raw).Value)
+    return days, days >= -2451545 || !raw.IsFinite(), true
   case pgtype.DateValuer:
     d, err := raw.DateValue()
     if err != nil || !d.Valid { return 0, false, false }
@@ -4218,16 +4223,14 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     if !valid { return pgsid.NewSQLError("22008", "timestamp out of range"), true }
     return nil, true
   case 'M':
+    if _, ok := rawVal.(pgsid.Time); ok { return nil, true }
     if valuer, ok := rawVal.(pgtype.TimeValuer); ok {
       v, err := valuer.TimeValue()
       if err == nil && v.Valid && v.Microseconds >= 0 && v.Microseconds <= 86400000000 { return nil, true }
     }
     return nil, false
   case 'Z':
-    if tz, ok := rawVal.(interface{ Microseconds() int64; OffsetSeconds() int32; TextValue() (pgtype.Text, error) }); ok {
-      m, o := tz.Microseconds(), tz.OffsetSeconds()
-      if m >= 0 && m <= 86400000000 && o >= -57599 && o <= 57599 { return nil, true }
-    }
+    if _, ok := rawVal.(pgsid.Timetz); ok { return nil, true }
     return nil, false
   case 'I':
     if valuer, ok := rawVal.(pgtype.IntervalValuer); ok {
@@ -5416,19 +5419,13 @@ func checkRustPoint[T any](field checkOptional[T]) checkruntime.PointValue {
 func checkRustTime[T any](field checkOptional[T]) checkruntime.TimeValue {
   if !field.set { return checkruntime.TimeUnknown() }
   if field.null { return checkruntime.TimeNull() }
-  if value, ok := any(field.value).(checkruntime.TimeValue); ok {
-    if value.Kind == checkruntime.TimeValueValue { return checkruntime.MakeTimeValue(value.Value) }
-    return value
-  }
+  if value, ok := any(field.value).(checkruntime.TimeValue); ok { return value }
   return checkruntime.TimeUnresolved(2)
 }
 func checkRustTimetz[T any](field checkOptional[T]) checkruntime.TimetzValue {
   if !field.set { return checkruntime.TimetzUnknown() }
   if field.null { return checkruntime.TimetzNull() }
-  if value, ok := any(field.value).(checkruntime.TimetzValue); ok {
-    if value.Kind == checkruntime.TimetzValueValue { return checkruntime.MakeTimetzValue(value.Value.Time, value.Value.Zone) }
-    return value
-  }
+  if value, ok := any(field.value).(checkruntime.TimetzValue); ok { return value }
   return checkruntime.TimetzUnresolved(2)
 }
 func checkRustInterval[T any](field checkOptional[T]) (checkruntime.IntervalValue, bool) {
@@ -5584,10 +5581,7 @@ func checkRustNumeric[T any](field checkOptional[T]) checkruntime.NumericValue {
 func checkRustDate[T any](field checkOptional[T]) checkruntime.DateValue {
   if !field.set { return checkruntime.DateUnknown() }
   if field.null { return checkruntime.DateNull() }
-  if value, ok := any(field.value).(checkruntime.DateValue); ok {
-    if value.Kind == checkruntime.DateValueValue { return checkruntime.MakeStoredDateValue(value.Value) }
-    return value
-  }
+  if value, ok := any(field.value).(checkruntime.DateValue); ok { return value }
   return checkruntime.DateUnresolved(2)
 }
 func checkRustInt2[T any](field checkOptional[T]) (checkruntime.Int2Value, bool) {

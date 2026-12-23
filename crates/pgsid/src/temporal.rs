@@ -1,16 +1,17 @@
-//! PostgreSQL's dates, timestamps and intervals, each finite or one of its two infinities.
+//! PostgreSQL's timestamps and intervals, each finite or one of its two infinities.
 
 use std::error::Error;
 
 use bytes::{Buf, BufMut, BytesMut};
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Utc};
+#[cfg(feature = "chrono")]
+use chrono::{DateTime, NaiveDateTime, Utc};
 use postgres_types::{to_sql_checked, FromSql, IsNull, Kind, ToSql, Type};
 
 type BoxError = Box<dyn Error + Sync + Send>;
 
 // The server counts from 2000-01-01; chrono from 1970-01-01.
+#[cfg(feature = "chrono")]
 const EPOCH_MICROS: i64 = 946_684_800_000_000;
-const EPOCH_DAYS: i32 = 10_957;
 
 // A type the value is, or a domain over one.
 pub(crate) fn accepts_base(ty: &Type, expected: &Type) -> bool {
@@ -28,6 +29,7 @@ pub(crate) fn exact(raw: &[u8], width: usize) -> Result<&[u8], BoxError> {
 }
 
 /// A timestamp with time zone: an instant, or one of the two infinities.
+#[cfg(feature = "chrono")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Timestamptz {
     NegInfinity,
@@ -36,18 +38,11 @@ pub enum Timestamptz {
 }
 
 /// A timestamp without time zone: a wall-clock reading, or one of the two infinities.
+#[cfg(feature = "chrono")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Timestamp {
     NegInfinity,
     Finite(NaiveDateTime),
-    Infinity,
-}
-
-/// A date: a calendar day, or one of the two infinities.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Date {
-    NegInfinity,
-    Finite(NaiveDate),
     Infinity,
 }
 
@@ -61,15 +56,18 @@ pub enum Interval {
     Infinity,
 }
 
+#[cfg(feature = "chrono")]
 fn micros(raw: &[u8]) -> Result<i64, BoxError> {
     Ok(exact(raw, 8)?.get_i64())
 }
+#[cfg(feature = "chrono")]
 fn instant(value: i64) -> Result<DateTime<Utc>, BoxError> {
     value
         .checked_add(EPOCH_MICROS)
         .and_then(DateTime::from_timestamp_micros)
         .ok_or_else(|| "timestamp outside the range chrono represents".into())
 }
+#[cfg(feature = "chrono")]
 fn since_epoch(value: DateTime<Utc>) -> Result<i64, BoxError> {
     value
         .timestamp_micros()
@@ -78,6 +76,7 @@ fn since_epoch(value: DateTime<Utc>) -> Result<i64, BoxError> {
         .ok_or_else(|| "timestamp outside the range the server represents".into())
 }
 
+#[cfg(feature = "chrono")]
 impl<'a> FromSql<'a> for Timestamptz {
     fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, BoxError> {
         Ok(match micros(raw)? {
@@ -90,6 +89,7 @@ impl<'a> FromSql<'a> for Timestamptz {
         accepts_base(ty, &Type::TIMESTAMPTZ)
     }
 }
+#[cfg(feature = "chrono")]
 impl ToSql for Timestamptz {
     fn to_sql(&self, _: &Type, out: &mut BytesMut) -> Result<IsNull, BoxError> {
         out.put_i64(match self {
@@ -105,6 +105,7 @@ impl ToSql for Timestamptz {
     to_sql_checked!();
 }
 
+#[cfg(feature = "chrono")]
 impl<'a> FromSql<'a> for Timestamp {
     fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, BoxError> {
         Ok(match micros(raw)? {
@@ -117,6 +118,7 @@ impl<'a> FromSql<'a> for Timestamp {
         accepts_base(ty, &Type::TIMESTAMP)
     }
 }
+#[cfg(feature = "chrono")]
 impl ToSql for Timestamp {
     fn to_sql(&self, _: &Type, out: &mut BytesMut) -> Result<IsNull, BoxError> {
         out.put_i64(match self {
@@ -128,44 +130,6 @@ impl ToSql for Timestamp {
     }
     fn accepts(ty: &Type) -> bool {
         accepts_base(ty, &Type::TIMESTAMP)
-    }
-    to_sql_checked!();
-}
-
-impl<'a> FromSql<'a> for Date {
-    fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, BoxError> {
-        Ok(match exact(raw, 4)?.get_i32() {
-            i32::MAX => Self::Infinity,
-            i32::MIN => Self::NegInfinity,
-            days => Self::Finite(
-                NaiveDate::from_ymd_opt(2000, 1, 1)
-                    .and_then(|epoch| epoch.checked_add_signed(Duration::days(days.into())))
-                    .ok_or("date outside the range chrono represents")?,
-            ),
-        })
-    }
-    fn accepts(ty: &Type) -> bool {
-        accepts_base(ty, &Type::DATE)
-    }
-}
-impl ToSql for Date {
-    fn to_sql(&self, _: &Type, out: &mut BytesMut) -> Result<IsNull, BoxError> {
-        out.put_i32(match self {
-            Self::Infinity => i32::MAX,
-            Self::NegInfinity => i32::MIN,
-            Self::Finite(value) => {
-                let days = value.signed_duration_since(NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()).num_days();
-                i32::try_from(days)
-                    .ok()
-                    .and_then(|days| days.checked_sub(EPOCH_DAYS))
-                    .filter(|days| *days != i32::MIN && *days != i32::MAX)
-                    .ok_or("date outside the range the server represents")?
-            }
-        });
-        Ok(IsNull::No)
-    }
-    fn accepts(ty: &Type) -> bool {
-        accepts_base(ty, &Type::DATE)
     }
     to_sql_checked!();
 }

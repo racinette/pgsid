@@ -414,9 +414,9 @@ export function payload(
     case 'IntervalValue':
       return checks('interval', reference)
     case 'TimeValue':
-      return checks('time', reference)
+      return wrap('time', reference)
     case 'TimetzValue':
-      return checks('timetz', reference)
+      return wrap('timetz', reference)
     case 'UuidValue':
       return wrap('uuid', reference)
     case 'ByteaValue':

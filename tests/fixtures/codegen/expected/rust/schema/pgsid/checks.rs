@@ -637,7 +637,6 @@ pub fn latin1_part<T>(
     }
 }
 
-// Days from 2000-01-01, which the server counts dates from, and the range it accepts.
 const DATE_OUT_OF_RANGE: u32 = 3452552;
 
 // Microseconds from 2000-01-01 00:00, or none where the server's input refuses the instant: from

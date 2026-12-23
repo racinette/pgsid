@@ -71,7 +71,7 @@ func pointer[T any](value T) *T { return &value }
 
 func clock(t *testing.T, microseconds int64) pgsid.Time {
 	t.Helper()
-	value, err := pgsid.TimeOf(microseconds)
+	value, err := pgsid.TimeFromMicroseconds(microseconds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func clock(t *testing.T, microseconds int64) pgsid.Time {
 
 func zoned(t *testing.T, microseconds int64, offset int32) pgsid.Timetz {
 	t.Helper()
-	value, err := pgsid.TimetzOf(microseconds, offset)
+	value, err := pgsid.TimetzOf(clock(t, microseconds), offset)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,15 +175,18 @@ func TestRoundTrip(t *testing.T) {
 func TestClocks(t *testing.T) {
 	ctx := context.Background()
 	conn := connect(t, ctx)
-	for _, source := range []string{"00:00:00", "24:00:00", "23:59:59.999999", "12:00:00.5"} {
+	// Each beside the server's text for it is the canonical text the value writes.
+	for _, c := range [][2]string{{"00:00:00", "00:00:00.000000"}, {"24:00:00", "24:00:00.000000"}, {"23:59:59.999999", "23:59:59.999999"}, {"12:00:00.5", "12:00:00.500000"}} {
+		source := c[0]
 		var clock pgsid.Time
-		if err := conn.QueryRow(ctx, "SELECT $1::text::time", source).Scan(&clock); err != nil || clock.String() != source {
+		if err := conn.QueryRow(ctx, "SELECT $1::text::time", source).Scan(&clock); err != nil || clock.String() != c[1] {
 			t.Errorf("%s read as %v, %v", source, clock, err)
 		}
 	}
-	for _, source := range []string{"12:00:00+00", "12:00:00-15:59:59", "00:00:00.000001+05:30", "24:00:00+15:59"} {
+	for _, c := range [][2]string{{"12:00:00+00", "12:00:00.000000+00:00"}, {"12:00:00-15:59:59", "12:00:00.000000-15:59:59"}, {"00:00:00.000001+05:30", "00:00:00.000001+05:30"}, {"24:00:00+15:59", "24:00:00.000000+15:59"}} {
+		source := c[0]
 		var zone pgsid.Timetz
-		if err := conn.QueryRow(ctx, "SELECT $1::text::timetz", source).Scan(&zone); err != nil || zone.String() != source {
+		if err := conn.QueryRow(ctx, "SELECT $1::text::timetz", source).Scan(&zone); err != nil || zone.String() != c[1] {
 			t.Errorf("%s read as %v, %v", source, zone, err)
 		}
 		var echoed string
@@ -191,13 +194,13 @@ func TestClocks(t *testing.T) {
 			t.Errorf("%s sent as %q, %v", source, echoed, err)
 		}
 	}
-	if _, err := pgsid.TimeOf(86400000001); err == nil {
+	if _, err := pgsid.TimeFromMicroseconds(86400000001); err == nil {
 		t.Error("a clock past 24:00:00 accepted")
 	}
-	if _, err := pgsid.TimeOf(-1); err == nil {
+	if _, err := pgsid.TimeFromMicroseconds(-1); err == nil {
 		t.Error("a negative clock accepted")
 	}
-	if _, err := pgsid.TimetzOf(0, 57600); err == nil {
+	if _, err := pgsid.TimetzOf(pgsid.Time{}, 57600); err == nil {
 		t.Error("an offset past 15:59:59 accepted")
 	}
 	var zone pgsid.Timetz

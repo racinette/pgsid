@@ -166,7 +166,9 @@ it('validates multirange array and domain-cell profiles before copying public in
                 ? { epochMicroseconds: BigInt(Date.parse(value.replace('+00', 'Z'))) * 1000n }
                 : metadata.subtype === 'pg_catalog."numeric"'
                   ? constructors.numeric(value)
-                  : value
+                  : metadata.subtype === 'pg_catalog.date'
+                    ? constructors.date(value)
+                    : value
       const rangeText = text.slice(1, -1)
       const [lowerText, upperText] = rangeText.slice(1, -1).split(',') as [string, string]
       const publicRange = {

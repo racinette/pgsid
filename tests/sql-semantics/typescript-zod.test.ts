@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { acceptedNumeric } from './query-results.js'
 
 // zod v4 schemas of table shapes: fields accept what the generated queries send, and CHECKs
@@ -106,11 +107,12 @@ sql:
       }
     ).numeric,
   )
+  const { date } = await publicValueConstructors()
   paid = {
     id: 1,
     status: 'open',
     kind: 'paid',
-    paid_at: '2024-01-01',
+    paid_at: date('2024-01-01'),
     amount: numeric('12.50'),
     tags: ['a', null],
     tier: 'gold',
@@ -148,6 +150,8 @@ describe('zod v4 table schemas', () => {
       // A numeric is taken only as the numeric module's value, not as its text.
       ['amount', '12.50'],
       ['paid_at', '2024/01/01'],
+      // A date is taken only as the date module's value, not as its text.
+      ['paid_at', '2024-01-01'],
       ['tags', [['nested']]],
       ['tier', 'bronze'],
       ['score', 0],
@@ -161,6 +165,9 @@ describe('zod v4 table schemas', () => {
   })
 
   it('refines any shape with the CHECKs, deciding what the server decides', async () => {
+    const { decodeDate } = (await import(typescriptRuntimeModule('date-codec'))) as {
+      decodeDate(text: string): unknown
+    }
     const checked = zod.withPaymentsChecks(zod['paymentsInsertSchema']!)
     expect(checked.safeParse(paid).success).toBe(true)
     for (const row of [
@@ -180,7 +187,7 @@ describe('zod v4 table schemas', () => {
             const value = (row as Record<string, unknown>)[key]
             return Array.isArray(value)
               ? `{${value.map((item) => item ?? 'NULL').join(',')}}`
-              : key === 'amount'
+              : key === 'amount' || (key === 'paid_at' && value !== null)
                 ? String(value)
                 : value
           }),
@@ -196,9 +203,9 @@ describe('zod v4 table schemas', () => {
       both.error!.issues.map((issue) => (issue.params as { constraint: string }).constraint).sort(),
     ).toEqual(['payments_amount_check', 'payments_check'])
     // A value of the right shape the server's input rejects fails the checks that read it.
-    const month = checked.safeParse({ ...paid, paid_at: '2024-13-01' })
-    expect(month.success).toBe(false)
-    expect(month.error!.issues[0]!.params).toMatchObject({ code: '22008' })
+    const early = checked.safeParse({ ...paid, paid_at: decodeDate('4714-11-17 BC') })
+    expect(early.success).toBe(false)
+    expect(early.error!.issues[0]!.params).toMatchObject({ code: '22008' })
     // Left-out columns leave checks reading them undecided and skipped, so definite violations on
     // supplied columns are still reported.
     const partial = zod.withPaymentsChecks(

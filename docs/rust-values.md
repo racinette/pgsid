@@ -16,13 +16,33 @@ A value that can be NULL is an option around its type, and one that cannot is
 the type itself. Array elements can always be NULL, so their vectors hold
 options.
 
+## Dates and times of day
+
+A date is the server's own count of days, so it holds every date the server
+does, the two infinities among them as constants. A time is a count of
+microseconds from midnight to 24:00:00, and a time with time zone adds its
+offset east of UTC, within the bounds the server keeps. The counts are private:
+each value is made from its fields, a time also from its count and a zoned one
+from a time and an offset, or parsed from ISO 8601 text, the one form the value
+displays, and what the server refuses is refused with its SQLSTATE and message.
+Years are astronomical, so 1 BC is year 0.
+
+Equality, order and hash are the server's: infinities sort at the ends,
+24:00:00 is not midnight, and two zoned times at different offsets are never
+equal, even when they name one moment. A key gives the text, the same in every
+target. JSON holds the text as a string. Queries move the counts in the binary
+format and a CHECK reads them with no text between. The runtime crate's
+`chrono` feature, on by default because timestamps hold chrono values, converts
+to and from chrono's date and time, which have no infinities, fewer years and
+no 24:00:00, so those give none.
+
 ## Temporal values
 
-A date, a timestamp with or without time zone, and an interval are each an
+A timestamp with or without time zone and an interval are each an
 enum of a finite value and the two infinities, so infinity is a value of its
 own rather than a flag beside a time that would then mean nothing. A finite
-zoned timestamp is a UTC instant, an unzoned one a wall-clock reading, and a
-date a calendar day, each the corresponding chrono value. A finite interval
+zoned timestamp is a UTC instant and an unzoned one a wall-clock reading, each
+the corresponding chrono value. A finite interval
 keeps its months, days and microseconds apart, as the server does, since a
 month has no fixed number of days and a day no fixed number of microseconds
 across a time-zone change. A value outside the range chrono represents is an
@@ -65,14 +85,6 @@ type a schema declares only by its name, without its subtype, so a value of one
 moves through the client, which looks the subtype up the first time its types
 lack it, wherever such a value is read or written (see
 [Rust queries](rust-queries.md#the-client)).
-
-## Clocks
-
-A time is a clock reading from midnight to 24:00:00, which the server allows
-and chrono's time does not, so it is held as microseconds since midnight and
-offers the chrono time where one exists. A time with time zone adds its offset
-east of UTC, within the bounds the server keeps. Both are built only through
-constructors that refuse anything outside those bounds.
 
 ## Geometric shapes
 

@@ -854,21 +854,18 @@ pub fn latin1_part<T>(
     }
 }
 
-// Days from 2000-01-01, which the server counts dates from, and the range it accepts.
 const DATE_OUT_OF_RANGE: u32 = 3452552;
+// 4714-11-24 BC, the first day date input reads, counted from 2000-01-01.
+const FIRST_DATE: i32 = -2451545;
 
+/// A date's payload, but for one the server holds and its input refuses: a cast of a timestamp in a
+/// zone west of UTC gives a few days before the first.
 pub fn date(value: &::pgsid::Date) -> DateValue {
-    match value {
-        ::pgsid::Date::Infinity => make_stored_date_value(i32::MAX),
-        ::pgsid::Date::NegInfinity => make_stored_date_value(i32::MIN),
-        ::pgsid::Date::Finite(day) => {
-            let days = (*day - chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap()).num_days();
-            if days < -2451545 || days > 2145031948 {
-                DateValue::Error(make_sql_error(DATE_OUT_OF_RANGE))
-            } else {
-                make_stored_date_value(days as i32)
-            }
+    match ::pgsid::wrap::date(value) {
+        DateValue::Value(days) if days < FIRST_DATE && days != i32::MIN => {
+            DateValue::Error(make_sql_error(DATE_OUT_OF_RANGE))
         }
+        read => read,
     }
 }
 
@@ -905,15 +902,6 @@ pub fn interval(value: &::pgsid::Interval) -> IntervalValue {
         ::pgsid::Interval::NegInfinity => make_interval_value(i32::MIN, i32::MIN, i64::MIN),
         ::pgsid::Interval::Finite { months, days, microseconds } => make_interval_value(*months, *days, *microseconds),
     }
-}
-
-pub fn time(value: &::pgsid::Time) -> TimeValue {
-    make_time_value(value.microseconds())
-}
-
-/// The server keeps a time zone as seconds west of UTC, the negated offset.
-pub fn timetz(value: &::pgsid::Timetz) -> TimetzValue {
-    make_timetz_value(value.time().microseconds(), -value.offset_seconds())
 }
 
 fn bits(value: f64) -> i64 {

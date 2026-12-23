@@ -4,6 +4,7 @@ mod client;
 mod clock;
 mod collation;
 mod connection;
+mod date;
 /// Arrays of a declared dimension count, for generated code.
 #[doc(hidden)]
 pub mod dims;
@@ -29,9 +30,10 @@ pub mod wrap;
 pub use bits::BitString;
 pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, DomainRejection, SqlError};
 pub use client::{AsClient, Client, Resolved, ToStatement, Transact, TypeCache};
-pub use clock::{Time, Timetz};
+pub use clock::{Time, TimeFields, Timetz, TimetzFields};
 pub use collation::Collation;
 pub use connection::{ConnectError, SettingContradiction, SettingGap};
+pub use date::Date;
 pub use dims::{DimensionError, D2, D3, D4, D5, D6};
 pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_domain_null, ParameterReading, QueryError};
 pub use expression::ExpressionError;
@@ -42,7 +44,9 @@ pub use network::{Cidr, Inet, Macaddr, Macaddr8};
 pub use range::{Multirange, Range};
 pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IdentifierInput, IntervalStyle, LongBits, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
 pub use std::ops::Bound;
-pub use temporal::{Date, Interval, Timestamp, Timestamptz};
+pub use temporal::Interval;
+#[cfg(feature = "chrono")]
+pub use temporal::{Timestamp, Timestamptz};
 #[doc(hidden)]
 pub use unanswered::unanswered;
 pub use uuid::Uuid;

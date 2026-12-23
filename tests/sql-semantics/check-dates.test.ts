@@ -23,6 +23,7 @@ import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -353,13 +354,14 @@ describe('portable Rust CHECK dates', () => {
     expect(
       await Promise.all(['4714-11-24 BC', '0001-01-01 BC', '5874897-12-31'].map(publicDate)),
     ).toEqual(['-004713-11-24', '0000-01-01', '+5874897-12-31'])
+    const { date: toDate } = await publicValueConstructors()
     const cases: GoCheckCase[] = []
     for (const date of dates) {
       const row = { a: days.get(date), b: 0, flag: true, year: 2000, month: 1, day: 1 }
       const wrapped = {
         ...row,
-        a: await publicDate(date),
-        b: await publicDate('2000-01-01'),
+        a: date === null ? null : toDate((await publicDate(date))!),
+        b: toDate('2000-01-01'),
       }
       const results = evaluate(wrapped).map(
         ({ constraint, result }: GoCheckCase['results'][number]) => ({ constraint, result }),
@@ -405,10 +407,13 @@ describe('portable Rust CHECK dates', () => {
         result,
       })),
     })
-    expect(() => evaluate({ a: new Date('2000-01-01'), b: '2000-01-01' })).toThrow(TypeError)
+    expect(() => evaluate({ a: new Date('2000-01-01'), b: toDate('2000-01-01') })).toThrow(
+      TypeError,
+    )
+    expect(() => evaluate({ a: '2000-01-01', b: toDate('2000-01-01') })).toThrow(TypeError)
     // The internal payload format is no longer a public value.
     for (const payload of [{ kind: 'Value', value: 0 }, { kind: 'Null' }, { kind: 'Unknown' }])
-      expect(() => evaluate({ a: payload, b: '2000-01-01' })).toThrow(TypeError)
+      expect(() => evaluate({ a: payload, b: toDate('2000-01-01') })).toThrow(TypeError)
     for (const payload of [-2451546, 2145031949])
       expect(runtime.makeDateValue(payload)).toEqual({
         kind: 'Error',

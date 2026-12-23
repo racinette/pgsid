@@ -38,6 +38,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -323,6 +324,7 @@ describe('Rust text-to-date CHECK casts', () => {
     const { evaluatePublicDateTextRowsChecks: evaluate } = evaluating(
       await import(pathToFileURL(join(root, 'js/checks.js')).href),
     )
+    const anchor = (await publicValueConstructors()).date('2000-01-01')
     const cases: GoCheckCase[] = []
     const byTableCast = castTableDecides(pg, 'date')
     const byTable = async (raw: string | null) =>
@@ -455,7 +457,7 @@ describe('Rust text-to-date CHECK casts', () => {
         !skip && (await byTable(raw))
           ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
           : stated
-      const wrapped = { raw, anchor: '2000-01-01', skip }
+      const wrapped = { raw, anchor, skip }
       expect(evaluate(wrapped)[0].result).toEqual(result)
       cases.push({
         name: `${raw ?? 'NULL'}:${skip}`,
@@ -464,7 +466,7 @@ describe('Rust text-to-date CHECK casts', () => {
         results: [{ constraint: 'parsed_date', result }],
       })
     }
-    expect(evaluate({ anchor: '2000-01-01', skip: false })[0].result).toEqual({
+    expect(evaluate({ anchor, skip: false })[0].result).toEqual({
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
