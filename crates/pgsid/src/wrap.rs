@@ -11,6 +11,7 @@ use pgsid_check_evaluator::checkruntime::{
     TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
+use crate::settings::XmlOption;
 use crate::text_arguments::TextArgument;
 use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, ServerEncoding, Settings, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, Uuid, Varbit, Xid, Xid8, Xml};
 
@@ -132,11 +133,16 @@ pub fn tsquery(value: &Tsquery) -> TsqueryValue {
 /// An xml value as a session of the settings reads the text it is sent as: refused where the server's
 /// encoding does not hold the text or the session takes documents alone; unknown where the text is
 /// beyond ASCII and neither the settings nor the value tell the encoding; and known only not to be NULL
-/// where the settings do not tell whether the session takes the value, which is no document.
+/// where the settings do not tell whether the session takes the value, which is no document, or where the
+/// server's XML library decides whether it is one, which is then unknown.
 pub fn sent_xml(settings: &Settings, value: &Xml) -> XmlValue {
     match conversion(value.text(), settings.server_encoding.or(value.encoding())) {
         TextConversion::Refused(error) => XmlValue::Error(error),
-        TextConversion::Converted if settings.xml_option.is_none() && !value.is_document() => make_xml_knowledge(make_bool_value(false), make_bool_value(true)),
+        TextConversion::Converted if settings.xml_option == Some(XmlOption::Content) => value.payload(),
+        TextConversion::Converted if value.document_answer().is_none() => make_xml_knowledge(BoolValue::Unknown, make_bool_value(true)),
+        TextConversion::Converted if settings.xml_option.is_none() && value.document_answer() == Some(false) => {
+            make_xml_knowledge(make_bool_value(false), make_bool_value(true))
+        }
         TextConversion::Converted => value.reading_refusal(settings).map_or_else(|| value.payload(), XmlValue::Error),
         _ => XmlValue::Unknown,
     }

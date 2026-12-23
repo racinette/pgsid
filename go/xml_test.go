@@ -85,6 +85,29 @@ func TestXMLAsACheckReadsIt(t *testing.T) {
 	}
 }
 
+// Whether libxml2 takes an encoding or a byte order mark that not every one takes is for the server to say.
+func TestXMLTheLibraryDecides(t *testing.T) {
+	for _, text := range []string{`<?xml version="1.0" encoding="EUC_JP"?><a/>`, "\ufeff<a/>"} {
+		value := pgsid.MustParseXMLContent(xmlSettings(""), text)
+		for option, kind := range map[string]checkruntime.XmlValueKind{"": checkruntime.XmlValueNonNull, "content": checkruntime.XmlValueValue, "document": checkruntime.XmlValueNonNull} {
+			if read := pgsid.InputXML(xmlSettings(option), checkruntime.MakeTextValue(text), value); read.Kind != kind {
+				t.Errorf("under %q it is read as %v", option, read.Kind)
+			}
+		}
+		mustBeUnanswered(t, "IS DOCUMENT", func() { value.IsDocument() })
+		mustBeUnanswered(t, "IS DOCUMENT", func() { value.IsDocument() })
+		mustBeUnanswered(t, "xml", func() { _, _ = pgsid.ParseXMLDocument(xmlSettings(""), text) })
+	}
+	if pgsid.MustParseXMLContent(xmlSettings(""), "\ufeff<a/><b/>").IsDocument() {
+		t.Error("a mark makes two elements a document")
+	}
+	for _, text := range []string{"\ufeff<a/><b/>", "\ufeff\ufeff<a/>", "\ufeff"} {
+		if _, err := pgsid.ParseXMLDocument(xmlSettings(""), text); err == nil {
+			t.Errorf("%q is a document", text)
+		}
+	}
+}
+
 // COPY sends every value in the binary format, which the server reads in the encoding declared.
 func TestXMLInTheBinaryFormat(t *testing.T) {
 	encoded := func(encoding pgsid.ServerEncoding, value any) (string, error) {
@@ -95,7 +118,7 @@ func TestXMLInTheBinaryFormat(t *testing.T) {
 		return string(sent), err
 	}
 	const head, tail = `<?xml version="1.0" encoding="latin-1"?><a>`, "</a>"
-	value := pgsid.MustParseXMLDocument(xmlSettings(""), head+"é"+tail)
+	value := pgsid.MustParseXMLContent(xmlSettings(""), head+"é"+tail)
 	for _, value := range []any{value, head + "é" + tail, []byte(head + "é" + tail)} {
 		if sent, err := encoded(pgsid.ServerEncodingLATIN1, value); err != nil || sent != head+"\xe9"+tail {
 			t.Errorf("%T is sent as %q, %v", value, sent, err)

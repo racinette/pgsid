@@ -85,11 +85,68 @@ const textOnlyTexts = [
   ...['bogus', 'UTF-16', 'US-ASCII', 'MULE_INTERNAL'].map((name) => naming(name, 'e')),
   ...['KOI8-R', 'SQL_ASCII'].map((name) => naming(name, 'é')),
 ]
+// Names every libxml2 knows, and names it has from iconv, from a table a build may leave out, or not at
+// all, which it refused until version 2.12.
+const knownNames = [
+  'UTF-8',
+  'utf8',
+  'UTF-16',
+  'utf16',
+  'UTF-16LE',
+  'utf-16be',
+  'ISO-8859-1',
+].concat(['iso-8859-1', 'ISO-Latin-1', 'ASCII', 'US-ASCII', 'us-ascii'])
+const libraryNames = [
+  'LATIN1',
+  'ISO8859-1',
+  'ISO_8859_1',
+  'ISO-8859-15',
+  'LATIN9',
+  'KOI8-R',
+].concat([
+  'windows-1252',
+  'WIN1252',
+  'EUC-JP',
+  'EUC_JP',
+  'SHIFT_JIS',
+  'UCS-2',
+  'SQL_ASCII',
+  'HTML',
+  'bogus',
+])
+const libraryText = naming('EUC_JP', 'e')
+const doctyped = (encoding: string) =>
+  naming(encoding, 'e').replace('<a>', '<!-- c --><!DOCTYPE a><a>')
+const library =
+  "is unanswered: The server's XML library decides whether it takes the text: it may refuse the encoding the declaration names, or a byte order mark."
+// Documents after a byte order mark, which libxml2 refused until version 2.10. Content takes a mark as
+// text, and so nothing after it that only begins a document.
+const markedText = '\ufeff<a/>'
+const markedContent = [markedText, '\ufeff<a>é</a>', '\ufeff<!-- c --><a/>', '\ufeff <a/>']
+const markedDocuments = [
+  ...markedContent,
+  '\ufeff<!DOCTYPE a><a/>',
+  ...[declared, standalone, ...['UTF-8', 'LATIN1', 'bogus'].map((name) => naming(name, 'é'))].map(
+    (text) => `\ufeff${text}`,
+  ),
+]
+// None of these is a document of any library.
+const markedParts = ['\ufeff', '\ufeffabc', '\ufeff<a/><b/>', ' \ufeff<a/>', '\ufeff\ufeff<a/>']
 const allTexts = [...binaryTexts, ...textOnlyTexts, ...convertedTexts]
 const goTexts = (given: readonly string[]) => given.map((text) => JSON.stringify(text)).join(', ')
 const texts = [
   ...allTexts,
+  ...[...knownNames, ...libraryNames].flatMap((name) => [
+    naming(name, '日é'),
+    doctyped(name),
+    naming(name, 'e').replace('</a>', ''),
+    `${naming(name, 'e')}<b/>`,
+  ]),
   '<a/>',
+  ...markedDocuments,
+  ...markedParts,
+  '\ufeff<a>',
+  '<a/>\ufeff',
   '<a/><b/>',
   'abc',
   'plain text',
@@ -205,6 +262,7 @@ func TestTheOptionDecidesContent(t *testing.T) {
 	}
 	for _, c := range given {
 		settings := under("UTF8")
+		settings.ClientEncoding = some(pgsid.ClientEncodingUTF8)
 		if c[0] != "" {
 			settings.XMLOption = some(pgsid.MustParseXMLOption(c[0]))
 		}
@@ -306,11 +364,26 @@ func TestExchange(t *testing.T) {
 			t.Errorf("%q and what comes back are told apart wrongly", text)
 		}
 	}
+	// Whether it is a document is for the server's library to say.
+	library, marked := content(${JSON.stringify(libraryText)}), content("<a/>")
+	if os.Getenv("PGSID_ENCODING") == "UTF8" {
+		marked = content("\\ufeff<a/>")
+	}
+	answer := func(variable, refusal string) string {
+		if os.Getenv(variable) == "" {
+			return refusal
+		}
+		return "stored"
+	}
+	taken := func(refusal string) string { return answer("PGSID_TAKES", refusal) }
+	takesMark := func(refusal string) string { return answer("PGSID_TAKES_MARK", refusal) }
 	for index, c := range []struct { params InsertHeldParams; want string }{
 		{InsertHeldParams{}, "stored"},
 		{InsertHeldParams{Body: some(document("<note/>"))}, "local no_note"},
 		{InsertHeldParams{Page: some(public.Page(content("a<b/>")))}, "local whole_page"},
 		{InsertHeldParams{Body: some(content("<a/><b/>"))}, "stored"},
+		{InsertHeldParams{Page: some(public.Page(library))}, taken("server 23514")},
+		{InsertHeldParams{Page: some(public.Page(marked))}, takesMark("server 23514")},
 	} {
 		c.params.N = int32(150 + index)
 		if got := outcome(q.InsertHeld(ctx, c.params)); got != c.want {
@@ -330,7 +403,7 @@ func TestExchange(t *testing.T) {
 	}
 
 	direct := func(n int, text string) InsertDirectParams {
-		value := some(document(text))
+		value := some(content(text))
 		page, box := some(public.Leaf(value.V)), some(public.Boxed{X: value})
 		return InsertDirectParams{N: int32(n), Body: value, Page: page, Box: box, Many: some([]pgsid.Null[pgsid.XML]{{}, value}), Boxes: some([]pgsid.Null[public.Boxed]{box}), Pages: some([]pgsid.Null[public.Leaf]{page})}
 	}
@@ -388,6 +461,8 @@ func TestExchange(t *testing.T) {
 		{InsertHeldParams{Body: some(parts)}, local("body")},
 		{InsertHeldParams{Page: some(public.Page(parts))}, local("page")},
 		{InsertHeldParams{Box: some(public.Boxed{X: some(parts)})}, server},
+		{InsertHeldParams{Body: some(library)}, taken(server)},
+		{InsertHeldParams{Page: some(public.Page(library))}, taken(server)},
 		{InsertHeldParams{Many: some([]pgsid.Null[pgsid.XML]{{}, some(whole), some(parts)})}, server},
 		{InsertHeldParams{Body: some(whole), Page: some(public.Page(whole)), Box: some(public.Boxed{X: some(whole)}), Many: some([]pgsid.Null[pgsid.XML]{{}, some(whole)})}, "stored"},
 	} {
@@ -427,11 +502,11 @@ fn shown(value: &Xml) -> String {
 }
 fn described(kind: &str, settings: &Settings, text: &str) -> String {
     let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match kind {
-        "document" => Xml::document(settings, text),
-        _ => Xml::content(settings, text),
+        "document" => Xml::document(settings, text).map(|value| shown(&value)),
+        _ => Xml::content(settings, text).map(|value| shown(&value)),
     }));
     match made {
-        Ok(Ok(value)) => shown(&value),
+        Ok(Ok(answer)) => answer,
         Ok(Err(error)) => format!("{} {}", error.code(), error.message()),
         Err(failure) => failure.downcast_ref::<String>().cloned().unwrap(),
     }
@@ -538,7 +613,7 @@ async fn main() {
         }
     }
     let direct = |n: i32, text: &str| {
-        let body = Some(document(text));
+        let body = Some(content(text));
         let (page, r#box) = (body.clone().map(Leaf), Some(Boxed { x: body.clone() }));
         q::InsertDirectParams {
             n,
@@ -609,11 +684,19 @@ async fn main() {
         }
     }
     let (parts, whole) = (content("<a/><b/>"), document("<a/>"));
+    // Whether it is a document is for the server's library to say.
+    let library = content(${JSON.stringify(libraryText)});
+    let marked = content(if std::env::var("PGSID_ENCODING").unwrap() == "UTF8" { "\\u{feff}<a/>" } else { "<a/>" });
+    let answer = |variable: &str, refusal: &'static str| if std::env::var(variable).unwrap().is_empty() { refusal } else { "stored" };
+    let taken = |refusal: &'static str| answer("PGSID_TAKES", refusal);
+    let takes_mark = |refusal: &'static str| answer("PGSID_TAKES_MARK", refusal);
     for (index, (params, want)) in [
         (none.clone(), "stored"),
         (q::InsertHeldParams { body: Some(document("<note/>")), ..none.clone() }, "local no_note"),
         (q::InsertHeldParams { page: Some(Page(content("a<b/>"))), ..none.clone() }, "local whole_page"),
         (q::InsertHeldParams { body: Some(parts.clone()), ..none.clone() }, "stored"),
+        (q::InsertHeldParams { page: Some(Page(library.clone())), ..none.clone() }, taken("server 23514")),
+        (q::InsertHeldParams { page: Some(Page(marked.clone())), ..none.clone() }, takes_mark("server 23514")),
     ]
     .into_iter()
     .enumerate()
@@ -635,6 +718,9 @@ async fn main() {
         (q::InsertHeldParams { body: Some(parts.clone()), ..none.clone() }, local("body")),
         (q::InsertHeldParams { page: Some(Page(parts.clone())), ..none.clone() }, local("page")),
         (q::InsertHeldParams { r#box: Some(Boxed { x: Some(parts.clone()) }), ..none.clone() }, server()),
+        (q::InsertHeldParams { body: Some(library.clone()), ..none.clone() }, taken("server 2200M").to_owned()),
+        (q::InsertHeldParams { page: Some(Page(library.clone())), ..none.clone() }, taken("server 2200M").to_owned()),
+        (q::InsertHeldParams { page: Some(Page(marked.clone())), ..none.clone() }, takes_mark("server 2200M").to_owned()),
         (
             q::InsertHeldParams { many: Some(vec![None, Some(whole.clone()), Some(parts.clone())]), ..none.clone() },
             server(),
@@ -775,9 +861,10 @@ sql:
   await writeFile(join(root, 'cases.json'), given)
   const checks = await import(join(root, 'generated/ts/schema/public/checks.ts'))
   decisions = (['', 'content', 'document'] as const).flatMap((option) =>
-    ['<a/>', '<a/><b/>'].map((text): (typeof decisions)[number] => {
+    ['<a/>', '<a/><b/>', libraryText, markedText].map((text): (typeof decisions)[number] => {
       const under_ = {
         ...under('UTF8'),
+        clientEncoding: must(settings.clientEncoding('UTF8')),
         ...(option ? { xmlOption: must(settings.xmlOption(option)) } : {}),
       }
       const body = content(text)
@@ -824,22 +911,119 @@ it('makes of a text what the server makes of it', async () => {
       expect(answer).toMatch(/^22P05 character with byte sequence 0xe2 0x82 0xac in encoding/u)
       continue
     }
+    if (answer.includes('is unanswered')) {
+      const name = /encoding="([^"]*)"/u.exec(text)?.[1] ?? ''
+      if (!markedDocuments.includes(text)) expect([...knownNames, ''], text).not.toContain(name)
+      const parses = kind === 'document' || text.includes('<!DOCTYPE')
+      expect(answer).toBe(`pgsid: ${parses ? 'xml' : 'IS DOCUMENT'} ${library}`)
+      continue
+    }
     if (text.includes('\0')) {
       expect(answer).toBe('22021 invalid byte sequence for encoding "UTF8": 0x00')
       continue
     }
     const server = await db
       .query<{ read: string; document: boolean }>(
-        `SELECT v AS read, v IS DOCUMENT AS document FROM (SELECT XMLPARSE(${kind} $1::text) AS v) AS made`,
+        `SELECT '|' || xml_out(v)::text AS read, v IS DOCUMENT AS document FROM (SELECT XMLPARSE(${kind} $1::text) AS v) AS made`,
         [text],
       )
       .then(
-        ({ rows }) => `${rows[0]!.document}|${rows[0]!.read}`,
+        ({ rows }) => `${rows[0]!.document}${rows[0]!.read}`,
         (error: { code: string; message: string }) => `${error.code} ${error.message}`,
       )
     expect(answer, `${kind} ${text} under ${encoding}`).toBe(server)
   }
 })
+
+it('leaves to the XML library alone what it decides', async () => {
+  const answered = (text: string) => {
+    const answer = described(['document', 'UTF8', text])
+    return answer === `pgsid: xml ${library}` ? 'the library' : answer
+  }
+  for (const name of knownNames) {
+    expect(answered(naming(name, 'e'))).toBe('true|<a>e</a>')
+    expect(answered(doctyped(name))).toMatch(/^true/u)
+  }
+  for (const name of libraryNames) {
+    expect(answered(naming(name, 'e'))).toBe('the library')
+    expect(answered(doctyped(name))).toBe('the library')
+    // What no library takes is refused.
+    expect(answered(`${naming(name, 'e')}<b/>`)).toBe('2200M invalid XML document')
+    // Content without a DOCTYPE is none of the library's, whose declaration the server reads.
+    const text = naming(name, 'e')
+    expect(codec.encodeXml(content(text), 'body')).toBe(text)
+    expect(() => made.xmlIsDocument(content(text))).toThrow(`IS DOCUMENT ${library}`)
+    expect(described(['content', 'UTF8', doctyped(name)])).toBe(`pgsid: xml ${library}`)
+  }
+  for (const text of markedDocuments) {
+    expect(answered(text)).toBe('the library')
+    if (markedContent.includes(text)) {
+      expect(codec.encodeXml(content(text), 'body')).toBe(text)
+      expect(() => made.xmlIsDocument(content(text))).toThrow(`IS DOCUMENT ${library}`)
+    } else expect(described(['content', 'UTF8', text])).toBe('2200N invalid XML content')
+  }
+  for (const text of markedParts) {
+    expect(answered(text)).toBe('2200M invalid XML document')
+    expect(made.xmlIsDocument(content(text))).toBe(false)
+  }
+  // A value the server sent has no encoding in its declaration, and is answered.
+  const { rows } = await db.query<{ sent: string }>(
+    'SELECT XMLPARSE(CONTENT $1::text)::xml AS sent',
+    [libraryText],
+  )
+  const read = codec.decodeXml(rows[0]!.sent, under('UTF8'))!
+  expect([made.xmlIsDocument(read), codec.encodeXml(read, 'body')]).toEqual([true, rows[0]!.sent])
+  // PGlite's client drops a mark that begins a value.
+  const marked = await db.query<{ sent: string }>(
+    `SELECT '|' || XMLPARSE(CONTENT $1::text)::text AS sent`,
+    [markedText],
+  )
+  const kept = codec.decodeXml(marked.rows[0]!.sent.slice(1), under('UTF8'))
+  expect(codec.encodeXml(kept, 'body')).toBe(markedText)
+})
+
+it.skipIf(serverUrl === undefined)(
+  'answers for the names a server of an older library takes',
+  async () => {
+    const client = new pg.Client({ connectionString: serverUrl })
+    await client.connect()
+    try {
+      const taken = async (text: string) =>
+        (
+          await client.query<{ taken: boolean }>(
+            'SELECT xml_is_well_formed_document($1) AS taken',
+            [text],
+          )
+        ).rows[0]!.taken
+      for (const name of knownNames) expect(await taken(naming(name, 'e')), name).toBe(true)
+      // PostgreSQL parses the text it converted: the declaration of content and of XPath's is not read.
+      const { rows } = await client.query(
+        `SELECT xml_is_well_formed_content($1) AS content, xpath_exists('/a', XMLPARSE(CONTENT $1)) AS path`,
+        [libraryText],
+      )
+      expect(rows).toEqual([{ content: true, path: true }])
+      // Whichever way its library decides a mark, the rest is answered as this server has it.
+      for (const text of [...markedDocuments, ...markedParts]) {
+        const { rows } = await client.query<{ content: boolean }>(
+          'SELECT xml_is_well_formed_content($1) AS content',
+          [text],
+        )
+        expect(rows[0]!.content, text).toBe([...markedContent, ...markedParts].includes(text))
+        if (markedParts.includes(text)) expect(await taken(text), text).toBe(false)
+      }
+      const path = await client.query(
+        `SELECT xpath('/a', XMLPARSE(CONTENT $1))::text AS found, XMLSERIALIZE(CONTENT XMLPARSE(CONTENT $1) AS text) AS kept,
+          xmlelement(NAME b, XMLPARSE(CONTENT $1))::text AS inside`,
+        [markedText],
+      )
+      expect(path.rows).toEqual([
+        { found: '{<a/>}', kept: markedText, inside: `<b>${markedText}</b>` },
+      ])
+    } finally {
+      await client.end()
+    }
+  },
+)
 
 it('keeps the text it is made of, and compares it', () => {
   for (const text of [' <a  x = "1" ></a> ', declared, standalone, '<a/>'])
@@ -861,7 +1045,12 @@ it('keeps what the server sent, and parses none of it to send or check it', () =
   expect(codec.receivedXml(value, 'body')).toEqual({ kind: 'Value', value: text })
   // Where the settings do not have the session's xmloption, the server decides.
   const parts = content('<a/><b/>')
-  expect(codec.sentXml(parts, undefined)).toBeUndefined()
+  expect(codec.sentXml(parts, undefined)).toBe('option')
+  for (const text of [libraryText, markedText]) {
+    for (const option of [undefined, 'document'] as const)
+      expect(codec.sentXml(content(text), option)).toBe('library')
+    expect(codec.sentXml(content(text), 'content')).toMatchObject({ kind: 'Value' })
+  }
   expect(codec.sentXml(parts, 'content')).toMatchObject({ kind: 'Value' })
   expect(codec.sentXml(parts, 'document')).toMatchObject({ kind: 'Error' })
   expect(codec.sentXml(content('<a/>'), undefined)).toMatchObject({ kind: 'Value' })
@@ -894,6 +1083,16 @@ it('leaves a check of content to the server where the option is not known', () =
         `${name} xmlOption Whether the server takes the value given for ${input}, which is no xml document, depends on the xmloption of the session, which is not known.`,
     ),
   )
+  for (const text of [libraryText, markedText]) {
+    expect(answers[`content ${text}`]).toEqual(all('true'))
+    for (const option of ['', 'document'])
+      expect(answers[`${option} ${text}`]).toEqual(
+        checks.map(
+          ([name, input]) =>
+            `${name}  Whether the server takes the value given for ${input} as an xml document depends on the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark.`,
+        ),
+      )
+  }
   expect(answers['content <a/><b/>']).toEqual(all('true'))
   expect(answers['document <a/><b/>']).toEqual(all('error 2200M'))
 })
@@ -991,6 +1190,10 @@ describe.each([
   const database = `pgsid_enc_probe_xml_${randomBytes(4).toString('hex')}`
   let client: pg.Client
   let url: string
+  // Whether the server's XML library knows an encoding that not every one does.
+  let taken: boolean
+  // Whether it takes a byte order mark, which a server of UTF8 alone holds.
+  let marks: boolean
 
   beforeAll(async () => {
     url = `postgres://postgres@127.0.0.1:${served.port}/postgres?sslmode=disable`
@@ -1012,6 +1215,18 @@ describe.each([
       { server_encoding: encoding },
     ])
     await client.query(schema)
+    const { rows } = await client.query<{ taken: boolean }>(
+      'SELECT xml_is_well_formed_document($1) AS taken',
+      [libraryText],
+    )
+    taken = rows[0]!.taken
+    marks =
+      encoding === 'UTF8' &&
+      (
+        await client.query<{ taken: boolean }>('SELECT xml_is_well_formed_document($1) AS taken', [
+          markedText,
+        ])
+      ).rows[0]!.taken
     await client.query(
       `INSERT INTO held VALUES (1, $1::xml, $1::xml::page, ROW($1::xml)::boxed, ARRAY[NULL, $1::xml])`,
       ['<a>é</a>'],
@@ -1105,7 +1320,7 @@ describe.each([
     }
     await stored(20)
     for (const [at, text] of allTexts.entries()) {
-      const [body, box] = [document(text), { x: document(text) }]
+      const [body, box] = [content(text), { x: content(text) }]
       const row = { body, page: body, box, many: [null, body], boxes: [box], pages: [body] }
       ok(await query['insertDirect']!(connection, { n: 100 + at, ...row }))
     }
@@ -1131,11 +1346,15 @@ describe.each([
         ]).toEqual([calls, failure])
       }
     }
+    const marked = (failure: unknown): [object, number, unknown][] =>
+      encoding === 'UTF8' ? [[{ page: content(markedText) }, 1, marks ? null : failure]] : []
     await outcomes(40, [
       [{}, 1, null],
       [{ body: document('<note/>') }, 0, 'no_note'],
       [{ page: content('a<b/>') }, 0, 'whole_page'],
       [{ body: parts }, 1, null],
+      [{ page: content(libraryText) }, 1, taken ? null : 'whole_page'],
+      ...marked('whole_page'),
     ])
     await client.query('SET xmloption = document')
     try {
@@ -1145,6 +1364,9 @@ describe.each([
         [{ body: parts }, 0, refusal('body')],
         [{ page: parts }, 0, refusal('page')],
         [{ box: { x: parts } }, 1, refusal()],
+        [{ body: content(libraryText) }, 1, taken ? null : refusal()],
+        [{ page: content(libraryText) }, 1, taken ? null : refusal()],
+        ...marked(refusal()),
         [{ many: [null, whole, parts] }, 1, refusal()],
         [{ body: whole, page: whole, box: { x: whole }, many: [null, whole] }, 1, null],
       ])
@@ -1169,6 +1391,8 @@ describe.each([
           PGSID_GO_TEST_DATABASE_URL: `${url}&client_encoding=UTF8`,
           PGSID_ENCODING: encoding,
           PGSID_WHOLE_SERVER: lite ? '' : 'yes',
+          PGSID_TAKES: taken ? 'yes' : '',
+          PGSID_TAKES_MARK: marks || encoding !== 'UTF8' ? 'yes' : '',
         },
         timeout: 240_000,
       }).catch(failing)
@@ -1193,6 +1417,8 @@ describe.each([
           PGSID_RUST_TEST_DATABASE_URL: url,
           PGSID_ENCODING: encoding,
           PGSID_WHOLE_SERVER: lite ? '' : 'yes',
+          PGSID_TAKES: taken ? 'yes' : '',
+          PGSID_TAKES_MARK: marks || encoding !== 'UTF8' ? 'yes' : '',
         },
         timeout: 900_000,
         maxBuffer: 64 * 1024 * 1024,

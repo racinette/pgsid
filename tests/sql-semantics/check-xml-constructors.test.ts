@@ -136,6 +136,12 @@ it('preserves XML constructor declarations, identifier mapping, NULLs and errors
           }
         }
         const decoded = expected === null ? null : Buffer.from(expected, 'hex').toString('utf8')
+        // Not every version of the server's XML library takes a document that begins with a byte order mark.
+        const undecided =
+          sample.v?.startsWith('\ufeff') &&
+          name === 'concat_document' &&
+          decoded === 'true' &&
+          outcome.kind !== 'Error'
         const row: Row = {
           v: value(sample.v),
           s: value(sample.s),
@@ -155,7 +161,11 @@ it('preserves XML constructor declarations, identifier mapping, NULLs and errors
         else await insert
         nativeInserts++
         for (const origin of ['source', 'stored'])
-          fixtures.push({ name: name + '_' + origin, row, expected: outcome })
+          fixtures.push({
+            name: name + '_' + origin,
+            row,
+            expected: undecided ? { kind: 'Unknown' } : outcome,
+          })
         if (expected !== null && outcome.kind !== 'Error') {
           await expect(
             pg.query('INSERT INTO xml_checks VALUES($1::text::xml,$2::text::xml,$3,$4,$5,false)', [
@@ -171,7 +181,7 @@ it('preserves XML constructor declarations, identifier mapping, NULLs and errors
             fixtures.push({
               name: name + '_' + origin,
               row: { ...row, expected: value('different') },
-              expected: { kind: 'False' },
+              expected: { kind: undecided ? 'Unknown' : 'False' },
             })
         }
         reference.push({ name, sample, expected: decoded, outcome })

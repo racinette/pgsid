@@ -7,7 +7,7 @@ fn xml_well_formed_value(input: TextValue, document: bool) -> BoolValue {
         return BoolValue::Error(error);
     }
     if let TextValue::Value(value) = input {
-        return BoolValue::Value(xml_well_formed(value.as_str(), document));
+        return xml_well_formed_answer(value.as_str(), document);
     }
     if input == TextValue::Null {
         return BoolValue::Null;

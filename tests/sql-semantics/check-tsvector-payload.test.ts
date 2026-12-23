@@ -23,7 +23,12 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import type { CheckResult } from '../support/check-server-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import {
+  expectRefusedAsServer,
+  publicValueConstructors,
+  withValues,
+} from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 
 it('validates SQL-coerced tsvector payloads, domains and optional stored size through native, Rust and public Go and TypeScript validators', async () => {
@@ -345,10 +350,14 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
     type Result = CheckResult
+    // The columns' texts are values the server sent, which hold any text it may send.
+    const { tsvectorRead, tsvector } = await publicValueConstructors()
+    const values = (row: Record<string, unknown>) =>
+      withValues(row, { item: tsvectorRead, reference: tsvectorRead })
     const evaluate = (row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         api
-          .evaluatePublicVectorRowsChecks(row)
+          .evaluatePublicVectorRowsChecks(values(row))
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     // Each constraint evaluated by the server over the same parameters; a parameter a check does
@@ -429,15 +438,14 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
         ]),
       ),
     )
+    // Text that is no tsvector at all makes no value.
+    await expectRefusedAsServer(pg, 'tsvector', tsvector, ["'unterminated", 'a:1Z', '\\'])
     // Text the tsvector input rejects fails every check that reads it.
     for (const item of [
       'a:1',
-      "'unterminated",
       'a:0',
-      'a:1Z',
       'a:16384',
       "a:1 'b' :2",
-      '\\',
       // The UTF8 session refuses a NUL byte before tsvector input reads the text.
       'a\0',
       ...storedOnly,
@@ -490,10 +498,12 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
         () => evaluate({ ...publicBase, item: bad }),
         JSON.stringify(bad, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
-    // UTF-8, which drivers send text in, has no lone surrogate.
-    expect(module.evaluatePublicVectorRowsChecks({ ...publicBase, item: '\ud800' })).toEqual(
-      malformedInput('item'),
+    // A plain text is no value of the type.
+    expect(() => api.evaluatePublicVectorRowsChecks({ ...values(publicBase), item: 'a' })).toThrow(
+      TypeError,
     )
+    // UTF-8, which drivers send text in, has no lone surrogate, so no value is made of one.
+    expect(() => tsvector('\ud800')).toThrow('invalid byte sequence for encoding "UTF8"')
     // Unknown and failed items handed to the evaluator directly.
     const stored = (input: Input) =>
       input.kind === 'Value' && typeof input.value === 'object'

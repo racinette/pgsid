@@ -25,15 +25,16 @@ export const isXml = (value: unknown): value is Xml => value instanceof Xml
 export { xmlEncoding, xmlText }
 
 // A value as a session of the `xmloption` given reads its text: refused where the option is
-// `document` and the value is none, and undefined where the option is not known and decides that. The
-// text is not parsed again.
+// `document` and the value is none; or what decides that, the `option` where it is not known, or the
+// server's XML `library`. The text is not parsed again.
 export const sentXml = (
   value: Xml,
   option: 'document' | 'content' | undefined,
-): XmlValue | undefined => {
+): XmlValue | 'option' | 'library' => {
   const refused = option === 'content' ? undefined : xmlDocumentRefusal(value)
-  if (refused !== undefined && option === undefined) return undefined
-  return refused === undefined ? xmlPayload(value) : { kind: 'Error', value: refused }
+  if (refused === undefined) return xmlPayload(value)
+  if (refused === 'library') return 'library'
+  return option === undefined ? 'option' : { kind: 'Error', value: refused }
 }
 
 // The value of a text the server stores.

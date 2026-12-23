@@ -242,8 +242,13 @@ pub fn xml_value_probe(input: TextValue, expected: TextValue, mode: i32) -> Bool
             name,
             row: { input: value(localInput), expected: value(expected) },
             expected: {
+              // A document of an encoding the server's XML library may not know, or after a byte order
+              // mark, is for it to decide.
               kind:
-                (mode === 8 && input !== null) || (mode === 13 && renderedDocument)
+                ((mode === 1 || mode === 4) &&
+                  (input?.includes('not-supported') || input?.startsWith('\ufeff'))) ||
+                (mode === 8 && input !== null) ||
+                (mode === 13 && renderedDocument)
                   ? 'Unknown'
                   : result === null
                     ? 'Null'

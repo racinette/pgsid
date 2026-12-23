@@ -29,7 +29,12 @@ import {
   entryResult,
   entryOutcome,
 } from '../support/check-server-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import {
+  expectRefusedAsServer,
+  publicValueConstructors,
+  withValues,
+} from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -632,12 +637,17 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
     type Result = CheckResult
+    // The columns' texts are values the server sent, which hold any text it may send.
+    const { tsquery, tsqueryRead, tsquerySendable, tsvector, tsvectorRead, tsvectorSendable } =
+      await publicValueConstructors()
+    const values = (row: Record<string, unknown>) =>
+      withValues(row, { item: tsvectorRead, reference: tsqueryRead })
     const result = (outcome: Outcome): Result => entryResult(outcome) as Result
     const outcome = (result: Result): Outcome => entryOutcome(result) as Outcome
     const evaluate = (row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         api
-          .evaluatePublicVectorRowsChecks(row)
+          .evaluatePublicVectorRowsChecks(values(row))
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     const columnTypes: Record<string, string> = {
@@ -803,19 +813,30 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
         Object.entries(publicCases[12]!.expected).map(([name, value]) => [name, result(value)]),
       ),
     )
-    for (const text of storedOnly)
-      for (const column of ['item', 'reference'])
+    await expectRefusedAsServer(pg, 'tsquery', tsquery, ['a &'])
+    await expectRefusedAsServer(pg, 'tsvector', tsvector, ["'unterminated"])
+    // What the server prints of one type may be no text of the other at all.
+    const sendable = {
+      item: [...storedOnly].filter(tsvectorSendable),
+      reference: [...storedOnly].filter(tsquerySendable),
+    }
+    const unsent = (texts: readonly string[]) =>
+      [...storedOnly].filter((text) => !texts.includes(text))
+    await expectRefusedAsServer(pg, 'tsvector', tsvector, unsent(sendable.item))
+    await expectRefusedAsServer(pg, 'tsquery', tsquery, unsent(sendable.reference))
+    for (const column of ['item', 'reference'] as const)
+      for (const text of sendable[column])
         expect({ column, text, results: evaluate({ ...publicBase, [column]: text }) }).toEqual({
           column,
           text,
           results: await server({ ...publicBase, [column]: text, weights: '{0.1,0.2,0.4,1}' }),
         })
-    for (const reference of ['a', 'a &', 'a <0> b'])
+    for (const reference of ['a', 'a <16385> b', 'a <0> b'])
       expect({ reference, results: evaluate({ ...publicBase, reference }) }).toEqual({
         reference,
         results: await server({ ...publicBase, reference, weights: '{0.1,0.2,0.4,1}' }),
       })
-    for (const item of ['a:1', 'a:0', "'unterminated"])
+    for (const item of ['a:1', 'a:0'])
       expect({ item, results: evaluate({ ...publicBase, item }) }).toEqual({
         item,
         results: await server({ ...publicBase, item, weights: '{0.1,0.2,0.4,1}' }),
@@ -882,10 +903,12 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
         () => evaluate({ ...publicBase, item: bad }),
         JSON.stringify(bad, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
-    // UTF-8, which drivers send text in, has no lone surrogate.
-    expect(module.evaluatePublicVectorRowsChecks({ ...publicBase, item: '\ud800' })).toEqual(
-      malformedInput('item'),
+    // A plain text is no value of the type.
+    expect(() => api.evaluatePublicVectorRowsChecks({ ...values(publicBase), item: 'a' })).toThrow(
+      TypeError,
     )
+    // UTF-8, which drivers send text in, has no lone surrogate, so no value is made of one.
+    expect(() => tsvector('\ud800')).toThrow('invalid byte sequence for encoding "UTF8"')
     for (const weights of [fullWeights, { kind: 'Unknown' }, [0.1, '0.2', 0.4, 1], [1n, 1, 1, 1]])
       expect(
         () => evaluate({ ...publicBase, weights }),
@@ -930,10 +953,10 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
     const rejectedQuery = await server({
       ...publicBase,
       item: null,
-      reference: 'a &',
+      reference: 'a <16385> b',
       weights: '{0.1,0.2,0.4,1}',
     })
-    expect(evaluate({ ...publicBase, item: undefined, reference: 'a &' })).toEqual({
+    expect(evaluate({ ...publicBase, item: undefined, reference: 'a <16385> b' })).toEqual({
       ...rejectedQuery,
       presence: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
     })

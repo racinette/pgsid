@@ -1,3 +1,4 @@
+import { expect } from 'vitest'
 import { must } from '../../packages/runtime/src/pg/must.js'
 import type { Result } from '../../packages/runtime/src/queryable.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -16,6 +17,48 @@ export type PublicTimetz = {
   readonly microseconds: bigint
   readonly offsetSeconds: number
   toString(): string
+}
+
+// A row whose texts in the columns named, alone or in lists, are the values made of them; anything
+// else is left as it is.
+export function withValues(
+  row: Record<string, unknown>,
+  makers: Record<string, (text: string) => unknown>,
+): Record<string, unknown> {
+  const made = (value: unknown, make: (text: string) => unknown): unknown =>
+    typeof value === 'string'
+      ? make(value)
+      : Array.isArray(value)
+        ? value.map((item) => made(item, make))
+        : value
+  return Object.fromEntries(
+    Object.entries(row).map(([name, value]) => {
+      const make = Object.hasOwn(makers, name) ? makers[name] : undefined
+      return [name, make === undefined ? value : made(value, make)]
+    }),
+  )
+}
+
+// No server sends these texts, which are no value of the type at all: its constructor refuses each
+// with the error the server's input raises.
+export async function expectRefusedAsServer(
+  pg: { query(sql: string, parameters: unknown[]): Promise<unknown> },
+  type: 'tsvector' | 'tsquery',
+  make: (text: string) => unknown,
+  texts: readonly string[],
+): Promise<void> {
+  const code = (error: unknown) => (error as { code?: string }).code
+  for (const text of texts) {
+    const server = await pg.query(`SELECT $1::${type}`, [text]).then(() => 'taken', code)
+    let made: string | undefined = 'taken'
+    try {
+      make(text)
+    } catch (error) {
+      made = code(error)
+    }
+    expect({ text, code: made }).toEqual({ text, code: server })
+    expect(server, text).toMatch(/^[0-9A-Z]{5}$/u)
+  }
 }
 
 // The constructors of the public values that are not plain data: numerics, uuids, dates, times,
@@ -52,8 +95,16 @@ export async function publicValueConstructors(): Promise<{
   // Of a server whose encoding is UTF8.
   tsvector(text: string): PublicText
   tsquery(text: string): PublicText
+  // The values such a server sent as the texts given, which their input functions may refuse.
+  tsvectorRead(text: string): PublicText
+  tsqueryRead(text: string): PublicText
+  // Whether a text is one such a server may send, whether or not its input takes it.
+  tsvectorSendable(text: string): boolean
+  tsquerySendable(text: string): boolean
   // The content of a text, of such a server too.
   xml(text: string): PublicText
+  // The value a server of UTF8 sent as the text given.
+  xmlRead(text: string): PublicText
 }> {
   const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric(value: string | bigint): Result<PublicNumeric, unknown>
@@ -110,8 +161,17 @@ export async function publicValueConstructors(): Promise<{
   const { parseTsvector, parseTsquery } = (await import(
     typescriptRuntimeModule('pg/text-search')
   )) as { parseTsvector: FromSettings; parseTsquery: FromSettings }
+  const { decodeTsvector, decodeTsquery } = (await import(
+    typescriptRuntimeModule('text-search-codec')
+  )) as Record<
+    'decodeTsvector' | 'decodeTsquery',
+    (text: string, settings: object) => PublicText & { lexemes(): unknown; root(): unknown }
+  >
   const { xmlContent } = (await import(typescriptRuntimeModule('pg/xml'))) as {
     xmlContent: FromSettings
+  }
+  const { decodeXml } = (await import(typescriptRuntimeModule('xml-codec'))) as {
+    decodeXml(text: string, settings: object): PublicText
   }
   const { serverEncoding } = (await import(typescriptRuntimeModule('settings'))) as {
     serverEncoding(name: string): Result<unknown, unknown>
@@ -124,6 +184,15 @@ export async function publicValueConstructors(): Promise<{
       : microseconds === '-infinity'
         ? -9223372036854775808n
         : microseconds - 946684800000000n
+  const reads = (read: () => unknown): boolean => {
+    try {
+      read()
+      return true
+    } catch (error) {
+      if (/^The server sent text that is no /u.test((error as Error).message)) return false
+      throw error
+    }
+  }
   // Suites build these from what PostgreSQL already accepted, so a rejected value is a
   // defect of the suite rather than an outcome it asserts.
   return {
@@ -154,6 +223,11 @@ export async function publicValueConstructors(): Promise<{
     circle: (text) => decodeCircle(text),
     tsvector: (text) => must(parseTsvector(utf8, text)),
     tsquery: (text) => must(parseTsquery(utf8, text)),
+    tsvectorRead: (text) => decodeTsvector(text, utf8),
+    tsqueryRead: (text) => decodeTsquery(text, utf8),
+    tsvectorSendable: (text) => reads(() => decodeTsvector(text, utf8).lexemes()),
+    tsquerySendable: (text) => reads(() => decodeTsquery(text, utf8).root()),
     xml: (text) => must(xmlContent(utf8, text)),
+    xmlRead: (text) => decodeXml(text, utf8),
   }
 }

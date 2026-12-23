@@ -14,6 +14,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 
@@ -36,7 +37,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
         defaultCollation: 'C' as const,
         serverEncoding: 'UTF8' as const,
         xpathRecursionLimit: 5000,
-        // Public XML is text the server reads under the session's xmloption.
+        // Public XML is a value the server reads under the session's xmloption.
         xmlOption: 'content' as const,
       }
     expect((await pg.query<{ xmloption: string }>('SHOW xmloption')).rows[0]!.xmloption).toBe(
@@ -104,8 +105,9 @@ it('exposes precise reached XPath requirements through the stable public Go and 
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     // Each check here returns its outcome with the reason it gives when undecided.
     const internal = internalCheckRows(ts.checks, runtime, { diagnostic: true })
+    const { xml } = await publicValueConstructors()
     const base = {
-      v: '<r/>',
+      v: xml('<r/>'),
       path: '1 div 3',
       expected: '0.3333333333333333',
       flag: true,
@@ -196,12 +198,12 @@ it('exposes precise reached XPath requirements through the stable public Go and 
       { name: 'bypass', row: { gate: true }, runtime: { ok: true, value: true } },
       {
         name: 'reached',
-        row: { gate: false, source: '<r/>' },
+        row: { gate: false, source: xml('<r/>') },
         runtime: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '10608' }) },
       },
       {
         name: 'document',
-        row: { gate: false, source: 'plain' },
+        row: { gate: false, source: xml('plain') },
         runtime: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '2200M' }) },
       },
       { name: 'null', row: { gate: null, source: null }, runtime: { ok: true, value: null } },
@@ -219,7 +221,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
       if (sample.name !== 'missing')
         await expect(
           pg.query('INSERT INTO xpath_prepared_payloads VALUES($1::xml,$2::bool)', [
-            sample.row.source,
+            sample.row.source == null ? sample.row.source : String(sample.row.source),
             sample.row.gate,
           ]),
           sample.name,

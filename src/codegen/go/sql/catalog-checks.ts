@@ -3604,6 +3604,7 @@ const goTextEncodingSource = `const (
   checkServerEncoding = "the server encoding, which is not known to be UTF8"
   checkBothEncodings = "the client and server encodings, which are not known to be UTF8"
   checkXMLOption = "the xmloption of the session, which is not known"
+  checkXMLLibrary = "the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark"
 )
 func checkEncodingWaits(encodings string) []string {
   switch encodings {
@@ -4607,6 +4608,9 @@ func checkReadDecided(owner, constraint string, fault *checkReadFault) (checkEva
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
   if read.database && read.message == checkXMLOption {
     return pgsid.NewUndecidedDatabase("Whether the server takes the value given for " + read.input + ", which is no xml document, depends on " + read.message + ".", []string{"xmlOption"})
+  }
+  if read.database && read.message == checkXMLLibrary {
+    return pgsid.NewUndecidedDatabase("Whether the server takes the value given for " + read.input + " as an xml document depends on " + read.message + ".", nil)
   }
   if read.database && read.message != "" {
     return pgsid.NewUndecidedDatabase("How the server converts the text given for " + read.input + " depends on " + read.message + ".", checkEncodingWaits(read.message))

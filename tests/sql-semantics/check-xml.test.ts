@@ -134,16 +134,19 @@ describe('Rust CHECK XML well-formedness callables', () => {
         ).rows
         for (const row of rows) {
           const input = samples[Number(row.ordinal) - 1]!
+          // Not every version of the server's XML library takes a document that begins with a byte order mark.
+          const undecided =
+            item.fn.name.endsWith('_document') && input.startsWith('\ufeff') && row.valid
           record(
             item.name,
             { source: value(input), recorded: value(row.valid), skip: value(false) },
-            { kind: item.comparison || row.valid ? 'True' : 'False' },
+            { kind: undecided ? 'Unknown' : item.comparison || row.valid ? 'True' : 'False' },
           )
           if (item.comparison)
             record(
               item.name,
               { source: value(input), recorded: value(!row.valid), skip: value(false) },
-              { kind: 'False' },
+              { kind: undecided ? 'Unknown' : 'False' },
             )
         }
         const error: Input = { kind: 'Error', value: { state: parseInt('22003', 36) } }

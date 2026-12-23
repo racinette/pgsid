@@ -11,7 +11,8 @@ fn requirement_masks_preserve_independent_causes_and_opaque_inputs() {
     assert_eq!(check_requirement_merge(511, 256), 511);
     assert_eq!(check_requirement_merge(511, 512), 1023);
     assert_eq!(check_requirement_merge(1023, 1024), 2047);
-    for invalid in [-1, -2, i32::MIN, 2048, i32::MAX] {
+    assert_eq!(check_requirement_merge(2047, 2048), 4095);
+    for invalid in [-1, -2, i32::MIN, 4096, i32::MAX] {
         assert_eq!(check_requirement_merge(invalid, 16), -1);
         assert_eq!(check_requirement_merge(16, invalid), -1);
         assert!(matches!(check_requirement_message(invalid), TextValue::Unknown));
@@ -43,6 +44,7 @@ fn requirement_messages_distinguish_missing_implementation_from_execution_contex
         (256, "namespace mapping values"),
         (512, "longest string or array"),
         (1024, "mathLibrary: musl"),
+        (2048, "byte order mark"),
     ] {
         let TextValue::Value(message) = check_requirement_message(code) else {
             panic!("missing diagnostic for {code}");

@@ -115,7 +115,17 @@ pub enum Fault {
     Database,
     Encoding,
     XmlOption,
+    XmlLibrary,
     Unsupported,
+}
+
+/// How reading an xml value known only not to be NULL fails: the session's option decides whether the
+/// server takes it, which is no document, or the server's XML library whether it is one.
+pub fn xml_fault(known: &::pgsid::evaluator::checkruntime::XmlKnowledge) -> Fault {
+    match known.document {
+        BoolValue::Value(_) => Fault::XmlOption,
+        _ => Fault::XmlLibrary,
+    }
 }
 
 /// How a check reads one input: by name, whether it was omitted, and how its reading fails the
@@ -240,6 +250,12 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, ::p
             waits: vec!["xmlOption".to_owned()],
             reason: format!(
                 "Whether the server takes the value given for {input}, which is no xml document, depends on the xmloption of the session, which is not known."
+            ),
+        },
+        Fault::XmlLibrary => ::pgsid::CheckFailure::Database {
+            waits: Vec::new(),
+            reason: format!(
+                "Whether the server takes the value given for {input} as an xml document depends on the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark."
             ),
         },
         Fault::Unsupported => ::pgsid::CheckFailure::Unsupported {
@@ -679,7 +695,7 @@ pub fn part(parts: &mut Parts, element: Result<ArrayElement, Fault>) -> ArrayEle
         Ok(ArrayElement::Error(error)) => Some(Fault::Error(error.clone())),
         Ok(ArrayElement::Unknown) => Some(Fault::Database),
         Ok(ArrayElement::Unimplemented) => Some(Fault::Unsupported),
-        Ok(ArrayElement::XmlNonNull(_)) => Some(Fault::XmlOption),
+        Ok(ArrayElement::XmlNonNull(known)) => Some(xml_fault(known)),
         Ok(_) => None,
         Err(fault) => Some(fault.clone()),
     };
@@ -757,8 +773,8 @@ pub fn domain_cell(
     };
     first_rejection(domain, owner, &decided[..plan_count])?;
     let base = base?;
-    if matches!(base, ArrayElement::XmlNonNull(_)) {
-        return Err(Fault::XmlOption);
+    if let ArrayElement::XmlNonNull(known) = &base {
+        return Err(xml_fault(known));
     }
     if matches!(base, ArrayElement::Error(_) | ArrayElement::Unknown | ArrayElement::Unimplemented) {
         return Ok(base);

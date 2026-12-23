@@ -29,6 +29,8 @@ type xmlState struct {
 	received bool
 	once     sync.Once
 	document bool
+	// The server's XML library decides whether the value is a document.
+	library bool
 }
 
 var emptyXML = &xmlState{}
@@ -58,21 +60,28 @@ func parseXML(settings Settings, text string, mode int) (XML, error) {
 	case checkruntime.XmlValueError:
 		return XML{}, refusal(read.Error)
 	}
-	panic("pgsid: the evaluator left an xml text undecided")
+	panic(xmlLibraryDecides("xml"))
+}
+
+func xmlLibraryDecides(function string) UnansweredError {
+	return UnansweredError{Function: function, Reason: "The server's XML library decides whether it takes the text: it may refuse the encoding the declaration names, or a byte order mark."}
 }
 
 // ParseXMLDocument is the document of a text, read as XMLPARSE(DOCUMENT …) reads it: one element,
 // with comments and processing instructions beside it. The text is kept as written.
 //
 // What the server refuses is refused with its error, a *SQLError, without the parser's detail. It
-// panics where the settings lack the server's encoding.
+// panics where the settings lack the server's encoding, and with an UnansweredError where the
+// server's XML library may refuse the text: for a byte order mark it begins with, or for the encoding
+// its declaration names, unless that is UTF-8, UTF-16, ISO-8859-1 or US-ASCII.
 func ParseXMLDocument(settings Settings, text string) (XML, error) {
 	return parseXML(settings, text, xmlDocumentMode)
 }
 
 // ParseXMLContent is the content of a text, read as XMLPARSE(CONTENT …) reads it: elements and text
 // side by side, or nothing, and a document too. The text is kept as written. It refuses and panics as
-// ParseXMLDocument does.
+// ParseXMLDocument does, but a declaration may name any encoding unless the text has a DOCTYPE, and
+// a byte order mark is text.
 func ParseXMLContent(settings Settings, text string) (XML, error) {
 	return parseXML(settings, text, xmlContentMode)
 }
@@ -101,17 +110,25 @@ func (v XML) String() string {
 	return text.Value
 }
 
-// IsDocument is whether the value is one document, as the server's IS DOCUMENT tells.
+// IsDocument is whether the value is one document, as the server's IS DOCUMENT tells. It panics with an
+// UnansweredError where the server's XML library may refuse the text, as ParseXMLDocument does.
 func (v XML) IsDocument() bool {
+	document, decided := v.documentAnswer()
+	if !decided {
+		panic(xmlLibraryDecides("IS DOCUMENT"))
+	}
+	return document
+}
+
+// documentAnswer is whether the value is a document, and whether that is decided here: the server's XML
+// library decides it otherwise.
+func (v XML) documentAnswer() (bool, bool) {
 	held := v.held()
 	held.once.Do(func() {
 		read := pg_catalog.XmlIsDocumentContext(WrapXML(v), true)
-		if read.Kind != checkruntime.BoolValueValue {
-			panic("pgsid: the evaluator left undecided whether an xml value is a document")
-		}
-		held.document = read.Value
+		held.document, held.library = read.Value, read.Kind != checkruntime.BoolValueValue
 	})
-	return held.document
+	return held.document, !held.library
 }
 
 // IsIdentical is whether the values hold the same text, a declaration included: <a/> and <a></a>
@@ -162,21 +179,18 @@ func WrapXML(value XML) checkruntime.XmlValue {
 func UnwrapXML(payload string) XML { return XML{state: &xmlState{text: payload}} }
 
 // documentRefusal is the error a session whose xmloption is document reads a value with that is none.
-func (v XML) documentRefusal() (checkruntime.SqlError, bool) {
-	if v.IsDocument() {
-		return checkruntime.SqlError{}, false
-	}
+func (v XML) documentRefusal() checkruntime.SqlError {
 	read := pg_catalog.XmlFromTextContext(checkruntime.MakeTextValue(v.held().text), xmlDocumentMode, true)
 	if read.Kind != checkruntime.XmlValueError {
 		panic("pgsid: the evaluator read an xml content as a document")
 	}
-	return read.Error, true
+	return read.Error
 }
 
 // InputXML is a value as a session of the settings reads it from a parameter's text, given what the
 // server makes of that text as it converts it. The text is not parsed again: only a session whose
 // xmloption is document refuses it, where it is none, and where the settings do not tell the option such
-// a value is known only not to be NULL.
+// a value is known only not to be NULL, as is one that the server's XML library may refuse.
 func InputXML(settings Settings, converted checkruntime.TextValue, value XML) checkruntime.XmlValue {
 	switch converted.Kind {
 	case checkruntime.TextValueValue:
@@ -186,15 +200,19 @@ func InputXML(settings Settings, converted checkruntime.TextValue, value XML) ch
 		return checkruntime.XmlUnknown()
 	}
 	option := knownSetting(settings.XMLOption)
-	if !option.Valid() && !value.IsDocument() {
-		return checkruntime.MakeXmlKnowledge(checkruntime.MakeBoolValue(false), checkruntime.MakeBoolValue(true))
+	if option == XMLOptionContent {
+		return WrapXML(value)
 	}
-	if option == XMLOptionDocument {
-		if refused, ok := value.documentRefusal(); ok {
-			return checkruntime.XmlValue{Kind: checkruntime.XmlValueError, Error: refused}
-		}
+	document, decided := value.documentAnswer()
+	switch {
+	case !decided:
+		return checkruntime.MakeXmlKnowledge(checkruntime.BoolUnknown(), checkruntime.MakeBoolValue(true))
+	case document:
+		return WrapXML(value)
+	case option == XMLOptionDocument:
+		return checkruntime.XmlValue{Kind: checkruntime.XmlValueError, Error: value.documentRefusal()}
 	}
-	return WrapXML(value)
+	return checkruntime.MakeXmlKnowledge(checkruntime.MakeBoolValue(false), checkruntime.MakeBoolValue(true))
 }
 
 // registerXML has a type map exchange xml as text alone: the server reads the binary form in the

@@ -24,7 +24,12 @@ import {
 } from '../../tools/check-rust/parity.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import {
+  expectRefusedAsServer,
+  publicValueConstructors,
+  withValues,
+} from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 
 it('matches owned vectors and binary-origin queries through Rust and public Go and TypeScript validators without storage or encoding context', async () => {
@@ -459,12 +464,11 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
       const module = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
       return {
         bundle,
-        module,
         api: evaluating(module),
         runtime: await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href),
       }
     }
-    const { bundle: tsBundle, module, api, runtime } = await compile('public-ts', context)
+    const { bundle: tsBundle, api, runtime } = await compile('public-ts', context)
     // Reading non-ASCII text depends on the server encoding, and whether the server refuses a NUL
     // byte on the client encoding, which the bundle above leaves undeclared; one declaring them
     // reads such text as the server does.
@@ -477,10 +481,15 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
     ).api
     const internal = internalCheckRows(tsBundle.checks, runtime)
     type Result = CheckResult
+    // The columns' texts are values the server sent, which hold any text it may send.
+    const { tsquery, tsqueryRead, tsquerySendable, tsvector, tsvectorRead, tsvectorSendable } =
+      await publicValueConstructors()
+    const values = (row: Record<string, unknown>) =>
+      withValues(row, { item: tsvectorRead, reference: tsqueryRead })
     const results = (bundle: typeof api, row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         bundle
-          .evaluatePublicVectorRowsChecks(row)
+          .evaluatePublicVectorRowsChecks(values(row))
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     const evaluate = (row: Record<string, unknown>) => results(api, row)
@@ -567,12 +576,22 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
       bypass: false,
     })
     // Text the input functions reject fails every check that reads it.
-    for (const text of storedOnly)
-      for (const column of ['item', 'reference'])
-        await matchesServer({ ...publicBase, [column]: text })
-    for (const reference of ['a', 'a &', 'a <0> b'])
+    await expectRefusedAsServer(pg, 'tsquery', tsquery, ['a &'])
+    await expectRefusedAsServer(pg, 'tsvector', tsvector, ["'unterminated"])
+    // What the server prints of one type may be no text of the other at all.
+    const sendable = {
+      item: [...storedOnly].filter(tsvectorSendable),
+      reference: [...storedOnly].filter(tsquerySendable),
+    }
+    const unsent = (texts: readonly string[]) =>
+      [...storedOnly].filter((text) => !texts.includes(text))
+    await expectRefusedAsServer(pg, 'tsvector', tsvector, unsent(sendable.item))
+    await expectRefusedAsServer(pg, 'tsquery', tsquery, unsent(sendable.reference))
+    for (const column of ['item', 'reference'] as const)
+      for (const text of sendable[column]) await matchesServer({ ...publicBase, [column]: text })
+    for (const reference of ['a', 'a <16385> b', 'a <0> b'])
       await matchesServer({ ...publicBase, reference })
-    for (const item of ['a:1', 'a:0', "'unterminated"]) await matchesServer({ ...publicBase, item })
+    for (const item of ['a:1', 'a:0']) await matchesServer({ ...publicBase, item })
     // The server refuses text with a NUL byte in the client encoding before any input reads it.
     for (const column of ['item', 'reference'])
       await matchesServer({ ...publicBase, [column]: 'a\0' })
@@ -636,10 +655,12 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
         () => evaluate({ ...publicBase, item: bad }),
         JSON.stringify(bad, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
-    // UTF-8, which drivers send text in, has no lone surrogate.
-    expect(module.evaluatePublicVectorRowsChecks({ ...publicBase, item: '\ud800' })).toEqual(
-      malformedInput('item'),
+    // A plain text is no value of the type.
+    expect(() => api.evaluatePublicVectorRowsChecks({ ...values(publicBase), item: 'a' })).toThrow(
+      TypeError,
     )
+    // UTF-8, which drivers send text in, has no lone surrogate, so no value is made of one.
+    expect(() => tsvector('\ud800')).toThrow('invalid byte sequence for encoding "UTF8"')
     // Every stored value of the matrix, including those only binary input stores, those whose
     // stored size the caller did not supply and unknown or failed operands, decides through the
     // entries as the server did.

@@ -3560,7 +3560,8 @@ function checkRustXml(row: object, name: string, clientUtf8: boolean, serverEnco
   const refused = checkRustTextRefusal(_checkRustXmlCodec.xmlText(value), name, clientUtf8, checkRustCarriedEncoding(serverEncoding, _checkRustXmlCodec.xmlEncoding(value)))
   if (refused) return refused
   const sent = _checkRustXmlCodec.sentXml(value, xmlOption === 1 ? 'document' : xmlOption === 2 ? 'content' : undefined)
-  if (sent === undefined) return new CheckReadFault({ kind: 'database', waits: ['xmlOption'], message: 'Whether the server takes the value given for ' + name + ', which is no xml document, depends on the xmloption of the session, which is not known.' }, name)
+  if (sent === 'library') return new CheckReadFault({ kind: 'database', waits: [], message: 'Whether the server takes the value given for ' + name + ' as an xml document depends on the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark.' }, name)
+  if (sent === 'option') return new CheckReadFault({ kind: 'database', waits: ['xmlOption'], message: 'Whether the server takes the value given for ' + name + ', which is no xml document, depends on the xmloption of the session, which is not known.' }, name)
   return sent.kind === 'Error' ? checkRustErrorFault(sent.value) : sent
 }
 function checkRustCarriedEncoding(serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1', carried: { readonly value: 'UTF8' | 'SQL_ASCII' | 'LATIN1' } | undefined): boolean | 'SQL_ASCII' | 'LATIN1' {

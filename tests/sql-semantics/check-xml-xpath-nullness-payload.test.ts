@@ -18,6 +18,7 @@ import {
   serverCheckResults,
   type CheckResult,
 } from '../support/check-server-results.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 
@@ -97,7 +98,8 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
       generated.evaluatePublicXmlNullPayloadsChecks(input)
     const quoted = (value: string) => `"${value.replace(/["\\]/gu, (c) => '\\' + c)}"`
     const arrayText = (value: string | null) => `{${value === null ? 'NULL' : quoted(value)}}`
-    // Public XML is the server's text, so each value decides what PostgreSQL decides for it.
+    const { xml } = await publicValueConstructors()
+    // Each public value decides what PostgreSQL decides for it.
     const mismatches: ReturnType<typeof differingChecks> = []
     for (const [x, expected] of [
       ['<a/>', '<a/>'],
@@ -105,10 +107,11 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
       ['<a/><b/>', '0.3333333333333333'],
       [null, '0.3333333333333333'],
     ] as const) {
+      const value = x === null ? null : xml(x)
       const results = evaluate({
-        x,
-        xs: [x],
-        r: { x, xs: [x] },
+        x: value,
+        xs: [value],
+        r: { x: value, xs: [value] },
         expected,
         bad: '<broken',
       })

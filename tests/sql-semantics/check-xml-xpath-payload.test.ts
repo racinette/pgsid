@@ -14,7 +14,8 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
+import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 
 it('evaluates public XPath XML payloads and recovers query-invariant rendered storage in Go and TypeScript', async () => {
@@ -92,6 +93,7 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
     })
     const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
     const generated = evaluating(module)
+    const { xml, xmlRead } = await publicValueConstructors()
     type Result = {
       constraint: string
       result: CheckResult
@@ -207,10 +209,10 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
         if (error) await expect(native).rejects.toMatchObject({ code: error })
         else await native
         inserts++
-        // The public value is the stored value's text, read through the input function.
-        const row = { v: input.storage, path, expected, found, amount, bypass: false }
+        // The public value holds the stored value's text.
+        const row = { v: xmlRead(input.storage), path, expected, found, amount, bypass: false }
         for (const check of evaluate(row)) {
-          const shown = JSON.stringify([row, check.constraint])
+          const shown = JSON.stringify([input.storage, row, check.constraint])
           if (error)
             expect(check.result, shown).toMatchObject({
               ok: false,
@@ -238,19 +240,20 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
       })
     for (const check of evaluate({ ...unsupplied, bypass: true }))
       expect(check.result).toEqual({ ok: true, value: true })
-    for (const check of evaluate({ ...unsupplied, v: '<r/>' }))
+    for (const check of evaluate({ ...unsupplied, v: xmlRead('<r/>') }))
       expect(check.result).toEqual({ ok: true, value: true })
     // The server refuses a NUL byte in the UTF8 session before it reads any check.
     await expect(
       pg.query('INSERT INTO xpath_payloads(v) VALUES ($1)', ['\0']),
     ).rejects.toMatchObject({ code: '22021' })
     for (const bypass of [false, true])
-      for (const check of evaluate({ ...unsupplied, v: '\0', bypass }))
+      for (const check of evaluate({ ...unsupplied, v: xmlRead('\0'), bypass }))
         expect(check.result).toEqual({
           ok: false,
           error: expect.objectContaining({ kind: 'sql', code: '22021' }),
         })
     for (const v of [
+      '<r/>',
       { kind: 'Value', value: '<r/>' },
       { kind: 'RenderedText', value: '<r/>' },
       { kind: 'Value', value: '\0' },
@@ -259,17 +262,8 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
       const row = { v, path: '/*', expected: '<r/>', found: true, amount: 1, bypass: false }
       expect(() => evaluate(row)).toThrow(TypeError)
     }
-    // UTF-8, which drivers send text in, has no lone surrogate.
-    expect(
-      module.evaluatePublicXpathPayloadsChecks({
-        v: '\ud800',
-        path: '/*',
-        expected: '<r/>',
-        found: true,
-        amount: 1,
-        bypass: false,
-      }),
-    ).toEqual(malformedInput('v'))
+    // UTF-8, which drivers send text in, has no lone surrogate, so no value is made of one.
+    expect(() => xml('\ud800')).toThrow('invalid byte sequence for encoding "UTF8"')
     await writeGoModule(root, 'xpathpayload')
     await writeFile(
       join(root, 'schema/public/check_results_test.go'),

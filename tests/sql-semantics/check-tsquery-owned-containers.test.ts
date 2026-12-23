@@ -42,6 +42,7 @@ import {
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors, withValues } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 
 it('validates owned tsquery arrays and record fields through native INSERTs and public Go and TypeScript inputs', async () => {
@@ -258,10 +259,22 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
       throw new Error(e.stdout + e.stderr)
     })
     const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href))
-    const evaluate = (row: unknown): Record<string, unknown> =>
+    // The columns' texts are values the server sent.
+    const { tsqueryRead } = await publicValueConstructors()
+    const values = (row: Record<string, unknown>) => ({
+      ...withValues(row, { items: tsqueryRead, reference: tsqueryRead, needle: tsqueryRead }),
+      bundle:
+        row.bundle === null
+          ? null
+          : withValues(row.bundle as Record<string, unknown>, {
+              head: tsqueryRead,
+              items: tsqueryRead,
+            }),
+    })
+    const evaluate = (row: Record<string, unknown>): Record<string, unknown> =>
       Object.fromEntries(
         api
-          .evaluatePublicOwnedVectorsChecks(row)
+          .evaluatePublicOwnedVectorsChecks(values(row))
           .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
       )
     // Public tsqueries are the server's text, in lists that start at 1 with the one dimension the
@@ -314,6 +327,16 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
       expect(() =>
         evaluate({ items, reference: [], needle: null, bypass: false, bundle: null }),
       ).toThrow(TypeError)
+    // A plain text is no value of the type.
+    expect(() =>
+      api.evaluatePublicOwnedVectorsChecks({
+        items: ['a'],
+        reference: [],
+        needle: null,
+        bypass: false,
+        bundle: null,
+      }),
+    ).toThrow(TypeError)
     // Stored queries go to the evaluator entries directly: a list starting at -3, cells whose
     // wire bytes are unknown, and malformed stored queries.
     const checkRuntime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)

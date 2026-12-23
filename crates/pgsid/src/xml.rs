@@ -12,7 +12,7 @@ use super::server_encoding::{of_settings, HoldsEncoding};
 use super::settings::XmlOption;
 use super::temporal::accepts_base;
 use super::wrap::encoding_argument;
-use super::{ServerEncoding, Settings, SqlError};
+use super::{unanswered, ServerEncoding, Settings, SqlError};
 
 type BoxError = Box<dyn Error + Sync + Send>;
 
@@ -34,7 +34,7 @@ pub struct Xml {
     // The text the server stores, or the one it sent, which it prints without some declarations.
     text: String,
     received: bool,
-    document: OnceLock<bool>,
+    document: OnceLock<Option<bool>>,
 }
 
 impl Xml {
@@ -42,17 +42,20 @@ impl Xml {
     /// and processing instructions beside it. The text is kept as written.
     ///
     /// What the server refuses is refused with its error, without the parser's detail. Panics where
-    /// the settings do not have the server's encoding.
+    /// the settings do not have the server's encoding, or where the server's XML library may refuse
+    /// the text: for a byte order mark it begins with, or for the encoding its declaration names,
+    /// unless that is `UTF-8`, `UTF-16`, `ISO-8859-1` or `US-ASCII`.
     #[track_caller]
     pub fn document(settings: &Settings, value: &str) -> Result<Self, SqlError> {
         let read = Self::parsed(settings, value, true)?;
-        let _ = read.document.set(true);
+        let _ = read.document.set(Some(true));
         Ok(read)
     }
 
     /// The content of a text, read as `XMLPARSE(CONTENT …)` reads it: elements and text side by
     /// side, or nothing, and a document too. The text is kept as written. It refuses and panics as
-    /// [`Xml::document`] does.
+    /// [`Xml::document`] does, but a declaration may name any encoding unless the text has a DOCTYPE,
+    /// and a byte order mark is text.
     #[track_caller]
     pub fn content(settings: &Settings, value: &str) -> Result<Self, SqlError> {
         Self::parsed(settings, value, false)
@@ -68,15 +71,21 @@ impl Xml {
                 Ok(Self { encoding: Some(encoding), text, received: false, document: OnceLock::new() })
             }
             runtime::XmlValue::Error(error) => Err(crate::check::refusal(error)),
-            _ => unreachable!("a text is well formed or not"),
+            _ => library_decides("xml"),
         }
     }
 
-    /// Whether the value is one document, as the server's `IS DOCUMENT` tells.
+    /// Whether the value is one document, as the server's `IS DOCUMENT` tells. Panics where the
+    /// server's XML library may refuse the text, as [`Xml::document`] does.
+    #[track_caller]
     pub fn is_document(&self) -> bool {
+        self.document_answer().unwrap_or_else(|| library_decides("IS DOCUMENT"))
+    }
+    // Whether the value is a document, or nothing where the server's XML library decides.
+    pub(crate) fn document_answer(&self) -> Option<bool> {
         *self.document.get_or_init(|| match operations::xml_is_document_context(self.payload(), true) {
-            runtime::BoolValue::Value(document) => document,
-            _ => unreachable!("a text is a document or not"),
+            runtime::BoolValue::Value(document) => Some(document),
+            _ => None,
         })
     }
 
@@ -99,9 +108,10 @@ impl Xml {
         self.encoding
     }
     // The error a session of the settings reads the value with, whose `xmloption` is `document` and
-    // the value none; nothing where it takes the value, or where the option is not known.
+    // the value none; nothing where it takes the value, or where the option is not known or the server's
+    // XML library decides.
     pub(crate) fn reading_refusal(&self, settings: &Settings) -> Option<runtime::SqlError> {
-        if settings.xml_option != Some(XmlOption::Document) || self.is_document() {
+        if settings.xml_option != Some(XmlOption::Document) || self.document_answer() != Some(false) {
             return None;
         }
         match operations::xml_from_text_context(runtime::make_text_value(&self.text), 1, true) {
@@ -109,6 +119,11 @@ impl Xml {
             _ => unreachable!("content that is no document is not read as one"),
         }
     }
+}
+
+#[track_caller]
+fn library_decides(name: &str) -> ! {
+    unanswered(name, "The server's XML library decides whether it takes the text: it may refuse the encoding the declaration names, or a byte order mark.", &[], None)
 }
 
 /// What the server prints: the text, without a declaration of version 1.0 or an encoding alone.

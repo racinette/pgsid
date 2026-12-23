@@ -24,7 +24,12 @@ import {
 } from '../../tools/check-rust/parity.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import {
+  expectRefusedAsServer,
+  publicValueConstructors,
+  withValues,
+} from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 
 it('constructs owned query trees, preserves identity sizes and rebuilds known metadata through public Go and TypeScript validators', async () => {
@@ -330,10 +335,14 @@ it('constructs owned query trees, preserves identity sizes and rebuilds known me
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
     type Result = CheckResult
+    // The columns' texts are values the server sent, which hold any text it may send.
+    const { tsqueryRead, tsquery } = await publicValueConstructors()
+    const values = (row: Record<string, unknown>) =>
+      withValues(row, { item: tsqueryRead, reference: tsqueryRead })
     const evaluate = (row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         api
-          .evaluatePublicQueryRowsChecks(row)
+          .evaluatePublicQueryRowsChecks(values(row))
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     // Each constraint evaluated by the server over the same parameters; a parameter a check does
@@ -421,20 +430,11 @@ it('constructs owned query trees, preserves identity sizes and rebuilds known me
         ]),
       ),
     )
+    // Text that is no tsquery at all makes no value.
+    await expectRefusedAsServer(pg, 'tsquery', tsquery, ['a &', '(a', 'a:Z', '!', "'a'b"])
     // Text the tsquery input rejects fails every check that reads it, as does text with a NUL
     // byte, which the server refuses in the client encoding before any input function reads it.
-    for (const item of [
-      'a\0',
-      'a',
-      'a &',
-      '(a',
-      'a:Z',
-      '!',
-      'a <0> b',
-      'a <16385> b',
-      "'a'b",
-      ...storedOnly,
-    ])
+    for (const item of ['a\0', 'a', 'a <0> b', 'a <16385> b', ...storedOnly])
       expect({ item, results: evaluate({ ...publicBase, item }) }).toEqual({
         item,
         results: await server({ ...publicBase, item }),
@@ -494,10 +494,12 @@ it('constructs owned query trees, preserves identity sizes and rebuilds known me
         () => evaluate({ ...publicBase, item: bad }),
         JSON.stringify(bad, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
-    // UTF-8, which drivers send text in, has no lone surrogate.
-    expect(module.evaluatePublicQueryRowsChecks({ ...publicBase, item: '\ud800' })).toEqual(
-      malformedInput('item'),
+    // A plain text is no value of the type.
+    expect(() => api.evaluatePublicQueryRowsChecks({ ...values(publicBase), item: 'a' })).toThrow(
+      TypeError,
     )
+    // UTF-8, which drivers send text in, has no lone surrogate, so no value is made of one.
+    expect(() => tsquery('\ud800')).toThrow('invalid byte sequence for encoding "UTF8"')
     // Unknown and failed items handed to the evaluator directly.
     const stored = (input: Input) =>
       input.kind === 'Value' && typeof input.value === 'object'

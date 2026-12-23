@@ -14,6 +14,15 @@ pub fn xml_from_storage_text(input: TextValue) -> XmlValue {
     xml_unresolved(unresolved_flavor)
 }
 
+// Whether a text is well formed, Unknown where the server's XML library decides.
+fn xml_well_formed_answer(input: &str, document: bool) -> BoolValue {
+    let valid = xml_well_formed(input, document);
+    if valid && xml_library_decides(input, document) {
+        return BoolValue::Unknown;
+    }
+    BoolValue::Value(valid)
+}
+
 fn xml_text_encoding_available(input: &str, utf8: bool) -> bool {
     if utf8 { return true; };
     let characters: Vec<char> = input.chars().collect();
@@ -35,7 +44,7 @@ pub fn xml_from_text_context(input: TextValue, mode: i32, utf8: bool) -> XmlValu
     if let TextValue::Value(value) = input {
         if xml_text_encoding_available(value.as_str(),utf8) == false { return xml_unresolved(resolution_context(unresolved_flavor)); };
         if mode == 0 {
-            if xml_well_formed(value.as_str(),true) && xml_well_formed(value.as_str(),false) {
+            if xml_well_formed_answer(value.as_str(),true) == BoolValue::Value(true) && xml_well_formed(value.as_str(),false) {
                 return make_xml_value(value.as_str());
             };
             // Text well-formed in only one mode waits on the session's XML option.
@@ -117,6 +126,7 @@ pub fn xml_from_text_utf8(input: TextValue, document: bool) -> XmlValue {
             };
             return XmlValue::Error(make_sql_error_message(SQLSTATE_INVALID_XML_CONTENT, "invalid XML content"));
         };
+        if xml_library_decides(value.as_str(), document) { return xml_unresolved(resolution_context(unresolved_flavor)); };
         return make_xml_value(value.as_str());
     };
     xml_unresolved(unresolved_flavor)
@@ -227,7 +237,7 @@ pub fn xml_is_document_utf8(input: XmlValue) -> BoolValue {
     if let XmlValue::Error(error) = input { return BoolValue::Error(error); };
     if let XmlValue::Null = input { return BoolValue::Null; };
     if let XmlValue::Value(value) = input {
-        return BoolValue::Value(xml_well_formed(value.as_str(), true));
+        return xml_well_formed_answer(value.as_str(), true);
     };
     if let XmlValue::RenderedText(value) = input {
         if xml_well_formed(value.as_str(), true) == false {
@@ -319,9 +329,9 @@ pub fn sql__pg_catalog__xml_is_well_formed__wikq(input: TextValue, mode: i32) ->
     if mode == 2 { return xml_well_formed_value(input,false); };
     if mode != 0 { return bool_unresolved(unresolved_flavor); };
     if let TextValue::Value(value) = input {
-        let document = xml_well_formed(value.as_str(),true);
-        let content = xml_well_formed(value.as_str(),false);
-        if document == content { return BoolValue::Value(document); };
+        let document = xml_well_formed_answer(value.as_str(),true);
+        let content = xml_well_formed_answer(value.as_str(),false);
+        if document == content { return document; };
         // Text well-formed in only one mode waits on the session's XML option.
         return bool_unresolved(resolution_context(unresolved_flavor));
     };

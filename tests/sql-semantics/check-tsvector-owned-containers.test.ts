@@ -38,7 +38,12 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import {
+  expectRefusedAsServer,
+  publicValueConstructors,
+  withValues,
+} from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 
 it('validates owned tsvector arrays and record fields through native INSERTs and public Go and TypeScript inputs', async () => {
@@ -289,10 +294,18 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
     })
     const module = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
     const api = evaluating(module)
+    // The columns' texts are values the server sent, which hold any text it may send.
+    const { tsvector, tsvectorRead } = await publicValueConstructors()
+    const values = (row: unknown) =>
+      withValues(row as Record<string, unknown>, {
+        items: tsvectorRead,
+        reference: tsvectorRead,
+        needle: tsvectorRead,
+      })
     const evaluate = (row: unknown): Record<string, unknown> =>
       Object.fromEntries(
         api
-          .evaluatePublicOwnedVectorsChecks(row)
+          .evaluatePublicOwnedVectorsChecks(values(row))
           .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
       )
     // Public tsvectors are the server's text, so each public row decides what PostgreSQL decides.
@@ -308,9 +321,11 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
       }
     // Two samples have no public value: one starts at -3, one has two dimensions.
     expect(publicRows).toBe(10)
+    // Text that is no tsvector at all makes no value.
+    await expectRefusedAsServer(pg, 'tsvector', tsvector, ["'a", 'a:1E', "'a\\'"])
     const quoted = (value: string) => `"${value.replace(/["\\]/gu, (c) => '\\' + c)}"`
     const mismatches: ReturnType<typeof differingChecks> = []
-    for (const items of [["'a", 'z:1A'], ['a:0'], ['a:1E'], ['z a'], ['a:16384'], ["'a\\'"]]) {
+    for (const items of [['a:0'], ['z a'], ['a:16384'], ['a:0', 'z:1A']]) {
       const row = { items, reference: ['a', 'z:1A'], needle: 'a', bypass: false }
       mismatches.push(
         ...differingChecks(
@@ -389,10 +404,12 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
     }
     for (const bad of [1, a])
       expect(() => evaluate({ ...cases[0]!.public, items: [bad] }), String(bad)).toThrow(TypeError)
-    // UTF-8, which drivers send text in, has no lone surrogate.
-    expect(
-      module.evaluatePublicOwnedVectorsChecks({ ...cases[0]!.public, items: ['\ud800'] }),
-    ).toEqual(malformedInput('items'))
+    // A plain text is no value of the type.
+    expect(() =>
+      api.evaluatePublicOwnedVectorsChecks({ ...values(cases[0]!.public), items: ['a'] }),
+    ).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate, so no value is made of one.
+    expect(() => tsvector('\ud800')).toThrow('invalid byte sequence for encoding "UTF8"')
     // The server refuses a parameter whose text has a NUL byte when the client encoding is UTF8,
     // before any expression reads it, which these checks leave undeclared: every check that reads
     // the array, its NULL test included, waits on the server.

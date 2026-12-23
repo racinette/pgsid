@@ -266,6 +266,12 @@ that reads the parameter follows the option the settings have: `document`
 refuses the content as the server does, before anything is sent, `content` takes
 it, and where the option is not known the check is left to the server.
 
+A server's XML library may refuse a document for a byte order mark, or for any
+encoding its declaration names but `UTF-8`, `UTF-16`, `ISO-8859-1`, `US-ASCII`
+and `ASCII`: it may lack `LATIN1`. Parsing such a document or asking whether a
+value is one panics as unanswered, and a check is left to the server. Content
+without a DOCTYPE may have either.
+
 ## Text-like values
 
 A jsonpath and an ACL item are held as the server's text and sent as text, which

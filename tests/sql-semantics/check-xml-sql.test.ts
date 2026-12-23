@@ -121,6 +121,11 @@ it('binds XML SQL values, captured literals, casts and explicit syntax with nati
           }
         }
         const decoded = expected === null ? null : Buffer.from(expected, 'hex').toString('utf8')
+        // Not every version of the server's XML library takes a document that begins with a byte order mark.
+        const undecided =
+          sample.v?.startsWith('\ufeff') &&
+          ['document', 'is_document', 'checked_domain'].includes(name) &&
+          outcome.kind !== 'Error'
         const row: Row = {
           v: value(sample.v),
           s: value(sample.s),
@@ -141,7 +146,11 @@ it('binds XML SQL values, captured literals, casts and explicit syntax with nati
         else await insert
         nativeInserts++
         for (const origin of ['source', 'stored'])
-          fixtures.push({ name: name + '_' + origin, row, expected: outcome })
+          fixtures.push({
+            name: name + '_' + origin,
+            row,
+            expected: undecided ? { kind: 'Unknown' } : outcome,
+          })
         if (expected !== null && outcome.kind !== 'Error') {
           await expect(
             pg.query('INSERT INTO xml_checks VALUES($1::text::xml,$2,$3,$4,false)', [
@@ -156,7 +165,7 @@ it('binds XML SQL values, captured literals, casts and explicit syntax with nati
             fixtures.push({
               name: name + '_' + origin,
               row: { ...row, expected: value('different') },
-              expected: { kind: 'False' },
+              expected: { kind: undecided ? 'Unknown' : 'False' },
             })
         }
         reference.push({ name, sample, expected: decoded, outcome })

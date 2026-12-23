@@ -6,6 +6,7 @@ const XPATH_SQL_INPUT: i32 = 9;
 const XPATH_SQL_ENCODING: i32 = 10;
 const XPATH_SQL_STORAGE: i32 = 11;
 const XPATH_SQL_NAMESPACES: i32 = 12;
+const XPATH_SQL_LIBRARY: i32 = 14;
 
 #[derive(Clone)]
 #[doc(hidden)]
@@ -39,6 +40,7 @@ fn xpath_requirement_state(state: i32) -> i32 {
     if state == XPATH_SQL_STORAGE { return 128; };
     if state == XPATH_SQL_NAMESPACES { return 256; };
     if state == XPATH_NUMBER_MATH_LIBRARY { return 1024; };
+    if state == XPATH_SQL_LIBRARY { return 2048; };
     if state == XPATH_SQL_INPUT { return -1; };
     0
 }
@@ -135,6 +137,7 @@ pub(crate) fn xpath_sql_execute_profile(expression: TextValue, input: XmlValue, 
         };
         let content = xml_query_content(source.as_str());
         if xml_query_well_formed(content.as_str()) == false { return xpath_sql_error(make_sql_error_message(SQLSTATE_INVALID_XML_DOCUMENT, "could not parse XML document")); };
+        if xml_query_library_decides(content.as_str()) { return xpath_sql_unknown(XPATH_SQL_LIBRARY); };
         let document = xpath_document_parse(content.as_str()); let tree = document.tree; let graph = document.graph;
         if graph.ids.valid == false || xml_query_names_valid(&tree) == false { return xpath_sql_error(make_sql_error_message(SQLSTATE_INVALID_XML_DOCUMENT, "could not parse XML document")); };
         let mut namespaces = xpath_namespaces_empty(); let mut index: usize = 0;

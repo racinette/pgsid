@@ -296,7 +296,11 @@ func checkPublicXml(value pgsid.XML, settings pgsid.Settings) (checkruntime.XmlV
   raw, _ := value.Value()
   text, message := checkPublicTextValue(raw.(string), pgsid.ValueSettings(settings, value))
   read := pgsid.InputXML(settings, text, value)
-  if read.Kind == checkruntime.XmlValueNonNull { return checkruntime.XmlUnknown(), checkReadNote{message: checkXMLOption}, true }
+  if read.Kind == checkruntime.XmlValueNonNull {
+    message := checkXMLOption
+    if read.NonNull.Document.Kind != checkruntime.BoolValueValue { message = checkXMLLibrary }
+    return checkruntime.XmlUnknown(), checkReadNote{message: message}, true
+  }
   return read, checkReadNote{message: message}, true
 }`,
   },

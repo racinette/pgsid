@@ -227,6 +227,11 @@ it.each([
               value: { state: parseInt((error as { code: string }).code, 36) },
             }
           }
+          // Not every version of the server's XML library takes a document that begins with a byte order mark.
+          const undecided =
+            raw?.startsWith('\ufeff') &&
+            (name === 'document' || name === 'domain') &&
+            outcome.kind !== 'Error'
           const row: Row = {
             v: value(raw),
             selector: value(selector),
@@ -244,7 +249,11 @@ it.each([
           else await insert
           inserts++
           for (const origin of ['source', 'stored'])
-            fixtures.push({ name: name + '_' + origin, row, expected: outcome })
+            fixtures.push({
+              name: name + '_' + origin,
+              row,
+              expected: undecided ? { kind: 'Unknown' } : outcome,
+            })
           if (outcome.kind !== 'Error') {
             await expect(
               pg.query('INSERT INTO xml_indent_values SELECT v,$1,$2,false FROM xml_oracle', [
@@ -257,7 +266,7 @@ it.each([
               fixtures.push({
                 name: name + '_' + origin,
                 row: { ...row, expected: value((expected ?? '') + 'wrong') },
-                expected: { kind: 'False' },
+                expected: { kind: undecided ? 'Unknown' : 'False' },
               })
           }
           await pg.query('INSERT INTO xml_indent_values SELECT v,$1,$2,true FROM xml_oracle', [

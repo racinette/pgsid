@@ -646,18 +646,19 @@ export function rustInputReadings(
           pattern: { kind: 'path', path: [...runtime(rustType), 'Unimplemented'] },
           body: rust.call(rust.stdValue('Some'), path(...subject.checks, 'Fault', 'Unsupported')),
         },
-        // An xml value known only not to be NULL is one the session's XML option may refuse.
+        // An xml value known only not to be NULL is one the session's XML option, or the server's XML
+        // library, may refuse.
         ...(rustType === 'XmlValue'
           ? [
               {
                 pattern: {
                   kind: 'tuple-struct' as const,
                   path: [...runtime(rustType), 'NonNull'],
-                  items: [{ kind: 'wild' as const }],
+                  items: [rust.binding('known')],
                 },
                 body: rust.call(
                   rust.stdValue('Some'),
-                  path(...subject.checks, 'Fault', 'XmlOption'),
+                  rust.call(path(...subject.checks, 'xml_fault'), rust.ident('known')),
                 ),
               },
             ]
