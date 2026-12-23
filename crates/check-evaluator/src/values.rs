@@ -4047,6 +4047,28 @@ pub fn make_tsquery_value(input: TsqueryPayload) -> TsqueryValue {
     TsqueryValue::Value(input)
 }
 
+// Whether two queries are one tree: the same operators over the same operands in the same order, at
+// the same distances, and each term with the same lexeme, weights and prefix mark. A payload has its
+// nodes in one order, each after its operands, so equal trees have equal nodes.
+pub fn tsquery_identical(left: &TsqueryPayload, right: &TsqueryPayload) -> bool {
+    if left.nodes.len() != right.nodes.len() {
+        return false;
+    };
+    let mut index: usize = 0;
+    while index < left.nodes.len() {
+        let a = left.nodes[index].clone();
+        let b = right.nodes[index].clone();
+        if a.kind != b.kind || a.text != b.text || a.weight != b.weight || a.prefix != b.prefix {
+            return false;
+        };
+        if a.distance != b.distance || a.left != b.left || a.right != b.right {
+            return false;
+        };
+        index += 1;
+    }
+    true
+}
+
 pub fn tsquery_is_null(input: TsqueryValue) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
     if let TsqueryValue::Unknown = input { unresolved_flavor = 1; };

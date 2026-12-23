@@ -1,3 +1,5 @@
+import type { DescribedType } from '../../contract-gate.js'
+import { reachedTypes } from '../shared/reached-types.js'
 import type {
   CatalogSnapshot,
   ColumnInfo,
@@ -95,14 +97,12 @@ const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImpo
   refcursor: { type: 'string' },
   text: { type: 'string' },
   varchar: { type: 'string' },
-  xml: { type: 'string' },
   // Types whose public value is their text, as the server writes it.
   aclitem: { type: 'string' },
   jsonpath: { type: 'string' },
   pg_lsn: { type: 'string' },
   pg_snapshot: { type: 'string' },
   tid: { type: 'string' },
-  tsquery: { type: 'string' },
   txid_snapshot: { type: 'string' },
   regclass: { type: 'string' },
   regcollation: { type: 'string' },
@@ -144,9 +144,11 @@ const pgsidTypes: Readonly<Record<string, string>> = {
   timestamp: 'Timestamp',
   timestamptz: 'Timestamptz',
   timetz: 'Timetz',
+  tsquery: 'Tsquery',
   tsvector: 'Tsvector',
   uuid: 'UUID',
   varbit: 'Varbit',
+  xml: 'XML',
   xid: 'XID',
   xid8: 'XID8',
 }
@@ -225,6 +227,17 @@ function goMappingOf(pgType: string, config: Config) {
     (pgCatalog ? mappings[`pg_catalog.${alias}`] : undefined)
   return { mappings, unmodified, schema, unqualified, alias, mapping }
 }
+
+// The OIDs of the types whose values carry the encoding of the server they were read from: xml,
+// tsvector and tsquery.
+const encodedOids: ReadonlySet<number> = new Set([142, 3614, 3615])
+
+/** Whether a value of a described type is or holds one that carries its server's encoding. */
+export const goEncodedReached = (
+  types: readonly DescribedType[] | undefined,
+  oid: number | undefined,
+): boolean =>
+  oid !== undefined && reachedTypes(types ?? [], [oid]).some((type) => encodedOids.has(type.oid))
 
 // Whether the config maps the type, or for an array its elements, to a Go type of its choice.
 export const goTypeIsMapped = (pgType: string, config: Config): boolean =>

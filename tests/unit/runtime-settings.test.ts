@@ -510,8 +510,10 @@ describe("the packages' state", () => {
   it('has the package-level variables it had, and no other', () => {
     // The Go value code's: the infinite values of four types; the patterns of the server's text of
     // a timestamp and of an interval, which nothing changes; the pgx type map that element texts are
-    // written through, made on first use; and the time of the last version 7 uuid, which the server
-    // keeps for a session too, so that each is greater than the one before.
+    // written through, made on first use; the type a codec tells its targets by; what the evaluator
+    // does for each text search type; the state of the zero xml value; and the time of the last
+    // version 7 uuid, which the server keeps for a session too, so that each is greater than the one
+    // before.
     expect(
       Object.fromEntries(
         goFiles('go').flatMap((path) => {
@@ -523,9 +525,12 @@ describe("the packages' state", () => {
       'go/date.go': ['DateInfinity', 'DateNegInfinity'],
       'go/interval.go': ['postgresIntervalText', 'IntervalInfinity', 'IntervalNegInfinity'],
       'go/range.go': ['textMapOnce', 'textMap'],
+      'go/server_encoding.go': ['encodedTargetType'],
+      'go/text_search.go': ['tsvectorType', 'tsqueryType'],
       'go/timestamp.go': ['serverTimeText', 'TimestampInfinity', 'TimestampNegInfinity'],
       'go/timestamptz.go': ['TimestamptzInfinity', 'TimestamptzNegInfinity'],
       'go/uuid.go': ['uuidV7'],
+      'go/xml.go': ['emptyXML'],
     })
     expect(goFiles('go/null').flatMap((path) => goVariables(read(path)))).toEqual([])
     // The translated Go evaluator's are its tables, and no statement assigns one or an element
@@ -608,7 +613,10 @@ describe("the packages' state", () => {
       'timestamp.ts': ['payloadOf', 'made'],
       'timestamptz.ts': ['payloadOf', 'made'],
       'timetz.ts': ['payloadOf', 'made'],
+      'tsquery.ts': ['payloadOf', 'refusalOf', 'sentTextOf', 'encodingOf', 'received', 'made'],
+      'tsvector.ts': ['payloadOf', 'refusalOf', 'encodingOf', 'received', 'made'],
       'uuid.ts': ['payloadOf', 'made', 'lastMilliseconds', 'lastFraction'],
+      'xml.ts': ['storedText', 'encodingOf', 'documentOf', 'setDocument', 'made'],
     })
   })
 })

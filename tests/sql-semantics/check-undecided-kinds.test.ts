@@ -35,7 +35,7 @@ CREATE TABLE kinds (
   CONSTRAINT moods_present CHECK (cardinality(moods) > 0),
   CONSTRAINT n_positive CHECK (n > 0)
 );
-CREATE TABLE notes (x xml, CONSTRAINT x_present CHECK (x IS NOT NULL));
+CREATE TABLE notes (x jsonpath, CONSTRAINT x_present CHECK (x IS NOT NULL));
 CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
 CREATE TYPE keyspan AS RANGE (subtype = bytea);
 CREATE TABLE spans (span keyspan, CONSTRAINT span_present CHECK (span IS NOT NULL));

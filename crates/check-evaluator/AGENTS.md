@@ -599,6 +599,24 @@ import them. Keep schema-only helpers with their callables.
   the money wrapper. Run the money and raw write suites and money transfer
   INSERT world.
 
+- Text search payloads hold a vector's lexemes in the server's order with their
+  positions and weights, and a query's nodes with the root of its tree, each with
+  the bytes the server's native form takes. Reading text beyond ASCII needs a
+  UTF8 server, whose classes and lengths it is read by; ASCII text needs no
+  encoding, and a position past 32 bits waits on the C library. Input refuses
+  some text output writes, such as a lexeme a byte too long, so what the server
+  printed is read by a function of its own. The binary form prints without being
+  made a payload and in any encoding, since printing only quotes. Queries print
+  alike that differ in how they group a run of one operator, so identity compares
+  the trees. Run the text search boundary, public range and raw write suites.
+
+- XML payloads are the text the server stores, declaration included, or the text
+  it printed where only that is known. A mode tells whether text is read as a
+  document or as content; well-formedness does not turn on the server's encoding.
+  Printing drops a declaration of version 1.0 or an encoding alone, and one line
+  break after it. Values have no equality. Run the XML constructor, context and
+  write-input suites.
+
 - OID payloads retain unsigned 32-bit values in signed 64-bit carriers. Binary
   int4 casts reinterpret the low word; bigint casts validate the unsigned range.
   Comparisons use unsigned order and hashing preserves the low word. Text output

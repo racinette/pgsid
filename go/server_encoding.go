@@ -1,0 +1,163 @@
+package pgsid
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"reflect"
+
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+// The server's encoding as a value that carries it has it: from the settings where a constructor makes
+// it, and from its connection's where a row is read. A value read through a connection that does not
+// know it has the zero encoding, which only an operation that turns on it minds.
+
+// undecidedEncoding is the panic of an operation that turns on how the server holds a value's text.
+func undecidedEncoding(function string, encoding ServerEncoding) UnansweredError {
+	reason := "The server's encoding is not known."
+	if encoding.Valid() {
+		reason = "Text beyond ASCII is not evaluated under the server encoding " + encoding.String() + "."
+	}
+	return UnansweredError{Function: function, Reason: reason, Settings: []string{"serverEncoding"}}
+}
+
+// settledEncoding is the encoding a constructor of the type gives its value, of a string the server
+// can hold, or the server's error refusing it. It panics where the settings lack the encoding.
+func settledEncoding(name string, settings Settings, value string) (ServerEncoding, error) {
+	encoding := knownSetting(settings.ServerEncoding)
+	if !encoding.Valid() {
+		panic(undecidedEncoding(name, encoding))
+	}
+	if refused, _ := TextRefusal(value, settings); refused != nil {
+		return encoding, refused
+	}
+	return encoding, nil
+}
+
+// sameEncoding panics for an operation on values of two servers, which hold one text differently. A
+// value whose encoding is not known passes with any other.
+func sameEncoding(function string, left, right ServerEncoding) {
+	if left.Valid() && right.Valid() && left != right {
+		panic(UnansweredError{Function: function, Reason: "Its operands are of two server encodings, " + left.String() + " and " + right.String() + "."})
+	}
+}
+
+// EncodedValue is a value that carries the encoding of its server.
+type EncodedValue interface{ serverEncoding() ServerEncoding }
+
+// ValueSettings is the settings a value is checked under: those given, with the encoding the value
+// carries where they lack one. It is for generated code.
+func ValueSettings(settings Settings, value EncodedValue) Settings {
+	if encoding := value.serverEncoding(); !settings.ServerEncoding.Valid && encoding.Valid() {
+		settings.ServerEncoding = Null[ServerEncoding]{V: encoding, Valid: true}
+	}
+	return settings
+}
+
+// encodedCodec exchanges a value that carries the encoding of its server as the server's own form of
+// it, with the encoding of its type map's server, and any other Go type as the codec it holds does.
+// The types that hold the type keep a pointer to the codec, so the encoding given to it later is
+// theirs too.
+type encodedCodec struct {
+	pgtype.Codec
+	encoding ServerEncoding
+}
+
+// encodingHolder is an encodedCodec or a codec built on one.
+type encodingHolder interface{ setEncoding(ServerEncoding) }
+
+func (c *encodedCodec) setEncoding(encoding ServerEncoding) { c.encoding = encoding }
+
+type encodedSource interface {
+	EncodedValue
+	appendEncoded(connection ServerEncoding, format int16, to []byte) ([]byte, error)
+}
+type encodedTarget interface {
+	receiveEncoded(encoding ServerEncoding, format int16, raw []byte)
+}
+
+var encodedTargetType = reflect.TypeFor[encodedTarget]()
+
+// The null wrappers a type map takes apart itself where a codec has no plan for them.
+type nullWrapperTarget interface {
+	SQLTarget() any
+	SetSQLValid(bool)
+}
+type nullWrapperValue interface {
+	SQLValid() bool
+	SQLUnderlying() any
+}
+
+func (c *encodedCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, value any) pgtype.EncodePlan {
+	switch value.(type) {
+	case encodedSource:
+		return encodedPlan{c, format}
+	case nullWrapperValue:
+		return nil
+	}
+	return c.Codec.PlanEncode(m, oid, format, value)
+}
+
+func (c *encodedCodec) PlanScan(m *pgtype.Map, oid uint32, format int16, target any) pgtype.ScanPlan {
+	switch target.(type) {
+	case encodedTarget:
+		return encodedPlan{c, format}
+	case nullWrapperTarget:
+		return nil
+	}
+	// The type map takes a pointer to a pointer apart too, for the NULL it can hold.
+	if held := reflect.TypeOf(target); held != nil && held.Kind() == reflect.Pointer && held.Elem().Implements(encodedTargetType) {
+		return nil
+	}
+	return c.Codec.PlanScan(m, oid, format, target)
+}
+
+type encodedPlan struct {
+	codec  *encodedCodec
+	format int16
+}
+
+func (p encodedPlan) Encode(value any, to []byte) ([]byte, error) {
+	return value.(encodedSource).appendEncoded(p.codec.encoding, p.format, to)
+}
+
+func (p encodedPlan) Scan(from []byte, target any) error {
+	if from == nil {
+		return fmt.Errorf("cannot scan NULL into %T", target)
+	}
+	target.(encodedTarget).receiveEncoded(p.codec.encoding, p.format, from)
+	return nil
+}
+
+// RegisterServerEncoding gives the codecs of a type map the encoding of its connection's server,
+// which the values read through it then carry. It is for generated code; RegisterSettings gives it
+// with the settings.
+func RegisterServerEncoding(m *pgtype.Map, encoding Null[ServerEncoding]) {
+	registerTextSearch(m)
+	registerXML(m)
+	for _, oid := range []uint32{pgtype.TSVectorOID, tsqueryOID, pgtype.XMLOID} {
+		if known, ok := m.TypeForOID(oid); ok {
+			if codec, ok := known.Codec.(encodingHolder); ok {
+				codec.setEncoding(knownSetting(encoding))
+			}
+		}
+	}
+}
+
+// scanEncoded is the text database/sql or a type map without this package's codecs gives.
+func scanEncoded(target encodedTarget, source any) error {
+	switch source := source.(type) {
+	case string:
+		target.receiveEncoded(0, pgtype.TextFormatCode, []byte(source))
+	case []byte:
+		target.receiveEncoded(0, pgtype.TextFormatCode, source)
+	default:
+		return fmt.Errorf("cannot scan %T into %T", source, target)
+	}
+	return nil
+}
+
+func valueEncoded(value encodedSource) (driver.Value, error) {
+	text, err := value.appendEncoded(0, pgtype.TextFormatCode, nil)
+	return string(text), err
+}

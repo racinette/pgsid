@@ -67,8 +67,11 @@ client sharing the same settings and types; `commit` and `rollback` end one.
 A row a query returns, or a table's row, whose columns are built from a
 declared multirange is read by an async `from_row` that takes the client
 first, `from_row(&client, &row).await`, and looks the row's types up where the
-client's types lack them; every other `from_row` takes the row alone and reads
-it at once. A row of SQL the client runs itself reads such a column through
+client's types lack them. One with a column that is or holds a text search
+vector or query or XML takes the client first too and reads the row at once,
+giving those values the client's server encoding; `client.encoded(value)` gives
+it to a value of SQL the client runs itself. Every other `from_row` takes the
+row alone and reads it at once. A row of SQL the client runs itself reads such a column through
 `client.read_column(&row, index).await`, which looks its type up likewise. A
 value that fails to read from a column whose type the client rebuilt is
 `QueryError::Column`, naming the column; any other column fails as

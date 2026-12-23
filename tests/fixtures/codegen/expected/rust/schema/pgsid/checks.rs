@@ -106,14 +106,15 @@ fn domain_rejection(rejection: Rejection) -> ::pgsid::DomainRejection {
 
 /// How a given value's reading fails every check that reads it, before any check runs: with the
 /// error the server's input raises or a domain's rejection of one of its parts, undecided as only
-/// the database decides it, or as the server encoding decides its text, or with a value the
-/// evaluator does not read.
+/// the database decides it, or as the server encoding decides its text or the session's `xmloption`
+/// whether it takes it, or with a value the evaluator does not read.
 #[derive(Clone)]
 pub enum Fault {
     Error(SqlError),
     Rejected(Rejection),
     Database,
     Encoding,
+    XmlOption,
     Unsupported,
 }
 
@@ -233,6 +234,12 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, ::p
             waits: vec!["serverEncoding".to_owned()],
             reason: format!(
                 "How the server converts the text given for {input} depends on the server encoding, which is not known to be UTF8."
+            ),
+        },
+        Fault::XmlOption => ::pgsid::CheckFailure::Database {
+            waits: vec!["xmlOption".to_owned()],
+            reason: format!(
+                "Whether the server takes the value given for {input}, which is no xml document, depends on the xmloption of the session, which is not known."
             ),
         },
         Fault::Unsupported => ::pgsid::CheckFailure::Unsupported {
@@ -672,6 +679,7 @@ pub fn part(parts: &mut Parts, element: Result<ArrayElement, Fault>) -> ArrayEle
         Ok(ArrayElement::Error(error)) => Some(Fault::Error(error.clone())),
         Ok(ArrayElement::Unknown) => Some(Fault::Database),
         Ok(ArrayElement::Unimplemented) => Some(Fault::Unsupported),
+        Ok(ArrayElement::XmlNonNull(_)) => Some(Fault::XmlOption),
         Ok(_) => None,
         Err(fault) => Some(fault.clone()),
     };
@@ -749,6 +757,9 @@ pub fn domain_cell(
     };
     first_rejection(domain, owner, &decided[..plan_count])?;
     let base = base?;
+    if matches!(base, ArrayElement::XmlNonNull(_)) {
+        return Err(Fault::XmlOption);
+    }
     if matches!(base, ArrayElement::Error(_) | ArrayElement::Unknown | ArrayElement::Unimplemented) {
         return Ok(base);
     }

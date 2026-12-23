@@ -161,6 +161,8 @@ export function goExecutorDeclaration(
     // The catalog's domains, which the parameters' types may be or hold.
     readonly domains?: readonly DomainInfo[]
   } = {},
+  // Whether a column holds a value that carries the encoding of its server, which the scan gives it.
+  encoded = false,
 ): GoDeclaration {
   const grouped = new Set(groups.flatMap((group) => group.columns))
   const local = (column: number) => id(goRowGroupLocal(column))
@@ -214,7 +216,12 @@ export function goExecutorDeclaration(
   }
   const scan = (value: ReturnType<typeof id>) =>
     go.call(go.selector(value, 'Scan'), [
-      go.call(member('pgsidpgx', 'ScanTargets'), outputFields.map(scanTarget)),
+      encoded
+        ? go.call(member('pgsidpgx', 'EncodedTargets'), [
+            goQuerySettings,
+            ...outputFields.map(scanTarget),
+          ])
+        : go.call(member('pgsidpgx', 'ScanTargets'), outputFields.map(scanTarget)),
     ])
   const locals: GoStatement[] = outputFields.flatMap((item, index) =>
     grouped.has(index) ? [go.variable(goRowGroupLocal(index), item.type)] : [],

@@ -1,5 +1,5 @@
 use pgsid::evaluator::{checkruntime, pg_catalog};
-use pgsid::{Numeric, Tsvector};
+use pgsid::{Jsonpath, Numeric};
 
 #[test]
 fn numeric_computes_through_the_evaluator_crate() {
@@ -34,5 +34,5 @@ fn the_evaluator_modules_are_the_evaluator_crates() {
 
 #[test]
 fn text_values_hold_their_text() {
-    assert_eq!(Tsvector("'a':1".to_owned()).to_string(), "'a':1");
+    assert_eq!(Jsonpath("$.a".to_owned()).to_string(), "$.a");
 }

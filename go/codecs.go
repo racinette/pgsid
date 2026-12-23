@@ -3,14 +3,16 @@ package pgsid
 import "github.com/jackc/pgx/v5/pgtype"
 
 // RegisterCodecs has a type map read and write this package's values as the server's own form of
-// them, and gives it timetz, money and their arrays, which pgx leaves out: an array or a composite
-// of them has no codec without its element's. A map without its codecs exchanges a Numeric as text,
-// and reads neither a timestamp after the year 9999 nor an array of boxes from the text format. It
-// changes how no other Go type is read or written, replaces no timetz or money codec the map has,
-// and registering again changes nothing.
+// them, and gives it timetz, money, tsquery and their arrays, which pgx leaves out: an array or a
+// composite of them has no codec without its element's. A map without its codecs exchanges a Numeric
+// as text, and reads neither a timestamp after the year 9999 nor an array of boxes from the text
+// format. It changes how no other Go type is read or written, replaces no timetz, money or tsquery
+// codec the map has, and registering again changes nothing.
 func RegisterCodecs(m *pgtype.Map) {
 	registerMoney(m)
 	registerBoxArray(m)
+	registerTextSearch(m)
+	registerXML(m)
 	if known, ok := m.TypeForOID(pgtype.NumericOID); ok {
 		if _, registered := known.Codec.(numericCodec); !registered {
 			m.RegisterType(&pgtype.Type{Name: known.Name, OID: known.OID, Codec: numericCodec{known.Codec}})
@@ -31,10 +33,10 @@ func RegisterCodecs(m *pgtype.Map) {
 		{pgtype.TstzmultirangeOID, pgtype.TstzrangeOID},
 		{pgtype.TstzmultirangeArrayOID, pgtype.TstzmultirangeOID},
 	}
-	wrapTimestampCodec(m, pgtype.TimestampOID, timestampContainers, func(codec pgtype.Codec) pgtype.Codec {
+	wrapCodec(m, pgtype.TimestampOID, timestampContainers, func(codec pgtype.Codec) pgtype.Codec {
 		return timestampCodec{codec}
 	})
-	wrapTimestampCodec(m, pgtype.TimestamptzOID, timestamptzContainers, func(codec pgtype.Codec) pgtype.Codec {
+	wrapCodec(m, pgtype.TimestamptzOID, timestamptzContainers, func(codec pgtype.Codec) pgtype.Codec {
 		return timestamptzCodec{codec}
 	})
 	timetz, ok := m.TypeForOID(pgtype.TimetzOID)
@@ -55,15 +57,14 @@ func RegisterCodecs(m *pgtype.Map) {
 	}
 }
 
-// wrapTimestampCodec gives a timestamp type its codec wrapped, and has the containers' codecs read
-// by it: a container codec of pgx scans by the codec its element had when it was made.
-func wrapTimestampCodec(m *pgtype.Map, oid uint32, containers [][2]uint32, wrap func(pgtype.Codec) pgtype.Codec) {
+// wrapCodec gives a type its codec wrapped, and has the containers' codecs read by it: a container codec of pgx scans by the codec its element had when it was made.
+func wrapCodec(m *pgtype.Map, oid uint32, containers [][2]uint32, wrap func(pgtype.Codec) pgtype.Codec) {
 	known, ok := m.TypeForOID(oid)
 	if !ok {
 		return
 	}
 	switch known.Codec.(type) {
-	case timestampCodec, timestamptzCodec:
+	case timestampCodec, timestamptzCodec, encodingHolder:
 		return
 	}
 	m.RegisterType(&pgtype.Type{Name: known.Name, OID: known.OID, Codec: wrap(known.Codec)})

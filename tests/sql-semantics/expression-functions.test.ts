@@ -69,6 +69,7 @@ const expressions: Record<string, string> = {
   // Texts the server converts from the client's encoding before the type's input reads them.
   Path: '@path::jsonpath',
   Markup: '@doc::xml',
+  Marked: '@doc::xml::text',
   Vector: '@v::tsvector',
   Searched: '@q::tsquery',
   Granted: '@a::aclitem = @a::aclitem',
@@ -173,6 +174,9 @@ let timestamp: Awaited<ReturnType<typeof publicValueConstructors>>['timestamp']
 let timestamptz: typeof timestamp
 let interval: Awaited<ReturnType<typeof publicValueConstructors>>['interval']
 let money: Awaited<ReturnType<typeof publicValueConstructors>>['money']
+let tsvector: Awaited<ReturnType<typeof publicValueConstructors>>['tsvector']
+let tsquery: Awaited<ReturnType<typeof publicValueConstructors>>['tsquery']
+let xml: Awaited<ReturnType<typeof publicValueConstructors>>['xml']
 let json: (text: string) => unknown
 let queryable: unknown
 let UnansweredError: new (...args: never[]) => Error
@@ -269,7 +273,8 @@ sql:
     uuid(text: string): Result<unknown, unknown>
   }
   uuid = (text) => must(uuids.uuid(text))
-  ;({ date, timestamp, timestamptz, interval, money } = await publicValueConstructors())
+  ;({ date, timestamp, timestamptz, interval, money, tsvector, tsquery, xml } =
+    await publicValueConstructors())
   const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
     jsonText(text: string): unknown
   }
@@ -427,12 +432,10 @@ describe('expression functions in TypeScript', () => {
     ['Parsed', [{ text: '4\u00002' }]],
     ['Path', [{ path: '$.a[*] ? (@ > 1)' }]],
     ['Path', [{ path: '$.a\u0000' }]],
-    ['Markup', [{ doc: '<a>h\u00e9llo</a>' }]],
-    ['Markup', [{ doc: '<a>\u0000</a>' }]],
-    ['Vector', [{ v: 'a h\u00e9llo' }]],
-    ['Vector', [{ v: 'a\u0000b' }]],
-    ['Searched', [{ q: 'a & h\u00e9llo' }]],
-    ['Searched', [{ q: 'a\u0000' }]],
+    ['Markup', [{ doc: xml('<?xml version="1.0"?><a>h\u00e9llo</a>') }]],
+    ['Marked', [{ doc: xml('<?xml version="1.0"?><a/>') }]],
+    ['Vector', [{ v: tsvector('h\u00e9llo:2 a:1A') }]],
+    ['Searched', [{ q: tsquery('a & h\u00e9llo:*') }]],
     ['Granted', [{ a: '=r/\u0000postgres' }]],
     ['Label', [{ mood: 'calm\u0000' }]],
     ['Unplannable', [{ t: 'abc' }]],
@@ -540,7 +543,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 117, errors: 43 })
+    expect(outcomes).toEqual({ values: 118, errors: 40 })
   })
   it('types parameters, narrowed outcomes, and per-code SQL errors in TypeScript', async () => {
     await writeFile(
@@ -856,11 +859,10 @@ const goCases: [string, (string | null)[]][] = [
   ['Path', ['$.a[*] ? (@ > 1)']],
   ['Path', ['$.a\u0000']],
   ['Markup', ['<a>h\u00e9llo</a>']],
-  ['Markup', ['<a>\u0000</a>']],
-  ['Vector', ['a h\u00e9llo']],
-  ['Vector', ['a\u0000b']],
-  ['Searched', ['a & h\u00e9llo']],
-  ['Searched', ['a\u0000']],
+  ['Markup', ['<?xml version="1.0"?><a>h\u00e9llo</a>']],
+  ['Marked', ['<?xml version="1.0"?><a/>']],
+  ['Vector', ['h\u00e9llo:2 a:1A']],
+  ['Searched', ['a & h\u00e9llo:*']],
   ['Granted', ['=r/\u0000postgres']],
   ['Located', ['1.5', '-2']],
   ['Positional', ['5', '7']],
@@ -986,7 +988,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 117, errors: 42 })
+    expect(outcomes).toEqual({ values: 119, errors: 39 })
     for (const [name, params, code] of goChosen)
       cases.push({
         name,
@@ -1099,7 +1101,25 @@ func called(function reflect.Value, params reflect.Value) (results []reflect.Val
 
 ${goSettings('serverSettings', settings)}
 
+// Whether two values are the same: a text search or xml value keeps what it was made from beside its
+// parts, so it is compared by its text.
+func same(a, b any) bool {
+	switch a := a.(type) {
+	case pgsid.Null[pgsid.XML]:
+		b := b.(pgsid.Null[pgsid.XML])
+		return a.Valid == b.Valid && a.V.String() == b.V.String()
+	case pgsid.Null[pgsid.Tsvector]:
+		b := b.(pgsid.Null[pgsid.Tsvector])
+		return a.Valid == b.Valid && a.V.String() == b.V.String()
+	case pgsid.Null[pgsid.Tsquery]:
+		b := b.(pgsid.Null[pgsid.Tsquery])
+		return a.Valid == b.Valid && a.V.String() == b.V.String()
+	}
+	return reflect.DeepEqual(a, b)
+}
+
 func TestExpressions(t *testing.T) {
+	pgsid.RegisterServerEncoding(expressionTypes, serverSettings().ServerEncoding)
 	data, err := os.ReadFile("cases.json")
 	if err != nil {
 		t.Fatal(err)
@@ -1157,7 +1177,7 @@ func TestExpressions(t *testing.T) {
 					t.Fatalf("%s: server value %q: %v", c.Name, *c.Text, err)
 				}
 			}
-			if !reflect.DeepEqual(value, expected.Elem().Interface()) {
+			if !same(value, expected.Elem().Interface()) {
 				t.Errorf("%s %v: got %#v; the server gave %v", c.Name, texts(c.Params), value, texts([]*string{c.Text}))
 			}
 		}

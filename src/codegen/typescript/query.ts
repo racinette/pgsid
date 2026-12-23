@@ -2414,10 +2414,12 @@ const codecFunction = (
   codec: TypescriptCodec,
   direction: 'decode' | 'encode',
   settings?: () => ts.Expression,
+  carried?: () => ts.Expression,
 ): ts.Expression => {
   if (
     codec.kind === 'scalar' &&
-    !(settings && (direction === 'decode' ? codecStyle(codec) : writesStyle(codec)))
+    !(settings && (direction === 'decode' ? codecStyle(codec) : writesStyle(codec))) &&
+    !(direction === 'decode' && carried && carriesSettings(codec))
   )
     return factory.createIdentifier(codecName(codec, direction))
   const item = factory.createIdentifier('item')
@@ -2450,7 +2452,7 @@ const codecFunction = (
     undefined,
     factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
     direction === 'decode'
-      ? decodeExpression(codec, item, settings)
+      ? decodeExpression(codec, item, settings, carried)
       : encodeExpression(codec, item, name, settings),
   )
 }
@@ -2459,6 +2461,7 @@ const codecArguments = (
   codec: TypescriptCodec,
   direction: 'decode' | 'encode',
   settings?: () => ts.Expression,
+  carried?: () => ts.Expression,
 ) =>
   codec.kind === 'scalar'
     ? []
@@ -2468,13 +2471,13 @@ const codecArguments = (
             codec.fields.map((field) =>
               factory.createArrayLiteralExpression([
                 factory.createStringLiteral(field.name),
-                codecFunction(field.codec, direction, settings),
+                codecFunction(field.codec, direction, settings, carried),
               ]),
             ),
           ),
         ]
       : [
-          codecFunction(codec.element, direction, settings),
+          codecFunction(codec.element, direction, settings, carried),
           ...(codec.kind === 'array'
             ? [
                 factory.createStringLiteral(codec.delimiter),
@@ -2512,12 +2515,18 @@ const readsStyle = (codec: TypescriptCodec): boolean =>
       ? codec.fields.some((field) => readsStyle(field.codec))
       : readsStyle(codec.element)
 
+// Whether a value keeps a part of the settings it was read under, for its operations.
+const carriesSettings = (codec: TypescriptCodec): boolean =>
+  codec.kind === 'scalar' && ['Tsvector', 'Tsquery', 'Xml'].includes(codec.name)
+
 // A value decoded from its text, which a session with the settings wrote; without them, from text
-// written in the styles the decoders read.
+// written in the styles the decoders read. A value that keeps a part of its settings takes it from
+// those carried.
 export const decodeExpression = (
   codec: TypescriptCodec,
   value: ts.Expression,
   settings?: () => ts.Expression,
+  carried: (() => ts.Expression) | undefined = settings,
 ): ts.Expression => {
   const style = settings && codecStyle(codec)
   return factory.createCallExpression(
@@ -2530,7 +2539,8 @@ export const decodeExpression = (
             value,
           ])
         : value,
-      ...codecArguments(codec, 'decode', settings),
+      ...codecArguments(codec, 'decode', settings, carried),
+      ...(carried && carriesSettings(codec) ? [carried()] : []),
     ],
   )
 }

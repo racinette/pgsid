@@ -14,7 +14,8 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -23,6 +24,7 @@ it('validates public XML arrays and record fields while preserving storage, outp
     root = await mkdtemp(join(tmpdir(), 'pgsid-xml-container-payload-')),
     run = promisify(execFile)
   try {
+    const { xml } = await publicValueConstructors()
     await pg.exec(`CREATE TYPE xml_packet AS(x xml,xs xml[]);
 CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass boolean,
  CONSTRAINT array_storage CHECK(CASE WHEN bypass THEN true ELSE xs[1]::text IS NOT DISTINCT FROM expected END),
@@ -99,7 +101,7 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
       'record_output',
       'nested_output',
     ]
-    // Public XML is the server's text: the cast to text keeps it as stored, output drops the
+    // A public value holds the text the server stores: the cast to text keeps it as stored, output drops the
     // default declaration, and each check decides what PostgreSQL decides.
     const quoted = (value: string) => `"${value.replace(/["\\]/gu, (c) => '\\' + c)}"`
     const mismatches: ReturnType<typeof differingChecks> = []
@@ -112,12 +114,13 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
       [null, null, false],
       [null, '', false],
     ] as const) {
-      const xs = [value],
-        r = { x: value, xs: [value] },
+      const held = value === null ? null : xml(value),
+        xs = [held],
+        r = { x: held, xs: [held] },
         element = value === null ? 'NULL' : quoted(value)
-      const before = structuredClone({ xs, r })
+      const before = JSON.stringify({ xs, r })
       const local = evaluate(xs, r, expected, bypass)
-      expect({ xs, r }).toEqual(before)
+      expect(JSON.stringify({ xs, r })).toBe(before)
       mismatches.push(
         ...differingChecks(
           JSON.stringify({ value, expected, bypass }),
@@ -132,12 +135,13 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
       )
     }
     expect(mismatches).toEqual([])
+    const declared = xml(raw)
     for (const name of ['array_storage', 'record_storage'])
-      expect(evaluate([raw], { x: raw, xs: [raw] }, raw)[name]).toEqual(known)
+      expect(evaluate([declared], { x: declared, xs: [declared] }, raw)[name]).toEqual(known)
     for (const name of ['array_output', 'record_output', 'nested_output'])
-      expect(evaluate([raw], { x: raw, xs: [raw] }, rendered)[name]).toEqual(known)
+      expect(evaluate([declared], { x: declared, xs: [declared] }, rendered)[name]).toEqual(known)
     expect(Object.values(evaluate(null, null, null))).toEqual(Array(5).fill(known))
-    // Text a parameter cannot carry, values of other shapes and the former payloads are type errors.
+    // Text, values of other shapes and the former payloads are type errors.
     const array = (cell: unknown) => ({
       kind: 'Value',
       value: {
@@ -155,42 +159,9 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
         fields: [cell, { kind: 'Array', value: array(cell).value }],
       },
     })
-    // The server refuses a NUL byte in the UTF8 session before it reads any check, in an array
-    // element and a record field alike.
-    await expect(
-      pg.query('INSERT INTO xml_container_payloads(xs) VALUES ($1)', ['{"\0"}']),
-    ).rejects.toMatchObject({ code: '22021' })
-    for (const bypass of [false, true])
-      expect(evaluate(['\0'], { x: '\0', xs: ['\0'] }, rendered, bypass)).toEqual(
-        Object.fromEntries(
-          names.map((name) => [
-            name,
-            { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22021' }) },
-          ]),
-        ),
-      )
-    for (const bad of [1, { kind: 'Text', value: rendered }]) {
+    for (const bad of [1, raw, { kind: 'Text', value: rendered }]) {
       expect(() => evaluate([bad], { x: bad, xs: [bad] }, rendered)).toThrow(TypeError)
       expect(() => evaluate([bad], { x: bad, xs: [bad] }, rendered, true)).toThrow(TypeError)
-    }
-    // UTF-8, which drivers send text in, has no lone surrogate.
-    for (const bypass of [false, true]) {
-      expect(
-        module.evaluatePublicXmlContainerPayloadsChecks({
-          xs: ['\ud800'],
-          r: null,
-          expected: rendered,
-          bypass,
-        }),
-      ).toEqual(malformedInput('xs'))
-      expect(
-        module.evaluatePublicXmlContainerPayloadsChecks({
-          xs: null,
-          r: { x: '\ud800', xs: null },
-          expected: rendered,
-          bypass,
-        }),
-      ).toEqual(malformedInput('r'))
     }
     for (const bad of [
       { kind: 'Xml', value: raw },

@@ -14,7 +14,10 @@ import (
 )
 
 type nullTarget struct{ value nullableTarget }
-type scanTargets struct{ targets []any }
+type scanTargets struct {
+	targets  []any
+	settings *pgsid.Settings
+}
 
 func Nullable(target nullableTarget) any {
 	return nullTarget{value: target}
@@ -22,9 +25,15 @@ func Nullable(target nullableTarget) any {
 func ScanTargets(targets ...any) pgx.RowScanner {
 	return scanTargets{targets: targets}
 }
+func EncodedTargets(settings pgsid.Settings, targets ...any) pgx.RowScanner {
+	return scanTargets{targets: targets, settings: &settings}
+}
 func (s scanTargets) ScanRow(rows pgx.Rows) error {
 	if conn := rows.Conn(); conn != nil {
 		RegisterNulls(conn.TypeMap())
+		if s.settings != nil {
+			pgsid.RegisterServerEncoding(conn.TypeMap(), s.settings.ServerEncoding)
+		}
 	}
 	destinations := make([]any, len(s.targets))
 	pointers := make([]reflect.Value, len(s.targets))
@@ -167,69 +176,6 @@ func registerNulls(m *pgtype.Map) {
 		typ, _ := m.TypeForOID(oid)
 		m.RegisterType(&pgtype.Type{OID: typ.OID, Name: typ.Name, Codec: &nullableJSONCodec{Codec: typ.Codec}})
 	}
-	if typ, ok := m.TypeForOID(pgtype.XMLOID); ok {
-		m.RegisterType(&pgtype.Type{OID: typ.OID, Name: typ.Name, Codec: &nullableXMLCodec{Codec: typ.Codec}})
-	}
-}
-
-type nullableXMLCodec struct{ pgtype.Codec }
-
-func (c *nullableXMLCodec) PlanScan(m *pgtype.Map, oid uint32, format int16, target any) pgtype.ScanPlan {
-	if _, ok := target.(nullableTarget); ok {
-		return &xmlNullScanPlan{codec: c.Codec, m: m, oid: oid, format: format}
-	}
-	return c.Codec.PlanScan(m, oid, format, target)
-}
-func (c *nullableXMLCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, value any) pgtype.EncodePlan {
-	if _, ok := value.(nullableValue); ok {
-		return &xmlNullEncodePlan{codec: c.Codec, m: m, oid: oid, format: format}
-	}
-	return c.Codec.PlanEncode(m, oid, format, value)
-}
-
-type xmlNullScanPlan struct {
-	codec  pgtype.Codec
-	m      *pgtype.Map
-	oid    uint32
-	format int16
-}
-
-func (p *xmlNullScanPlan) Scan(src []byte, target any) error {
-	n := target.(nullableTarget)
-	if src == nil {
-		n.SetSQLValid(false)
-		return nil
-	}
-	inner := n.SQLTarget()
-	plan := p.codec.PlanScan(p.m, p.oid, p.format, inner)
-	if plan == nil {
-		return fmt.Errorf("cannot scan xml into %T", inner)
-	}
-	if err := plan.Scan(src, inner); err != nil {
-		return err
-	}
-	n.SetSQLValid(true)
-	return nil
-}
-
-type xmlNullEncodePlan struct {
-	codec  pgtype.Codec
-	m      *pgtype.Map
-	oid    uint32
-	format int16
-}
-
-func (p *xmlNullEncodePlan) Encode(value any, buf []byte) ([]byte, error) {
-	n := value.(nullableValue)
-	if !n.SQLValid() {
-		return nil, nil
-	}
-	inner := n.SQLUnderlying()
-	plan := p.codec.PlanEncode(p.m, p.oid, p.format, inner)
-	if plan == nil {
-		return nil, fmt.Errorf("cannot send %T as xml", inner)
-	}
-	return plan.Encode(inner, buf)
 }
 
 type nullScanPlan struct{ next pgtype.ScanPlan }

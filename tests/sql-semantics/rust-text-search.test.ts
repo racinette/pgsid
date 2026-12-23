@@ -35,11 +35,18 @@ use db::pgsid::{Tsquery, Tsvector};
 use db::public::{Doc, Searchable};
 use queries::search as q;
 
+fn utf8() -> pgsid::Settings {
+    pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() }
+}
 fn vector(text: &str) -> Tsvector {
-    Tsvector(text.to_owned())
+    Tsvector::parse(&utf8(), text).unwrap()
 }
 fn query(text: &str) -> Tsquery {
-    Tsquery(text.to_owned())
+    Tsquery::parse(&utf8(), text).unwrap()
+}
+// A query has no equality, and what it shows holds every part.
+fn same<V: std::fmt::Debug>(read: V, expected: V) {
+    assert_eq!(format!("{read:?}"), format!("{expected:?}"));
 }
 
 #[tokio::main]
@@ -59,13 +66,13 @@ async fn main() {
     let row = q::echo(&client, &echo).await.unwrap().unwrap();
     assert_eq!(row.vs, Some(vec![Some(vector("'a':2 'b':1")), None]));
     assert_eq!(row.d, Some(vector("'x' 'y'")));
-    assert_eq!(row.s, Some(Searchable { v: Some(vector("'c':3A")), q: Some(query("'c' & !'d'")) }));
-    assert_eq!(
-        row.qs,
-        Some(vec![Some(query("'a' | 'b'")), Some(query("'x' <-> 'y'")), Some(query("'é':*AB"))])
-    );
+    same(row.s, Some(Searchable { v: Some(vector("'c':3A")), q: Some(query("'c' & !'d'")) }));
+    // The client gives the values it reads its server's encoding, in a container too.
+    let terms = row.qs.as_ref().unwrap().last().unwrap().as_ref().unwrap();
+    assert!(matches!(terms.root(), Some(pgsid::TsqueryNode::Term { text: "é", prefix: true, .. })));
+    same(row.qs, Some(vec![Some(query("'a' | 'b'")), Some(query("'x' <-> 'y'")), Some(query("'é':*AB"))]));
     assert_eq!(row.v, Some(vector("'cat' 'fat'")));
-    assert_eq!(row.q, Some(query("'cat'")));
+    same(row.q, Some(query("'cat'")));
     assert_eq!(row.hit, Some(true));
     let texts = q::texts(
         &client,
@@ -78,12 +85,6 @@ async fn main() {
     assert_eq!(texts.d.as_deref(), Some("'x' 'y'"));
     assert_eq!(texts.s.as_deref(), Some("('c':3A,\\"'c' & !'d'\\")"));
     assert_eq!(texts.qs.as_deref(), Some("{\\"'a' | 'b'\\",\\"'x' <-> 'y'\\",'é':*AB}"));
-    // Text the server's input refuses is refused by the value's ToSql, before anything is sent.
-    let refused = q::echo(&client, &q::EchoParams { v: Some(vector("a:")), ..echo.clone() }).await;
-    assert!(
-        matches!(&refused, Err(db::pgsid::QueryError::Database(error)) if error.as_db_error().is_none()),
-        "{refused:?}"
-    );
     println!("round trips");
 }
 `

@@ -18,8 +18,11 @@ mod macaddr;
 mod money;
 mod network;
 mod range;
+#[doc(hidden)]
+pub mod server_encoding;
 mod settings;
 mod temporal;
+mod text_search;
 mod timestamp;
 mod unanswered;
 mod uuid;
@@ -30,6 +33,7 @@ mod version;
 /// Each type's evaluator value from its public value, for generated code.
 #[doc(hidden)]
 pub mod wrap;
+mod xml;
 
 pub use bits::{Bit, Varbit};
 pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, DomainRejection, SqlError};
@@ -49,13 +53,18 @@ pub use macaddr::{Macaddr, Macaddr8};
 pub use money::Money;
 pub use network::{Cidr, Inet};
 pub use range::{Multirange, Range};
+pub use server_encoding::HoldsEncoding;
 pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IdentifierInput, IntervalStyle, LongBits, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
 pub use std::ops::Bound;
+pub use text_search::{TsWeight, Tsquery, TsqueryNode, TsqueryOperand, Tsvector, TsvectorLexeme, TsvectorPosition};
 pub use timestamp::{Timestamp, TimestampFields, Timestamptz};
 #[doc(hidden)]
 pub use unanswered::unanswered;
 pub use uuid::Uuid;
 pub use version::{version_is, VERSION};
+pub use xml::Xml;
+#[doc(hidden)]
+pub use xml::xml_text_type;
 
 /// The type a domain is declared over, which its newtype reads and writes; any other type itself.
 pub fn domain_base(ty: &postgres_types::Type) -> &postgres_types::Type {

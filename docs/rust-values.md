@@ -213,53 +213,61 @@ and ending at a character. The limit is needed only for a string that may pass
 it. A SQL_ASCII server cuts within a character, which leaves bytes no string
 holds, and the constructor panics there.
 
+## Text search values
+
+A text search vector and a text search query are types of their own with private
+fields. Each is parsed from text as the server's input reads it, under settings
+that must have the server's encoding, or the call panics; what the server
+refuses is refused with its SQLSTATE and message. A vector gives its lexemes in
+the server's order, each with its positions and their weights, and its number of
+lexemes; a query gives its tree of operators and lexemes, none where it is
+empty. Each displays the server's text, which is its JSON.
+
+A vector's equality, order and hash are the server's, and it has a key. A query
+has a test of identity alone, which compares the trees: the server's equality
+takes queries of different weights or prefix marks as equal, and two different
+trees can print alike. A struct that holds a query has no equality.
+
+A value read keeps the bytes the server sent, which are sent back as they came,
+and is parsed once, when an operation first needs its parts; bytes no server
+sends panic there, naming the type. A value a generated query or a table's row
+reads carries the encoding of its server; one read from a bare row has none
+until the client gives it. Where the encoding is not known, or its text beyond
+ASCII is not evaluated here, an operation that turns on it panics, and the value
+is still sent. So does a comparison of vectors of two different encodings.
+
+## XML
+
+An XML value is a type of its own with private fields, parsed from text as a
+document or as content by a constructor for each, under settings that must have
+the server's encoding. The refusal is the server's, without the parser's detail.
+It tells whether it is a document, as the server's `IS DOCUMENT` does.
+
+It holds the text as it was given, which is what is sent. Displaying it drops
+the parts of an XML declaration the server drops as it prints one, so a value
+read back can differ from the one written; that text is its JSON. The server has
+no equality for XML, so the type has no equality, order, hash or key, and
+neither has a struct that holds one: a test of identity compares the text held.
+
+The library's client sends a parameter that is an XML value, or a domain over
+XML, as text, whose declaration may name any encoding. An array, a composite, a
+binary copy or a call to the driver's own client sends the binary format, which
+the server reads in the encoding the declaration names, UTF-8 where it names
+none. The value is written in that encoding: UTF-8 and LATIN1 under any name the
+server has for them, and any other encoding the server converts from, for ASCII
+text alone. Everything else is an error that names the encoding, among it LATIN1
+beyond ASCII where the encoding the value carries is not known or is SQL_ASCII.
+A text parameter cast to XML, or to an array of it, takes those too.
+
+A session whose `xmloption` is `document` refuses content that is no document
+when it reads a parameter. A generated query sends it all the same, and the
+server's error comes back as any other does. A check of a table the query writes
+that reads the parameter follows the option the settings have: `document`
+refuses the content as the server does, before anything is sent, `content` takes
+it, and where the option is not known the check is left to the server.
+
 ## Text-like values
 
-XML, jsonpath, text search vectors and queries, and ACL items are held as the
-server's text. They are sent as text, which the server reads with the type's
-own input; vectors and queries are read from their binary form and written as
-the server writes them, by the CHECK evaluator's own output functions. The
-server has no binary output for ACL items, so they can be written but not read.
-
-## Arrays
-
-An array has the number of dimensions its column declares, one unless the
-column's dimensions mapping declares another, and is never read for it from
-the value. One dimension is a vector of options; a deeper single count is a
-wrapper of nested vectors of that depth. Several declared counts are an enum
-with a variant of nested vectors for each count, shared by every column that
-declares the same counts. An array the server returns with another count fails
-to read, naming the dimensions mapping, and an array whose sub-arrays differ in
-length is refused before it is sent. The empty array reads as the variant of
-the lowest declared count.
-
-## JSON documents
-
-A json or jsonb value is a container of the document's text, decoded into a
-Rust type with serde on request, so a document is read without being parsed
-and a decoding error belongs to the code that asked for the value. SQL NULL is
-the absent option around the container; the JSON null document is a container
-whose text is null. Building a document from text accepts only a single JSON
-document, and building one from a value encodes it.
-
-## Enums, composite types and domains
-
-A PostgreSQL enum is a Rust enum with one variant for each label, and a
-composite type a struct with one optional field for each attribute, both
-matched to the server's names. A domain is a newtype over its base type. The
-server describes a parameter as the domain but a result column as its base
-type, so the newtype accepts either; a domain declared over another domain
-wraps that domain's newtype.
-
-## Literal sets
-
-A text or integer column whose stored rows' CHECKs admit only some literals is
-an enum of them, named after its table and column, and a domain whose CHECKs
-admit only some literals is an enum instead of a newtype. Each variant holds one
-admitted value, which it reads and writes as the base type, and a value outside
-the set fails to read rather than become a variant no CHECK allows.
-
-## Table rows
-
-Each table is a struct with one field for each column, optional where the
-column can hold NULL, and reads itself from a result row by column name.
+A jsonpath and an ACL item are held as the server's text and sent as text, which
+the server reads with the type's own input. The server has no binary output for
+ACL items, so they can be written but not read.

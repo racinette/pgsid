@@ -455,6 +455,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     PathValue: 'checkRustPath',
     PolygonValue: 'checkRustPolygon',
     CircleValue: 'checkRustCircle',
+    TsvectorValue: 'checkRustTsvector',
+    TsqueryValue: 'checkRustTsquery',
     BitValue: 'checkRustBit',
     UuidValue: 'checkRustUuid',
     ByteaValue: 'checkRustBytea',
@@ -491,6 +493,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustJsonText',
     'checkRustInternalChar',
     'checkRustEnum',
+    'checkRustTsvector',
+    'checkRustTsquery',
   ])
   // A scalar adapter reads a row; a converter hands it a one-field row named after the value.
   const oneFieldRow = () =>
@@ -528,6 +532,9 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustLseg',
     'checkRustBox',
     'checkRustCircle',
+    'checkRustTsvector',
+    'checkRustTsquery',
+    'checkRustXml',
     'checkRustPath',
     'checkRustPolygon',
     'checkRustXid',
@@ -660,6 +667,16 @@ export function renderTypescriptSchemaCheckArtifacts(
   // A column, element or field of a type sent as text is read through that type's input
   // function, with the server settings the caller gives.
   const textConverter = (type: string): string | null => {
+    // An xml value is one its text was read into already, which only the session's option may refuse.
+    if (type === 'pg_catalog.xml')
+      return defineConverter('xml', 'checkRustXmlInput', 'XmlValue', () =>
+        helperCall('checkRustXml', [
+          oneFieldRow(),
+          identifier('name'),
+          ...textEncoding(),
+          ...settingReferences(['xml_option']),
+        ]),
+      )
     const text = checkRustTextInput(type)
     if (!text) return null
     inputHelpers.add('checkInputText')
@@ -1165,8 +1182,6 @@ export function renderTypescriptSchemaCheckArtifacts(
               'SnapshotValue',
               'PgLsnValue',
               'TidValue',
-              'TsqueryValue',
-              'TsvectorValue',
               'AclitemValue',
             ].includes(item.rustType)
           )
@@ -1225,8 +1240,10 @@ export function renderTypescriptSchemaCheckArtifacts(
                                 ? 'checkRustPolygon'
                                 : item.rustType === 'PathValue'
                                   ? 'checkRustPath'
-                                  : item.rustType === 'CircleValue'
-                                    ? 'checkRustCircle'
+                                  : item.rustType === 'CircleValue' ||
+                                      item.rustType === 'TsvectorValue' ||
+                                      item.rustType === 'TsqueryValue'
+                                    ? scalarAdapters[item.rustType]!
                                     : item.rustType === 'BoxValue'
                                       ? 'checkRustBox'
                                       : item.rustType === 'LsegValue'
@@ -2370,6 +2387,8 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustMoney',
         '_checkRustBits',
         '_checkRustGeometry',
+        '_checkRustTextSearch',
+        '_checkRustXmlCodec',
       ].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
@@ -2820,6 +2839,8 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustMoney', typescriptRuntimeHelpersModule('money-codec')],
               ['_checkRustBits', typescriptRuntimeHelpersModule('bits-codec')],
               ['_checkRustGeometry', typescriptRuntimeHelpersModule('geometry-codec')],
+              ['_checkRustTextSearch', typescriptRuntimeHelpersModule('text-search-codec')],
+              ['_checkRustXmlCodec', typescriptRuntimeHelpersModule('xml-codec')],
             ] as const
           )
             .filter(([module]) => runtimeModules.has(module))
@@ -3505,6 +3526,45 @@ function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf
   if (input.value === null) return _checkRust.textNull()
   if (checkRustLoneSurrogate(input.value)) return checkRustMalformed(name)
   return checkRustTextRefusal(input.value, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(input.value)
+}
+// A text search value is sent as its text and read by its payload. The server's encoding decides both
+// beyond ASCII: the settings', or where they have none, the one the value carries. Where the two
+// differ, the value is not read here.
+function checkRustTsvector(row: object, name: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TsvectorValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.tsvectorUnknown()
+  if (value === null) return _checkRust.tsvectorNull()
+  if (!_checkRustTextSearch.isTsvector(value)) return checkRustInvalid(name)
+  const refused = checkRustTextRefusal(value.toString(), name, clientUtf8, checkRustCarriedEncoding(serverEncoding, _checkRustTextSearch.tsvectorEncoding(value)))
+  if (refused) return refused
+  const sent = _checkRustTextSearch.sentTsvector(value)
+  return sent.kind === 'Error' ? checkRustErrorFault(sent.value) : sent.kind === 'Unknown' ? checkRustEncodingFault(name, clientUtf8, false) : sent
+}
+function checkRustTsquery(row: object, name: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TsqueryValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.tsqueryUnknown()
+  if (value === null) return _checkRust.tsqueryNull()
+  if (!_checkRustTextSearch.isTsquery(value)) return checkRustInvalid(name)
+  const refused = checkRustTextRefusal(value.toString(), name, clientUtf8, checkRustCarriedEncoding(serverEncoding, _checkRustTextSearch.tsqueryEncoding(value)))
+  if (refused) return refused
+  const sent = _checkRustTextSearch.sentTsquery(value)
+  return sent.kind === 'Error' ? checkRustErrorFault(sent.value) : sent.kind === 'Unknown' ? checkRustEncodingFault(name, clientUtf8, false) : sent
+}
+// An xml value is sent as the text it holds. Where it is no document, a session whose XML option is 1,
+// documents, refuses it, and one whose option is 0, not known, may.
+function checkRustXml(row: object, name: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1', xmlOption: number): _checkRust.XmlValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.xmlUnknown()
+  if (value === null) return _checkRust.xmlNull()
+  if (!_checkRustXmlCodec.isXml(value)) return checkRustInvalid(name)
+  const refused = checkRustTextRefusal(_checkRustXmlCodec.xmlText(value), name, clientUtf8, checkRustCarriedEncoding(serverEncoding, _checkRustXmlCodec.xmlEncoding(value)))
+  if (refused) return refused
+  const sent = _checkRustXmlCodec.sentXml(value, xmlOption === 1 ? 'document' : xmlOption === 2 ? 'content' : undefined)
+  if (sent === undefined) return new CheckReadFault({ kind: 'database', waits: ['xmlOption'], message: 'Whether the server takes the value given for ' + name + ', which is no xml document, depends on the xmloption of the session, which is not known.' }, name)
+  return sent.kind === 'Error' ? checkRustErrorFault(sent.value) : sent
+}
+function checkRustCarriedEncoding(serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1', carried: { readonly value: 'UTF8' | 'SQL_ASCII' | 'LATIN1' } | undefined): boolean | 'SQL_ASCII' | 'LATIN1' {
+  return serverEncoding !== false || carried === undefined ? serverEncoding : carried.value === 'UTF8' ? true : carried.value
 }
 // Text another type's input reads, which holds no lone surrogate, refused as any text sent is.
 function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {

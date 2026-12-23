@@ -28,7 +28,7 @@ written to the column and to a result read from it.
 
 A generated CHECK validator reads a column's or domain's value in the Go type
 its mapping gives it. pgx sends a Go `string` as text, so a plain `string`
-mapped for `numeric` or a geometric type (`point`, `line`, `lseg`, `box`,
+mapped for `numeric`, `tsvector`, `tsquery`, `xml` or a geometric type (`point`, `line`, `lseg`, `box`,
 `path`, `polygon`, `circle`) is read through that type's input function, as
 the server reads it. The evaluator does not read a `string` mapped for `date`,
 `time`, `timetz`, `timestamp`, `timestamptz`, `interval` or `money`, whose

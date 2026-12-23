@@ -142,6 +142,10 @@ impl postgres_types::ToSql for DefaultEventId {
         (ty.name() == "default_event_id" && ty.schema() == "public") || <EventId as postgres_types::ToSql>::accepts(::pgsid::domain_base(ty))
     }
 
+    fn encode_format(&self, ty: &postgres_types::Type) -> postgres_types::Format {
+        <EventId as postgres_types::ToSql>::encode_format(&self.0, ::pgsid::domain_base(ty))
+    }
+
     fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
         if !<Self as postgres_types::ToSql>::accepts(ty) {
             return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
@@ -205,6 +209,10 @@ impl postgres_types::ToSql for EventId {
 
     fn accepts(ty: &postgres_types::Type) -> bool {
         (ty.name() == "event_id" && ty.schema() == "public") || <i64 as postgres_types::ToSql>::accepts(::pgsid::domain_base(ty))
+    }
+
+    fn encode_format(&self, ty: &postgres_types::Type) -> postgres_types::Format {
+        <i64 as postgres_types::ToSql>::encode_format(&self.0, ::pgsid::domain_base(ty))
     }
 
     fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {

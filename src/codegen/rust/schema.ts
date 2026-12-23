@@ -41,6 +41,7 @@ import {
   UnsupportedRustTypeError,
   type RustTypeContext,
   rustValueDerive,
+  rustEncodedReached,
 } from './type-mapping.js'
 import { rustSettingsParameter } from './setting-parameter.js'
 import { rustValueArtifacts } from './values.js'
@@ -608,6 +609,58 @@ function compositeItems(
         toSqlChecked(),
       ],
     },
+    ...encodingItems(
+      self,
+      attributes.map((attribute) => ({ ...attribute, name: rustFieldName(attribute.name) })),
+      catalog,
+      context,
+    ),
+  ]
+}
+
+// The server's encoding given to each part that carries it or holds values that do; no
+// implementation where none does.
+function encodingItems(
+  type: RustType,
+  parts: readonly { name: string; typeName: string; typeOid: number }[],
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+): RustItem[] {
+  const trait = rustValues(context, 'HoldsEncoding')
+  const encoded = parts.filter((part) => rustEncodedReached(part.typeName, catalog, part.typeOid))
+  if (!encoded.length) return []
+  return [
+    {
+      kind: 'impl',
+      trait,
+      type,
+      items: [
+        {
+          kind: 'fn',
+          name: 'set_encoding',
+          receiver: '&mut self',
+          parameters: [
+            {
+              pattern: rust.binding('encoding'),
+              type: rustValues(context, 'ServerEncoding'),
+            },
+          ],
+          body: encoded.map((part) =>
+            rust.expression(
+              rust.call(
+                rust.expressionPath(...(trait as { path: string[] }).path, 'set_encoding'),
+                {
+                  kind: 'unary',
+                  operator: '&mut ',
+                  operand: rust.field(rust.ident('self'), part.name),
+                },
+                rust.ident('encoding'),
+              ),
+            ),
+          ),
+        },
+      ],
+    },
   ]
 }
 
@@ -739,9 +792,31 @@ function domainItems(
           ],
         },
         acceptsFunction(toSql),
+        {
+          kind: 'fn',
+          name: 'encode_format',
+          receiver: '&self',
+          parameters: [typeParameter],
+          result: rust.path('postgres_types', 'Format'),
+          body: [
+            rust.return(
+              rust.call(
+                { kind: 'qualified', type: base, trait: toSql, name: 'encode_format' },
+                rust.ref_(rust.field(rust.ident('self'), '0')),
+                baseOf,
+              ),
+            ),
+          ],
+        },
         toSqlChecked(),
       ],
     },
+    ...encodingItems(
+      self,
+      [{ name: '0', typeName: domain.baseTypeName, typeOid: domain.baseTypeOid }],
+      catalog,
+      context,
+    ),
   ]
 }
 
@@ -1016,6 +1091,10 @@ function tableItems(
   const typed = columns.map(({ column }) =>
     rustDeclaredMultirangeReached(column.typeName, catalog, column.typeOid),
   )
+  // A value that carries the server's encoding is read with the client's.
+  const encoded = columns.map(({ column }) =>
+    rustEncodedReached(column.typeName, catalog, column.typeOid),
+  )
   const checkItems = checks
     ? rustCheckItems(
         checks.group,
@@ -1121,9 +1200,11 @@ function tableItems(
           async: typed.some(Boolean),
           doc: typed.some(Boolean)
             ? "Reads a row holding these columns, by name, looking its types up through the client where the client's types lack them."
-            : 'Reads a row holding these columns, by name.',
+            : encoded.some(Boolean)
+              ? "Reads a row holding these columns, by name, their values with the server's encoding the client has."
+              : 'Reads a row holding these columns, by name.',
           parameters: [
-            ...(typed.some(Boolean)
+            ...(typed.some(Boolean) || encoded.some(Boolean)
               ? [
                   {
                     pattern: rust.binding('client'),
@@ -1164,9 +1245,8 @@ function tableItems(
               rust.call(rust.stdValue('Ok'), {
                 kind: 'struct',
                 path: ['Self'],
-                fields: columns.map(({ column, field }, index) => ({
-                  name: field,
-                  value: rust.try(
+                fields: columns.map(({ column, field }, index) => {
+                  const value = rust.try(
                     typed[index]
                       ? rust.await(
                           rust.method(
@@ -1177,8 +1257,14 @@ function tableItems(
                           ),
                         )
                       : rust.method(rust.ident('row'), 'try_get', rust.string(column.name)),
-                  ),
-                })),
+                  )
+                  return {
+                    name: field,
+                    value: encoded[index]
+                      ? rust.method(rust.ident('client'), 'encoded', value)
+                      : value,
+                  }
+                }),
               }),
             ),
           ],

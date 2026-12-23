@@ -238,8 +238,15 @@ const source = (command: string) =>
 // A parameter as the server casts it from text, or as Rust source when the server would refuse
 // the cast, such as a domain value its CHECK rejects.
 type Parameter = string | null | { rust: string }
-// The queries whose values are, or hold, geometric types.
-const geometric: ReadonlySet<string> = new Set([
+// The queries whose values are, or hold, values of no equality: geometric types, tsquery and
+// xml.
+const unequal: ReadonlySet<string> = new Set([
+  'Markup',
+  'Docs',
+  'Doc',
+  'Searched',
+  'Search',
+  'QueryList',
   'Spot',
   'Moved',
   'Liner',
@@ -251,6 +258,8 @@ const geometric: ReadonlySet<string> = new Set([
   'Spots',
   'Placed',
 ])
+// The queries whose compared values carry the server's encoding, which a value read has of its client.
+const encoded: ReadonlySet<string> = new Set(['Vector', 'Vectors', 'VectorDoc'])
 const cases: [string, Parameter[]][] = [
   ['Discounted', ['100', '0.15']],
   ['Discounted', ['19.99', null]],
@@ -312,11 +321,9 @@ const cases: [string, Parameter[]][] = [
   ['Matched', ['{"a": [1, 2]}', '$.a[*] ? (@ > 1)']],
   ['Path', [{ rust: 'Some(db::pgsid::Jsonpath("$.a\\0".to_owned()))' }]],
   ['Markup', ['<a>héllo</a>']],
-  ['Markup', [{ rust: 'Some(db::pgsid::Xml("<a>\\0</a>".to_owned()))' }]],
+  ['Markup', ['<?xml version="1.0"?><a>héllo</a>']],
   ['Vector', ['a héllo']],
-  ['Vector', [{ rust: 'Some(db::pgsid::Tsvector("a\\0b".to_owned()))' }]],
   ['Searched', ['a & héllo']],
-  ['Searched', [{ rust: 'Some(db::pgsid::Tsquery("a\\0".to_owned()))' }]],
   ['Vectors', ['{"b a:2",NULL}']],
   ['VectorDoc', ['y x']],
   ['Search', ['("c:3A","c & !d")']],
@@ -591,7 +598,6 @@ const cases: [string, Parameter[]][] = [
   ['Named2', ['other']],
   ['Docs', ['{"<a>x</a>",NULL}']],
   ['Doc', ['<a>é</a>']],
-  ['Doc', [{ rust: 'Some(db::public::XmlDoc(db::pgsid::Xml("<a/>\\0".to_owned())))' }]],
   ['Paths', ['{$.a}']],
   ['Unplannable', [{ rust: 'Some(db::public::Unplannable("abc".to_owned()))' }]],
   ['Unplannable', [{ rust: 'Some(db::public::Unplannable("a\\0".to_owned()))' }]],
@@ -611,7 +617,7 @@ const cases: [string, Parameter[]][] = [
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
 const undecided: [string, Parameter[]][] = [['Ratio', ['NaN', '1']]]
 // Values the settings decide: the collation, the character type and the XML option,
-// which reads XML that is content but no document, or neither.
+// which reads XML in an array that is content but no document.
 cases.push(
   ['Ordered', ['a', 'b']],
   ['Ordered', ['B', 'a']],
@@ -619,7 +625,6 @@ cases.push(
   ['Upper', ['straße']],
   ['Collated', ['1']],
   ['Docs', ['{"text <b/>"}']],
-  ['Docs', [{ rust: 'Some(vec![Some(db::pgsid::Xml("<a>".to_owned()))])' }]],
 )
 const chosen: [string, Parameter[], string][] = []
 
@@ -706,10 +711,14 @@ sql:
       const shape = shapes.get(name)!
       const fields = shape.fields.map((field, index) => {
         const parameter = parameters[index]!
+        const type = shape.types[index]!
+        const read = `param(&client, ${typeof parameter === 'string' ? `Some(${rustString(parameter)})` : 'None'}, ${rustString(type)}).await`
         const value =
           typeof parameter === 'object' && parameter !== null
             ? parameter.rust
-            : `param(&client, ${parameter === null ? 'None' : `Some(${rustString(parameter)})`}, ${rustString(shape.types[index]!)}).await`
+            : /tsvector|tsquery|xml|searchable|\bdoc\b/u.test(type)
+              ? `client.encoded(${read})`
+              : read
         return `${snake(field)}: ${value}`
       })
       const params = fields.length ? `e::${name}Params { ${fields.join(', ')} }` : null
@@ -737,7 +746,7 @@ mod queries {
     pub mod values;
 }
 
-use db::pgsid::{Client, ExpressionError, QueryError};
+use db::pgsid::{Client, ExpressionError, HoldsEncoding, QueryError};
 use expressions::values as e;
 use postgres_types::{FromSqlOwned, ToSql};
 use queries::values as q;
@@ -771,9 +780,14 @@ fn unanswered(name: &str, function: &str, call: impl FnOnce(), failures: &mut Ve
     }
 }
 
-// A geometric type has no equality, and what it shows holds every coordinate.
+// A geometric type, a tsquery or xml has no equality, and what it shows holds every part.
 fn shown<V: std::fmt::Debug>(ours: &V, theirs: &V) -> bool {
     format!("{ours:?}") == format!("{theirs:?}")
+}
+
+// A value read, with the encoding of its server.
+fn alike<V: Clone + PartialEq + HoldsEncoding>(theirs: &V, ours: &V) -> bool {
+    pgsid::server_encoding::encoded(Some(pgsid::ServerEncoding::Utf8), theirs.clone()) == *ours
 }
 
 async fn compare<V: FromSqlOwned + std::fmt::Debug>(
@@ -838,7 +852,7 @@ async fn main() {
     let q_err = e::quotient(&e::QuotientParams { a: Some(1), b: Some(0) }).unwrap_err();
     assert!(matches!(q_err, e::QuotientError::Sql { code: e::QuotientSqlCode::Code22012, .. }));
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-${cases.map(([name, parameters]) => block(name, parameters, `compare(&client, NAME, SQL, &[SENT], CALL, ${geometric.has(name) ? 'shown' : 'PartialEq::eq'}, &mut failures, &mut outcomes).await;`)).join('\n')}
+${cases.map(([name, parameters]) => block(name, parameters, `compare(&client, NAME, SQL, &[SENT], CALL, ${unequal.has(name) ? 'shown' : encoded.has(name) ? 'alike' : 'PartialEq::eq'}, &mut failures, &mut outcomes).await;`)).join('\n')}
 ${undecided.map(([name, parameters]) => block(name, parameters, 'unanswered(NAME, FUNCTION, || drop(CALL), &mut failures);')).join('\n')}
 ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!(CALL, Err(ExpressionError::Sql(ref error)) if error.code() == ${rustString(code)}) { failures.push(format!("{}: not the chosen plan's answer", NAME)); }`)).join('\n')}
     for failure in &failures {
@@ -864,7 +878,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 196 62 3')
+    expect(result.stdout).toContain('outcomes 197 59 1')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

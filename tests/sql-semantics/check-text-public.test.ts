@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
-import { publicValueConstructors, type PublicMoney } from './public-value-constructors.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Types whose public TypeScript value is the server's text (JSON values as their container's text,
@@ -62,14 +62,13 @@ type Json = { text: string }
 const cases = (
   json: (value: unknown) => Json,
   jsonText: (text: string) => Json,
-  money: (units: bigint) => PublicMoney,
+  { money, tsvector, tsquery, xml }: Awaited<ReturnType<typeof publicValueConstructors>>,
 ): Partial<Record<(typeof columns)[number], unknown>>[] => [
-  { body: 'a b' },
-  { body: 'a b c' },
-  { body: "'a':1 'b':2A" },
-  { query: 'a & b' },
-  { query: 'a & (b | c)' },
-  { query: 'a &' },
+  { body: tsvector('a b') },
+  { body: tsvector('a b c') },
+  { body: tsvector("'a':1 'b':2A") },
+  { query: tsquery('a & b') },
+  { query: tsquery('a & (b | c)') },
   { cash: money(150n) },
   { cash: money(-100n) },
   { place: '(0,0)' },
@@ -98,9 +97,8 @@ const cases = (
   { spaced: jsonText('[ 1, 2, 3 ]') },
   { spaced: jsonText('"\\u00e9"') },
   { spaced: jsonText('"\\u00e9\\u00e9"') },
-  { markup: '<a>1</a>' },
-  { markup: 'text <b/>' },
-  { markup: '<a>' },
+  { markup: xml('<a>1</a>') },
+  { markup: xml('text <b/>') },
   { path: '$' },
   { path: '$.a[*] ? (@ > 1)' },
   { path: '$.' },
@@ -119,15 +117,15 @@ const cases = (
   { snap: '1:1:' },
   { snap: '5:9:6,7' },
   { snap: '9:5:' },
-  { short: 'a b' },
-  { short: 'a b c' },
+  { short: tsvector('a b') },
+  { short: tsvector('a b c') },
   { positions: '1 2' },
   { positions: '1 2 3' },
   { positions: '1 x' },
 ]
 
 let root: string
-let money: (units: bigint) => PublicMoney
+let made: Awaited<ReturnType<typeof publicValueConstructors>>
 let db: PGlite
 let insertNote: (db: unknown, params: unknown) => Promise<unknown>
 let support: {
@@ -143,7 +141,7 @@ let checks: {
 let generated: { evaluatePublicNotesChecks(row: object): unknown }
 
 beforeAll(async () => {
-  ;({ money } = await publicValueConstructors())
+  made = await publicValueConstructors()
   root = await mkdtemp(join(tmpdir(), 'pgsid-text-checks-'))
   await mkdir(join(root, 'queries'))
   await writeFile(join(root, 'schema.sql'), schema)
@@ -203,7 +201,7 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
-    for (const [index, change] of cases(support.json, support.jsonText, money).entries()) {
+    for (const [index, change] of cases(support.json, support.jsonText, made).entries()) {
       const params = { id: index + 1, ...empty, ...change }
       let calls = 0
       const counted = {
@@ -256,7 +254,10 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
   it('takes only public values in the schema-level CHECK API', () => {
     const result = (row: object, constraint: string) =>
       checks.evaluatePublicNotesChecks(row).find((check) => check.constraint === constraint)!.result
-    expect(result({ body: 'a b c' }, 'few_lexemes')).toEqual({ ok: true, value: false })
+    expect(result({ body: made.tsvector('a b c') }, 'few_lexemes')).toEqual({
+      ok: true,
+      value: false,
+    })
     expect(result({ doc: support.json({ a: 1 }) }, 'has_a')).toEqual({ ok: true, value: true })
     expect(result({ doc: support.json(null) }, 'has_a')).toEqual({ ok: true, value: false })
     expect(result({ doc: null }, 'has_a')).toEqual({ ok: true, value: null })
@@ -276,6 +277,9 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
     for (const [row, constraint] of [
       [{ body: { kind: 'Value', value: { lexemes: [], nativeBytes: 0 } } }, 'few_lexemes'],
       [{ body: { kind: 'Unknown' } }, 'few_lexemes'],
+      [{ body: 'a b c' }, 'few_lexemes'],
+      [{ query: made.tsvector('a') }, 'small_query'],
+      [{ markup: '<a>1</a>' }, 'document_markup'],
       [{ cash: 150n }, 'positive_cash'],
       [{ cash: '1.50' }, 'positive_cash'],
       [{ ident: 1n }, 'large_oid'],

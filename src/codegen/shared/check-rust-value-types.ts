@@ -127,10 +127,6 @@ export const checkRustJsonpathTextInput = (): TextInput => ({
 })
 
 export function checkRustTextInput(type: string): TextInput | null {
-  if (type === 'pg_catalog.tsvector')
-    return { module: 'operations', callable: 'tsvector_from_text_context', args: [utf8] }
-  if (type === 'pg_catalog.tsquery')
-    return { module: 'operations', callable: 'tsquery_from_text_context', args: [utf8] }
   if (type === 'pg_catalog.aclitem')
     return {
       module: 'operations',
@@ -147,12 +143,6 @@ export function checkRustTextInput(type: string): TextInput | null {
     return { module: 'operations', callable: 'json_from_text', args: [] }
   if (type === 'pg_catalog.jsonb')
     return { module: 'runtime', callable: 'jsonb_from_text_context', args: [utf8] }
-  if (type === 'pg_catalog.xml')
-    return {
-      module: 'operations',
-      callable: 'xml_from_text_context',
-      args: [{ setting: 'xml_option' }, utf8],
-    }
   if (isCatalogVectorType(type))
     return {
       module: 'operations',

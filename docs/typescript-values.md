@@ -45,8 +45,7 @@ or, for a column with a JSON Schema, when the value does not match it, as a
 container whose value is null, while SQL NULL is `null`. Values to send are
 built with `json(value)`, which serializes, or `jsonText(text)`, which sends the
 text as written, both exported from `@pgsid/runtime/queryable`; a parameter's
-JSON Schema is checked before it is sent. XML and text search values are the
-server's canonical text, as client libraries already return them.
+JSON Schema is checked before it is sent.
 
 ## Native numbers and typed values
 
@@ -202,6 +201,54 @@ money only where the connection's `moneyLocale` is `C`; elsewhere it fails with
 an error naming the setting, sending nothing. Generation notes each such query;
 a cast to numeric avoids it.
 
+## Text search values
+
+A text search vector and a text search query are opaque frozen objects, each made
+with a result from text the server's input reads, called with the settings: the
+server's encoding decides how the text is stored, and the call throws without
+it. A vector gives its lexemes in the server's order, each with its positions and
+their weights, and its number of lexemes; a query gives its tree of operators
+and lexemes, or null where it is empty. Each prints the server's text, which is
+its JSON.
+
+A vector's equality and order are the server's, and it has a key. A query has a
+test of identity alone, which compares the trees: the server's equality takes
+queries of different weights or prefix marks as equal, and two different trees
+can print alike. The operators throw.
+
+A value read from a row keeps the server's text, which is sent back as it came,
+and is parsed once, when an operation first needs its parts; text no server
+sends throws there, naming the type. It carries the encoding of the connection
+it was read through. Where the connection has none, or one whose text beyond
+ASCII is not evaluated here, an operation that turns on it throws, and the value
+is still printed and sent. So does a comparison of vectors of two different
+encodings.
+
+A query made here is sent with the parentheses its tree needs, which the
+server's text leaves out: `a & (b & c)` prints as `(a & b) & c` does.
+
+## XML
+
+An XML value is an opaque frozen object, made with a result from text parsed as
+a document or as content, by a constructor for each, called with the settings,
+which must have the server's encoding. The refusal is the server's, without the
+parser's detail. A function apart from the object tells whether it is a
+document, as the server's `IS DOCUMENT` does. A program that only reads XML and
+sends it back bundles none of the parser.
+
+It holds the text as it was given, which is what is sent. Printing it drops the
+parts of an XML declaration the server drops as it prints one, so a value read
+back can differ from the one written; that text is its JSON. The server has no
+equality for XML, so neither has the value, nor an order or a key: a test of
+identity compares the text held. The operators throw.
+
+A session whose `xmloption` is `document` refuses content that is no document
+when it reads a parameter. A generated query sends it all the same, and the
+server's error comes back as any other does. A check of a table the query writes
+that reads the parameter follows the option the settings have: `document`
+refuses the content as the server does, before anything is sent, `content` takes
+it, and where the option is not known the check is left to the server.
+
 ## Sending and reading
 
 Parameters are written in forms the server reads identically under every session
@@ -245,55 +292,3 @@ query's decoder cannot read, or an unanswered call of an expression function or
 a constructor: PostgreSQL has an answer that cannot be computed here, such as a
 MAC address's or interval's text that C libraries read differently. That error
 names the function, the reason and the settings.
-
-## CHECK validation
-
-Each table's and domain's checks evaluate to one result per check, in the order
-the server meets them: the readings of the values in column order, a domain
-column's checked against its domain as it is read, then the NOT NULL
-constraints, then the table's checks. Validating the same input gives what the
-server would answer: success, or the first check that rejects it, as a violation
-naming the check's owner and constraint when the check is false, or as the
-server's SQL error when evaluating it raises one; a NOT NULL constraint refusing
-a NULL fails with the server's 23502 error, naming its column. A column a NOT
-NULL constraint holds that the input leaves out is the database's, whose
-NULL-ness is undecided unless every value the database would give it is not
-NULL. True and NULL pass, and checks only the database decides or the evaluator
-does not support are skipped so any later definite failure is still reported. A
-table's validation takes the columns given, leaving an omitted one to the
-database, or a complete row, whose type requires every column as a value or
-NULL, so a row missing one does not compile. Query prevalidation is that
-validation over the row a statement writes, a violation failing with SQLSTATE 23514.
-
-## CHECK inputs
-
-Generated CHECK validators and query prevalidation take the same shapes and read
-them as the server reads the parameter. A value sent as text, such as a text
-search value or a JSON value's JSON text, goes through that type's own input
-function in the evaluator, under the connection's settings or those a validator
-is given. A value the server would reject as input, such as a timestamp outside
-the input range or malformed text, fails each check that reads it with the
-server's error, even a check whose CASE would not reach it: the server would
-refuse the statement before any check ran. A supplied value whose reading cannot
-be decided, such as an enum label the captured catalog does not list, leaves
-each check that reads it undecided for the same reason. A column left out stays
-undecided only where a check actually reaches it. A value of the wrong shape is
-a type error, also where a check only tests the value for NULL. A typed value is
-read as the value it holds, and a typed NULL as NULL. A value its type allows
-that no driver sends, such as a fractional integer or text holding a lone
-surrogate, leaves no statement for the server to check, so evaluating and
-validating return a conversion failure naming the input instead of any check's
-result.
-
-The column's type modifier applies as it does on input: a varchar longer than
-its length fails, trailing spaces past it are dropped, and a numeric rounds to
-its scale before any check sees it. Elements of arrays, fields of records and
-bounds of ranges convert the same way, each through its own type and modifier. A
-part of a domain type is read through its base type under the modifier the
-bottom domain of its chain declares, then meets the domain's constraints as
-domain input applies them, NOT NULL first and base domains before derived ones,
-failing with 23502 or 23514. The server reads a container's parts in order, so
-the first part it rejects fails the whole value, an integer outside its type's
-range with 22003, and a part that cannot be decided, such as an enum label the
-captured catalog does not list, leaves the checks reading the whole value to the
-server rather than decided around that part.

@@ -59,6 +59,9 @@ export type TypescriptScalarCodec =
   | 'Path'
   | 'Polygon'
   | 'Circle'
+  | 'Tsvector'
+  | 'Tsquery'
+  | 'Xml'
 
 export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, string>> = {
   Bool: 'boolean',
@@ -96,6 +99,9 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Path: '_PgsidPg.Path',
   Polygon: '_PgsidPg.Polygon',
   Circle: '_PgsidPg.Circle',
+  Tsvector: '_PgsidPg.Tsvector',
+  Tsquery: '_PgsidPg.Tsquery',
+  Xml: '_PgsidPg.Xml',
 }
 
 // The value types generated declarations name are the runtime package's, imported under names that
@@ -199,6 +205,9 @@ const builtinCodecs: Readonly<Record<string, TypescriptScalarCodec>> = {
   path: 'Path',
   polygon: 'Polygon',
   circle: 'Circle',
+  tsvector: 'Tsvector',
+  tsquery: 'Tsquery',
+  xml: 'Xml',
 }
 
 // Long SQL spellings of the temporal types and of varbit name the same built-in types.
@@ -263,10 +272,11 @@ const publicCheckTypes = new Set([
   'numeric',
   'float4',
   'float8',
-  // Types whose public value is the server's text (JSON values as their JSON text): their CHECK
-  // inputs read that text through the type's own input function.
   'tsvector',
   'tsquery',
+  'xml',
+  // Types whose public value is the server's text (JSON values as their JSON text): their CHECK
+  // inputs read that text through the type's own input function.
   'aclitem',
   'pg_lsn',
   'tid',
@@ -275,7 +285,6 @@ const publicCheckTypes = new Set([
   'json',
   'jsonb',
   'jsonpath',
-  'xml',
   'int2vector',
   'oidvector',
   'regclass',

@@ -29,6 +29,9 @@ it('copies, rather than clones, exactly the values types that derive Copy', asyn
           'TimestampFields',
           'IntervalFields',
           'IntervalParts',
+          'TsWeight',
+          'TsqueryOperand',
+          'TsvectorPosition',
         ].includes(match[2]!)
       )
         derived.add(match[2]!)

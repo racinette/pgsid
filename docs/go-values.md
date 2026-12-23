@@ -118,42 +118,6 @@ protocol's text depends on that locale: it needs `moneyLocale`, which a
 connection made with its settings gives the codec, and a pool's connections need
 given where they are made; without it the exchange fails naming the setting.
 
-## Text values
-
-Types whose public value is the server's text, such as text search queries, ACL
-items and log sequence numbers, are strings. A text search vector
-is a string type of its own, since pgx reads that type in binary, which only
-its own value takes: the text is rendered from it, and parsed back to be sent.
-
-The catalog vectors, oidvector and int2vector, are slice types of their own,
-of OIDs and of smallints, which pgx sends and reads as their text. A nil vector
-is the empty one, never NULL.
-
-## Text for functions
-
-What a function of text answers turns on more than the string, so text, varchar,
-bpchar and name each have a type for a function's arguments, holding the string
-with the server's encoding and a collation; rows and parameters keep the plain
-string. Its constructors take the settings, which must have the server's
-encoding or they panic, and the string, refused with the server's SQLSTATE and
-message where the server would refuse to read it: bytes that are no UTF-8, a
-NUL, or a character the server's encoding has no byte for. Without a collation
-of its own a value has the database's default, with those of its parts the
-settings give. A name's is C, and a name past the server's limit on an
-identifier is cut as the server cuts it, at the end of a character; it panics
-where that limit matters and is not known, and where a SQL_ASCII server cuts
-within a character. `==` does not compile on these types.
-
-A row's string says nothing of its column's collation, so a schema's package has
-a function for each text column of a table or view, each column of a domain over
-text and each array of either, giving the collation the catalog gives it, to be
-passed with the string. The database's default is given as the default itself,
-never as what it was in the database the migrations ran in. C and POSIX are
-given whole, and any other collation by its name and whether it is
-deterministic, without the parts not implemented here, with its schema in the
-name where that is not the catalog's own. A composite column has none: each of
-its text fields has the collation its type declares, or the default.
-
 ## Native values and identifiers
 
 The integer types, the two floats, booleans, the four text types and bytea are

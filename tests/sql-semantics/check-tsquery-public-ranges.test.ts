@@ -57,6 +57,7 @@ import { readRangeArrayFixture } from './check-range-array-fixtures.js'
 import { readCompositeFixture } from './check-composite-fixtures.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 
 const packet = 'artifacts/goal-checks/tsquery-public-ranges-active'
@@ -419,8 +420,19 @@ it('validates public tsquery range, array, record and nested range inputs with n
           (c: { constraint: string; result: unknown }) => [c.constraint, c.result],
         ),
       )
-    // Public ranges hold their subtype's public values: tsquery text, lists of it, records of it and
+    // Public ranges hold their subtype's public values: a tsquery, lists of it, records of it and
     // ranges of it. Public lists start at 1, so these rows hold the stored items from 1.
+    const { tsquery } = await publicValueConstructors()
+    const documents = (value: unknown): unknown =>
+      typeof value === 'string'
+        ? tsquery(value)
+        : Array.isArray(value)
+          ? value.map(documents)
+          : value && typeof value === 'object'
+            ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, documents(item)]))
+            : value
+    const printed = (row: unknown) =>
+      JSON.stringify(row, (_key, item) => (typeof item === 'bigint' ? `${item}n` : item))
     const mismatches: ReturnType<typeof differingChecks> = [],
       typeErrors: string[] = []
     const publicRange = (expression: string, bound: (value: string) => string) =>
@@ -448,13 +460,14 @@ it('validates public tsquery range, array, record and nested range inputs with n
             FROM(SELECT v,w,CASE WHEN v IS NULL THEN NULL ELSE ${p.multirange}(v,w) END m FROM(SELECT ${left} v,${right} w) bounds) members`,
           )
         ).rows[0]!
-        const items = [values['v'], null, values['w']]
+        const [v, w, m] = [values['v'], values['w'], values['m']].map(documents)
+        const items = [v, null, w]
         const row = {
-          v: values['v'],
-          w: values['w'],
-          m: values['m'],
+          v,
+          w,
+          m,
           items,
-          bundle: { span: values['v'], members: values['m'], history: items, document: "'a'" },
+          bundle: { span: v, members: m, history: items, document: documents("'a'") },
           expected_text: c.row.expected_text!.kind === 'Value' ? c.row.expected_text!.value : null,
           expected_wire: c.row.expected_wire!.kind === 'Value' ? c.row.expected_wire!.value : null,
           expected_multi_wire:
@@ -462,7 +475,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
           seed,
           bypass,
         }
-        const before = structuredClone(row)
+        const before = printed(row)
         const local = evaluate(family, row),
           server = await serverCheckResults(pg, `owned_range_${family}`, {
             v: values['v_text'] as string | null,
@@ -483,14 +496,8 @@ it('validates public tsquery range, array, record and nested range inputs with n
             delete local[name]
             delete server[name]
           }
-        mismatches.push(
-          ...differingChecks(
-            `${p.name} ${JSON.stringify(row, (_key, item) => (typeof item === 'bigint' ? `${item}n` : item))}`,
-            local,
-            server,
-          ),
-        )
-        expect(row).toEqual(before)
+        mismatches.push(...differingChecks(`${p.name} ${printed(row)}`, local, server))
+        expect(printed(row)).toBe(before)
         // Payloads are not public values.
         for (const field of ['v', 'm', 'items'] as const)
           if (c.row[field]!.kind === 'Value')

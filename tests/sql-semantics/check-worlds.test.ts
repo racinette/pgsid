@@ -213,9 +213,9 @@ const platformDependentCases = new Map<string, string>([
 // declared clientEncoding: 'UTF8' matching PGlite's session.
 const sessionDependentCases = new Map<string, string>()
 const binaryContextCases = new Map([...platformDependentCases, ...sessionDependentCases])
-// Checks reading XML text sent as a parameter that is well-formed only as a document or only as
-// content: the server reads it by the session's XML option, so the check waits on that option.
-// Derived per case from the server's own well-formedness tests.
+// Checks reading an XML value sent as a parameter that is content and no document: the session's XML
+// option decides whether the server takes it, so the check waits on that option. Derived per case
+// from the server's own answer.
 const xmlOptionCases = new Map<string, string>()
 const arraySortContextCases = new Map<string, string>([
   [
@@ -704,13 +704,19 @@ import { decodeUuid, encodeUuid } from '@pgsid/runtime/internal/uuid-codec'
 import { decodeCidr, decodeInet, encodeCidr, encodeInet } from '@pgsid/runtime/internal/network-codec'
 import { decodeMacaddr, decodeMacaddr8, encodeMacaddr, encodeMacaddr8 } from '@pgsid/runtime/internal/macaddr-codec'
 import { decodeBit, decodeVarbit, encodeBit, encodeVarbit } from '@pgsid/runtime/internal/bits-codec'
+import { decodeTsquery, decodeTsvector, encodeTsquery, encodeTsvector } from '@pgsid/runtime/internal/text-search-codec'
+import { decodeXml, encodeXml } from '@pgsid/runtime/internal/xml-codec'
+import { serverEncoding } from '@pgsid/runtime/settings'
+const encoding = serverEncoding('UTF8')
+if (!encoding.ok) throw encoding.error
+const utf8 = { serverEncoding: encoding.value }
 type Codec =
   | { kind: 'scalar'; name: string }
   | { kind: 'array'; element: Codec; delimiter: string; dimensions: readonly number[]; setting: string }
   | { kind: 'range' | 'multirange'; element: Codec }
   | { kind: 'composite'; fields: readonly { name: string; codec: Codec }[] }
-const scalarDecoders: Record<string, (value: string | null) => unknown> = { Bool: decodeBool, Int2: decodeInt2, Int4: decodeInt4, Oid: decodeOid, Xid: decodeXid, Cid: decodeCid, Int8: decodeInt8, Xid8: decodeXid8, Float: decodeFloat, Float4: decodeFloat4, Numeric: decodeNumeric, Text: decodeText, Bytea: decodeBytea, Json: decodeJson, Date: decodeDate, Timestamp: decodeTimestamp, Timestamptz: decodeTimestamptz, Time: decodeTime, Timetz: decodeTimetz, Interval: decodeInterval, Point: decodePoint, Line: decodeLine, Lseg: decodeLseg, Box: decodeBox, Path: decodePath, Polygon: decodePolygon, Circle: decodeCircle, Uuid: decodeUuid, Inet: decodeInet, Cidr: decodeCidr, Macaddr: decodeMacaddr, Macaddr8: decodeMacaddr8, Bit: decodeBit, Varbit: decodeVarbit }
-const scalarEncoders: Record<string, (value: unknown, name: string) => string | null | { readonly refused: string }> = { Bool: encodeBool, Int2: encodeInt2, Int4: encodeInt4, Oid: encodeOid, Xid: encodeXid, Cid: encodeCid, Int8: encodeInt8, Xid8: encodeXid8, Float: encodeFloat, Float4: encodeFloat4, Numeric: encodeNumeric, Text: encodeText, Bytea: encodeBytea, Json: encodeJson, Date: encodeDate, Timestamp: encodeTimestamp, Timestamptz: encodeTimestamptz, Time: encodeTime, Timetz: encodeTimetz, Interval: encodeInterval, Point: encodePoint, Line: encodeLine, Lseg: encodeLseg, Box: encodeBox, Path: encodePath, Polygon: encodePolygon, Circle: encodeCircle, Uuid: encodeUuid, Inet: encodeInet, Cidr: encodeCidr, Macaddr: encodeMacaddr, Macaddr8: encodeMacaddr8, Bit: encodeBit, Varbit: encodeVarbit }
+const scalarDecoders: Record<string, (value: string | null) => unknown> = { Bool: decodeBool, Int2: decodeInt2, Int4: decodeInt4, Oid: decodeOid, Xid: decodeXid, Cid: decodeCid, Int8: decodeInt8, Xid8: decodeXid8, Float: decodeFloat, Float4: decodeFloat4, Numeric: decodeNumeric, Text: decodeText, Bytea: decodeBytea, Json: decodeJson, Date: decodeDate, Timestamp: decodeTimestamp, Timestamptz: decodeTimestamptz, Time: decodeTime, Timetz: decodeTimetz, Interval: decodeInterval, Point: decodePoint, Line: decodeLine, Lseg: decodeLseg, Box: decodeBox, Path: decodePath, Polygon: decodePolygon, Circle: decodeCircle, Uuid: decodeUuid, Inet: decodeInet, Cidr: decodeCidr, Macaddr: decodeMacaddr, Macaddr8: decodeMacaddr8, Bit: decodeBit, Varbit: decodeVarbit, Tsvector: (value) => decodeTsvector(value, utf8), Tsquery: (value) => decodeTsquery(value, utf8), Xml: (value) => decodeXml(value, utf8) }
+const scalarEncoders: Record<string, (value: unknown, name: string) => string | null | { readonly refused: string }> = { Bool: encodeBool, Int2: encodeInt2, Int4: encodeInt4, Oid: encodeOid, Xid: encodeXid, Cid: encodeCid, Int8: encodeInt8, Xid8: encodeXid8, Float: encodeFloat, Float4: encodeFloat4, Numeric: encodeNumeric, Text: encodeText, Bytea: encodeBytea, Json: encodeJson, Date: encodeDate, Timestamp: encodeTimestamp, Timestamptz: encodeTimestamptz, Time: encodeTime, Timetz: encodeTimetz, Interval: encodeInterval, Point: encodePoint, Line: encodeLine, Lseg: encodeLseg, Box: encodeBox, Path: encodePath, Polygon: encodePolygon, Circle: encodeCircle, Uuid: encodeUuid, Inet: encodeInet, Cidr: encodeCidr, Macaddr: encodeMacaddr, Macaddr8: encodeMacaddr8, Bit: encodeBit, Varbit: encodeVarbit, Tsvector: encodeTsvector, Tsquery: encodeTsquery, Xml: encodeXml }
 export function publicDecoder(codec: Codec): (value: string | null) => unknown {
   if (codec.kind === 'scalar') return scalarDecoders[codec.name]!
   if (codec.kind === 'composite') {
@@ -2352,26 +2358,19 @@ describe('world CHECK INSERT parity', () => {
       }
       const generatedEntryResults = runEntries(entryValues),
         entryResults = normalized(generatedEntryResults)
-      // Go's CHECK inputs still take an XML payload, the value as stored, until they take public
-      // values. Its public reading can be undecided where that payload is not: XML text
-      // well-formed only as content waits on the session's XML option when sent, but not once
-      // stored. Go is compared with the entries given that payload.
+      // Go is given the evaluator's payload of an xml value, as stored, so it is compared with the
+      // entries given that payload: the public reading of content that is no document waits on the
+      // session's XML option, and the stored value does not.
       const goValues = new Map(entryValues)
       for (const name of xmlColumns)
         if (texts[name] !== null) goValues.set(name, 'Go reads the stored XML payload')
-      // Go is compared with the generated results themselves, in the public shape.
-      const goResults =
-        goValues.size === entryValues.size ? generatedEntryResults : runEntries(goValues)
       for (const name of xmlColumns) {
-        const sent = publicRow[name]
-        if (typeof sent !== 'string' || entryValues.has(name)) continue
-        const { document, content } = (
-          await pg.query<{ document: boolean; content: boolean }>(
-            'SELECT xml_is_well_formed_document($1) AS document, xml_is_well_formed_content($1) AS content',
-            [sent],
-          )
-        ).rows[0]!
-        if (document === content) continue
+        if (texts[name] === null || entryValues.has(name)) continue
+        const { rows } = await pg.query<{ document: boolean }>(
+          'SELECT xml_is_well_formed_document($1) AS document',
+          [texts[name]],
+        )
+        if (rows[0]!.document) continue
         for (const [key, reads] of entryInputs)
           if (key.startsWith(`${owner}\0`) && reads.some(({ column }) => column === name))
             xmlOptionCases.set(
@@ -2404,7 +2403,9 @@ describe('world CHECK INSERT parity', () => {
           // Every input here is the server's own value, so rejecting one is a defect.
           publicFailures.set(item.name, String(error))
         }
-      const results = goResults
+      // Go is compared with the generated results themselves, in the public shape.
+      const results =
+        goValues.size === entryValues.size ? generatedEntryResults : runEntries(goValues)
       const schemaCases = goCases.get(item.schema) ?? []
       schemaCases.push({
         name: item.name,

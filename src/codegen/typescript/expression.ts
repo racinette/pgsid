@@ -122,6 +122,9 @@ const payloadCodecs: Readonly<Record<string, { name: string; payload: ts.TypeNod
   'pg_catalog.path': objectPayload('Path'),
   'pg_catalog.polygon': objectPayload('Polygon'),
   'pg_catalog.circle': objectPayload('Circle'),
+  'pg_catalog.tsvector': objectPayload('Tsvector'),
+  'pg_catalog.tsquery': objectPayload('Tsquery'),
+  'pg_catalog.xml': objectPayload('Xml'),
 }
 
 function typescriptParameterInputFact(
@@ -204,6 +207,9 @@ const typescriptOutputDecodeCanFail = (codec: TypescriptCodec): boolean =>
       'Uuid',
       'Time',
       'Timetz',
+      'Tsvector',
+      'Tsquery',
+      'Xml',
     ].includes(codec.name)
   )
 
@@ -729,7 +735,12 @@ export function renderTypescriptExpressionArtifacts(
         undefined,
         factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
         payload === undefined
-          ? decodeExpression(valueCodec, decodedText)
+          ? decodeExpression(
+              valueCodec,
+              decodedText,
+              undefined,
+              settingsRead.length ? () => factory.createIdentifier('settings') : undefined,
+            )
           : factory.createConditionalExpression(
               factory.createStrictEquality(decodedText, factory.createNull()),
               undefined,

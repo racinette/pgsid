@@ -38,7 +38,7 @@ fn tsquery_delimiter(value: char) -> bool {
     value == '!' || value == '&' || value == '|' || value == '(' || value == ')' || value == '<'
 }
 
-fn tsquery_read_token(input: &TsqueryText, start: usize, utf8: bool) -> TsqueryToken {
+fn tsquery_read_token(input: &TsqueryText, start: usize, utf8: bool, output: bool) -> TsqueryToken {
     let mut index = start;
     let mut text = String::new();
     let mut state: i32 = 0;
@@ -67,7 +67,7 @@ fn tsquery_read_token(input: &TsqueryText, start: usize, utf8: bool) -> TsqueryT
             index += 1;
         };
     }
-    if state == 0 && ((quoted && closed == false) || text == "") { state = 1; };
+    if state == 0 && ((quoted && closed == false) || (text == "" && output == false)) { state = 1; };
     let mut weight: i32 = 0;
     let mut prefix = false;
     if state == 0 && index < input.chars.len() && input.chars[index] == ':' {
@@ -83,7 +83,9 @@ fn tsquery_read_token(input: &TsqueryText, start: usize, utf8: bool) -> TsqueryT
             index += 1;
         }
     };
-    if state == 0 && tsvector_lexeme_bytes(text.as_str()) >= 2047 { state = 3; };
+    let mut longest: i32 = 2046;
+    if output { longest = 2047; };
+    if state == 0 && tsvector_lexeme_bytes(text.as_str()) > longest { state = 3; };
     TsqueryToken {text:text,end:index,weight:weight,prefix:prefix,state:state}
 }
 
@@ -105,7 +107,12 @@ fn tsquery_reduce(input: TsqueryBuild, operator: TsqueryOperator) -> TsqueryBuil
     TsqueryBuild {nodes:nodes,roots:roots,depth:depth,valid:input.valid}
 }
 
-pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
+pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue { tsquery_parse_text(input,utf8,false) }
+
+// `output` reads the text of a query the server holds, which its input may refuse: one it received
+// in binary may have an empty operand or one of 2047 bytes, any distance of 16 bits, and more
+// operators waiting on an operand than the input's stack holds.
+fn tsquery_parse_text(input: TextValue, utf8: bool, output: bool) -> TsqueryValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -136,7 +143,7 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
                 index += 1;
             } else if operand && value != '!' {
                 if value == ':' || tsquery_delimiter(value) { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
-                let token = tsquery_read_token(&text,index,utf8);
+                let token = tsquery_read_token(&text,index,utf8,output);
                 if token.state == 5 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "there is no escaped character: \"", source.as_str(), "\"")); };
                 if token.state == 1 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
                 // Non-ASCII text waits on the server's encoding, while a NUL is no value it can hold.
@@ -167,14 +174,17 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
                 else if operand == false && value == '|' { kind = 3; index += 1; }
                 else if operand == false && value == '<' {
                     index += 1;
-                    if index < text.chars.len() && text.chars[index] == '-' { distance = 1; index += 1; }
+                    let mut negative = false;
+                    if output && index + 1 < text.chars.len() && text.chars[index] == '-' && text.chars[index + 1] != '>' { negative = true; index += 1; };
+                    if negative == false && index < text.chars.len() && text.chars[index] == '-' { distance = 1; index += 1; }
                     else {
                         if index == text.chars.len() || (text.chars[index] as i32) < 48 || (text.chars[index] as i32) > 57 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
                         while index < text.chars.len() && (text.chars[index] as i32) >= 48 && (text.chars[index] as i32) <= 57 {
                             distance = distance * 10 + (text.chars[index] as i32) - 48;
-                            if distance > 16384 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_INVALID_PARAMETER, "distance in phrase operator must be an integer value between zero and 16384 inclusive")); };
+                            if distance > 32768 || (distance > 16384 && output == false) { return TsqueryValue::Error(make_sql_error_message(TSQUERY_INVALID_PARAMETER, "distance in phrase operator must be an integer value between zero and 16384 inclusive")); };
                             index += 1;
                         }
+                        if negative { distance = 0 - distance; };
                     };
                     if index == text.chars.len() || text.chars[index] != '>' { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
                     index += 1;
@@ -187,7 +197,7 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
                     operator_depth = operator_depth - 1;
                     build = tsquery_reduce(build,operators[operator_depth]);
                 }
-                if operator_depth - floor >= 32 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_STACK_ERROR, "tsquery stack too small")); };
+                if operator_depth - floor >= 32 && output == false { return TsqueryValue::Error(make_sql_error_message(TSQUERY_STACK_ERROR, "tsquery stack too small")); };
                 let operator = TsqueryOperator {kind:kind,distance:distance};
                 if operator_depth < operators.len() { operators[operator_depth] = operator; } else { operators.push(operator); };
                 operator_depth += 1;
@@ -206,4 +216,13 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
         return make_tsquery_value(TsqueryPayload {nodes:payload.nodes,root:root,native_bytes:bytes});
     };
     tsquery_unresolved(unresolved_flavor)
+}
+
+// The payload of a text the server wrote, or no answer where the text is none it writes.
+pub fn tsquery_from_output_text(input: TextValue, utf8: bool) -> TsqueryValue {
+    let value = tsquery_parse_text(input, utf8, true);
+    if let TsqueryValue::Error(_) = value {
+        return tsquery_unresolved(0);
+    };
+    value
 }

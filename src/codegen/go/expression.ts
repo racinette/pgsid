@@ -58,6 +58,7 @@ import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
 import { goDeclaredNames } from '../shared/check-rust-transpile.js'
 import {
   addGoNullImport,
+  goEncodedReached,
   goTypeIsMapped,
   nullableGoType,
   resolveGoPgType,
@@ -245,6 +246,9 @@ const payloadNames: Readonly<Record<string, string>> = {
   'pg_catalog.path': 'Path',
   'pg_catalog.polygon': 'Polygon',
   'pg_catalog.circle': 'Circle',
+  'pg_catalog.tsvector': 'Tsvector',
+  'pg_catalog.tsquery': 'Tsquery',
+  'pg_catalog.xml': 'XML',
 }
 
 // The evaluator's value of a payload type, where another type's is its too.
@@ -252,6 +256,7 @@ const payloadValueNames: Readonly<Record<string, string>> = {
   Inet: 'Network',
   Cidr: 'Network',
   Varbit: 'Bit',
+  XML: 'Xml',
 }
 
 // The payload types that hold a value their input refuses, with the call that reads one: a date and
@@ -296,11 +301,29 @@ const supportValues = ['ExpressionFailure', 'NewConversionError', 'NewSQLError',
 
 const id = go.ident
 
-// The OIDs of money and its array, whose codecs the null plans register.
+// The OIDs of money and tsquery and of their arrays, whose codecs the null plans register.
 const moneyOid = 790
-const moneyArrayOid = 791
-const pgxKnows = (oid: number): boolean =>
-  PGX_DEFAULT_TYPES.has(oid) || oid === moneyOid || oid === moneyArrayOid
+const ownOids: ReadonlySet<number> = new Set([moneyOid, 791, 3615, 3645])
+const pgxKnows = (oid: number): boolean => PGX_DEFAULT_TYPES.has(oid) || ownOids.has(oid)
+
+// A type map whose codecs are being used is not given another encoding, so there is one for each.
+const encodedSource = `
+var expressionEncodedTypes sync.Map
+
+// expressionEncodedScan reads a value as expressionScan does, with the server's encoding of the
+// settings in the values that carry it.
+func expressionEncodedScan(settings pgsid.Settings, oid uint32, text string, target any) pgsid.ExpressionFailure {
+	types, ok := expressionEncodedTypes.Load(settings.ServerEncoding)
+	if !ok {
+		m := expressionTypeMap()
+		pgsid.RegisterServerEncoding(m, settings.ServerEncoding)
+		types, _ = expressionEncodedTypes.LoadOrStore(settings.ServerEncoding, m)
+	}
+	if err := types.(*pgtype.Map).Scan(oid, pgtype.TextFormatCode, []byte(text), target); err != nil {
+		return pgsid.NewConversionError(err)
+	}
+	return nil
+}`
 
 // How a described type reaches the map: pgx's own codec or this package's, or one registered from
 // its catalog row. A base type pgx has no codec for is registered as text, as pgx registers its own
@@ -533,6 +556,8 @@ export function renderGoExpressionPackage(
   const files: { path: string; content: string }[] = []
   let arrays = false
   const payloadsUsed = new Set<string>()
+  // Whether a value is read with the encoding of the settings.
+  let encodedUsed = false
   for (const [index, analysis] of ordered.entries()) {
     const entry = group.values[index]!
     if (entry.kind !== 'supported') continue
@@ -749,10 +774,22 @@ export function renderGoExpressionPackage(
     const textName = payload === undefined ? 'text' : 'payload'
     const text = id(textName)
     const reader = `read${name}`
+    const encoded =
+      payload === undefined &&
+      settingsRead.length > 0 &&
+      goEncodedReached(analysis.description?.types, valueOid)
+    encodedUsed ||= encoded
     const scan = (target: GoExpression): GoStatement =>
       go.assign(
         [id('err')],
-        [go.call(id('expressionScan'), [go.number(valueOid), go.dereference(text), target])],
+        [
+          go.call(id(encoded ? 'expressionEncodedScan' : 'expressionScan'), [
+            ...(encoded ? [goSettings()] : []),
+            go.number(valueOid),
+            go.dereference(text),
+            target,
+          ]),
+        ],
         '=',
       )
     const declared = (dimensions: readonly number[]) =>
@@ -851,7 +888,11 @@ export function renderGoExpressionPackage(
         [textOf(entry, payload === undefined ? 'expressionText' : `expression${payload}`)],
       ),
       onRawErr(),
-      go.assign([id('value'), rawErr], [go.call(id(reader), [text])], '='),
+      go.assign(
+        [id('value'), rawErr],
+        [go.call(id(reader), [...(encoded ? [goSettings()] : []), text])],
+        '=',
+      ),
       onRawErr(),
       go.return(),
     ]
@@ -954,6 +995,7 @@ export function renderGoExpressionPackage(
       go.function(
         reader,
         [
+          ...(encoded ? [goSettingsParameter()] : []),
           {
             names: [textName],
             type: go.pointer(
@@ -1035,6 +1077,7 @@ export function renderGoExpressionPackage(
     package: options.packageName,
     imports: normalizeGoImports([
       { path: 'github.com/jackc/pgx/v5/pgtype' },
+      ...(encodedUsed ? [{ path: 'sync' }] : []),
       ...(types.has(moneyOid) ? [{ path: goRuntimeModule, as: 'pgsid' }] : []),
     ]),
     declarations: [
@@ -1077,7 +1120,7 @@ export function renderGoExpressionPackage(
     ],
     // The null wrappers inside an array or a composite are read and written by the same plans a
     // query's connection is given.
-    source: `${supportSource(options.packageName)}${[...payloadsUsed].sort().map(payloadSource).join('')}\n${runtimeSourceBody('null-plans.go')}`,
+    source: `${supportSource(options.packageName)}${[...payloadsUsed].sort().map(payloadSource).join('')}${encodedUsed ? encodedSource : ''}\n${runtimeSourceBody('null-plans.go')}`,
   })
   // The package's support, and the array dimension checks queries use for entries that declare
   // dimensions.

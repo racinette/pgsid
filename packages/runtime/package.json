@@ -111,6 +111,14 @@
       "types": "./dist/pg/money.d.ts",
       "default": "./dist/pg/money.js"
     },
+    "./pg/text-search": {
+      "types": "./dist/pg/text-search.d.ts",
+      "default": "./dist/pg/text-search.js"
+    },
+    "./pg/xml": {
+      "types": "./dist/pg/xml.d.ts",
+      "default": "./dist/pg/xml.js"
+    },
     "./pg/collation": {
       "types": "./dist/pg/collation.d.ts",
       "default": "./dist/pg/collation.js"

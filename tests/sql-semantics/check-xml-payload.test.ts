@@ -14,7 +14,8 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import { serverCheckResults } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 
 it('validates public XML storage/rendered profiles in Go and TypeScript without reparsing coerced constructor values', async () => {
@@ -80,8 +81,11 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
     const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
-    // A public xml value is the server's text, read through its input function.
-    const evaluate = (v: unknown, expected: string | null, bypass = false) =>
+    // A public xml value holds the text the server stores; text itself is no such value.
+    const { xml } = await publicValueConstructors()
+    const evaluate = (v: string | null | undefined, expected: string | null, bypass = false) =>
+      evaluateValue(typeof v === 'string' ? xml(v) : v, expected, bypass)
+    const evaluateValue = (v: unknown, expected: string | null, bypass = false) =>
       Object.fromEntries(
         generated
           .evaluatePublicXmlPayloadsChecks({ v, expected, bypass })
@@ -106,12 +110,6 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
     expect(stored({ kind: 'Value', value: raw }, raw).storage).toEqual({ kind: 'True' })
     expect(stored({ kind: 'Value', value: raw }, rendered).storage).toEqual({ kind: 'False' })
     expect(stored({ kind: 'Value', value: '\u0001' }, '\u0001').storage).toEqual({ kind: 'True' })
-    // The input function rejects a control character the stored value can hold.
-    expect(evaluate('\u0001', '\u0001').storage).toMatchObject({
-      ok: false,
-      error: expect.objectContaining({ kind: 'sql', code: '2200N' }),
-    })
-    expect(evaluate('\u0001', '\u0001')).toEqual(await server('\u0001', '\u0001'))
     expect(stored({ kind: 'RenderedText', value: rendered }, rendered).storage).toEqual({
       kind: 'Unknown',
     })
@@ -128,7 +126,6 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
       [rendered, Buffer.from(rendered).toString('hex')],
       [rendered, rendered],
       ['', ''],
-      ['<a>', ''],
       ['text <b/>', 'text <b/>'],
     ] as const)
       expect(evaluate(v, expected), v).toEqual(await server(v, expected))
@@ -138,16 +135,9 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
       { ok: false, error: expect.objectContaining({ kind: 'database' }) },
     ])
     expect(evaluate(undefined, 'expected', true).storage).toEqual({ ok: true, value: true })
-    // Text holding a NUL byte is the server's refusal, in this UTF8 session, before any check.
-    for (const bypass of [false, true])
-      expect(evaluate('\0', 'expected', bypass)).toEqual(await server('\0', 'expected', bypass))
-    // UTF-8, which drivers send text in, has no lone surrogate.
-    for (const bypass of [false, true])
-      expect(
-        module.evaluatePublicXmlPayloadsChecks({ v: '\ud800', expected: 'expected', bypass }),
-      ).toEqual(malformedInput('v'))
     for (const v of [
       42,
+      raw,
       {},
       { kind: 'Value', value: raw },
       { kind: 'RenderedText', value: rendered },
@@ -161,8 +151,8 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
       { kind: 'Error', value: { state: parseInt('22003', 36) } },
       { kind: 'Other', value: 'valid' },
     ]) {
-      expect(() => evaluate(v, 'expected')).toThrow(TypeError)
-      expect(() => evaluate(v, 'expected', true)).toThrow(TypeError)
+      expect(() => evaluateValue(v, 'expected')).toThrow(TypeError)
+      expect(() => evaluateValue(v, 'expected', true)).toThrow(TypeError)
     }
     expect(evaluate(null, null).storage).toEqual({ ok: true, value: true })
     expect(evaluate(null, null).present).toEqual({ ok: true, value: false })

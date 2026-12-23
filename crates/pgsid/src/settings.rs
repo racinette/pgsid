@@ -578,3 +578,11 @@ pub struct Settings {
     pub xpath_power_of_ten_bits: Option<XpathPowerOfTenBits>,
     pub strict: bool,
 }
+
+impl Settings {
+    /// These settings with an `xmloption` that takes any xml value.
+    #[doc(hidden)]
+    pub fn with_xml_content(&self) -> Self {
+        Self { xml_option: Some(XmlOption::Content), ..self.clone() }
+    }
+}

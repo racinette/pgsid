@@ -128,7 +128,7 @@ func TestRoundTrip(t *testing.T) {
 		Route:       pgsid.NullFromPtr(pointer(pgsid.MustNewPath([]pgsid.Point{{}, pgsid.NewPoint(1, 1)}, false))),
 		Outline:     pgsid.NullFromPtr(pointer(pgsid.MustNewPolygon([]pgsid.Point{{}, pgsid.NewPoint(1, 1), pgsid.NewPoint(1, 0)}))),
 		Ring:        pgsid.NullFromPtr(pointer(pgsid.MustNewCircle(pgsid.Point{}, 2))),
-		Words:       pgsid.NullFromPtr(pointer(pgsid.Tsvector("b a"))),
+		Words:       pgsid.NullFromPtr(pointer(pgsid.MustParseTsvector(pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, "b a"))),
 		Transaction: pgsid.NullFromPtr(pointer(pgsid.NewXID(4294967295))),
 		Spots:       array([]pgsid.Point{pgsid.NewPoint(1, 0), pgsid.NewPoint(0, -0.5)}),
 	}

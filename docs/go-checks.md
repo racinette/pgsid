@@ -12,8 +12,8 @@ out leaves undecided what turns on it.
 
 Generated CHECK validators take the values queries take and read each one as
 the server reads the parameter; the evaluator's own representation of a value
-is not part of the generated API. A value sent as text, such as a text search
-value, an OID alias, a log sequence number or a JSON document, goes
+is not part of the generated API. A value sent as text, such as an OID
+alias, a log sequence number or a JSON document, goes
 through its type's own input in the evaluator under the connection's settings,
 or those given, and text whose reading depends on the database, such as a
 role or relation name, is left to the server. A shape is refused as the

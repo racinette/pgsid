@@ -92,7 +92,8 @@ setting names it.
   `iso_8601`, the session's `IntervalStyle`, for interval text output and the
   sign rule of interval text input.
 - `xmlOption`: `document` or `content`, the session's `xmloption`, for XML text
-  input.
+  input. It decides whether a check takes an XML parameter that is content and
+  no document.
 - `xmlBinary`: `base64` or `hex`, the session's `xmlbinary`, for bytea values
   put into XML.
 

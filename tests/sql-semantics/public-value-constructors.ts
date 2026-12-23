@@ -19,8 +19,8 @@ export type PublicTimetz = {
 }
 
 // The constructors of the public values that are not plain data: numerics, uuids, dates, times,
-// timestamps, intervals, network addresses, money amounts, bit strings, geometric values and JSON
-// containers, from the runtime package generated code imports, for suites that call the generated
+// timestamps, intervals, network addresses, money amounts, bit strings, geometric, text search and
+// xml values and JSON containers, from the runtime package generated code imports, for suites that call the generated
 // CHECK API without building a project.
 export async function publicValueConstructors(): Promise<{
   numeric(value: string | bigint): PublicNumeric
@@ -49,6 +49,11 @@ export async function publicValueConstructors(): Promise<{
   polygon(text: string): PublicText
   // A circle the server sent, whose radius may be negative.
   circle(text: string): PublicText
+  // Of a server whose encoding is UTF8.
+  tsvector(text: string): PublicText
+  tsquery(text: string): PublicText
+  // The content of a text, of such a server too.
+  xml(text: string): PublicText
 }> {
   const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric(value: string | bigint): Result<PublicNumeric, unknown>
@@ -101,6 +106,17 @@ export async function publicValueConstructors(): Promise<{
   const { decodeCircle } = (await import(typescriptRuntimeModule('geometry-codec'))) as {
     decodeCircle(text: string): PublicText
   }
+  type FromSettings = (settings: object, text: string) => Result<PublicText, unknown>
+  const { parseTsvector, parseTsquery } = (await import(
+    typescriptRuntimeModule('pg/text-search')
+  )) as { parseTsvector: FromSettings; parseTsquery: FromSettings }
+  const { xmlContent } = (await import(typescriptRuntimeModule('pg/xml'))) as {
+    xmlContent: FromSettings
+  }
+  const { serverEncoding } = (await import(typescriptRuntimeModule('settings'))) as {
+    serverEncoding(name: string): Result<unknown, unknown>
+  }
+  const utf8 = { serverEncoding: must(serverEncoding('UTF8')) }
   // The server's count, from 2000-01-01, whose ends are the infinities.
   const stored = (microseconds: bigint | 'infinity' | '-infinity'): bigint =>
     microseconds === 'infinity'
@@ -136,5 +152,8 @@ export async function publicValueConstructors(): Promise<{
     path: (text) => must(geometry.parsePath(text)),
     polygon: (text) => must(geometry.parsePolygon(text)),
     circle: (text) => decodeCircle(text),
+    tsvector: (text) => must(parseTsvector(utf8, text)),
+    tsquery: (text) => must(parseTsquery(utf8, text)),
+    xml: (text) => must(xmlContent(utf8, text)),
   }
 }

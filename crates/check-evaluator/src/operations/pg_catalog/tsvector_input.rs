@@ -242,3 +242,13 @@ pub fn tsvector_to_text(input: TsvectorValue) -> TextValue {
     };
     text_unresolved(unresolved_flavor)
 }
+
+// The payload of a text the server wrote, whose value may be one the input refuses, such as a
+// position of zero received in binary; no answer where the text is none the server writes.
+pub fn tsvector_from_output_text(input: TextValue, utf8: bool) -> TsvectorValue {
+    let value = tsvector_parse_text(input, utf8, true);
+    if let TsvectorValue::Error(_) = value {
+        return tsvector_unresolved(0);
+    };
+    value
+}

@@ -6,7 +6,7 @@ import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { goExecutorDeclaration, goQuerySettings, type GoCheckInputPlan } from './executor.js'
 import { goCheckColumnType, goCheckDomainType } from './sql/catalog-checks.js'
 import { goParameterParts } from './parameter-parts.js'
-import type { GoTypeContext } from './type-mapping.js'
+import { goEncodedReached, type GoTypeContext } from './type-mapping.js'
 import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
 import { domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
@@ -26,6 +26,9 @@ import {
   catalogPolygonType,
   catalogRangeType,
   catalogTemporalType,
+  catalogTsqueryType,
+  catalogTsvectorType,
+  catalogXmlType,
 } from '../../sql-semantics/catalog-types.js'
 import {
   arrayLikeElementType,
@@ -275,6 +278,9 @@ const renderQuery = (
             'pg_catalog.circle',
             'pg_catalog.path',
             'pg_catalog.polygon',
+            'pg_catalog.tsvector',
+            'pg_catalog.tsquery',
+            'pg_catalog.xml',
             'pg_catalog."json"',
             'pg_catalog.jsonb',
           ])
@@ -334,6 +340,9 @@ const renderQuery = (
             catalogCircleType(column.typeName, column.typeOid, domains) ||
             catalogPathType(column.typeName, column.typeOid, domains) ||
             catalogPolygonType(column.typeName, column.typeOid, domains) ||
+            catalogTsvectorType(column.typeName, column.typeOid, domains) ||
+            catalogTsqueryType(column.typeName, column.typeOid, domains) ||
+            catalogXmlType(column.typeName, column.typeOid, domains) ||
             catalogJsonType(column.typeName, column.typeOid, domains) ||
             catalogJsonbType(column.typeName, column.typeOid, domains) ||
             catalogVectorType(column.typeName, column.typeOid, domains)
@@ -731,6 +740,9 @@ const renderQuery = (
           columns: group.columns,
         })),
         reading,
+        (analysis.description?.columnTypeOids ?? []).some((oid) =>
+          goEncodedReached(analysis.description?.types, oid),
+        ),
       ),
     )
 }

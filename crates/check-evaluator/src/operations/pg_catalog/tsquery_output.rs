@@ -2,7 +2,8 @@
 struct TsqueryRenderFrame {
     node: usize,
     priority: i32,
-    right_phrase: bool,
+    // The operator the node is the right operand of; 0 of any other node.
+    right_of: i32,
     step: i32,
 }
 
@@ -17,20 +18,31 @@ pub fn sql__pg_catalog__numnode__7bkv(input: TsqueryValue) -> Int4Value {
 }
 
 pub fn tsquery_to_text(input: TsqueryValue) -> TextValue {
+    tsquery_written(input, false)
+}
+
+// The text whose reading gives the query's own tree. The output function writes a & (b & c) as it
+// writes (a & b) & c, and the input function reads that text as the second.
+pub fn tsquery_to_input_text(input: TsqueryValue) -> TextValue {
+    tsquery_written(input, true)
+}
+
+fn tsquery_written(input: TsqueryValue, grouped: bool) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let TsqueryValue::Unknown = input { unresolved_flavor = 1; };
     if let TsqueryValue::Unimplemented = input { unresolved_flavor = 2; };
     if let TsqueryValue::Error(error) = input { return TextValue::Error(error); };
     if let TsqueryValue::Null = input { return TextValue::Null; };
-    if let TsqueryValue::Value(value) = input { return tsquery_render(&value,value.root); };
+    if let TsqueryValue::Value(value) = input { return tsquery_render(&value,value.root,grouped); };
     text_unresolved(unresolved_flavor)
 }
 
-fn tsquery_render(value: &TsqueryPayload, root: usize) -> TextValue {
+// `grouped` puts the right operand of & and | in parentheses where it has the same operator.
+fn tsquery_render(value: &TsqueryPayload, root: usize, grouped: bool) -> TextValue {
     let mut output = String::new();
     if value.nodes.len() == 0 { return TextValue::Value(output); };
     let mut frames: Vec<TsqueryRenderFrame> = Vec::new();
-    frames.push(TsqueryRenderFrame {node:root,priority:0,right_phrase:false,step:0});
+    frames.push(TsqueryRenderFrame {node:root,priority:0,right_of:0,step:0});
     let mut depth: usize = 1;
     while depth > 0 {
         depth = depth - 1;
@@ -68,22 +80,22 @@ fn tsquery_render(value: &TsqueryPayload, root: usize) -> TextValue {
             };
         } else {
             let priority = tsquery_priority(node.kind);
-            if priority < frame.priority || (node.kind == 4 && frame.right_phrase) {
+            if priority < frame.priority || (node.kind == frame.right_of && (node.kind == 4 || grouped)) {
                 output.push_str("( ");
-                let closing = TsqueryRenderFrame {node:frame.node,priority:0,right_phrase:false,step:2};
+                let closing = TsqueryRenderFrame {node:frame.node,priority:0,right_of:0,step:2};
                 if depth < frames.len() { frames[depth] = closing; } else { frames.push(closing); };
                 depth += 1;
             };
             if node.kind == 1 { output.push('!'); }
             else {
-                let right = TsqueryRenderFrame {node:node.right,priority:priority,right_phrase:node.kind == 4,step:0};
+                let right = TsqueryRenderFrame {node:node.right,priority:priority,right_of:node.kind,step:0};
                 if depth < frames.len() { frames[depth] = right; } else { frames.push(right); };
                 depth += 1;
-                let separator = TsqueryRenderFrame {node:frame.node,priority:0,right_phrase:false,step:1};
+                let separator = TsqueryRenderFrame {node:frame.node,priority:0,right_of:0,step:1};
                 if depth < frames.len() { frames[depth] = separator; } else { frames.push(separator); };
                 depth += 1;
             };
-            let left = TsqueryRenderFrame {node:node.left,priority:priority,right_phrase:false,step:0};
+            let left = TsqueryRenderFrame {node:node.left,priority:priority,right_of:0,step:0};
             if depth < frames.len() { frames[depth] = left; } else { frames.push(left); };
             depth += 1;
         };
@@ -124,7 +136,7 @@ pub fn sql__pg_catalog__querytree__8aj6(input: TsqueryValue) -> TextValue {
         let root = roots[original_root];
         if root == unrestricted { return TextValue::Value("T".to_owned()); };
         let rendered = TsqueryPayload {nodes:nodes,root:root,native_bytes:-1};
-        return tsquery_render(&rendered,root);
+        return tsquery_render(&rendered,root,false);
     };
     text_unresolved(unresolved_flavor)
 }

@@ -293,7 +293,7 @@ export const rustCompositeType = (
     : rustRowType(schema, name, context)
 
 // The values without a `PartialEq`: the server has no equality of a geometric type that is the
-// values' own.
+// values' own, it calls two queries equal that differ, and has none of xml.
 const unequalValues: ReadonlySet<string> = new Set([
   'point',
   'line',
@@ -302,6 +302,8 @@ const unequalValues: ReadonlySet<string> = new Set([
   'path',
   'polygon',
   'circle',
+  'tsquery',
+  'xml',
 ])
 
 /** The derive attribute of a generated type, without `PartialEq` where a type it holds has none. */
@@ -435,6 +437,35 @@ export const rustDeclaredMultirangeReached = (
       catalog.rangeTypes.some(
         (item) => item.multirangeName === name && item.multirangeSchema === schema,
       ),
+    typeOid,
+  )
+
+// The values that carry the server's encoding, which the client gives as it reads them.
+const encodedValues: ReadonlySet<string> = new Set(['tsvector', 'tsquery', 'xml'])
+
+/** Whether a value of the type is or holds one that carries the server's encoding. */
+export const rustEncodedReached = (
+  pgType: string,
+  catalog: CatalogSnapshot,
+  typeOid?: number,
+): boolean =>
+  typeReached(
+    pgType,
+    catalog,
+    ({ name, builtin }) => builtin && encodedValues.has(builtinName(name)),
+    typeOid,
+  )
+
+/** Whether a value of the type is or holds xml. */
+export const rustXmlReached = (
+  pgType: string,
+  catalog: CatalogSnapshot,
+  typeOid?: number,
+): boolean =>
+  typeReached(
+    pgType,
+    catalog,
+    ({ name, builtin }) => builtin && builtinName(name) === 'xml',
     typeOid,
   )
 

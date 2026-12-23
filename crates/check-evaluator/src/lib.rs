@@ -313,6 +313,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/tsvector_operations.rs");
     include!("operations/pg_catalog/tsquery_input.rs");
     include!("operations/pg_catalog/tsquery_output.rs");
+    include!("operations/pg_catalog/text_search_wire.rs");
     include!("operations/pg_catalog/tsquery_compare.rs");
     include!("operations/pg_catalog/tsquery_construct.rs");
     include!("operations/pg_catalog/tsquery_rewrite_tree.rs");
@@ -378,6 +379,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/binary.rs");
     include!("operations/pg_catalog/binary_receive_message.rs");
     include!("operations/pg_catalog/binary_receive.rs");
+    include!("operations/pg_catalog/xml_send.rs");
     include!("operations/pg_catalog/geometry_receive.rs");
     include!("operations/pg_catalog/bit_receive.rs");
     include!("operations/pg_catalog/network_bytes.rs");

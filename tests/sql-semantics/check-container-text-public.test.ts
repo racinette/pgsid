@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
-import { publicValueConstructors, type PublicMoney } from './public-value-constructors.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Elements and fields whose public value is the server's text (a JSON value as its container's
@@ -61,15 +61,13 @@ type Json = { text: string }
 const cases = (
   json: (value: unknown) => Json,
   jsonText: (text: string) => Json,
-  money: (units: bigint) => PublicMoney,
+  { money, tsvector, tsquery, xml }: Awaited<ReturnType<typeof publicValueConstructors>>,
 ): Partial<Record<(typeof columns)[number], unknown>>[] => [
-  { docs: ['a b', 'c'] },
-  { docs: ['a b c'] },
-  { docs: ["'a':1 'b':2A", null] },
-  { docs: ["'a"] },
-  { queries: ['a & b'] },
-  { queries: ['a & (b | c)'] },
-  { queries: ['a &'] },
+  { docs: [tsvector('a b'), tsvector('c')] },
+  { docs: [tsvector('a b c')] },
+  { docs: [tsvector("'a':1 'b':2A"), null] },
+  { queries: [tsquery('a & b')] },
+  { queries: [tsquery('a & (b | c)')] },
   { grants: ['postgres=r/postgres'] },
   { grants: ['postgres=r/postgres', '=w/postgres'] },
   { grants: ['postgres=?/postgres'] },
@@ -94,20 +92,18 @@ const cases = (
   { lsns: ['16/B374D848'] },
   { lsns: ['0/10'] },
   { lsns: ['x/1'] },
-  { marks: ['<a>1</a>'] },
-  { marks: ['text <b/>'] },
-  { marks: ['<a>'] },
+  { marks: [xml('<a>1</a>')] },
+  { marks: [xml('text <b/>')] },
   { snaps: ['5:9:6,7'] },
   { snaps: ['1:1:'] },
   { snaps: ['9:5:'] },
-  { meta: { doc: 'a b', cash: money(100n) } },
-  { meta: { doc: 'a b c', cash: money(100n) } },
-  { meta: { doc: 'a', cash: money(-100n) } },
-  { meta: { doc: "'a", cash: money(100n) } },
+  { meta: { doc: tsvector('a b'), cash: money(100n) } },
+  { meta: { doc: tsvector('a b c'), cash: money(100n) } },
+  { meta: { doc: tsvector('a'), cash: money(-100n) } },
   { metas: [{ info: json({ a: 1 }) }] },
   { metas: [{ info: json({ b: 1 }) }] },
   { metas: [{ info: jsonText(' { "a" : null } ') }] },
-  { meta: { doc: 'a', cash: money(100n), info: jsonText('[1,  2]') } },
+  { meta: { doc: tsvector('a'), cash: money(100n), info: jsonText('[1,  2]') } },
   { metas: [{ cash: money(100n) }] },
   { span: span('0/10', '0/20') },
   { span: span('0/10', '2/0') },
@@ -122,7 +118,7 @@ const cases = (
 ]
 
 let root: string
-let money: (units: bigint) => PublicMoney
+let made: Awaited<ReturnType<typeof publicValueConstructors>>
 let db: PGlite
 let insertNote: (db: unknown, params: unknown) => Promise<unknown>
 let support: {
@@ -137,7 +133,7 @@ let checks: {
 }
 
 beforeAll(async () => {
-  ;({ money } = await publicValueConstructors())
+  made = await publicValueConstructors()
   root = await mkdtemp(join(tmpdir(), 'pgsid-container-text-checks-'))
   await mkdir(join(root, 'queries'))
   await writeFile(join(root, 'schema.sql'), schema)
@@ -197,7 +193,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
-    for (const [index, change] of cases(support.json, support.jsonText, money).entries()) {
+    for (const [index, change] of cases(support.json, support.jsonText, made).entries()) {
       const params = { id: index + 1, ...empty, ...change }
       let calls = 0
       const counted = {
@@ -217,8 +213,8 @@ describe('CHECKs on text-valued elements in public containers', () => {
       if (calls === 0) decided++
       else expect({ shown, calls }).toEqual({ shown, calls: 1 })
     }
-    // CHECK violations and malformed element text are decided before the server; XML
-    // input reads a session setting the project does not declare, and ACL input reads roles.
+    // CHECK violations and malformed element text are decided before the server; ACL
+    // input reads roles.
     expect(decided).toBeGreaterThanOrEqual(19)
   })
 
@@ -237,7 +233,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
       { infos: [support.json({ a: 1 }), 'a'] },
       { raws: [[1, 2]] },
       { raws: [{ text: '{}' }] },
-      { meta: { doc: 'a', cash: money(100n), info: { a: 1 } } },
+      { meta: { doc: made.tsvector('a'), cash: made.money(100n), info: { a: 1 } } },
       { metas: [{ info: '{"a": 1}' }] },
     ])
       await expect(
@@ -250,10 +246,9 @@ describe('CHECKs on text-valued elements in public containers', () => {
   it('takes only public element text in the schema-level CHECK API', () => {
     const result = (row: object, constraint: string) =>
       checks.evaluatePublicNotesChecks(row).find((check) => check.constraint === constraint)!.result
-    expect(result({ docs: ['a b c'] }, 'short_docs')).toEqual({ ok: true, value: false })
-    expect(result({ docs: ["'a"] }, 'short_docs')).toMatchObject({
-      ok: false,
-      error: expect.objectContaining({ kind: 'sql', code: '42601' }),
+    expect(result({ docs: [made.tsvector('a b c')] }, 'short_docs')).toEqual({
+      ok: true,
+      value: false,
     })
     expect(result({ metas: [{ info: support.json({ a: 1 }) }] }, 'metas_a')).toEqual({
       ok: true,
@@ -275,6 +270,8 @@ describe('CHECKs on text-valued elements in public containers', () => {
     })
     for (const [row, constraint] of [
       [{ docs: [1] }, 'short_docs'],
+      [{ docs: ['a b c'] }, 'short_docs'],
+      [{ marks: ['<a>1</a>'] }, 'document_marks'],
       [{ docs: [{ kind: 'Value', value: { lexemes: [] } }] }, 'short_docs'],
       [{ cashes: [150n] }, 'positive_cashes'],
       [{ cashes: ['1.50'] }, 'positive_cashes'],
@@ -284,6 +281,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
       [{ raws: [{ text: '{}' }] }, 'object_raws'],
       [{ metas: [{ info: { a: 1 } }] }, 'metas_a'],
       [{ meta: { doc: ['a'] } }, 'short_meta'],
+      [{ meta: { doc: 'a' } }, 'short_meta'],
     ] as const)
       expect(
         () => result(row, constraint),

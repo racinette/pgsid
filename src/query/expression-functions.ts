@@ -2,7 +2,7 @@ import type { Node } from 'libpg-query'
 import { parseSql } from '../ast.js'
 import type { DomainInfo } from '../catalog/types.js'
 import type { DescribedShape, DescribedType } from '../contract-gate.js'
-import { builtinCallable, builtinCast } from '../postgres/builtins/inventory.js'
+import { builtinCallable, builtinCast, builtinTypeIO } from '../postgres/builtins/inventory.js'
 import { typeCollation, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
@@ -44,7 +44,13 @@ const payloadTypes: ReadonlySet<string> = new Set([
   'pg_catalog.path',
   'pg_catalog.polygon',
   'pg_catalog.circle',
+  'pg_catalog.tsvector',
+  'pg_catalog.tsquery',
 ])
+
+// The type whose parameter alone is handed across: an expression of it gives the text the server
+// prints, which is not always the text of the value.
+const payloadParameterTypes: ReadonlySet<string> = new Set(['pg_catalog.xml'])
 
 // An expression function as the generated code evaluates it: the value computed from the
 // parameters. Each input is named `$<number>` and is the parameter's text as the server would
@@ -167,7 +173,7 @@ export async function bindExpressionFunction(
     if (spelled === undefined)
       return { kind: 'refused', reason: `the type of parameter $${number} is unknown` }
     const described = types.get(description.parameterTypeOids?.[number - 1] ?? -1)
-    const payload = payloads ? payloadType(described, types) : null
+    const payload = payloads ? payloadType(described, types, payloadParameterTypes) : null
     if (payload !== null) payloadInputs[`$${number}`] = payload
     else if (payloads && holdsPayload(described, types) && !readsDomain(described, types))
       under.set(number, payloadInputStyle)
@@ -244,7 +250,7 @@ export async function bindExpressionFunction(
     names,
     { type: value.type, renderedType: 'pg_catalog.text' },
     (tree) => renderedAsText(tree, value.type === 'pg_catalog.bool'),
-    undefined,
+    payloadType(described, types, payloadParameterTypes) === null ? undefined : printedXml,
     payloads && holdsPayload(described, types) ? payloadStyle : [],
   )
   return {
@@ -263,6 +269,7 @@ export async function bindExpressionFunction(
 const payloadType = (
   type: DescribedType | undefined,
   types: ReadonlyMap<number, DescribedType>,
+  more: ReadonlySet<string> = new Set(),
 ): string | null => {
   const seen = new Set<number>()
   let current = type
@@ -271,7 +278,7 @@ const payloadType = (
     current = types.get(current.base)
   }
   const name = current?.kind === 'base' ? catalogScalarType(current.name) : null
-  return name !== null && payloadTypes.has(name) ? name : null
+  return name !== null && (payloadTypes.has(name) || more.has(name)) ? name : null
 }
 
 // Whether a value of the type is or holds one of a payload type.
@@ -841,6 +848,25 @@ const withParameterReads = (node: unknown, reads: ReadonlyMap<number, unknown>):
 const typeNameNode = async (spelled: string): Promise<unknown> =>
   ((await selectedExpression(`NULL::${spelled}`)) as { TypeCast: { typeName: unknown } }).TypeCast
     .typeName
+
+// A cast to text gives the text an xml value holds; the server sends what the output function
+// prints of it, which leaves some declarations out.
+const printedXml = (rendered: EvalBoolExpression): EvalBoolExpression => {
+  const cast = rendered.kind === 'eval-scalar' ? rendered.expression : null
+  const written = cast?.kind === 'call' && cast.call.kind === 'cast' ? cast.operands[0] : cast
+  const output = builtinTypeIO('pg_catalog.xml')?.output
+  return written?.kind === 'xml-operation' && written.operation === 'text' && output
+    ? {
+        kind: 'eval-scalar',
+        expression: {
+          kind: 'io-to-text',
+          type: 'pg_catalog.text',
+          operand: written.operand,
+          output,
+        },
+      }
+    : rendered
+}
 
 // A boolean is rendered as its output function writes it, t or f.
 const renderedAsText = async (node: unknown, boolean: boolean): Promise<unknown> => {

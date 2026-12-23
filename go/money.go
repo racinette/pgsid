@@ -213,11 +213,14 @@ func (p moneyStringPlan) Scan(from []byte, target any) error {
 	return err
 }
 
-// RegisterSettings gives the codecs of a type map the settings of its connection's session, which
-// the text of money depends on. Connect does it for a pgx connection or transaction; the
-// connections of a pool need it where they are made, or exchange money in binary alone.
+// RegisterSettings gives the codecs of a type map the settings of its connection's session: the
+// text of money depends on its locale, and a text search value carries its server's encoding. Connect
+// does it for a pgx connection or transaction. The connections of a pool need it where they are made,
+// or exchange money in binary alone and give text search values without the encoding; generated
+// queries give them that themselves.
 func RegisterSettings(m *pgtype.Map, settings Settings) {
 	registerMoney(m)
+	RegisterServerEncoding(m, settings.ServerEncoding)
 	if known, ok := m.TypeForOID(moneyOID); ok {
 		if codec, ok := known.Codec.(*moneyCodec); ok {
 			codec.cLocale = MoneyLocaleCArgument(settings)

@@ -3,9 +3,9 @@
 
 use crate::evaluator::checkruntime::{
     BitPayload, BoxPayload, CirclePayload, IntervalPayload, LinePayload, LsegPayload, MacAddress, NetworkAddress, NumericVar, PathPayload,
-    PointPayload, PolygonPayload, TimetzPayload, Uuid as UuidPayload,
+    PointPayload, PolygonPayload, TimetzPayload, TsqueryPayload, TsvectorPayload, Uuid as UuidPayload,
 };
-use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, Time, Timestamp, Timestamptz, Timetz, Uuid, Varbit, Xid, Xid8};
+use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, Uuid, Varbit, Xid, Xid8, Xml};
 
 pub fn boolean(payload: bool) -> bool {
     payload
@@ -109,6 +109,16 @@ pub fn polygon(payload: PolygonPayload) -> Polygon {
 }
 pub fn circle(payload: CirclePayload) -> Circle {
     Circle::of_payload(payload)
+}
+pub fn tsvector(payload: TsvectorPayload) -> Tsvector {
+    Tsvector::of_payload(payload)
+}
+pub fn tsquery(payload: TsqueryPayload) -> Tsquery {
+    Tsquery::of_payload(payload)
+}
+/// The text the server stores.
+pub fn xml(payload: String) -> Xml {
+    Xml::of_payload(payload)
 }
 pub fn uuid(payload: UuidPayload) -> Uuid {
     Uuid::of_payload(payload)

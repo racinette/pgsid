@@ -6,17 +6,30 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
 	"reflect"
 )
 
 type nullTarget struct{ value nullableTarget }
-type scanTargets struct{ targets []any }
+type scanTargets struct {
+	targets  []any
+	settings *pgsid.Settings
+}
 
 func Nullable(target nullableTarget) any        { return nullTarget{value: target} }
 func ScanTargets(targets ...any) pgx.RowScanner { return scanTargets{targets: targets} }
+
+// EncodedTargets scans a row holding values that carry the encoding of their server, which the
+// settings name.
+func EncodedTargets(settings pgsid.Settings, targets ...any) pgx.RowScanner {
+	return scanTargets{targets: targets, settings: &settings}
+}
 func (s scanTargets) ScanRow(rows pgx.Rows) error {
 	if conn := rows.Conn(); conn != nil {
 		RegisterNulls(conn.TypeMap())
+		if s.settings != nil {
+			pgsid.RegisterServerEncoding(conn.TypeMap(), s.settings.ServerEncoding)
+		}
 	}
 	destinations := make([]any, len(s.targets))
 	pointers := make([]reflect.Value, len(s.targets))

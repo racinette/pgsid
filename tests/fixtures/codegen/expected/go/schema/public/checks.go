@@ -492,6 +492,9 @@ func checkReadDecided(owner, constraint string, fault *checkReadFault) (checkEva
 	return checkEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: fault.input, readOwner: fault.owner, readConstraint: fault.constraint}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
+	if read.database && read.message == checkXMLOption {
+		return pgsid.NewUndecidedDatabase("Whether the server takes the value given for "+read.input+", which is no xml document, depends on "+read.message+".", []string{"xmlOption"})
+	}
 	if read.database && read.message != "" {
 		return pgsid.NewUndecidedDatabase("How the server converts the text given for "+read.input+" depends on "+read.message+".", checkEncodingWaits(read.message))
 	}
@@ -1798,6 +1801,7 @@ const (
 	checkClientEncoding = "the client encoding, which is not known to be UTF8"
 	checkServerEncoding = "the server encoding, which is not known to be UTF8"
 	checkBothEncodings  = "the client and server encodings, which are not known to be UTF8"
+	checkXMLOption      = "the xmloption of the session, which is not known"
 )
 
 func checkEncodingWaits(encodings string) []string {

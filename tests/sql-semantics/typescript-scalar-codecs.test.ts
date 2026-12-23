@@ -45,6 +45,9 @@ const opaque = [
   'net',
   'mac',
   'ident',
+  'markup',
+  'words',
+  'search',
 ] as const
 const named = (row: Record<string, unknown>) => ({
   ...row,
@@ -79,9 +82,9 @@ const rows = () =>
       net: made.cidr('10.0.0.0/8'),
       mac: made.macaddr('08:00:2b:01:02:03'),
       ident: made.uuid('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'),
-      markup: '<a href="x">text</a>',
-      words: "'cat':1 'sat':2",
-      search: "'cat' & 'sat'",
+      markup: made.xml('<a href="x">text</a>'),
+      words: made.tsvector('sat:2 cat:1'),
+      search: made.tsquery('cat & sat'),
     },
     {
       id: 2,
@@ -101,7 +104,7 @@ const rows = () =>
       mac: null,
       ident: null,
       markup: null,
-      words: '',
+      words: made.tsvector(''),
       search: null,
     },
   ].flatMap((row) =>
@@ -271,6 +274,9 @@ export async function usage() {
       ['mask', made.bit('0101')],
       ['price', '$1,234.56'],
       ['price', 123456n],
+      ['markup', '<a/>'],
+      ['words', "'cat':1"],
+      ['search', made.tsvector('cat')],
     ] as const)
       await expect(
         runtime['insertShape']!(queryable, { ...rows()[1], id: 9, [column]: value }),

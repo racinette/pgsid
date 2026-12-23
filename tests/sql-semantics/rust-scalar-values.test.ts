@@ -83,6 +83,8 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap() });
+    let utf8 = pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() };
+    let client = pgsid::Client::connect(client, utf8.clone()).await.unwrap();
     let row = Scalars {
         id: 1,
         clock: Some(Time::from_microseconds(86_400_000_000).unwrap()),
@@ -109,10 +111,10 @@ async fn main() {
         mac8: Some(Macaddr8::from_bytes([0x08, 0x00, 0x2b, 0x01, 0x02, 0x03, 0x04, 0x05])),
         flags: Some(Bit::parse("1010").unwrap()),
         vflags: Some(Varbit::parse("101").unwrap()),
-        doc: Some(Xml("<a b=\\"c\\">x &amp; y</a>".to_owned())),
+        doc: Some(Xml::content(&utf8, "<a b=\\"c\\">x &amp; y</a>").unwrap()),
         path_expr: Some(Jsonpath("$.a[*] ? (@ > 1)".to_owned())),
-        words: Some(Tsvector("b:2B a:1A,3 'it''s':4".to_owned())),
-        query: Some(Tsquery("!a & (b:* | c:AB) <2> 'd e'".to_owned())),
+        words: Some(Tsvector::parse(&utf8, "b:2B a:1A,3 'it''s':4").unwrap()),
+        query: Some(Tsquery::parse(&utf8, "!a & (b:* | c:AB) <2> 'd e'").unwrap()),
         cls: Some(OidAlias(1259)),
         cursor_name: Some(Refcursor("cursor one".to_owned())),
         ints: Some(vec![1, -2, 3]),
@@ -136,7 +138,7 @@ async fn main() {
             failures += 1;
         }
     }
-    let back = Scalars::from_row(&client.query_one(&format!("SELECT {COLUMNS} FROM scalars WHERE id = 1"), &[]).await.unwrap()).unwrap();
+    let back = Scalars::from_row(&client, &client.query_one(&format!("SELECT {COLUMNS} FROM scalars WHERE id = 1"), &[]).await.unwrap()).unwrap();
     insert(&client, &Scalars { id: 2, ..back.clone() }).await;
     if texts(&client, 2).await != stored {
         eprintln!("read back as {back:?}");

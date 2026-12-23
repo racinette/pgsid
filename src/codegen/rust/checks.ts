@@ -38,7 +38,7 @@ import {
 import { rustCheckInputItems, rustSourceItems, type RustSourceModule } from './evaluator.js'
 import { createRustCheckContainers, type RustCheckContainers } from './check-containers.js'
 import { arrayLikeElementType, isCatalogVectorType } from '../../sql-semantics/expressions.js'
-import { rustDeclaredType, rustValueDerive } from './type-mapping.js'
+import { rustDeclaredType, rustValueDerive, rustXmlReached } from './type-mapping.js'
 import { rustEnumVariants } from './names.js'
 import {
   rustAbsentSettings,
@@ -284,6 +284,10 @@ export const rustInfallibleReadings: ReadonlySet<string> = new Set([
   'NumericValue',
 ])
 
+/** The settings under which no xml is refused for the session's `xmloption`. */
+export const rustXmlUnrefused = (settings: RustExpression): RustExpression =>
+  rust.ref_(rust.method(settings, 'with_xml_content'))
+
 /**
  * How the server's reading of a parameter of a type is decided before a statement is sent: through
  * the type's domain's checks where it is a domain with CHECKs; by no step where no value the Rust
@@ -479,11 +483,11 @@ export function payload(
     case 'JsonpathValue':
       return textInput(checkRustJsonpathTextInput(), shown)
     case 'XmlValue':
-      return textInput(checkRustTextInput('pg_catalog.xml'), shown)
+      return wrap('sent_xml', rustSettings(), reference)
     case 'TsvectorValue':
-      return textInput(checkRustTextInput('pg_catalog.tsvector'), shown)
+      return wrap('sent_tsvector', rustSettings(), reference)
     case 'TsqueryValue':
-      return textInput(checkRustTextInput('pg_catalog.tsquery'), shown)
+      return wrap('sent_tsquery', rustSettings(), reference)
     case 'AclitemValue':
       return textInput(checkRustTextInput('pg_catalog.aclitem'), shown)
     case 'SnapshotValue':
@@ -626,12 +630,38 @@ export function rustInputReadings(
         },
         {
           pattern: { kind: 'path', path: [...runtime(rustType), 'Unknown'] },
-          body: rust.call(rust.stdValue('Some'), path(...subject.checks, 'Fault', 'Database')),
+          // A text search or xml value is undecided where the server's encoding decides its text.
+          body: rust.call(
+            rust.stdValue('Some'),
+            path(
+              ...subject.checks,
+              'Fault',
+              ['TsvectorValue', 'TsqueryValue', 'XmlValue'].includes(rustType)
+                ? 'Encoding'
+                : 'Database',
+            ),
+          ),
         },
         {
           pattern: { kind: 'path', path: [...runtime(rustType), 'Unimplemented'] },
           body: rust.call(rust.stdValue('Some'), path(...subject.checks, 'Fault', 'Unsupported')),
         },
+        // An xml value known only not to be NULL is one the session's XML option may refuse.
+        ...(rustType === 'XmlValue'
+          ? [
+              {
+                pattern: {
+                  kind: 'tuple-struct' as const,
+                  path: [...runtime(rustType), 'NonNull'],
+                  items: [{ kind: 'wild' as const }],
+                },
+                body: rust.call(
+                  rust.stdValue('Some'),
+                  path(...subject.checks, 'Fault', 'XmlOption'),
+                ),
+              },
+            ]
+          : []),
         { pattern: { kind: 'wild' }, body: rust.stdValue('None') },
       ],
     })
@@ -1472,12 +1502,16 @@ export function rustCheckItems(
           ...(resolved.enum ? { enum: resolved.enum } : {}),
         }
       : null
+    // Xml no check reads is refused by the server alone, where the session's `xmloption` refuses it.
+    if (fakeInput?.rustType === 'XmlValue') continue
+    const holdsXml = rustXmlReached(column.typeName, subject.catalog, column.typeOid)
     const readExpr = fakeInput ? read(fakeInput, fakeInput.rustType) : null
     const faultBody: RustExpression =
       fakeInput && readExpr
         ? {
             kind: 'block',
             statements: [
+              ...(holdsXml ? [rust.let('settings', rustXmlUnrefused(rustSettings()))] : []),
               rust.let('value', readExpr),
               rust.return(fault(fakeInput, fakeInput.rustType, rust.ident('value'))),
             ],

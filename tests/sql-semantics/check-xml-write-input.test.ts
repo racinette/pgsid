@@ -70,12 +70,15 @@ func same(sent any, param any) bool {
 }
 type recordingXmlDB struct { pgsidpgx.DBTX; arguments []any; calls int; failure error }
 func(db *recordingXmlDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
+var utf8=pgsid.Settings{ServerEncoding:pgsid.Null[pgsid.ServerEncoding]{V:pgsid.ServerEncodingUTF8,Valid:true}}
 func TestRawXmlAssignment(t *testing.T){
- db:=&recordingXmlDB{};queries:=New(db);raw:="<r/>";expected:="deliberately wrong"
+ db:=&recordingXmlDB{};queries:=New(db);raw:=pgsid.MustParseXMLContent(utf8,"<r/>");expected:="deliberately wrong"
+ var violated interface{ SQLState() string }
  given:=func() InsertXmlParams { return InsertXmlParams{Xml:raw,Expected:pgsid.NullFromPtr(&expected)} }
- if err:=queries.InsertXml(context.Background(),given());err!=nil||db.calls!=1{t.Fatal(err)}
+ if err:=queries.InsertXml(context.Background(),given());!errors.As(err,&violated)||violated.SQLState()!="23514"||db.calls!=0{t.Fatal("violation reached database",err)}
+ expected="<r/>";if err:=queries.InsertXml(context.Background(),given());err!=nil||db.calls!=1{t.Fatal(err)}
  if len(db.arguments)!=2||!same(db.arguments[0], given().Xml)||!same(db.arguments[1], given().Expected){t.Fatal("raw xml parameters changed")}
- db.failure=&pgconn.PgError{Code:"2200N",Message:"invalid xml"};raw="<r>"
+ db.failure=&pgconn.PgError{Code:"2200N",Message:"invalid xml"};raw=pgsid.UnwrapXML("<r>");expected="<r>"
  if err:=queries.InsertXml(context.Background(),given());!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database conversion error lost",err)}
 }
 func TestExplicitXmlTextCast(t *testing.T){

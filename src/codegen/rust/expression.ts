@@ -14,6 +14,7 @@ import {
   checkRustJsonpathTextInput,
   checkRustValuePrefix,
   checkRustTextInput,
+  type TextInput,
 } from '../shared/check-rust-value-types.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import {
@@ -55,6 +56,7 @@ import {
   UnsupportedRustTypeError,
   type RustTypeContext,
   rustValueDerive,
+  rustEncodedReached,
 } from './type-mapping.js'
 import { arrayElementFamily, arrayElementIdentity } from '../shared/check-array-types.js'
 import { compositeFieldType, compositeProfile } from '../../sql-semantics/composite-profiles.js'
@@ -87,7 +89,7 @@ export interface RustExpressionDiagnostic {
 }
 
 // The values module's types a parameter sends as its text rather than in binary, as their ToSql
-// implementations choose; any other type is sent in binary.
+// implementations choose, or for xml the client; any other type is sent in binary.
 export const rustTextParameterValues: ReadonlySet<string> = new Set(['Xml', 'Jsonpath', 'Aclitem'])
 
 // tokio-postgres opens every session with client_encoding UTF8, and nothing it sends changes it.
@@ -342,7 +344,11 @@ export function renderRustExpressionModule(
         )
       const variable = `input_${position + 1}`
       const sent = rust.ref_(rust.field(rust.ident('params'), parameter.field))
-      const ty = rust.ref_(rust.call(rust.ident(typeFunction(parameter.oid))))
+      const ty = rust.ref_(
+        described.get(parameter.oid)?.name === 'pg_catalog.xml'
+          ? rust.call(rust.expressionPath(...rustRuntime, 'xml_text_type'))
+          : rust.call(rust.ident(typeFunction(parameter.oid))),
+      )
       // A domain parameter is received as domain_recv receives it, and a container as its
       // receive function receives it, part by part.
       const declared = described.get(parameter.oid)
@@ -460,14 +466,31 @@ export function renderRustExpressionModule(
           ),
         ),
       )
+    const computed = rust.call(
+      { kind: 'path', path: ['expression_value'], generics: [value] },
+      rust.string(name),
+      rust.ref_(rust.call(rust.ident(typeFunction(valueOid)))),
+      ...answer(entry, false),
+    )
+    // A value that carries the server's encoding takes it from the settings, where any are given.
+    const encoded = rustEncodedReached(
+      analysis.description?.columnTypes?.[0] ?? 'unknown',
+      catalog,
+      valueOid,
+    )
     statements.push(
       rust.return(
-        rust.call(
-          { kind: 'path', path: ['expression_value'], generics: [value] },
-          rust.string(name),
-          rust.ref_(rust.call(rust.ident(typeFunction(valueOid)))),
-          ...answer(entry, false),
-        ),
+        encoded && settingsRead.size
+          ? rust.method(computed, 'map', {
+              kind: 'closure',
+              parameters: [{ pattern: rust.binding('value') }],
+              body: rust.call(
+                rust.expressionPath(...rustRuntime, 'server_encoding', 'encoded'),
+                rust.field(rustSettings(), 'server_encoding'),
+                rust.ident('value'),
+              ),
+            })
+          : computed,
       ),
     )
     const paramsName = `${rustTypeName(name)}Params`
@@ -835,10 +858,13 @@ function receiving(
   | string {
   const valueName = rustValueName(rustType)
   if (valueName && rustTextParameterValues.has(valueName)) {
-    const input =
+    // An xml value's text is taken as it is: the value was made of it, or read from the server.
+    const input: TextInput | null =
       type.name === 'pg_catalog.jsonpath'
         ? checkRustJsonpathTextInput()
-        : checkRustTextInput(type.name)
+        : type.name === 'pg_catalog.xml'
+          ? { module: 'operations', callable: 'xml_from_storage_text', args: [] }
+          : checkRustTextInput(type.name)
     if (!input) return `the evaluator cannot read a ${type.name} parameter's text`
     // The server converts a parameter's text from the client's encoding before the type's input
     // reads it, as it converts a text it receives in binary.

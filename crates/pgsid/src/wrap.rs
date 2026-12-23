@@ -5,14 +5,14 @@
 use pgsid_check_evaluator::checkruntime::{
     convert_client_text, make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
     make_int4_value, make_int8_value, make_name_text_value, make_oid_value, make_polygon_points,
-    make_text_value, make_xid8_bits, make_xid_value, BitValue, BoolValue, BoxValue,
+    make_text_value, make_xid8_bits, make_xid_value, make_xml_knowledge, BitValue, BoolValue, BoxValue,
     ByteaValue, CidValue, CircleValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, IntervalValue, LineValue, LsegValue, Macaddr8Value, MacaddrValue, MoneyValue, NetworkValue, NumericValue, OidValue, PathValue, PointValue, PolygonValue,
-    TextConversion, TextValue, TimeValue, TimestampValue, TimestamptzValue, TimetzValue, UuidValue, Xid8Value, XidValue, TEXT_ENCODING_LATIN1,
+    TextConversion, TextValue, TimeValue, TimestampValue, TimestamptzValue, TimetzValue, TsqueryValue, TsvectorValue, UuidValue, Xid8Value, XidValue, XmlValue, TEXT_ENCODING_LATIN1,
     TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
 use crate::text_arguments::TextArgument;
-use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, ServerEncoding, Time, Timestamp, Timestamptz, Timetz, Uuid, Varbit, Xid, Xid8};
+use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, ServerEncoding, Settings, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, Uuid, Varbit, Xid, Xid8, Xml};
 
 pub fn boolean(value: &bool) -> BoolValue {
     make_bool_value(*value)
@@ -111,6 +111,38 @@ pub fn polygon(value: &Polygon) -> PolygonValue {
 }
 pub fn circle(value: &Circle) -> CircleValue {
     CircleValue::Value(value.payload())
+}
+/// A value a check sends to the server of the settings, unknown where it holds text the evaluator does
+/// not read under the encoding of that server or its own.
+pub fn sent_tsvector(settings: &Settings, value: &Tsvector) -> TsvectorValue {
+    value.payload_in(settings).map_or(TsvectorValue::Unknown, |payload| TsvectorValue::Value(payload.clone()))
+}
+pub fn sent_tsquery(settings: &Settings, value: &Tsquery) -> TsqueryValue {
+    value.payload_in(settings).map_or(TsqueryValue::Unknown, |payload| TsqueryValue::Value(payload.clone()))
+}
+/// Panics where the value holds text the evaluator does not read under the server's encoding.
+#[track_caller]
+pub fn tsvector(value: &Tsvector) -> TsvectorValue {
+    TsvectorValue::Value(value.payload().clone())
+}
+#[track_caller]
+pub fn tsquery(value: &Tsquery) -> TsqueryValue {
+    TsqueryValue::Value(value.payload().clone())
+}
+/// An xml value as a session of the settings reads the text it is sent as: refused where the server's
+/// encoding does not hold the text or the session takes documents alone; unknown where the text is
+/// beyond ASCII and neither the settings nor the value tell the encoding; and known only not to be NULL
+/// where the settings do not tell whether the session takes the value, which is no document.
+pub fn sent_xml(settings: &Settings, value: &Xml) -> XmlValue {
+    match conversion(value.text(), settings.server_encoding.or(value.encoding())) {
+        TextConversion::Refused(error) => XmlValue::Error(error),
+        TextConversion::Converted if settings.xml_option.is_none() && !value.is_document() => make_xml_knowledge(make_bool_value(false), make_bool_value(true)),
+        TextConversion::Converted => value.reading_refusal(settings).map_or_else(|| value.payload(), XmlValue::Error),
+        _ => XmlValue::Unknown,
+    }
+}
+pub fn xml(value: &Xml) -> XmlValue {
+    value.payload()
 }
 pub fn uuid(value: &Uuid) -> UuidValue {
     UuidValue::Value(value.payload())

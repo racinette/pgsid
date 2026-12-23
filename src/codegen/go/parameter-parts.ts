@@ -37,10 +37,10 @@ const fixedReceives: ReadonlySet<string> = new Set([
   'lseg_recv',
   'box_recv',
 ])
-// The types of pgx's default map whose codec has no binary form (TextFormatOnlyCodec). pgx sends
-// an array or a composite in binary where every type in it has one, and a type outside its map,
-// which it does not know, as text.
-const pgxTextOnly: ReadonlySet<string> = new Set(['aclitem', 'jsonpath'])
+// The types of pgx's default map whose codec has no binary form: pgx's own codec has none, or for
+// xml this package's. pgx sends an array or a composite in binary where every type in it has one,
+// and a type outside its map, which it does not know, as text.
+const pgxTextOnly: ReadonlySet<string> = new Set(['aclitem', 'jsonpath', 'xml'])
 // The varlena header a character type's modifier counts beside its length (VARHDRSZ).
 const varlenaHeader = 4
 

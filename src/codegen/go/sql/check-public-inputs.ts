@@ -264,6 +264,42 @@ func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzVal
     dependencies: [],
     source: `func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue { return pgsid.ReceiveCircle(value) }`,
   },
+  checkPublicTsvector: {
+    values: ['Tsvector', 'InputTsvector', 'ValueSettings'],
+    dependencies: ['checkPublicTextValue'],
+    source: `// The server converts a text search value's text from the client's encoding before it reads it. The
+// settings' encoding decides that, or where they have none, the one the value carries.
+func checkPublicTsvector(value pgsid.Tsvector, settings pgsid.Settings) (checkruntime.TsvectorValue, checkReadNote, bool) {
+  text, message := checkPublicTextValue(value.String(), pgsid.ValueSettings(settings, value))
+  read := pgsid.InputTsvector(text, value)
+  if read.Kind == checkruntime.TsvectorValueUnknown && message == "" { message = checkServerEncoding }
+  return read, checkReadNote{message: message}, true
+}`,
+  },
+  checkPublicTsquery: {
+    values: ['Tsquery', 'InputTsquery', 'ValueSettings'],
+    dependencies: ['checkPublicTextValue'],
+    source: `// As checkPublicTsvector reads a vector.
+func checkPublicTsquery(value pgsid.Tsquery, settings pgsid.Settings) (checkruntime.TsqueryValue, checkReadNote, bool) {
+  text, message := checkPublicTextValue(value.String(), pgsid.ValueSettings(settings, value))
+  read := pgsid.InputTsquery(text, value)
+  if read.Kind == checkruntime.TsqueryValueUnknown && message == "" { message = checkServerEncoding }
+  return read, checkReadNote{message: message}, true
+}`,
+  },
+  checkPublicXml: {
+    values: ['XML', 'InputXML', 'ValueSettings'],
+    dependencies: ['checkPublicTextValue'],
+    source: `// An xml value's text is converted as a text search value's is, and is not parsed again. The session's
+// XML option decides whether a value that is no document is taken.
+func checkPublicXml(value pgsid.XML, settings pgsid.Settings) (checkruntime.XmlValue, checkReadNote, bool) {
+  raw, _ := value.Value()
+  text, message := checkPublicTextValue(raw.(string), pgsid.ValueSettings(settings, value))
+  read := pgsid.InputXML(settings, text, value)
+  if read.Kind == checkruntime.XmlValueNonNull { return checkruntime.XmlUnknown(), checkReadNote{message: checkXMLOption}, true }
+  return read, checkReadNote{message: message}, true
+}`,
+  },
   checkPublicXid: {
     values: ['XID'],
     dependencies: [],
@@ -679,13 +715,10 @@ export function goCheckBaseOid(
 const familyTypes: Readonly<Record<string, string>> = {
   JsonValue: 'pg_catalog."json"',
   JsonbValue: 'pg_catalog.jsonb',
-  TsvectorValue: 'pg_catalog.tsvector',
-  TsqueryValue: 'pg_catalog.tsquery',
   AclitemValue: 'pg_catalog.aclitem',
   PgLsnValue: 'pg_catalog.pg_lsn',
   TidValue: 'pg_catalog.tid',
   SnapshotValue: 'pg_catalog.pg_snapshot',
-  XmlValue: 'pg_catalog.xml',
 }
 const oidAliasTypes: Readonly<Record<number, string>> = {
   24: 'pg_catalog.regproc',
@@ -734,7 +767,11 @@ const ownTypeFamilies: Readonly<
     string,
     {
       type: { package: 'pgsid' | null; name: string }
-      input: { callable: string; args: []; module?: 'runtime' } | null
+      input: {
+        callable: string
+        args: TextInput['args']
+        module?: 'runtime'
+      } | null
     }
   >
 > = {
@@ -775,6 +812,21 @@ const ownTypeFamilies: Readonly<
   NumericValue: {
     type: { package: 'pgsid', name: 'Numeric' },
     input: { callable: 'scalar_numeric_from_text', args: [] },
+  },
+  TsvectorValue: {
+    type: { package: 'pgsid', name: 'Tsvector' },
+    input: { callable: 'tsvector_from_text_context', args: [{ setting: 'server_utf8' }] },
+  },
+  TsqueryValue: {
+    type: { package: 'pgsid', name: 'Tsquery' },
+    input: { callable: 'tsquery_from_text_context', args: [{ setting: 'server_utf8' }] },
+  },
+  XmlValue: {
+    type: { package: 'pgsid', name: 'XML' },
+    input: {
+      callable: 'xml_from_text_context',
+      args: [{ setting: 'xml_option' }, { setting: 'server_utf8' }],
+    },
   },
   XidValue: { type: { package: 'pgsid', name: 'XID' }, input: null },
   CidValue: { type: { package: 'pgsid', name: 'CID' }, input: null },
@@ -1088,6 +1140,30 @@ export function goCheckPublicConversion(
       return named(shared === 'pg_catalog.varbit' ? 'checkPublicVarbit' : 'checkPublicBit')
     case 'NumericValue':
       return named('checkPublicNumeric')
+    case 'TsvectorValue':
+    case 'TsqueryValue':
+    case 'XmlValue': {
+      const converter = {
+        TsvectorValue: 'checkPublicTsvector',
+        TsqueryValue: 'checkPublicTsquery',
+        XmlValue: 'checkPublicXml',
+      }[runtimeType]
+      return {
+        convert: {
+          kind: 'function-literal',
+          parameters: [{ names: ['value'], type: goBase }],
+          results: [
+            { type: go.selector(go.ident('checkruntime'), runtimeType) },
+            { type: go.ident('checkReadNote') },
+            { type: go.ident('bool') },
+          ],
+          body: [go.return(go.call(go.ident(converter), [go.ident('value'), goSettings()]))],
+        },
+        message: true,
+        converters: ['checkPublicTextValue', converter],
+        packages: [],
+      }
+    }
     case 'InternalCharValue':
       return {
         convert: {

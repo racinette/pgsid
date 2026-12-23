@@ -138,7 +138,10 @@ export const familyParts: readonly FamilyPart[] = [
     `TsvectorPayload TsvectorLexeme TsvectorPosition TsqueryPayload TsqueryNode TsvectorValue
      TsqueryValue make_tsvector_value make_tsquery_value tsvector_from_text_context
      tsquery_from_text_context tsvector_to_text tsquery_to_text tsvector_order tsquery_compare
-     sql__pg_catalog__tsvector_cmp__xinv sql__pg_catalog__tsvectorrecv__c6pt`,
+     tsvector_from_output_text tsquery_from_output_text tsvector_sent_to_text
+     tsquery_sent_to_text tsquery_identical sql__pg_catalog__tsvector_cmp__xinv
+     sql__pg_catalog__tsvectorrecv__c6pt sql__pg_catalog__tsqueryrecv__ryrp
+     sql__pg_catalog__tsvectorsend__37x7 sql__pg_catalog__tsquerysend__0660`,
   ),
   whole(
     'xml',

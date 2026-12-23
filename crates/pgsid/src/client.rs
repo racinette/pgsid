@@ -15,6 +15,7 @@ use tokio_postgres::{GenericClient, Row, Statement, Transaction};
 
 use super::connection::{known, ConnectError, Known, SettingGap, COLUMNS, QUERY};
 use super::error::QueryError;
+use super::server_encoding::{encoded, HoldsEncoding};
 use super::{Collation, Settings};
 
 type BoxError = Box<dyn Error + Sync + Send>;
@@ -368,6 +369,13 @@ impl<C: AsClient> Client<C> {
         Resolved { value, types: &self.types }
     }
 
+    /// A value read from a row, with this client's server encoding wherever one it is or holds, such
+    /// as a [`Tsvector`](super::Tsvector), carries it. Read from the row alone it has none, and what
+    /// turns on the encoding panics.
+    pub fn encoded<T: HoldsEncoding>(&self, value: T) -> T {
+        encoded(self.settings().server_encoding, value)
+    }
+
     /// Reads a column of a row, by position or name, looking its type up first where the client's
     /// types lack it. A column whose type the client's types rebuild, a multirange type a schema
     /// declares or a type built from one, is read as that type, and a value that fails to read
@@ -495,11 +503,21 @@ impl<'a> FromSql<'a> for Raw<'a> {
 }
 
 /// A query parameter sent as the statement's type for it, with the types a client looked up: a
-/// multirange type a schema declares as a multirange of its subtype. The value checks the type.
+/// multirange type a schema declares as a multirange of its subtype. An [`Xml`](crate::Xml) is sent as
+/// text, whose declaration the server does not read it by. The value checks the type.
 #[derive(Debug)]
 pub struct Resolved<'a> {
     value: &'a (dyn ToSql + Sync),
     types: &'a TypeCache,
+}
+impl Resolved<'_> {
+    // The type the value is written by, where it is another than the statement's.
+    fn written(&self, ty: &Type) -> Option<Type> {
+        match crate::xml::as_text(ty) {
+            Some(text) if matches!(self.value.encode_format(&text), Format::Text) => Some(text),
+            _ => self.types.resolved(ty),
+        }
+    }
 }
 impl ToSql for Resolved<'_> {
     // The value is a trait object, which writes itself only through its checked conversion.
@@ -510,13 +528,13 @@ impl ToSql for Resolved<'_> {
         true
     }
     fn to_sql_checked(&self, ty: &Type, out: &mut BytesMut) -> Result<IsNull, BoxError> {
-        match self.types.resolved(ty) {
+        match self.written(ty) {
             Some(ty) => self.value.to_sql_checked(&ty, out),
             None => self.value.to_sql_checked(ty, out),
         }
     }
     fn encode_format(&self, ty: &Type) -> Format {
-        match self.types.resolved(ty) {
+        match self.written(ty) {
             Some(ty) => self.value.encode_format(&ty),
             None => self.value.encode_format(ty),
         }

@@ -268,5 +268,38 @@ function dimensionUnion(name: string): RustItem[] {
         { kind: 'macro', path: ['postgres_types', 'to_sql_checked'] },
       ],
     },
+    {
+      kind: 'impl',
+      generics: [{ name: 'T', bounds: [rust.path(...rustRuntime, 'HoldsEncoding')] }],
+      trait: rust.path(...rustRuntime, 'HoldsEncoding'),
+      type: self,
+      items: [
+        {
+          kind: 'fn',
+          name: 'set_encoding',
+          receiver: '&mut self',
+          parameters: [
+            {
+              pattern: rust.binding('encoding'),
+              type: rust.path(...rustRuntime, 'ServerEncoding'),
+            },
+          ],
+          body: [
+            rust.return({
+              kind: 'match',
+              value: rust.ident('self'),
+              arms: counts.map((count) => ({
+                pattern: {
+                  kind: 'tuple-struct',
+                  path: ['Self', `D${count}`],
+                  items: [rust.binding('value')],
+                },
+                body: rust.method(rust.ident('value'), 'set_encoding', rust.ident('encoding')),
+              })),
+            }),
+          ],
+        },
+      ],
+    },
   ]
 }

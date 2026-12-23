@@ -53,30 +53,35 @@ const noteOf = (message: GoExpression): GoExpression =>
   go.composite(go.ident('checkReadNote'), [go.keyValue('message', message)])
 
 // The fixed converters each family's public value goes through, by its family.
-const typedConverters: Readonly<Record<string, { name: string; type?: string }>> = {
-  DateValue: { name: 'checkPublicDate', type: 'Date' },
-  TimestampValue: { name: 'checkPublicTimestamp', type: 'Timestamp' },
-  TimestamptzValue: { name: 'checkPublicTimestamptz', type: 'Timestamptz' },
-  IntervalValue: { name: 'checkPublicInterval', type: 'Interval' },
-  TimeValue: { name: 'checkPublicTime', type: 'Time' },
-  TimetzValue: { name: 'checkPublicTimetz', type: 'Timetz' },
-  PointValue: { name: 'checkPublicPoint', type: 'Point' },
-  LineValue: { name: 'checkPublicLine', type: 'Line' },
-  LsegValue: { name: 'checkPublicLseg', type: 'Lseg' },
-  BoxValue: { name: 'checkPublicBox', type: 'Box' },
-  PathValue: { name: 'checkPublicPath', type: 'Path' },
-  PolygonValue: { name: 'checkPublicPolygon', type: 'Polygon' },
-  CircleValue: { name: 'checkPublicCircle', type: 'Circle' },
-  NumericValue: { name: 'checkPublicNumeric', type: 'Numeric' },
-  UuidValue: { name: 'checkPublicUuid', type: 'UUID' },
-  'pg_catalog.inet': { name: 'checkPublicInet', type: 'Inet' },
-  'pg_catalog.cidr': { name: 'checkPublicCidr', type: 'Cidr' },
-  MacaddrValue: { name: 'checkPublicMacaddr', type: 'Macaddr' },
-  MoneyValue: { name: 'checkPublicMoney', type: 'Money' },
-  Macaddr8Value: { name: 'checkPublicMacaddr8', type: 'Macaddr8' },
-  'pg_catalog."bit"': { name: 'checkPublicBit', type: 'Bit' },
-  'pg_catalog.varbit': { name: 'checkPublicVarbit', type: 'Varbit' },
-}
+const typedConverters: Readonly<Record<string, { name: string; type?: string; noted?: boolean }>> =
+  {
+    DateValue: { name: 'checkPublicDate', type: 'Date' },
+    TimestampValue: { name: 'checkPublicTimestamp', type: 'Timestamp' },
+    TimestamptzValue: { name: 'checkPublicTimestamptz', type: 'Timestamptz' },
+    IntervalValue: { name: 'checkPublicInterval', type: 'Interval' },
+    TimeValue: { name: 'checkPublicTime', type: 'Time' },
+    TimetzValue: { name: 'checkPublicTimetz', type: 'Timetz' },
+    PointValue: { name: 'checkPublicPoint', type: 'Point' },
+    LineValue: { name: 'checkPublicLine', type: 'Line' },
+    LsegValue: { name: 'checkPublicLseg', type: 'Lseg' },
+    BoxValue: { name: 'checkPublicBox', type: 'Box' },
+    PathValue: { name: 'checkPublicPath', type: 'Path' },
+    PolygonValue: { name: 'checkPublicPolygon', type: 'Polygon' },
+    CircleValue: { name: 'checkPublicCircle', type: 'Circle' },
+    // Read as text the server converts, with its message for a refusal.
+    TsvectorValue: { name: 'checkPublicTsvector', type: 'Tsvector', noted: true },
+    TsqueryValue: { name: 'checkPublicTsquery', type: 'Tsquery', noted: true },
+    XmlValue: { name: 'checkPublicXml', type: 'XML', noted: true },
+    NumericValue: { name: 'checkPublicNumeric', type: 'Numeric' },
+    UuidValue: { name: 'checkPublicUuid', type: 'UUID' },
+    'pg_catalog.inet': { name: 'checkPublicInet', type: 'Inet' },
+    'pg_catalog.cidr': { name: 'checkPublicCidr', type: 'Cidr' },
+    MacaddrValue: { name: 'checkPublicMacaddr', type: 'Macaddr' },
+    MoneyValue: { name: 'checkPublicMoney', type: 'Money' },
+    Macaddr8Value: { name: 'checkPublicMacaddr8', type: 'Macaddr8' },
+    'pg_catalog."bit"': { name: 'checkPublicBit', type: 'Bit' },
+    'pg_catalog.varbit': { name: 'checkPublicVarbit', type: 'Varbit' },
+  }
 // Families whose input adapter reads any public value of the family's Go types.
 const adaptedFamilies: Readonly<Record<string, string>> = {
   Int2Value: 'checkRustInt2',
@@ -303,15 +308,18 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       values = true
       helpers.add(typed.name)
       helpers.add('checkPublicCell')
-      const converted = go.call(go.ident(typed.name), [
-        steps.checked(
-          go.call(
-            go.index(go.ident('checkPublicAs'), go.selector(go.ident('pgsid'), typed.type!)),
-            [cell],
-          ),
-        ),
-      ])
-      return wrap(converted)
+      const held = steps.checked(
+        go.call(go.index(go.ident('checkPublicAs'), go.selector(go.ident('pgsid'), typed.type!)), [
+          cell,
+        ]),
+      )
+      if (typed.noted) {
+        helpers.add('checkPublicTextValue')
+        const read = steps.converted(go.call(go.ident(typed.name), [held, goSettings()]))
+        steps.message = read.message
+        return wrap(read.value)
+      }
+      return wrap(go.call(go.ident(typed.name), [held]))
     }
     // JSON and JSONB values inside binary containers bypass pgtype.TextValuer in pgx and go
     // through JSONCodec (verbatim for string/[]byte/json.RawMessage, encoding/json.Marshal else).

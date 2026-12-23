@@ -1,6 +1,5 @@
 import type { CatalogSnapshot, ColumnInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
-import type { DescribedType } from '../../contract-gate.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import { domainCheckLiterals, tableColumnCases } from '../../query/check-cases.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
@@ -21,7 +20,7 @@ import {
   planCheckInputs,
   serverCheckGroups,
 } from '../shared/check-inputs.js'
-import { rustParameterReading } from './checks.js'
+import { rustParameterReading, rustXmlUnrefused } from './checks.js'
 import {
   isRustStd,
   printRustFile,
@@ -53,12 +52,15 @@ import {
   rustDeclaredType,
   rustDomainBase,
   rustTypeIsCopy,
+  rustXmlReached,
   rustValues,
   UnsupportedRustTypeError,
   type RustTypeContext,
   rustValueDerive,
+  rustEncodedReached,
 } from './type-mapping.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
+import { reachedTypes } from '../shared/reached-types.js'
 
 // The settings of the connection a query's function takes.
 const connectionSettings = (): RustExpression => rust.method(rust.ident('client'), 'settings')
@@ -155,28 +157,10 @@ export function renderRustQueryModule(
   }
 }
 
-// The described types the given ones are built from, themselves included.
-const reachedTypes = (analysis: QueryAnalysisItem, roots: readonly number[]): DescribedType[] => {
-  const types = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
-  const reached = new Map<number, DescribedType>()
-  const pending = [...roots]
-  while (pending.length) {
-    const type = types.get(pending.shift()!)
-    if (!type || reached.has(type.oid)) continue
-    reached.set(type.oid, type)
-    if (type.kind === 'domain') pending.push(type.base)
-    if (type.kind === 'array') pending.push(type.element)
-    if (type.kind === 'composite') pending.push(...type.fields.map((field) => field.type))
-    if (type.kind === 'range') pending.push(type.subtype)
-    if (type.kind === 'multirange') pending.push(type.range)
-  }
-  return [...reached.values()]
-}
-
 // Whether the given types are built from a multirange type a schema declares, which tokio-postgres
 // knows only by its name. It knows the six built-in ones.
 const declaredMultirange = (analysis: QueryAnalysisItem, roots: readonly number[]): boolean =>
-  reachedTypes(analysis, roots).some(
+  reachedTypes(analysis.description?.types ?? [], roots).some(
     (type) => type.kind === 'multirange' && !type.name.startsWith('pg_catalog.'),
   )
 
@@ -185,7 +169,9 @@ const declaredMultirange = (analysis: QueryAnalysisItem, roots: readonly number[
 // its text; the server fails every such query (42883), so it is refused here.
 const binaryAclitems = (analysis: QueryAnalysisItem): void => {
   const holdsAclitem = (oid: number) =>
-    reachedTypes(analysis, [oid]).some((type) => type.name === 'pg_catalog.aclitem')
+    reachedTypes(analysis.description?.types ?? [], [oid]).some(
+      (type) => type.name === 'pg_catalog.aclitem',
+    )
   const types = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
   for (const [index, oid] of (analysis.description?.columnTypeOids ?? []).entries())
     if (holdsAclitem(oid))
@@ -337,6 +323,12 @@ function queryItems(
   const columnOids = analysis.description?.columnTypeOids ?? []
   const declaredColumn = (index: number) =>
     columnOids[index] !== undefined && declaredMultirange(analysis, [columnOids[index]])
+  // A value that carries the server's encoding is read with the client's.
+  const encodedColumn = (index: number) =>
+    columnOids[index] !== undefined &&
+    reachedTypes(analysis.description?.types ?? [], [columnOids[index]]).some(
+      (type) => type.kind === 'base' && rustEncodedReached(type.name, catalog),
+    )
   const checks = inputs
     ? writeChecks(analysis, catalog, context, inputs, parameters, parameterTypes, reads)
     : []
@@ -574,14 +566,17 @@ function queryItems(
   // A row with a column built from a multirange type a schema declares is read through the
   // client, which looks the row's types up where its types lack them.
   const typed = outputNames.some((_, index) => declaredColumn(index))
-  const readColumn = (index: number): RustExpression =>
-    rust.try(
+  const throughClient = typed || outputNames.some((_, index) => encodedColumn(index))
+  const readColumn = (index: number): RustExpression => {
+    const value = rust.try(
       declaredColumn(index)
         ? rust.await(
             rust.method(rust.ident('client'), 'read_column', rust.ident('row'), rust.number(index)),
           )
         : rust.method(rust.ident('row'), 'try_get', rust.number(index)),
     )
+    return encodedColumn(index) ? rust.method(rust.ident('client'), 'encoded', value) : value
+  }
   // A group's field takes the place of its first column.
   const rowFields: (RustField & { value: RustExpression })[] = outputNames.flatMap((_, index) => [
     ...groups.fields
@@ -631,9 +626,11 @@ function queryItems(
           async: typed,
           doc: typed
             ? "Reads a row of the query, by position, looking its types up through the client where the client's types lack them."
-            : 'Reads a row of the query, by position.',
+            : throughClient
+              ? "Reads a row of the query, by position, its values with the server's encoding the client has."
+              : 'Reads a row of the query, by position.',
           parameters: [
-            ...(typed ? [clientParameter] : []),
+            ...(throughClient ? [clientParameter] : []),
             { pattern: rust.binding('row'), type: rust.ref(rust.path('tokio_postgres', 'Row')) },
           ],
           result: rust.result(rust.path('Self'), queryError),
@@ -672,6 +669,14 @@ function queryItems(
   )
   const row = rust.path(rowName)
   const fromRow = rust.expressionPath(rowName, 'from_row')
+  const eachRow: RustExpression =
+    throughClient && !typed
+      ? {
+          kind: 'closure',
+          parameters: [{ pattern: rust.binding('row') }],
+          body: rust.call(fromRow, rust.ident('client'), rust.ident('row')),
+        }
+      : fromRow
   // A row read through the client is read in turn, each awaited.
   const readRow = (value: RustExpression): RustExpression =>
     rust.try(rust.await(rust.call(fromRow, rust.ident('client'), value)))
@@ -711,7 +716,7 @@ function queryItems(
             rust.option(row),
             [
               rust.method(
-                rust.method(rust.method(call('query'), 'first'), 'map', fromRow),
+                rust.method(rust.method(call('query'), 'first'), 'map', eachRow),
                 'transpose',
               ),
             ],
@@ -752,7 +757,7 @@ function queryItems(
             rust.vec(row),
             [
               rust.method(
-                rust.method(rust.method(call('query'), 'iter'), 'map', fromRow),
+                rust.method(rust.method(call('query'), 'iter'), 'map', eachRow),
                 'collect',
               ),
             ],
@@ -980,11 +985,11 @@ function writeChecks(
   )
   // A parameter read by its type's input, through the reader the schema holds for the type, which
   // takes an array's nested vectors whatever their depth.
-  const typeRead = (number: number, oid: number): RustExpression => {
+  const typeRead = (number: number, oid: number, settings: RustExpression): RustExpression => {
     const reader = (value: RustExpression) =>
       rust.call(
         rust.expressionPath(...values(context, 'parameters'), `read_${oid}`),
-        connectionSettings(),
+        settings,
         rust.string(name(number)),
         value,
       )
@@ -1052,6 +1057,9 @@ function writeChecks(
   // The last parameter a check runs after: every one where a row is checked, else the last
   // parameter read as a domain.
   const last = tablePlans.length ? parameters.length : Math.max(0, ...domainReads.keys())
+  const tableRead = new Set(
+    tablePlans.flatMap(({ plan }) => plan.columns.map(({ parameter: number }) => number)),
+  )
   const steps: RustExpression[] = []
   for (let number = 1; number <= last; number++) {
     const oid = oids?.[number - 1]
@@ -1070,10 +1078,15 @@ function writeChecks(
     const type = { typeName: parameterTypes[number - 1] ?? 'unknown', typeOid: oid ?? 0 }
     const reading =
       oid === undefined ? ({ kind: 'unread' } as const) : rustParameterReading(type, catalog)
-    if (reading.kind === 'reader') {
+    // Xml no check reads is refused by the server alone, where the session's `xmloption` refuses it.
+    const xmlUnread = !tableRead.has(number) && rustXmlReached(type.typeName, catalog, type.typeOid)
+    const unrefused =
+      xmlUnread && reading.kind === 'reader' && reading.resolved.rustType === 'XmlValue'
+    if (reading.kind === 'reader' && !unrefused) {
       reads?.set(type.typeOid, type)
-      steps.push(typeRead(number, type.typeOid))
-    } else if (reading.kind !== 'infallible')
+      const settings = connectionSettings()
+      steps.push(typeRead(number, type.typeOid, xmlUnread ? rustXmlUnrefused(settings) : settings))
+    } else if (reading.kind !== 'infallible' && !unrefused)
       steps.push(rust.call(pgsid('given_parameter'), set(number)))
     if (domain && notNull && optional(number))
       steps.push(
