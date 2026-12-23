@@ -16,6 +16,7 @@ import type { Config, GoTypeImport } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
+  holdsPayload,
   plannedExpressionFunction,
   type ExpressionFunction,
   type PlannedExpressionFunction,
@@ -57,6 +58,7 @@ import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
 import { goDeclaredNames } from '../shared/check-rust-transpile.js'
 import {
   addGoNullImport,
+  goTypeIsMapped,
   nullableGoType,
   resolveGoPgType,
   type GoTypeContext,
@@ -223,6 +225,32 @@ func expressionMultirange(m *pgtype.Map, name string, oid, rangeType uint32) {
 	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: &pgtype.MultirangeCodec{ElementType: expressionType(m, rangeType)}})
 }`
 
+// The payload types' names: a value of one crosses as the evaluator's own, with no text between.
+const payloadNames: Readonly<Record<string, string>> = {
+  'pg_catalog.date': 'Date',
+  'pg_catalog."timestamp"': 'Timestamp',
+  'pg_catalog.timestamptz': 'Timestamptz',
+}
+
+// A parameter of a payload type as the evaluator's value, for one its input refuses the failure
+// the server reads it with; and the value of the expression named, or its failure, as
+// expressionText gives a text's.
+const payloadSource = (name: string): string => `
+func expressionInput${name}(value pgsid.${name}, valid bool) checkruntime.${name}Value {
+	if !valid {
+		return checkruntime.${name}Null()
+	}
+	return checkruntime.Make${name}Value(pgsid.Wrap${name}(value).Value)
+}
+func expression${name}(name string, value checkruntime.${name}Value, requirement func() int, absent func() []string) (*pgsid.${name}, pgsid.ExpressionFailure) {
+	if value.Kind == checkruntime.${name}ValueValue {
+		payload := pgsid.Unwrap${name}(value.Value)
+		return &payload, nil
+	}
+	_, err := expressionText(name, checkruntime.TextValue{Kind: checkruntime.TextValueKind(value.Kind), Error: value.Error}, requirement, absent)
+	return nil, err
+}`
+
 // The value package types the support source names.
 const supportValues = ['ExpressionFailure', 'NewConversionError', 'NewSQLError', 'UnansweredError']
 
@@ -276,7 +304,12 @@ export function renderGoExpressionPackage(
   }
   const bound: ExpressionFunction[] = []
   for (const analysis of ordered) {
-    const binding = analysis.expressionBindings?.text
+    // A payload type the config maps to a Go type of its own passes through that type's texts.
+    const described = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
+    const mapped = [...described.values()].some(
+      (type) => holdsPayload(type, described) && goTypeIsMapped(type.name, config),
+    )
+    const binding = analysis.expressionBindings?.[mapped ? 'text' : 'payload']
     if (binding?.kind !== 'bound')
       return failure(
         'expression-unsupported',
@@ -324,7 +357,7 @@ export function renderGoExpressionPackage(
     [
       ...ordered.map((analysis, index) => ({
         expression: planned[index]!.value,
-        type: 'pg_catalog.text',
+        type: bound[index]!.valueType,
         ...checkRustValueEntryNames('expression', analysis.query.name),
       })),
       ...reads.map(({ index, at, bind }) => ({
@@ -453,9 +486,13 @@ export function renderGoExpressionPackage(
   const failures = new Map<string, readonly string[]>()
   const files: { path: string; content: string }[] = []
   let arrays = false
+  const payloadsUsed = new Set<string>()
   for (const [index, analysis] of ordered.entries()) {
     const entry = group.values[index]!
     if (entry.kind !== 'supported') continue
+    const { valueType: evaluated, payloadInputs } = bound[index]!
+    const payload = payloadNames[evaluated]
+    if (payload !== undefined) payloadsUsed.add(payload)
     const name = goName(analysis.query.name)
     const parameterTypes = analysis.description?.parameterTypes ?? []
     const parameterOids = analysis.description?.parameterTypeOids ?? []
@@ -531,9 +568,19 @@ export function renderGoExpressionPackage(
       entry,
       bindEntries: readings,
       parameters: fields.map((field, position): TextParameterInputFact => {
+        const nullable = !(analysis.contract.params[position]?.notNull ?? false)
+        const received = payloadInputs[`$${position + 1}`]
+        if (received !== undefined)
+          return {
+            nullable,
+            textFact: 'any',
+            canInputConversion: false,
+            canInputUnsupported: false,
+            payload: received,
+          }
         const info = goScalarTextFact(field.oid, Boolean(field.array), field.type)
         return {
-          nullable: !(analysis.contract.params[position]?.notNull ?? false),
+          nullable,
           textFact: info.textFact,
           canInputConversion: info.canInputConversion,
           canInputUnsupported: false,
@@ -544,11 +591,10 @@ export function renderGoExpressionPackage(
         : notNull
           ? 'value'
           : 'nullable',
-      canOutputDecodeConversion: goScalarTextFact(
-        valueOid,
-        Boolean(valueType.arrayDimensions),
-        result,
-      ).canOutputDecodeConversion,
+      canOutputDecodeConversion:
+        payload === undefined &&
+        goScalarTextFact(valueOid, Boolean(valueType.arrayDimensions), result)
+          .canOutputDecodeConversion,
     })
     const fallible = isFallibleOutcome(outcome)
     const fullyOpen = isFullyOpenOutcome(outcome)
@@ -573,7 +619,8 @@ export function renderGoExpressionPackage(
         field,
         variable: `input${position + 1}`,
         received: `received${position + 1}`,
-        converted: textReadsEncoding(field.oid, types),
+        converted: payloadInputs[input] === undefined && textReadsEncoding(field.oid, types),
+        payload: payloadNames[payloadInputs[input] ?? ''],
       }
     })
     const converted = new Set(inputNames.filter((_, position) => inputs[position]!.converted))
@@ -611,17 +658,20 @@ export function renderGoExpressionPackage(
     // An entry's text, and where its value can name settings it waits on, the function giving the
     // requirement code that names them; and the one giving the absent ones among those the entry
     // and its inputs' conversions read.
-    const textOf = (called: {
-      entryName: string
-      requirementEntryName?: string
-      inputs: readonly { name: string }[]
-      settings: readonly SettingName[]
-    }): GoExpression => {
+    const textOf = (
+      called: {
+        entryName: string
+        requirementEntryName?: string
+        inputs: readonly { name: string }[]
+        settings: readonly SettingName[]
+      },
+      reader = 'expressionText',
+    ): GoExpression => {
       const read = settingsWaitedOn([
         ...called.settings,
         ...(called.inputs.some(({ name }) => converted.has(name)) ? conversion.settings : []),
       ])
-      return go.call(id('expressionText'), [
+      return go.call(id(reader), [
         go.string(analysis.query.name),
         entryCall(called.entryName, called),
         called.requirementEntryName === undefined
@@ -649,7 +699,8 @@ export function renderGoExpressionPackage(
             },
       ])
     }
-    const text = id('text')
+    const textName = payload === undefined ? 'text' : 'payload'
+    const text = id(textName)
     const reader = `read${name}`
     const scan = (target: GoExpression): GoStatement =>
       go.assign(
@@ -678,8 +729,24 @@ export function renderGoExpressionPackage(
         go.assign([id(settingConstant(setting))], [goSettingArgument(setting)]),
       ),
       go.variable('rawErr', go.selector(id('pgsid'), 'ExpressionFailure')),
-      ...inputs.flatMap(({ field, variable, received, converted }) => {
+      ...inputs.flatMap(({ field, variable, received, converted, payload }) => {
         const selected = go.selector(id('params'), field.field)
+        if (payload !== undefined) {
+          payloadsUsed.add(payload)
+          return [
+            go.assign(
+              [id(received)],
+              [
+                go.call(
+                  id(`expressionInput${payload}`),
+                  field.nullStruct
+                    ? [go.selector(selected, 'V'), go.selector(selected, 'Valid')]
+                    : [selected, id('true')],
+                ),
+              ],
+            ),
+          ]
+        }
         const value = field.nullStruct ? go.call(go.selector(selected, 'SQLValue')) : selected
         const checked = id(`${variable}Array`)
         return [
@@ -732,7 +799,10 @@ export function renderGoExpressionPackage(
         go.assign([id('_'), rawErr], [textOf(reading)], '='),
         onRawErr(),
       ]),
-      go.assign([text, rawErr], [textOf(entry)]),
+      go.assign(
+        [text, rawErr],
+        [textOf(entry, payload === undefined ? 'expressionText' : `expression${payload}`)],
+      ),
       onRawErr(),
       go.assign([id('value'), rawErr], [go.call(id(reader), [text])], '='),
       onRawErr(),
@@ -748,41 +818,48 @@ export function renderGoExpressionPackage(
       // A value the analysis proves present, or one whose type is nil when NULL, is read in place;
       // otherwise it is read into the null wrapper or a new pointer.
       // An array of declared dimensions is read through their check, as a query's column is.
-      ...(valueType.arrayDimensions
-        ? [
-            scan(
-              go.call(go.index(id('ArrayTarget'), valueType.arrayElementType!), [
-                go.address(id('value')),
-                valueType.dimensionUnion
-                  ? go.composite(
-                      go.slice(go.any()),
-                      valueType.arrayDimensions.map((count) =>
-                        go.call(
-                          go.index(
-                            go.selector(id('pgsid'), `D${count}`),
-                            valueType.arrayElementType!,
-                          ),
-                          [id('nil')],
-                        ),
-                      ),
-                    )
-                  : id('nil'),
-                declared(valueType.arrayDimensions),
-                go.string(
-                  entryDimensionsSetting(definition, { column: valueName }, undefined, 'go'),
-                ),
-                go.string(analysis.query.name),
-                go.string(valueName),
-                id(notNull ? 'false' : 'true'),
-              ]),
-            ),
-          ]
-        : notNull
-          ? [scan(go.address(id('value')))]
+      ...(payload !== undefined
+        ? notNull
+          ? [go.assign([id('value')], [go.dereference(text)], '=')]
           : [
+              go.assign([go.selector(id('value'), 'V')], [go.dereference(text)], '='),
               go.assign([go.selector(id('value'), 'Valid')], [id('true')], '='),
-              scan(go.address(go.selector(id('value'), 'V'))),
-            ]),
+            ]
+        : valueType.arrayDimensions
+          ? [
+              scan(
+                go.call(go.index(id('ArrayTarget'), valueType.arrayElementType!), [
+                  go.address(id('value')),
+                  valueType.dimensionUnion
+                    ? go.composite(
+                        go.slice(go.any()),
+                        valueType.arrayDimensions.map((count) =>
+                          go.call(
+                            go.index(
+                              go.selector(id('pgsid'), `D${count}`),
+                              valueType.arrayElementType!,
+                            ),
+                            [id('nil')],
+                          ),
+                        ),
+                      )
+                    : id('nil'),
+                  declared(valueType.arrayDimensions),
+                  go.string(
+                    entryDimensionsSetting(definition, { column: valueName }, undefined, 'go'),
+                  ),
+                  go.string(analysis.query.name),
+                  go.string(valueName),
+                  id(notNull ? 'false' : 'true'),
+                ]),
+              ),
+            ]
+          : notNull
+            ? [scan(go.address(id('value')))]
+            : [
+                go.assign([go.selector(id('value'), 'Valid')], [id('true')], '='),
+                scan(go.address(go.selector(id('value'), 'V'))),
+              ]),
       go.return(),
     ]
     const declarations: GoDeclaration[] = [
@@ -829,7 +906,14 @@ export function renderGoExpressionPackage(
       ),
       go.function(
         reader,
-        [{ names: ['text'], type: go.pointer(id('string')) }],
+        [
+          {
+            names: [textName],
+            type: go.pointer(
+              payload === undefined ? id('string') : go.selector(id('pgsid'), payload),
+            ),
+          },
+        ],
         [
           { names: ['value'], type: result },
           { names: ['err'], type: go.selector(id('pgsid'), 'ExpressionFailure') },
@@ -854,7 +938,9 @@ export function renderGoExpressionPackage(
             ? [{ path: goProjectImportPath(options.valueImportPath), as: goProjectAlias }]
             : []),
           { path: `${options.importPath}/internal/evaluator`, as: 'evaluator' },
-          ...(inputs.length ? [{ path: `${goRuntimeModule}/pg_catalog`, as: 'pg_catalog' }] : []),
+          ...(inputs.some((input) => input.payload === undefined)
+            ? [{ path: `${goRuntimeModule}/pg_catalog`, as: 'pg_catalog' }]
+            : []),
         ]),
         declarations,
       }),
@@ -916,7 +1002,7 @@ export function renderGoExpressionPackage(
     ],
     // The null wrappers inside an array or a composite are read and written by the same plans a
     // query's connection is given.
-    source: `${supportSource(options.packageName)}\n${runtimeSourceBody('null-plans.go')}`,
+    source: `${supportSource(options.packageName)}${[...payloadsUsed].sort().map(payloadSource).join('')}\n${runtimeSourceBody('null-plans.go')}`,
   })
   // The package's support, and the array dimension checks queries use for entries that declare
   // dimensions.

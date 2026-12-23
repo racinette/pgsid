@@ -27,6 +27,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const run = promisify(execFile)
@@ -229,7 +230,7 @@ describe('portable Rust CHECK timestamptz', () => {
     const error: Input = { kind: 'Error', value: { state: Number.parseInt('22008', 36) } }
     for (const [payload, text] of [
       [-211813488000000001n, '4714-11-23 23:59:59.999999+00 BC'],
-      [9223371331200000000n, '294277-01-01 00:00:00+00'],
+      [9223371331200000000n, '294277-01-01 00:00:00.000000+00'],
     ] as const) {
       await expect(pg.query('SELECT $1::timestamptz', [text])).rejects.toMatchObject({
         code: '22008',
@@ -346,8 +347,9 @@ describe('portable Rust CHECK timestamptz', () => {
       pathToFileURL(join(directory, 'js/checks-rust/checks.js')).href
     )
     const internal = internalCheckRows(ts.checks, runtimeEntries)
+    const { date: calendarDay, timestamp, timestamptz } = await publicValueConstructors()
     // Public instants as PostgreSQL stores them: microseconds from the Unix epoch, read from the
-    // binary send form (extract(epoch) rounds near the end of the range), or a signed infinity.
+    // binary send form (extract(epoch) rounds near the end of the range), or an infinity.
     const publicInstant = async (text: string | null): Promise<unknown> => {
       const { wire, sign } = (
         await pg.query<{ wire: string | null; sign: number | null }>(
@@ -358,10 +360,10 @@ describe('portable Rust CHECK timestamptz', () => {
         )
       ).rows[0]!
       return sign !== null
-        ? { infinity: sign }
+        ? timestamptz(sign > 0 ? 'infinity' : '-infinity')
         : wire === null
           ? null
-          : { epochMicroseconds: Buffer.from(wire, 'hex').readBigInt64BE() + 946684800000000n }
+          : timestamptz(Buffer.from(wire, 'hex').readBigInt64BE() + 946684800000000n)
     }
     const epoch2000 = await publicInstant('2000-01-01 00:00:00+00')
     const cases: GoCheckCase[] = []
@@ -447,29 +449,24 @@ describe('portable Rust CHECK timestamptz', () => {
       { kind: 'Null' },
       { kind: 'Unknown' },
       runtime.makeTimestamptzValue(0n),
-      { epochMicroseconds: 0 },
-      { localMicroseconds: 0n },
-      { infinity: 2 },
+      new Date(0),
+      timestamp(0n),
+      calendarDay('2000-01-01'),
     ])
       expect(() => evaluate({ a: invalid, b: epoch2000 })).toThrow(TypeError)
-    // The internal infinity sentinels are no finite instants: sent as their text, they lie past
-    // the range timestamp input accepts, as the first instant past it does.
-    const pastRange = { epochMicroseconds: 9223371331200000000n + 946684800000000n }
-    expect(evaluate({ a: pastRange, b: epoch2000 })).toContainEqual(
-      expect.objectContaining({
-        result: {
-          ok: false,
-          error: { kind: 'sql', code: '22008', message: 'timestamp out of range' },
-        },
-      }),
-    )
-    for (const invalid of [
-      { epochMicroseconds: 9223372036854775807n + 946684800000000n },
-      { epochMicroseconds: -9223372036854775808n + 946684800000000n },
-    ])
-      expect(evaluate({ a: invalid, b: epoch2000 })).toEqual(
-        evaluate({ a: pastRange, b: epoch2000 }),
+    // The server holds the first instant past the range its input reads, and refuses it as an
+    // input: a check reading it fails with the server's error for its text.
+    const pastRange = timestamptz(9223371331200000000n + 946684800000000n)
+    const refused = await pg
+      .query('SELECT $1::text::timestamptz', ['294277-01-01 00:00:00.000000+00'])
+      .then(
+        () => undefined,
+        ({ code, message }: { code: string; message: string }) => ({ kind: 'sql', code, message }),
       )
+    expect(refused).toMatchObject({ code: '22008' })
+    expect(evaluate({ a: pastRange, b: epoch2000 })).toContainEqual(
+      expect.objectContaining({ result: { ok: false, error: refused } }),
+    )
     // An operand that failed range validation is no public value; it fails the checks that read it.
     const [first] = evaluate({})
     expect(
@@ -544,16 +541,19 @@ describe('portable Rust CHECK timestamptz', () => {
       `import { evaluatePublicTypedTemporalInputsChecks, evaluatePublicValidInstantDomainChecks } from './schema/public/checks.js'
 import type { NestedInstant, ValidInstant } from './schema/public/domains.js'
 import { pg } from '@pgsid/runtime'
-evaluatePublicTypedTemporalInputsChecks({ event_day: pg.date.must(2000, 1, 1), occurred_at: { epochMicroseconds: 0n } as NestedInstant })
+const instant = pg.timestamptz.fromEpochMicroseconds.must(0n)
+evaluatePublicTypedTemporalInputsChecks({ event_day: pg.date.must(2000, 1, 1), occurred_at: instant as NestedInstant })
 evaluatePublicTypedTemporalInputsChecks({ event_day: null, occurred_at: null })
-evaluatePublicValidInstantDomainChecks({}, { value: { epochMicroseconds: 0n } as ValidInstant })
+evaluatePublicValidInstantDomainChecks({}, { value: instant as ValidInstant })
 // @ts-expect-error native date objects need caller conversion
 evaluatePublicTypedTemporalInputsChecks({ occurred_at: new Date() })
 // @ts-expect-error a date's text needs caller conversion
 evaluatePublicTypedTemporalInputsChecks({ event_day: '2000-01-01' })
-// @ts-expect-error dates and instants have different shapes
-evaluatePublicTypedTemporalInputsChecks({ event_day: { epochMicroseconds: 0n } })
-// @ts-expect-error temporal domains take the instant shape
+// @ts-expect-error a date is no instant, nor a timestamp
+evaluatePublicTypedTemporalInputsChecks({ occurred_at: pg.timestamp.must(2000, 1, 1) })
+// @ts-expect-error dates and instants have different types
+evaluatePublicTypedTemporalInputsChecks({ event_day: instant })
+// @ts-expect-error temporal domains take an instant
 evaluatePublicValidInstantDomainChecks({}, { value: '2000-01-01' })
 `,
     )

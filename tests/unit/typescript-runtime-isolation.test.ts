@@ -232,12 +232,20 @@ describe('the native values', () => {
     expect(evaluatorModules(runtime).filter((path) => path.startsWith('pg_catalog/'))).toEqual([])
   })
 
-  it('are all the root export pg, which loads every group and no table', () => {
+  it('are all the root export pg, which loads every group and the one table a timestamptz text needs', () => {
     const { runtime } = loaded(join(built, 'index.js'))
     for (const group of [...groups, 'uuid', 'numeric']) expect(runtime).toContain(`pg/${group}.js`)
     expect(runtime).toContain('settings.js')
     expect(runtime).toContain('version.js')
-    for (const table of tables) expect(runtime).not.toContain(table)
+    // A timestamptz read from any text by the settings reads a zone's rules; its value, which a
+    // row holds, is of a module apart that reads none.
+    const tablesOf = (path: string) =>
+      tables.filter((table) => loaded(join(built, path)).runtime.includes(table))
+    const zones = ['evaluator/pg_catalog/timezone_tables.js']
+    expect(tablesOf('index.js')).toEqual(zones)
+    expect(tablesOf('pg/timestamptz.js')).toEqual(zones)
+    for (const path of ['timestamptz.js', 'timestamptz-codec.js', 'pg/timestamp.js', 'pg/date.js'])
+      expect(tablesOf(path), path).toEqual([])
     for (const module of whole) expect(runtime).not.toContain(module)
   })
 })
@@ -448,10 +456,12 @@ describe('generated modules', () => {
       ).toBeUndefined()
   })
 
-  it("load for a query that evaluates nothing the query support, the codecs and zod's acceptance alone", () => {
+  it("load for a query that evaluates nothing the query support, zod's acceptance and its columns' codecs alone", () => {
     const entry = join(project, 'runtime/queries/events/GetEvent.js')
     expect(readFileSync(entry, 'utf8')).toContain('decodeTimestamptz')
-    expect(loaded(entry).runtime).toEqual(['check-refinements.js', 'codecs.js', 'queryable.js'])
+    const codec = loaded(join(built, 'timestamptz-codec.js')).runtime
+    expect(codec).toEqual(expect.arrayContaining(['codecs.js', 'queryable.js']))
+    expect(loaded(entry).runtime).toEqual(['check-refinements.js', ...codec].sort())
   })
 
   it("load for the version module the package's root and nothing beyond it", () => {

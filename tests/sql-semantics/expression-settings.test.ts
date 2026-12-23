@@ -10,6 +10,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import {
   goSettings,
   rustSettings,
@@ -170,13 +171,20 @@ it('answers in TypeScript by the settings of each call', async () => {
     >
   const day = (await load('Day'))['day']!
   const next = (await load('Next'))['next']!
-  const params = { at: { epochMicroseconds: at } }
+  const { timestamptz } = await publicValueConstructors()
+  const params = { at: timestamptz(at) }
   const known = await typescriptSettings(settingsIn(zones[0]!))
   for (const [index, zone] of zones.entries())
     expect(
-      day({ ...known, ...(await typescriptSettings({ timeZone: zone })) }, params),
+      String(
+        (
+          day({ ...known, ...(await typescriptSettings({ timeZone: zone })) }, params) as {
+            value: unknown
+          }
+        ).value,
+      ),
       zone,
-    ).toEqual({ ok: true, value: { epochMicroseconds: answers[index] } })
+    ).toBe(String(timestamptz(answers[index]!)))
   expect(next).toHaveLength(1)
   expect(next({ n: 1 })).toEqual({ ok: true, value: 2 })
 
@@ -220,7 +228,7 @@ it('answers in TypeScript by the settings of each call', async () => {
 
   const source = (path: string) => readFile(join(root, 'generated', path), 'utf8')
   expect(await source('expressions/runtime/days/Day.ts')).toContain(
-    `/** Reads the settings serverEncoding, maxIdentifierBytes, timeZoneAbbreviations, timeZone, dateStyle. */
+    `/** Reads the settings serverEncoding, maxIdentifierBytes, timeZone. */
 export function day(settings: pgsidSettings.Settings, params: DayParams)`,
   )
   expect(await source('expressions/runtime/days/Next.ts')).not.toMatch(/settings/iu)
@@ -287,7 +295,7 @@ func panicked(call func()) (message string) {
 ${declarations}
 func TestSettings(t *testing.T) {
 	at := time.UnixMicro(${at})
-	params := DayParams{At: pgsid.Null[pgsid.Timestamptz]{V: pgsid.TimestamptzOf(at), Valid: true}}
+	params := DayParams{At: pgsid.Null[pgsid.Timestamptz]{V: pgsid.MustTimestamptzFromTime(at), Valid: true}}
 ${body}
 }
 `
@@ -353,7 +361,7 @@ ${body}
       .map((file) => readFile(join(root, 'generated/go/expressions/days', file), 'utf8')),
   )
   expect(sources.join('\n')).toContain(
-    '// Day reads the settings ServerEncoding, MaxIdentifierBytes, TimeZoneAbbreviations, TimeZone, DateStyle.\nfunc Day(settings pgsid.Settings, params DayParams)',
+    '// Day reads the settings ServerEncoding, MaxIdentifierBytes, TimeZone.\nfunc Day(settings pgsid.Settings, params DayParams)',
   )
   await run(process.env['PGSID_GO_BINARY'] ?? 'go', ['vet', './generated/...'], { cwd: root })
 }, 600_000)
@@ -372,15 +380,12 @@ mod queries {
 use expressions::days::*;
 
 fn micros(value: Option<pgsid::Timestamptz>) -> Option<i64> {
-    match value {
-        Some(pgsid::Timestamptz::Finite(at)) => Some(at.timestamp_micros()),
-        _ => None,
-    }
+    value.map(|at| at.epoch_microseconds().to_i64().unwrap())
 }
 
 fn main() {
-    let at = chrono::DateTime::from_timestamp_micros(${at}).unwrap();
-    let params = DayParams { at: Some(pgsid::Timestamptz::Finite(at)) };
+    let at = pgsid::Timestamptz::from_epoch_microseconds(${at}_i64).unwrap();
+    let params = DayParams { at: Some(at) };
 ${body}
 }
 `

@@ -243,6 +243,20 @@ func heldDate() pgsid.Date {
 	return held
 }
 
+// A timestamp and an instant at the end of the range, which the server holds and refuses to read.
+func heldTimestamps() (pgsid.Timestamp, pgsid.Timestamptz) {
+	var local pgsid.Timestamp
+	var instant pgsid.Timestamptz
+	end := time.Date(294277, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := local.ScanTimestamp(pgtype.Timestamp{Time: end, Valid: true}); err != nil {
+		panic(err)
+	}
+	if err := instant.ScanTimestamptz(pgtype.Timestamptz{Time: end, Valid: true}); err != nil {
+		panic(err)
+	}
+	return local, instant
+}
+
 func TestUnreadParameters(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
@@ -257,10 +271,9 @@ func TestUnreadParameters(t *testing.T) {
 	dOk := pgsid.MustNewDate(2024, 6, 15)
 	dBad := heldDate()
 	dInf := pgsid.DateInfinity
-	tsOk := pgsid.TimestampOf(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC))
-	tsBad := pgsid.TimestampOf(time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC))
-	tstzOk := pgsid.TimestamptzOf(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC))
-	tstzBad := pgsid.TimestamptzOf(time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC))
+	tsBad, tstzBad := heldTimestamps()
+	tsOk := pgsid.MustTimestampFromTime(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC))
+	tstzOk := pgsid.MustTimestamptzFromTime(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC))
 	ivOk := pgsid.IntervalOf(1, 2, 3000)
 	pt := pgsid.Point{X: 1, Y: 2}
 	ls := pgsid.Lseg{Start: pt, End: pgsid.Point{X: 3, Y: 4}}
@@ -483,11 +496,12 @@ it('decides unread numeric, temporal, geometric, json, network and container par
   }
   const numOf = (text: string) => numMod.numeric.must(text)
   const temporal = await publicValueConstructors()
-  // The server holds the date and refuses to read it; only what decodes it gives one.
+  // The server holds these values and refuses to read them; only what decodes them gives one.
   const { decodeDate } = (await import(typescriptRuntimeModule('date-codec'))) as {
     decodeDate(text: string): unknown
   }
   const heldDate = decodeDate('4714-11-17 BC')
+  const endOfRange = 9223371331200000000n + 946684800000000n
 
   const describeTs = (error: unknown): string => {
     const e = error as { code?: string; message?: string; constraint?: string } | undefined
@@ -532,7 +546,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'timestamp valid',
       fn: 'insertTs',
       sql: 'INSERT INTO items (ts, x) VALUES ($1, $2)',
-      arg: { localMicroseconds: 1718452800000000n },
+      arg: temporal.timestamp(1718452800000000n),
       wire: '2024-06-15 12:00:00.000000',
       key: 'ts',
     },
@@ -540,15 +554,15 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'timestamp out of range',
       fn: 'insertTs',
       sql: 'INSERT INTO items (ts, x) VALUES ($1, $2)',
-      arg: { localMicroseconds: 10000000000000000000n },
-      wire: '318857-05-20 17:46:40.000000',
+      arg: temporal.timestamp(endOfRange),
+      wire: '294277-01-01 00:00:00.000000',
       key: 'ts',
     },
     {
       name: 'timestamptz valid',
       fn: 'insertTstz',
       sql: 'INSERT INTO items (tstz, x) VALUES ($1, $2)',
-      arg: { epochMicroseconds: 1718452800000000n },
+      arg: temporal.timestamptz(1718452800000000n),
       wire: '2024-06-15 12:00:00.000000+00',
       key: 'tstz',
     },
@@ -556,8 +570,8 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'timestamptz out of range',
       fn: 'insertTstz',
       sql: 'INSERT INTO items (tstz, x) VALUES ($1, $2)',
-      arg: { epochMicroseconds: 10000000000000000000n },
-      wire: '318857-05-20 17:46:40.000000+00',
+      arg: temporal.timestamptz(endOfRange),
+      wire: '294277-01-01 00:00:00.000000+00',
       key: 'tstz',
     },
     {
@@ -911,7 +925,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       sql: 'INSERT INTO items (trr, x) VALUES ($1, $2)',
       arg: {
         empty: false,
-        lower: { value: { epochMicroseconds: 1718452800000000n }, inclusive: true },
+        lower: { value: temporal.timestamptz(1718452800000000n), inclusive: true },
         upper: null,
       },
       wire: '["2024-06-15 12:00:00.000000+00",)',

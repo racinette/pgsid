@@ -81,17 +81,17 @@ func TestTemporalRoundTrip(t *testing.T) {
 		{InsertMomentParams{
 			Id:          1,
 			Day:         pgsid.NullFromPtr(pointer(pgsid.MustDateFromTime(time.Date(2026, 11, 7, 23, 0, 0, 0, time.FixedZone("x", -3600))))),
-			Local:       pgsid.NullFromPtr(pointer(pgsid.TimestampOf(time.Date(2026, 10, 26, 7, 33, 20, 123456000, time.FixedZone("y", 7200))))),
-			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzOf(time.Unix(0, 0)))),
+			Local:       pgsid.NullFromPtr(pointer(pgsid.MustTimestampFromTime(time.Date(2026, 10, 26, 7, 33, 20, 123456000, time.FixedZone("y", 7200))))),
+			Instant:     pgsid.NullFromPtr(pointer(pgsid.MustTimestamptzFromTime(time.Unix(0, 0)))),
 			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalOf(14, -3, 14706000007))),
-			Instants:    array([]pgsid.Timestamptz{pgsid.TimestamptzOf(time.UnixMicro(-1)), pgsid.TimestamptzInfinity}),
+			Instants:    array([]pgsid.Timestamptz{pgsid.MustTimestamptzFromTime(time.UnixMicro(-1)), pgsid.TimestamptzInfinity}),
 			RequiredDay: pgsid.MustDateFromTime(time.Date(2000, 2, 29, 0, 0, 0, 0, utc)),
 		}, [6]*string{text("2026-11-07"), text("2026-10-26 07:33:20.123456"), text("1970-01-01 00:00:00+00"), text("P1Y2M-3DT4H5M6.000007S"), text("{\\"1969-12-31 23:59:59.999999+00\\",infinity}"), text("2000-02-29")}},
 		{InsertMomentParams{
 			Id:          2,
 			Day:         pgsid.NullFromPtr(pointer(pgsid.MustDateFromTime(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc)))),
-			Local:       pgsid.NullFromPtr(pointer(pgsid.TimestampOf(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc)))),
-			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzOf(time.Date(294276, 12, 31, 23, 59, 59, 999999000, utc)))),
+			Local:       pgsid.NullFromPtr(pointer(pgsid.MustTimestampFromTime(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc)))),
+			Instant:     pgsid.NullFromPtr(pointer(pgsid.MustTimestamptzFromTime(time.Date(294276, 12, 31, 23, 59, 59, 999999000, utc)))),
 			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalOf(0, 0, -math.MaxInt64))),
 			Instants:    array([]pgsid.Timestamptz{}),
 			RequiredDay: pgsid.MustDateFromTime(time.Date(5874897, 12, 31, 0, 0, 0, 0, utc)),
@@ -143,12 +143,12 @@ func TestTemporalRoundTrip(t *testing.T) {
 		}
 		same("day", show(row.Day.Ptr()), show(c.params.Day.Ptr()))
 		same("local", show(row.Local.Ptr()), show(c.params.Local.Ptr()))
-		same("instant", showInstant(row.Instant.Ptr()), showInstant(c.params.Instant.Ptr()))
+		same("instant", show(row.Instant.Ptr()), show(c.params.Instant.Ptr()))
 		same("span", show(row.Span.Ptr()), show(c.params.Span.Ptr()))
 		same("instants", len(row.Instants.V), len(c.params.Instants.V))
 		same("instants nil", !row.Instants.Valid, !c.params.Instants.Valid)
 		for i := range row.Instants.V {
-			same("instant element", showInstant(row.Instants.V[i].Ptr()), showInstant(c.params.Instants.V[i].Ptr()))
+			same("instant element", show(row.Instants.V[i].Ptr()), show(c.params.Instants.V[i].Ptr()))
 		}
 		same("required day", row.RequiredDay.String(), c.params.RequiredDay.String())
 		if span := row.Span.Ptr(); span != nil {
@@ -177,17 +177,6 @@ func show[T interface{ String() string }](value *T) any {
 	return (*value).String()
 }
 
-// An instant is the same whatever location the time was read in.
-func showInstant(value *pgsid.Timestamptz) any {
-	if value == nil {
-		return nil
-	}
-	if t, ok := value.Time(); ok {
-		return t.UTC().Format(time.RFC3339Nano)
-	}
-	return value.String()
-}
-
 func TestTemporalReads(t *testing.T) {
 	ctx := context.Background()
 	conn := connect(t, ctx)
@@ -198,7 +187,7 @@ func TestTemporalReads(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT 'infinity'::timestamptz, '-infinity'::timestamp, 'infinity'::date, '-infinity'::interval").Scan(&instant, &local, &day, &span); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := instant.Time(); ok || instant.Infinity() != 1 || local.Infinity() != -1 || day != pgsid.DateInfinity || span.Infinity() != -1 {
+	if _, ok := instant.Time(); ok || instant != pgsid.TimestamptzInfinity || local != pgsid.TimestampNegInfinity || day != pgsid.DateInfinity || span.Infinity() != -1 {
 		t.Fatalf("infinities read as %v %v %v %v", instant, local, day, span)
 	}
 	if _, _, _, ok := span.Parts(); ok {
@@ -207,7 +196,7 @@ func TestTemporalReads(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT '2024-02-29 12:00:00.000001+05'::timestamptz, '1999-12-31 23:59:59.5'::timestamp, '2024-02-29'::date, '1 mon 2 days 00:00:03.5'::interval").Scan(&instant, &local, &day, &span); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := instant.Time(); !ok || !got.Equal(time.Date(2024, 2, 29, 7, 0, 0, 1000, time.UTC)) || instant.Infinity() != 0 {
+	if got, ok := instant.Time(); !ok || !got.Equal(time.Date(2024, 2, 29, 7, 0, 0, 1000, time.UTC)) || !instant.IsFinite() {
 		t.Fatalf("instant read as %v", instant)
 	}
 	if got, ok := local.Time(); !ok || got != time.Date(1999, 12, 31, 23, 59, 59, 500000000, time.UTC) {
@@ -228,10 +217,10 @@ func TestTemporalReads(t *testing.T) {
 		t.Fatalf("NULL read as %v, %v", nullable, err)
 	}
 	// The simple protocol carries text both ways.
-	if err := conn.QueryRow(ctx, "SELECT $1::timestamptz, $2::timestamp, $3::date, $4::interval", pgx.QueryExecModeSimpleProtocol, pgsid.TimestamptzNegInfinity, pgsid.TimestampOf(time.Date(2001, 2, 3, 4, 5, 6, 7000, time.UTC)), pgsid.DateInfinity, pgsid.IntervalOf(0, 0, math.MinInt64)).Scan(&instant, &local, &day, &span); err != nil {
+	if err := conn.QueryRow(ctx, "SELECT $1::timestamptz, $2::timestamp, $3::date, $4::interval", pgx.QueryExecModeSimpleProtocol, pgsid.TimestamptzNegInfinity, pgsid.MustTimestampFromTime(time.Date(2001, 2, 3, 4, 5, 6, 7000, time.UTC)), pgsid.DateInfinity, pgsid.IntervalOf(0, 0, math.MinInt64)).Scan(&instant, &local, &day, &span); err != nil {
 		t.Fatal(err)
 	}
-	if months, days, micros, ok := span.Parts(); instant.Infinity() != -1 || local.String() != "2001-02-03T04:05:06.000007" || day != pgsid.DateInfinity || !ok || months != 0 || days != 0 || micros != math.MinInt64 {
+	if months, days, micros, ok := span.Parts(); instant != pgsid.TimestamptzNegInfinity || local.String() != "2001-02-03T04:05:06.000007" || day != pgsid.DateInfinity || !ok || months != 0 || days != 0 || micros != math.MinInt64 {
 		t.Fatalf("text values read as %v %v %v %v", instant, local, day, span)
 	}
 }

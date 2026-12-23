@@ -216,7 +216,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	expressions "example.com/app/generated/expressions/names"
 	pgsid "github.com/racinette/pgsid/go"
@@ -235,11 +234,7 @@ func number(text string) int32 {
 	return int32(value)
 }
 func instant(text string) pgsid.Timestamptz {
-	value, err := time.Parse(time.RFC3339, text)
-	if err != nil {
-		panic(err)
-	}
-	return pgsid.TimestamptzOf(value)
+	return pgsid.MustParseTimestamptz(text)
 }
 func document(text string) pgsid.JSON[any] {
 	value, err := pgsid.JSONText[any](text)

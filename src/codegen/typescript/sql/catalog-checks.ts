@@ -2366,6 +2366,8 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustDate',
         '_checkRustTime',
         '_checkRustTimetz',
+        '_checkRustTimestamp',
+        '_checkRustTimestamptz',
       ].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
@@ -2808,6 +2810,8 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustDate', typescriptRuntimeHelpersModule('date-codec')],
               ['_checkRustTime', typescriptRuntimeHelpersModule('time-codec')],
               ['_checkRustTimetz', typescriptRuntimeHelpersModule('timetz-codec')],
+              ['_checkRustTimestamp', typescriptRuntimeHelpersModule('timestamp-codec')],
+              ['_checkRustTimestamptz', typescriptRuntimeHelpersModule('timestamptz-codec')],
             ] as const
           )
             .filter(([module]) => runtimeModules.has(module))
@@ -3226,18 +3230,6 @@ function checkRustPublicArray(value: unknown, name: string, elementType: string,
   }
   return parts.done() ?? _checkRust.finishArrayArguments(args)
 }
-// Public timestamps count from the Unix epoch; the server counts from 2000-01-01 and keeps
-// infinities at the integer extremes.
-function checkRustPublicInstant(value: object, field: string, name: string): bigint | CheckReadFault {
-  if ('infinity' in value && (value.infinity === 1 || value.infinity === -1)) return value.infinity === 1 ? 9223372036854775807n : -9223372036854775808n
-  const micros = (value as Record<string, unknown>)[field]
-  if (typeof micros !== 'bigint') return checkRustInvalid(name)
-  const shifted = micros - 946684800000000n
-  // Input accepts 4714-11-24 00:00 BC up to, not including, 294277-01-01 (IS_VALID_TIMESTAMP),
-  // although stored values can project below that range or round up to its end.
-  if (shifted < -211813488000000000n || shifted >= 9223371331200000000n) return checkRustSqlFault('22008', 'timestamp out of range')
-  return shifted
-}
 function checkRustPublicInterval(value: object, name: string): _checkRust.IntervalValue | CheckReadFault {
   if ('infinity' in value && (value.infinity === 1 || value.infinity === -1))
     return value.infinity === 1 ? _checkRust.makeIntervalValue(2147483647, 2147483647, 9223372036854775807n) : _checkRust.makeIntervalValue(-2147483648, -2147483648, -9223372036854775808n)
@@ -3414,26 +3406,6 @@ function checkRustInterval(row: object, name: string): _checkRust.IntervalValue 
   if (value && typeof value === 'object') return checkRustPublicInterval(value, name)
   return checkRustInvalid(name)
 }
-function checkRustTimestamp(row: object, name: string): _checkRust.TimestampValue | CheckReadFault {
-  const value = Reflect.get(row, name)
-  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timestampUnknown()
-  if (value === null) return _checkRust.timestampNull()
-  if (value && typeof value === 'object') {
-    const micros = checkRustPublicInstant(value, 'localMicroseconds', name)
-    return micros instanceof CheckReadFault ? micros : _checkRust.makeStoredTimestampValue(micros)
-  }
-  return checkRustInvalid(name)
-}
-function checkRustTimestamptz(row: object, name: string): _checkRust.TimestamptzValue | CheckReadFault {
-  const value = Reflect.get(row, name)
-  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timestamptzUnknown()
-  if (value === null) return _checkRust.timestamptzNull()
-  if (value && typeof value === 'object') {
-    const micros = checkRustPublicInstant(value, 'epochMicroseconds', name)
-    return micros instanceof CheckReadFault ? micros : _checkRust.makeStoredTimestamptzValue(micros)
-  }
-  return checkRustInvalid(name)
-}
 function checkRustFloat4(row: object, name: string): _checkRust.Float4Value {
   const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.float4Unknown()
@@ -3510,6 +3482,23 @@ function checkRustDate(row: object, name: string): _checkRust.DateValue | CheckR
   if (!_checkRustDate.isDate(value)) return checkRustInvalid(name)
   const refused = _checkRustDate.dateRefusal(value)
   return refused === null ? _checkRustDate.wrapDate(value) : checkRustSqlFault('22008', refused)
+}
+// A timestamp and a timestamptz are read as a date is.
+function checkRustTimestamp(row: object, name: string): _checkRust.TimestampValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timestampUnknown()
+  if (value === null) return _checkRust.timestampNull()
+  if (!_checkRustTimestamp.isTimestamp(value)) return checkRustInvalid(name)
+  const refused = _checkRustTimestamp.timestampRefusal(value)
+  return refused === null ? _checkRustTimestamp.wrapTimestamp(value) : checkRustSqlFault('22008', refused)
+}
+function checkRustTimestamptz(row: object, name: string): _checkRust.TimestamptzValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timestamptzUnknown()
+  if (value === null) return _checkRust.timestamptzNull()
+  if (!_checkRustTimestamptz.isTimestamptz(value)) return checkRustInvalid(name)
+  const refused = _checkRustTimestamptz.timestamptzRefusal(value)
+  return refused === null ? _checkRustTimestamptz.wrapTimestamptz(value) : checkRustSqlFault('22008', refused)
 }
 // A number that is no safe integer is none a driver sends as an integer; another value is a type
 // error.

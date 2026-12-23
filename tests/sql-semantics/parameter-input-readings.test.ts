@@ -10,8 +10,10 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 
 buildTypescriptRuntime()
+const temporal = await publicValueConstructors()
 const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
   uuid: { must(text: string): object }
 }
@@ -152,7 +154,7 @@ const both: Case[] = [
   // A timestamp, given a value and NULL.
   {
     column: 'ts',
-    value: { localMicroseconds: 0n },
+    value: temporal.timestamp(0n),
     sent: '1970-01-01 00:00:00',
     server: tagShort,
     sends: false,
@@ -305,7 +307,7 @@ const goDeclaredCases = [
     'tag("ok")',
   ),
   goCase('a captured label', 'm', 'pointer(public.MoodSad)', false),
-  goCase('a time', 'ts', 'pointer(pgsid.TimestampOf(time.Unix(0, 0).UTC()))', false),
+  goCase('a time', 'ts', 'pointer(pgsid.MustNewTimestamp(1970, 1, 1, 0, 0, 0, 0))', false),
   goCase('no time', 'ts', '(*pgsid.Timestamp)(nil)', false),
   goCase('an LSN', 'l', 'pointer("0/16")', false),
   goCase('an LSN, passing second', 'l', 'pointer("0/16")', true, 'tag("ok")'),

@@ -12,28 +12,6 @@ export function encodeInvalid(name: string, type: string): never {
 export function encodeRefused(name: string, type: string): { readonly refused: string } {
   return { refused: 'Parameter ' + name + ' holds a malformed ' + type + ' value' }
 }
-// timestamp and timestamptz inputs check [MIN_TIMESTAMP, END_TIMESTAMP); encodeTimestamptz always sends +00.
-export function encodedTimestampRefusal(text: string | null): string | null | undefined {
-  if (text === null || text === 'infinity' || text === '-infinity') return null
-  const match =
-    /^([0-9]{4,})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{6})(?:\+00)?( BC)?$/u.exec(
-      text,
-    )
-  if (!match) return undefined
-  const rawYear = Number(match[1]),
-    month = Number(match[2]),
-    day = Number(match[3])
-  if (!Number.isSafeInteger(rawYear) || rawYear > 2147483647)
-    return 'date/time field value out of range: "' + text + '"'
-  const year = match[8] ? 1 - rawYear : rawYear
-  const micros =
-    BigInt(civilDays(year, month, day) - 10957) * 86400000000n +
-    BigInt(Number(match[4]) * 3600 + Number(match[5]) * 60 + Number(match[6])) * 1000000n +
-    BigInt(match[7]!)
-  return micros < -211813488000000000n || micros >= 9223371331200000000n
-    ? 'timestamp out of range: "' + text + '"'
-    : null
-}
 export function encodedIntervalRefusal(text: string | null): string | null | undefined {
   if (text === null || text === 'infinity' || text === '-infinity') return null
   const match = /^([+-]?[0-9]+) mons ([+-]?[0-9]+) days ([+-]?[0-9]+) microseconds$/u.exec(text)
@@ -755,89 +733,55 @@ export function civilDays(year: number, month: number, day: number): number {
     719468
   )
 }
-export function civilDate(days: number): [number, number, number] {
-  const shifted = days + 719468
-  const era = Math.floor(shifted / 146097)
-  const dayOfEra = shifted - era * 146097
-  const yearOfEra = Math.floor(
-    (dayOfEra -
-      Math.floor(dayOfEra / 1460) +
-      Math.floor(dayOfEra / 36524) -
-      Math.floor(dayOfEra / 146096)) /
-      365,
-  )
-  const dayOfYear =
-    dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100))
-  const shiftedMonth = Math.floor((5 * dayOfYear + 2) / 153)
-  const month = shiftedMonth + (shiftedMonth < 10 ? 3 : -9)
-  return [
-    yearOfEra + era * 400 + (month <= 2 ? 1 : 0),
-    month,
-    dayOfYear - Math.floor((153 * shiftedMonth + 2) / 5) + 1,
-  ]
-}
 export function serverDate(year: number, month: number, day: number): string {
   const pad = (part: number) => String(part).padStart(2, '0')
   return String(year <= 0 ? 1 - year : year).padStart(4, '0') + '-' + pad(month) + '-' + pad(day)
 }
-export function serverClock(microseconds: bigint): string {
-  const pad = (part: bigint) => String(part).padStart(2, '0')
-  return (
-    pad(microseconds / 3600000000n) +
-    ':' +
-    pad((microseconds / 60000000n) % 60n) +
-    ':' +
-    pad((microseconds / 1000000n) % 60n) +
-    '.' +
-    String(microseconds % 1000000n).padStart(6, '0')
-  )
-}
+// The fields of a finite timestamp as the server writes them, whose year is astronomical here.
 export function serverTimestamp(
-  value: unknown,
-  field: string,
-  name: string,
-  type: string,
+  fields: {
+    readonly year: number
+    readonly month: number
+    readonly day: number
+    readonly hour: number
+    readonly minute: number
+    readonly second: number
+    readonly microsecond: number
+  },
   zone: string,
-): string | null {
-  if (value === null || value === undefined) return null
-  if (
-    value &&
-    typeof value === 'object' &&
-    'infinity' in value &&
-    (value.infinity === 1 || value.infinity === -1)
-  )
-    return value.infinity === 1 ? 'infinity' : '-infinity'
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !(field in value) ||
-    typeof (value as Record<string, unknown>)[field] !== 'bigint'
-  )
-    return encodeInvalid(name, type)
-  const microseconds = (value as Record<string, bigint>)[field]!
-  let days = microseconds / 86400000000n
-  if (days * 86400000000n > microseconds) days -= 1n
-  const [year, month, day] = civilDate(Number(days))
+): string {
+  const pad = (part: number, digits = 2) => String(part).padStart(digits, '0')
   return (
-    serverDate(year, month, day) +
+    serverDate(fields.year, fields.month, fields.day) +
     ' ' +
-    serverClock(microseconds - days * 86400000000n) +
+    pad(fields.hour) +
+    ':' +
+    pad(fields.minute) +
+    ':' +
+    pad(fields.second) +
+    '.' +
+    pad(fields.microsecond, 6) +
     zone +
-    (year <= 0 ? ' BC' : '')
+    (fields.year <= 0 ? ' BC' : '')
   )
 }
-export function readTimestamp(
-  value: string,
-  type: string,
-  zoned: boolean,
-): bigint | { infinity: 1 | -1 } {
-  if (value === 'infinity') return { infinity: 1 }
-  if (value === '-infinity') return { infinity: -1 }
+// The microseconds since 2000-01-01 of a timestamp the server wrote in its ISO style, whose extremes
+// are the infinities. The offset it wrote is applied, whichever the session's zone is.
+export function readTimestamp(value: string, type: string, zoned: boolean): bigint {
+  if (value === 'infinity') return 9223372036854775807n
+  if (value === '-infinity') return -9223372036854775808n
   const match =
     /^([0-9]{4,})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,6}))?(?:([+-])([0-9]{2})(?::([0-9]{2}))?(?::([0-9]{2}))?)?( BC)?$/u.exec(
       value,
     )
-  if (!match || Boolean(match[8]) !== zoned) return temporalOutput(type, value)
+  if (!match || Boolean(match[8]) !== zoned)
+    throw new ConversionError(
+      'A value cannot be read: the ' +
+        type +
+        ' ' +
+        JSON.stringify(value) +
+        ' is not in the ISO style of the setting dateStyle',
+    )
   const year = match[12] ? 1 - Number(match[1]) : Number(match[1])
   const seconds = Number(match[4]) * 3600 + Number(match[5]) * 60 + Number(match[6])
   const offset = match[8]
@@ -845,7 +789,7 @@ export function readTimestamp(
       (Number(match[9]) * 3600 + Number(match[10] ?? 0) * 60 + Number(match[11] ?? 0))
     : 0
   return (
-    BigInt(civilDays(year, Number(match[2]), Number(match[3]))) * 86400000000n +
+    BigInt(civilDays(year, Number(match[2]), Number(match[3])) - 10957) * 86400000000n +
     BigInt(seconds - offset) * 1000000n +
     BigInt((match[7] ?? '').padEnd(6, '0'))
   )
@@ -885,22 +829,6 @@ export function decodedRow<Row>(read: () => Row): Result<Row, ConversionError> {
     if (error instanceof ConversionError) return { ok: false, error }
     throw error
   }
-}
-export function decodeTimestamp(value: string | null): unknown {
-  if (value === null) return null
-  const read = readTimestamp(value, 'timestamp', false)
-  return typeof read === 'bigint' ? { localMicroseconds: read } : read
-}
-export function encodeTimestamp(value: unknown, name: string): string | null {
-  return serverTimestamp(value, 'localMicroseconds', name, 'timestamp', '')
-}
-export function decodeTimestamptz(value: string | null): unknown {
-  if (value === null) return null
-  const read = readTimestamp(value, 'timestamptz', true)
-  return typeof read === 'bigint' ? { epochMicroseconds: read } : read
-}
-export function encodeTimestamptz(value: unknown, name: string): string | null {
-  return serverTimestamp(value, 'epochMicroseconds', name, 'timestamptz', '+00')
 }
 export function decodeInterval(value: string | null): unknown {
   if (value === null) return null

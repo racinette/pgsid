@@ -8,7 +8,7 @@ import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 
-const { date, time, timetz } = await publicValueConstructors()
+const { date, time, timetz, timestamp, timestamptz } = await publicValueConstructors()
 
 const schema = `CREATE DOMAIN workday AS date CHECK (extract(isodow FROM VALUE) < 6);
 CREATE TABLE windows (
@@ -42,13 +42,13 @@ const cases: Record<string, unknown>[] = [
   { day: date('-infinity') },
   { day: date('-004713-11-24') },
   { day: date('2024-02-29') },
-  { local: { localMicroseconds: 0n } },
-  { local: { localMicroseconds: 32_503_680_000_000_000n } },
-  { local: { infinity: -1 } },
-  { local: { infinity: 1 } },
-  { instant: { epochMicroseconds: 4_102_444_799_999_999n } },
-  { instant: { epochMicroseconds: 4_102_444_800_000_000n } },
-  { instant: { infinity: -1 } },
+  { local: timestamp(0n) },
+  { local: timestamp(32_503_680_000_000_000n) },
+  { local: timestamp('-infinity') },
+  { local: timestamp('infinity') },
+  { instant: timestamptz(4_102_444_799_999_999n) },
+  { instant: timestamptz(4_102_444_800_000_000n) },
+  { instant: timestamptz('-infinity') },
   { clock: time(43_199_999_999n) },
   { clock: time(43_200_000_000n) },
   { clock: time(86_400_000_000n) },
@@ -163,6 +163,7 @@ describe('temporal CHECKs on public TypeScript values', () => {
       error: expect.objectContaining({ kind: 'database' }),
     })
     expect(() => results({ day: new Date() })).toThrow(TypeError)
-    expect(() => results({ instant: { epochMicroseconds: 1 } })).toThrow(TypeError)
+    expect(() => results({ instant: timestamp(1n) })).toThrow(TypeError)
+    expect(() => results({ instant: '2026-11-07T00:00:00Z' })).toThrow(TypeError)
   })
 })

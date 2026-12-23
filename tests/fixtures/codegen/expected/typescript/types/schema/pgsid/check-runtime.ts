@@ -4,6 +4,7 @@ import * as _checkRust from "./evaluations.js";
 import * as _checkRustNumeric from "@pgsid/runtime/internal/numeric-codec";
 import * as _checkRustRuntime_values from "@pgsid/runtime/internal/evaluator/checkruntime/values";
 import * as _checkRustText from "@pgsid/runtime/internal/text-encoding";
+import * as _checkRustTimestamptz from "@pgsid/runtime/internal/timestamptz-codec";
 import * as _checkSettings from "@pgsid/runtime/internal/setting-arguments";
 export type CheckFailure = {
     readonly kind: "sql";
@@ -476,29 +477,6 @@ function checkRustPublicArray(value: unknown, name: string, elementType: string,
     }
     return parts.done() ?? _checkRust.finishArrayArguments(args);
 }
-function checkRustPublicInstant(value: object, field: string, name: string): bigint | CheckReadFault {
-    if ("infinity" in value && (value.infinity === 1 || value.infinity === -1))
-        return value.infinity === 1 ? 9223372036854775807n : -9223372036854775808n;
-    const micros = (value as Record<string, unknown>)[field];
-    if (typeof micros !== "bigint")
-        return checkRustInvalid(name);
-    const shifted = micros - 946684800000000n;
-    if (shifted < -211813488000000000n || shifted >= 9223371331200000000n)
-        return checkRustSqlFault("22008", "timestamp out of range");
-    return shifted;
-}
-export function checkRustTimestamptz(row: object, name: string): _checkRust.TimestamptzValue | CheckReadFault {
-    const value = Reflect.get(row, name);
-    if (!Object.hasOwn(row, name) || value === undefined)
-        return _checkRust.timestamptzUnknown();
-    if (value === null)
-        return _checkRust.timestamptzNull();
-    if (value && typeof value === "object") {
-        const micros = checkRustPublicInstant(value, "epochMicroseconds", name);
-        return micros instanceof CheckReadFault ? micros : _checkRust.makeStoredTimestamptzValue(micros);
-    }
-    return checkRustInvalid(name);
-}
 function checkRustNumeric(row: object, name: string): _checkRust.NumericValue {
     const value = checkRustPlain(Reflect.get(row, name));
     if (!Object.hasOwn(row, name) || value === undefined)
@@ -508,6 +486,17 @@ function checkRustNumeric(row: object, name: string): _checkRust.NumericValue {
     if (_checkRustNumeric.isNumeric(value))
         return _checkRustNumeric.wrapNumeric(value);
     return checkRustInvalid(name);
+}
+export function checkRustTimestamptz(row: object, name: string): _checkRust.TimestamptzValue | CheckReadFault {
+    const value = checkRustPlain(Reflect.get(row, name));
+    if (!Object.hasOwn(row, name) || value === undefined)
+        return _checkRust.timestamptzUnknown();
+    if (value === null)
+        return _checkRust.timestamptzNull();
+    if (!_checkRustTimestamptz.isTimestamptz(value))
+        return checkRustInvalid(name);
+    const refused = _checkRustTimestamptz.timestamptzRefusal(value);
+    return refused === null ? _checkRustTimestamptz.wrapTimestamptz(value) : checkRustSqlFault("22008", refused);
 }
 export function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | "SQL_ASCII" | "LATIN1"): _checkRust.TextValue | CheckReadFault {
     const input = checkInputText(row, name);

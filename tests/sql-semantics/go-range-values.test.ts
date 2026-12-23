@@ -132,8 +132,8 @@ func TestRangeRoundTrip(t *testing.T) {
 			Bigs:      pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Unbounded[int64](), pgsid.Exclusive[int64](math.MaxInt64)))),
 			Exact:     pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(numeric("1.50")), pgsid.Unbounded[pgsid.Numeric]()))),
 			Days:      pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Exclusive(day(2026, 1, 1)), pgsid.Inclusive(day(2026, 1, 31))))),
-			Local:     pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(pgsid.TimestampNegInfinity), pgsid.Exclusive(pgsid.TimestampOf(time.Date(2026, 1, 1, 12, 0, 0, 1000, time.UTC)))))),
-			Instant:   pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Exclusive(pgsid.TimestamptzOf(time.Unix(0, 0))), pgsid.Inclusive(pgsid.TimestamptzInfinity)))),
+			Local:     pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(pgsid.TimestampNegInfinity), pgsid.Exclusive(pgsid.MustTimestampFromTime(time.Date(2026, 1, 1, 12, 0, 0, 1000, time.UTC)))))),
+			Instant:   pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Exclusive(pgsid.MustTimestamptzFromTime(time.Unix(0, 0))), pgsid.Inclusive(pgsid.TimestamptzInfinity)))),
 			Floats:    pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(-0.5), pgsid.Exclusive(math.Inf(1))))),
 			Short:     pgsid.NullFromPtr(pointer(ints(pgsid.Exclusive[int32](math.MinInt32), pgsid.Unbounded[int32]()))),
 			Words:     pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(""), pgsid.Exclusive("a \\"quoted\\", \\\\ (value)")))),
@@ -225,7 +225,7 @@ func TestRangeRoundTrip(t *testing.T) {
 	if !row.FloatMany.Valid || row.FloatMany.V == nil || len(row.FloatMany.V) != 0 {
 		t.Errorf("an empty multirange read as %v", row.FloatMany)
 	}
-	if lower, ok := row.Local.V.Lower().Value(); !ok || lower.Infinity() != -1 || !row.Local.V.Lower().Inclusive() {
+	if lower, ok := row.Local.V.Lower().Value(); !ok || lower != pgsid.TimestampNegInfinity || !row.Local.V.Lower().Inclusive() {
 		t.Errorf("an infinite bound read as %v", row.Local.V.Lower())
 	}
 	if value, ok := row.Bigs.V.Lower().Value(); ok || value != 0 || row.Bigs.V.Lower().Inclusive() {
@@ -277,7 +277,7 @@ func TestRangeDomains(t *testing.T) {
 	}
 	var moment public.Stamp = pgsid.TimestamptzInfinity
 	var read public.Stamp
-	if err := conn.QueryRow(ctx, "SELECT $1::stamp", moment).Scan(&read); err != nil || read.Infinity() != 1 {
+	if err := conn.QueryRow(ctx, "SELECT $1::stamp", moment).Scan(&read); err != nil || read != pgsid.TimestamptzInfinity {
 		t.Fatalf("a timestamptz domain reads as %v, %v", read, err)
 	}
 }

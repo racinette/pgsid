@@ -72,8 +72,8 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Uuid: '_PgsidPg.Uuid',
   Json: '_PgsidJson<_PgsidJsonValue>',
   Date: '_PgsidPg.Date',
-  Timestamp: '{ readonly localMicroseconds: bigint } | { readonly infinity: 1 | -1 }',
-  Timestamptz: '{ readonly epochMicroseconds: bigint } | { readonly infinity: 1 | -1 }',
+  Timestamp: '_PgsidPg.Timestamp',
+  Timestamptz: '_PgsidPg.Timestamptz',
   Time: '_PgsidPg.Time',
   Timetz: '_PgsidPg.Timetz',
   Interval:
@@ -426,7 +426,7 @@ export function typescriptCodecType(codec: TypescriptCodec): string {
 export type ParameterInputReading =
   | { readonly kind: 'accepts' }
   | { readonly kind: 'date' }
-  | { readonly kind: 'timestamp' }
+  | { readonly kind: 'timestamp'; readonly type: 'timestamp' | 'timestamptz' }
   | { readonly kind: 'interval' }
   | { readonly kind: 'line' }
   | { readonly kind: 'circle' }
@@ -468,8 +468,8 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   time_in: { kind: 'accepts' },
   timetz_in: { kind: 'accepts' },
   date_in: { kind: 'date' },
-  timestamp_in: { kind: 'timestamp' },
-  timestamptz_in: { kind: 'timestamp' },
+  timestamp_in: { kind: 'timestamp', type: 'timestamp' },
+  timestamptz_in: { kind: 'timestamp', type: 'timestamptz' },
   interval_in: { kind: 'interval' },
   line_in: { kind: 'line' },
   circle_in: { kind: 'circle' },

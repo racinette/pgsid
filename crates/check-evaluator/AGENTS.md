@@ -126,7 +126,8 @@ import them. Keep schema-only helpers with their callables.
   integer fields, a count or an offset, refusing what `make_time_value` leaves
   unresolved, and gives a count's fields; `clock_iso.rs` and `date_iso.rs` read
   and write the one ISO 8601 text of the public types, sharing `iso_text.rs`,
-  and take no setting.
+  and take no setting; `timestamp_fields.rs` and `timestamp_iso.rs` build the
+  timestamps' on them.
   Date, time, timestamp and interval text follow ParseDateTime and the Decode
   routines step by step, errors in their order included. Where the session zone,
   its abbreviation table, the date order, the IntervalStyle, the deployment's
@@ -474,9 +475,10 @@ import them. Keep schema-only helpers with their callables.
   represent infinities. Text input and checked constructors validate PostgreSQL's
   finite timestamp input range. SQL-coerced precision results preserve the rounded
   upper boundary independently of text admission. Same-type comparisons require
-  no timezone context. Public CHECK inputs use the portable wrapper, including
-  for domains. Native query
-  parameter date objects remain unknown during prevalidation.
+  no timezone context. Public instants hold the payload, which a check wraps as
+  it is, including for domains. They count from the Unix epoch in a numeric,
+  which `timestamptz_unix.rs` converts without passing through 64 bits;
+  `timezone_text_waits.rs` names the settings an undecided text waits on.
 - Timestamp input uses the same range, epoch, and infinities as timestamptz.
   Stored values also retain projected dates before the input minimum and rounded
   precision results at the upper boundary. Calendar consumers apply their own

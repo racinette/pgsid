@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"example.com/stays/generated/go/expressions/days"
 	"example.com/stays/generated/go/queries/stays"
@@ -73,7 +72,7 @@ func main() {
 		for _, given := range input.Cases {
 			tx := must(item.conn.Begin(ctx))
 			queries := stays.New(item.own.With(tx))
-			at := pgsid.TimestamptzOf(must(time.Parse(time.RFC3339, given.At)))
+			at := pgsid.MustParseTimestamptz(given.At)
 			said := outcome(queries.InsertStay(ctx, stays.InsertStayParams{Id: 1, At: at, Label: pgsid.NullFromPtr(&given.Label)}))
 			if said == "accepted" {
 				read := must(queries.GetStay(ctx, stays.GetStayParams{Id: pgsid.Null[int32]{V: 1, Valid: true}}))
@@ -86,7 +85,7 @@ func main() {
 			}
 		}
 		outcomes = append(outcomes, own)
-		at := pgsid.TimestamptzOf(must(time.Parse(time.RFC3339, input.Cases[0].At)))
+		at := pgsid.MustParseTimestamptz(input.Cases[0].At)
 		copied, lacking := item.own.Settings(), item.own.Settings()
 		copied.TimeZone.V, lacking.TimeZone = pgsid.MustNewTimeZone("Asia/Kolkata"), pgsid.Null[pgsid.TimeZone]{}
 		starts = append(starts, []string{day(item.own.Settings(), at), day(copied, at), day(lacking, at)})

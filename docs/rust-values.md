@@ -32,22 +32,35 @@ Equality, order and hash are the server's: infinities sort at the ends,
 equal, even when they name one moment. A key gives the text, the same in every
 target. JSON holds the text as a string. Queries move the counts in the binary
 format and a CHECK reads them with no text between. The runtime crate's
-`chrono` feature, on by default because timestamps hold chrono values, converts
-to and from chrono's date and time, which have no infinities, fewer years and
-no 24:00:00, so those give none.
+`chrono` feature, off by default, converts dates, times and timestamps to and
+from chrono's types, which have no infinities, fewer years and no 24:00:00, so
+those give none.
 
-## Temporal values
+## Timestamps
 
-A timestamp with or without time zone and an interval are each an
-enum of a finite value and the two infinities, so infinity is a value of its
-own rather than a flag beside a time that would then mean nothing. A finite
-zoned timestamp is a UTC instant and an unzoned one a wall-clock reading, each
-the corresponding chrono value. A finite interval
-keeps its months, days and microseconds apart, as the server does, since a
-month has no fixed number of days and a day no fixed number of microseconds
-across a time-zone change. A value outside the range chrono represents is an
-error when read, and a finite value the server cannot store, such as a finite
-interval holding the encoding of an infinity, is refused when written.
+A timestamp is a wall-clock reading and a timestamp with time zone an instant,
+two types of their own, neither accepted where the other is meant. Each is the
+server's own count of microseconds, private, so it holds every value the server
+does, the two infinities among them as constants. A timestamp is made from its
+seven fields, which it gives back. An instant has no fields, since they would
+need a time zone it does not hold; it is made from the microseconds since the
+Unix epoch and gives them back, as a numeric, because the last three decades of
+the range do not fit 64 bits. Both are parsed from the ISO 8601 text they
+display, an instant's with an offset, and what the server refuses is refused
+with its SQLSTATE and message. Any other text the server takes for an instant is
+read by a separate function that takes the settings, and panics where the text
+turns on one that is absent or on the server's clock.
+
+Equality, order, hash, key and JSON are as a date's: the server's order, and the
+text.
+
+## Intervals
+
+An interval is an enum of a finite value and the two infinities, so infinity is
+a value of its own. A finite interval keeps its months, days and microseconds
+apart, as the server does, since a month has no fixed number of days and a day
+no fixed number of microseconds across a time-zone change. One holding the
+encoding of an infinity, which the server cannot store, is refused when written.
 
 ## Numerics
 

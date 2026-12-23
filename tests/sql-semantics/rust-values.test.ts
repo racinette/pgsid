@@ -32,7 +32,6 @@ CREATE TABLE task_holders (id integer PRIMARY KEY, held tasks, many tasks[]);
 // generated row, and written again to store the same.
 const main = `mod db;
 
-use chrono::{TimeZone, Utc};
 use db::pgsid::{Bound, Date, Interval, Json, Multirange, Range, Timestamp, Timestamptz};
 use db::public::{row_types, Mood, NestedPositive, Pair, Positive, Priority, TaskHolders, Tasks, TasksLevel, TasksStatus, Things};
 
@@ -73,7 +72,8 @@ async fn main() {
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap() });
     client.batch_execute("SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD'; SET IntervalStyle = 'postgres'").await.unwrap();
-    let instant = Utc.with_ymd_and_hms(2026, 3, 1, 12, 30, 45).unwrap() + chrono::Duration::microseconds(123456);
+    let instant = Timestamptz::parse("2026-03-01T13:30:45.123456+01:00").unwrap();
+    let local = Timestamp::new(2026, 3, 1, 12, 30, 45, 123456).unwrap();
     let day = Date::new(2026, 3, 1).unwrap();
     let cases = vec![
         (
@@ -83,12 +83,12 @@ async fn main() {
                 couple: Some(Pair { left_side: Some(7), label: Some("a, \\"b\\"".to_owned()) }),
                 amount: Some(Positive(5)),
                 nested: Some(NestedPositive(Positive(6))),
-                instant: Some(Timestamptz::Finite(instant)),
-                local: Some(Timestamp::Finite(instant.naive_utc())),
+                instant: Some(instant),
+                local: Some(local),
                 day: Some(day),
                 gap: Some(Interval::Finite { months: 14, days: -3, microseconds: 3_600_000_001 }),
                 span: Some(Range::Bounds { lower: Bound::Excluded(1), upper: Bound::Included(9) }),
-                stamps: Some(Range::Bounds { lower: Bound::Included(Timestamptz::NegInfinity), upper: Bound::Unbounded }),
+                stamps: Some(Range::Bounds { lower: Bound::Included(Timestamptz::NEG_INFINITY), upper: Bound::Unbounded }),
                 many: Some(Multirange(vec![
                     Range::Bounds { lower: Bound::Included(5), upper: Bound::Excluded(9) },
                     Range::Bounds { lower: Bound::Included(1), upper: Bound::Excluded(6) },
@@ -112,7 +112,7 @@ async fn main() {
             Things {
                 id: 2,
                 feeling: None, couple: Some(Pair { left_side: None, label: None }), amount: None, nested: None,
-                instant: Some(Timestamptz::Infinity), local: Some(Timestamp::NegInfinity), day: Some(Date::INFINITY),
+                instant: Some(Timestamptz::INFINITY), local: Some(Timestamp::NEG_INFINITY), day: Some(Date::INFINITY),
                 gap: Some(Interval::NegInfinity), span: Some(Range::Empty), stamps: None, many: Some(Multirange(vec![])),
                 doc: Some(Json::from_text("null").unwrap()), plain: None, items: Some(vec![]), words: None, flag: false,
             },

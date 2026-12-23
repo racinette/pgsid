@@ -107,7 +107,9 @@ sql:
       }
     ).numeric,
   )
-  const { date } = await publicValueConstructors()
+  const constructors = await publicValueConstructors()
+  const { date } = constructors
+  timestamptz = constructors.timestamptz
   paid = {
     id: 1,
     status: 'open',
@@ -128,6 +130,7 @@ afterAll(async () => {
 
 // A numeric is the numeric module's value, made once the generated module is loaded.
 let numeric: (value: string) => { toString(): string }
+let timestamptz: Awaited<ReturnType<typeof publicValueConstructors>>['timestamptz']
 let paid: Record<string, unknown>
 
 describe('zod v4 table schemas', () => {
@@ -140,7 +143,7 @@ describe('zod v4 table schemas', () => {
   it('accepts what the queries send and rejects malformed fields', () => {
     const insert = zod['paymentsInsertSchema']!
     expect(insert.safeParse(paid).success).toBe(true)
-    expect(insert.safeParse({ ...paid, created: { epochMicroseconds: 0n } }).success).toBe(true)
+    expect(insert.safeParse({ ...paid, created: timestamptz(0n) }).success).toBe(true)
     for (const [field, value] of [
       ['status', 'other'],
       ['kind', 'unknown'],

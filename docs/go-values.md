@@ -35,38 +35,46 @@ arrays and the composites that hold one need.
 Scanning a NULL goes through the null wrapper, and a CHECK reads the counts with
 no text between.
 
-## Temporal values
+## Timestamps
 
-A timestamp with or without time zone and an interval are each a
-struct whose fields are unexported. A value is built only through a
-constructor, from a Go time for the timestamps and from months, days
-and microseconds for an interval, or is one of the two infinities of its type.
-It is read only through methods that report whether it is finite before
-handing out its time or its parts. Infinity is therefore never a flag beside a
-time that would then mean nothing; it is a value of its own. The zero value of
-each type is the finite zero time or the empty interval.
+A timestamp is a wall-clock reading and a timestamp with time zone an instant,
+two types of their own. Each holds the server's count of microseconds in an
+unexported field, so it holds every value the server does, the two infinities
+among them, and its zero value is the midnight that begins 2000-01-01. A
+timestamp is made from its seven fields, which it gives back, or from what a Go
+time reads in its own location. An instant has no fields, since they would need
+a time zone it does not hold; it is made from a Go time, whatever its location,
+or from the microseconds since the Unix epoch, which it gives back as a numeric,
+because the last three decades of the range do not fit 64 bits. A Go time is
+given back in UTC, and none for an infinity. What the server refuses is returned
+as its error, a Go time far outside the range among it, never wrapped.
 
-A zoned timestamp keeps the instant it was given and reads back as the
-instant the server stored. An unzoned timestamp keeps the wall clock of the time
-it was built from and holds it in UTC, so it carries no location the server
-never saw. An interval keeps
-its months, days and microseconds apart, as the server does, since a month has
-no fixed number of days and a day no fixed number of microseconds across a
-time-zone change.
+Both are parsed from the ISO 8601 text they print, an instant's with an offset.
+Any other text the server takes for an instant is read by a function that takes
+the settings, and panics where the text turns on one that is absent or on the
+server's clock. Equality, order, key and JSON are as a date's. pgx moves both in
+its binary format; the text of the simple protocol is read whole on a connection
+the generated queries prepared or registered, where pgx alone stops at the year
+9999 and at some years BC.
 
-The types implement pgx's typed scanner and valuer interfaces for their
-PostgreSQL types, so pgx moves them in its binary format without any
-registration on the connection or pool, and in the text format of the simple
-protocol. That text follows the session's interval style, and an interval is
-read from the server's default style and from the ISO 8601 style; the other
-styles are refused rather than misread. A NULL needs the null wrapper around
-the value; scanning one into the value itself is an error. PostgreSQL stores an infinite interval as every field at its
-extreme, so a finite interval holding exactly those fields is refused before it
-is sent rather than read back as infinity.
+## Intervals
 
-Each type also writes and reads a text form, which JSON encoding uses: the
-infinities as `infinity` and `-infinity`, timestamps in RFC 3339
-layouts, and intervals as PostgreSQL's `iso_8601` interval style writes them.
+An interval is a struct whose fields are unexported, built from months, days and
+microseconds, or one of the two infinities. It is read only through methods that
+report whether it is finite before handing out its parts, which it keeps apart,
+as the server does, since a month has no fixed number of days and a day no fixed
+number of microseconds across a time-zone change. Its zero value is the empty
+interval.
+
+It implements pgx's typed scanner and valuer interfaces, so pgx moves it in its
+binary format without any registration, and in the text format of the simple
+protocol. That text follows the session's interval style, and is read from the
+server's default style and from the ISO 8601 style, the one its own text form
+and JSON use; the other styles are refused rather than misread. PostgreSQL
+stores an infinite interval as every field at its extreme, so a finite interval
+holding exactly those fields is refused before it is sent. A NULL needs the null
+wrapper around a value of any of these types; scanning one into the value itself
+is an error.
 
 ## Geometric shapes
 

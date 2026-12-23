@@ -29,10 +29,13 @@ unbounded side has no inclusivity to state. An empty range is a value without
 points, distinct from SQL NULL, and a null bound is unbounded, unlike an
 infinite one. Bounds take the shape of the range's
 subtype, and a multirange is the list of its ranges. A composite value, and a
-relation's row, is an object of its fields, each in its own type's shape. Timestamps are exact microsecond counts, an instant from the Unix
-epoch for a zoned timestamp and a wall-clock reading for an unzoned one, and an
-interval keeps its months, days and microseconds apart as the server does.
-Infinite timestamps and intervals are values of their own.
+relation's row, is an object of its fields, each in its own type's shape. A
+timestamp and a timestamp with time zone are frozen values of a class each, holding
+the server's count of microseconds, infinities included. A timestamp gives its
+fields; an instant gives the microseconds since the Unix epoch, as a numeric, and
+is made from them, from a JavaScript date, from ISO 8601 text with an offset, or
+from any text by the settings the call is given. An interval keeps its months, days
+and microseconds apart as the server does, an infinite one a value of its own.
 Geometric values are objects of exact float coordinates. A JSON value is a
 container of the server's JSON text, `PgsidJson<T>`: `text` is that text,
 exactly, and `value()` parses it with `JSON.parse` on first use, so numbers

@@ -198,21 +198,10 @@ export function resolveGoColumnType(
   return resolveGoPgType(column.typeName, config, catalog, column.typeOid, context)
 }
 
-export function resolveGoPgType(
-  pgType: string,
-  config: Config,
-  catalog?: CatalogSnapshot,
-  typeOid?: number,
-  context?: GoTypeContext,
-  dimensions?: number | readonly number[],
-): ResolvedGoType {
-  const array = pgType.endsWith('[]')
-  const base = array ? pgType.slice(0, -2) : pgType
+// How the config maps a type, and the parts of the type's name it is looked up by.
+function goMappingOf(pgType: string, config: Config) {
+  const base = pgType.endsWith('[]') ? pgType.slice(0, -2) : pgType
   const mappings = config.sql.codegen?.go?.mappings.pgType ?? {}
-  if (array && dimensions !== undefined && mappings[pgType])
-    throw new InvalidTypeMappingError(
-      `Array dimensions cannot accompany a complete ${pgType} type mapping; map the element type instead`,
-    )
   const unmodified = base.replace(/\([^)]*\)$/u, '')
   // A name is read as the snapshot prints it: a type of the deployment qualified by its schema,
   // an unqualified one pg_catalog's, whatever a schema of the deployment holds of that name.
@@ -234,6 +223,27 @@ export function resolveGoPgType(
     mappings[base] ??
     mappings[unmodified] ??
     (pgCatalog ? mappings[`pg_catalog.${alias}`] : undefined)
+  return { mappings, unmodified, schema, unqualified, alias, mapping }
+}
+
+// Whether the config maps the type, or for an array its elements, to a Go type of its choice.
+export const goTypeIsMapped = (pgType: string, config: Config): boolean =>
+  goMappingOf(pgType, config).mapping !== undefined
+
+export function resolveGoPgType(
+  pgType: string,
+  config: Config,
+  catalog?: CatalogSnapshot,
+  typeOid?: number,
+  context?: GoTypeContext,
+  dimensions?: number | readonly number[],
+): ResolvedGoType {
+  const array = pgType.endsWith('[]')
+  const { mappings, unmodified, schema, unqualified, alias, mapping } = goMappingOf(pgType, config)
+  if (array && dimensions !== undefined && mappings[pgType])
+    throw new InvalidTypeMappingError(
+      `Array dimensions cannot accompany a complete ${pgType} type mapping; map the element type instead`,
+    )
   if (mapping) {
     const resolved = mapped(mapping)
     return array

@@ -2,34 +2,20 @@
 import type { IsLateParams, IsLateValue, IsLateError } from "../../../types/expressions/values/IsLate.js";
 export type { IsLateParams, IsLateValue, IsLateError } from "../../../types/expressions/values/IsLate.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import type * as pgsidSettings from "@pgsid/runtime/settings";
 import * as _checkRust from "../../../types/schema/pgsid/evaluations.js";
-import * as _checkRustOperations_binary_receive from "@pgsid/runtime/internal/evaluator/pg_catalog/binary_receive";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 import * as _pgsidExpression from "@pgsid/runtime/internal/expression";
-import * as _pgsidSettingArguments from "@pgsid/runtime/internal/setting-arguments";
-/** Reads the settings serverEncoding, maxIdentifierBytes, timeZoneAbbreviations, timeZone, dateStyle. */
-export function isLate(settings: pgsidSettings.Settings, params: IsLateParams): pgsid.Result<IsLateValue, IsLateError> {
-    const settingServerUtf8 = _pgsidSettingArguments.serverUtf8Argument(settings);
-    const settingIdentifierLimit = _pgsidSettingArguments.identifierLimitArgument(settings);
-    const settingZoneAbbreviations = _pgsidSettingArguments.zoneAbbreviationsArgument(settings);
-    const settingTimeZone = _pgsidSettingArguments.timeZoneArgument(settings);
-    const settingDateOrder = _pgsidSettingArguments.dateOrderArgument(settings);
-    const input1 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeTimestamptz(params["created"], "created"));
-    if (!input1.ok)
-        return { ok: false, error: declaredFailure(input1.error) };
-    const received1 = _checkRustOperations_binary_receive.textrecvDf5v(input1.value, false, false);
-    const input2 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeTimestamptz(params["deadline"], "deadline"));
-    if (!input2.ok)
-        return { ok: false, error: declaredFailure(input2.error) };
-    const received2 = _checkRustOperations_binary_receive.textrecvDf5v(input2.value, false, false);
-    const read1 = _pgsidExpression.expressionText("IsLate", _checkRust.evaluateValueBindExpressionsValuesIslate0H3qb0(received1, settingServerUtf8, settingIdentifierLimit, settingZoneAbbreviations, settingTimeZone, settingDateOrder), undefined, () => _pgsidSettingArguments.absentSettings(settings, ["serverEncoding", "maxIdentifierBytes", "timeZoneAbbreviations", "timeZone", "dateStyle"]));
+import * as _pgsidTimestamptzCodec from "@pgsid/runtime/internal/timestamptz-codec";
+export function isLate(params: IsLateParams): pgsid.Result<IsLateValue, IsLateError> {
+    const received1 = _pgsidTimestamptzCodec.receivedTimestamptz(params["created"], "created");
+    const received2 = _pgsidTimestamptzCodec.receivedTimestamptz(params["deadline"], "deadline");
+    const read1 = _pgsidExpression.expressionText("IsLate", _checkRust.evaluateValueBindExpressionsValuesIslate0H3qb0(received1));
     if (!read1.ok)
         return { ok: false, error: declaredFailure(read1.error) };
-    const read2 = _pgsidExpression.expressionText("IsLate", _checkRust.evaluateValueBindExpressionsValuesIslate1H8qoi(received2, settingServerUtf8, settingIdentifierLimit, settingZoneAbbreviations, settingTimeZone, settingDateOrder), undefined, () => _pgsidSettingArguments.absentSettings(settings, ["serverEncoding", "maxIdentifierBytes", "timeZoneAbbreviations", "timeZone", "dateStyle"]));
+    const read2 = _pgsidExpression.expressionText("IsLate", _checkRust.evaluateValueBindExpressionsValuesIslate1H8qoi(received2));
     if (!read2.ok)
         return { ok: false, error: declaredFailure(read2.error) };
-    const text = _pgsidExpression.expressionText("IsLate", _checkRust.evaluateValueExpressionExpressionsValuesIslateH5gmy(received1, received2, settingServerUtf8, settingIdentifierLimit, settingZoneAbbreviations, settingTimeZone, settingDateOrder), undefined, () => _pgsidSettingArguments.absentSettings(settings, ["serverEncoding", "maxIdentifierBytes", "timeZoneAbbreviations", "timeZone", "dateStyle"]));
+    const text = _pgsidExpression.expressionText("IsLate", _checkRust.evaluateValueExpressionExpressionsValuesIslateH5gmy(received1, received2));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
     const result = _pgsidExpression.expressionValue<IsLateValue>(text.value, value => _pgsidCodecs.decodeBool(value), "nullable");
@@ -38,7 +24,7 @@ export function isLate(settings: pgsidSettings.Settings, params: IsLateParams): 
     return result;
 }
 function declaredFailure(error: pgsid.ExpressionError): IsLateError {
-    if (error.kind === "sql" && (error.code === "22007" || error.code === "22008" || error.code === "22009" || error.code === "22015" || error.code === "22021" || error.code === "22023" || error.code === "F0000") || error.kind === "conversion")
+    if (error.kind === "sql" && (error.code === "22008"))
         return error as IsLateError;
     throw new globalThis.Error("pgsid: unexpected expression failure: " + error.message);
 }

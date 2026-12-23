@@ -11,7 +11,7 @@ import { succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 
-const { date, time, timetz } = await publicValueConstructors()
+const { date, time, timetz, timestamp, timestamptz } = await publicValueConstructors()
 
 const schema = `CREATE TABLE moments (
   id integer PRIMARY KEY, day date, local timestamp, instant timestamptz, clock time, zoned timetz,
@@ -39,12 +39,12 @@ const cases: {
     moment: {
       id: 1,
       day: date('2026-11-07'),
-      local: { localMicroseconds: 1_793_000_000_123_456n },
-      instant: { epochMicroseconds: 0n },
+      local: timestamp(1_793_000_000_123_456n),
+      instant: timestamptz(0n),
       clock: time(1n),
       zoned: timetz(47_655_000_001n, 19_815),
       span: { months: 14, days: -3, microseconds: 14_706_000_007n },
-      instants: [{ epochMicroseconds: -1n }, null, { infinity: 1 }],
+      instants: [timestamptz(-1n), null, timestamptz('infinity')],
     },
     day: '2026-11-07',
     span: '1 year 2 mons -3 days +04:05:06.000007',
@@ -56,8 +56,8 @@ const cases: {
     moment: {
       id: 2,
       day: date('-004713-11-24'),
-      local: { localMicroseconds: -210_866_803_200_000_000n },
-      instant: { epochMicroseconds: 9_224_318_015_999_999_999n },
+      local: timestamp(-210_866_803_200_000_000n),
+      instant: timestamptz(9_224_318_015_999_999_999n),
       clock: time(86_400_000_000n),
       zoned: timetz(0n, -57_540),
       span: { months: 0, days: 0, microseconds: -9_223_372_036_854_775_807n },
@@ -73,8 +73,8 @@ const cases: {
     moment: {
       id: 3,
       day: date('+5874897-12-31'),
-      local: { infinity: -1 },
-      instant: { epochMicroseconds: -210_866_803_200_000_000n },
+      local: timestamp('-infinity'),
+      instant: timestamptz(-210_866_803_200_000_000n),
       clock: null,
       zoned: null,
       span: { infinity: 1 },
@@ -90,12 +90,12 @@ const cases: {
     moment: {
       id: 4,
       day: date('0000-02-29'),
-      local: { localMicroseconds: -62_135_596_800_000_001n },
-      instant: { infinity: -1 },
+      local: timestamp(-62_135_596_800_000_001n),
+      instant: timestamptz('-infinity'),
       clock: time(0n),
       zoned: timetz(86_400_000_000n, 0),
       span: { months: 0, days: 0, microseconds: 0n },
-      instants: [{ epochMicroseconds: 1_793_000_000_000_000n }],
+      instants: [timestamptz(1_793_000_000_000_000n)],
     },
     day: '0001-02-29 BC',
     span: '00:00:00',
@@ -107,8 +107,8 @@ const cases: {
     moment: {
       id: 5,
       day: date('infinity'),
-      local: { localMicroseconds: 0n },
-      instant: { epochMicroseconds: -62_135_596_800_000_001n },
+      local: timestamp(0n),
+      instant: timestamptz(-62_135_596_800_000_001n),
       clock: null,
       zoned: null,
       span: { months: -2_147_483_647, days: 2_147_483_647, microseconds: 1n },
@@ -123,15 +123,14 @@ const cases: {
 ]
 
 // A row with its opaque values as their class and text: a date holds no field to compare it by.
-const shown = (row: unknown) =>
-  Object.fromEntries(
-    Object.entries(row as object).map(([name, value]: [string, unknown]) => [
-      name,
-      ['day', 'clock', 'zoned'].includes(name) && value !== null
-        ? `${(value as object).constructor.name} ${String(value)}`
-        : value,
-    ]),
-  )
+const shown = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(shown)
+    : value === null || typeof value !== 'object'
+      ? value
+      : value.constructor === Object
+        ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, shown(item)]))
+        : `${value.constructor.name} ${String(value)}`
 
 let root: string
 let db: PGlite
@@ -265,9 +264,10 @@ describe('TypeScript temporal codecs', () => {
     for (const [column, value] of [
       ['day', '2026-01-01'],
       ['day', new Date()],
-      ['local', { epochMicroseconds: 0n }],
-      ['instant', { epochMicroseconds: 0 }],
-      ['instant', { infinity: 2 }],
+      ['local', timestamptz(0n)],
+      ['local', '2026-01-01T00:00:00'],
+      ['instant', timestamp(0n)],
+      ['instant', new Date(0)],
       ['clock', { microseconds: 1n }],
       ['zoned', { microseconds: 1n, offsetSeconds: 0 }],
       ['zoned', time(1n)],

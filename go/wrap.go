@@ -28,6 +28,12 @@ func WrapUUID(value UUID) checkruntime.UuidValue {
 func WrapDate(value Date) checkruntime.DateValue {
 	return checkruntime.DateValue{Kind: checkruntime.DateValueValue, Value: int(value.days)}
 }
+func WrapTimestamp(value Timestamp) checkruntime.TimestampValue {
+	return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueValue, Value: value.count}
+}
+func WrapTimestamptz(value Timestamptz) checkruntime.TimestamptzValue {
+	return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueValue, Value: value.count}
+}
 func WrapTime(value Time) checkruntime.TimeValue {
 	return checkruntime.TimeValue{Kind: checkruntime.TimeValueValue, Value: value.microseconds}
 }
@@ -103,6 +109,8 @@ func UnwrapCID(payload int64) CID                            { return CID{uint32
 func UnwrapXID8(payload int64) XID8                          { return XID8{uint64(payload)} }
 func UnwrapUUID(payload checkruntime.Uuid) UUID              { return UUID{payload} }
 func UnwrapDate(payload int) Date                            { return Date{int32(payload)} }
+func UnwrapTimestamp(payload int64) Timestamp                { return Timestamp{payload} }
+func UnwrapTimestamptz(payload int64) Timestamptz            { return Timestamptz{payload} }
 func UnwrapTime(payload int64) Time                          { return Time{payload} }
 func UnwrapTimetz(payload checkruntime.TimetzPayload) Timetz { return Timetz{payload} }
 func UnwrapNumeric(payload checkruntime.NumericVar) Numeric  { return Numeric{payload} }

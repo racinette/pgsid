@@ -5,107 +5,9 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
-
-// Timestamptz is a PostgreSQL timestamp with time zone: an instant, or one of the infinities.
-// Its zero value is the finite zero time.
-type Timestamptz struct {
-	time     time.Time
-	infinity int8
-}
-
-var (
-	TimestamptzInfinity    = Timestamptz{infinity: 1}
-	TimestamptzNegInfinity = Timestamptz{infinity: -1}
-)
-
-func TimestamptzOf(t time.Time) Timestamptz   { return Timestamptz{time: t} }
-func (v Timestamptz) Time() (time.Time, bool) { return v.time, v.infinity == 0 }
-func (v Timestamptz) Infinity() int           { return int(v.infinity) }
-func (v Timestamptz) String() string {
-	return temporalString(v.infinity, func() string { return v.time.Format(time.RFC3339Nano) })
-}
-func (v Timestamptz) MarshalText() ([]byte, error) { return []byte(v.String()), nil }
-func (v *Timestamptz) UnmarshalText(text []byte) error {
-	infinity, t, err := temporalParse(string(text), "timestamptz", time.RFC3339Nano)
-	if err == nil {
-		*v = Timestamptz{time: t, infinity: infinity}
-	}
-	return err
-}
-func (v *Timestamptz) ScanTimestamptz(value pgtype.Timestamptz) error {
-	if !value.Valid {
-		return fmt.Errorf("cannot scan NULL into pgsid.Timestamptz")
-	}
-	infinity, err := infinityOf(value.InfinityModifier)
-	if err == nil {
-		*v = Timestamptz{infinity: infinity}
-		if infinity == 0 {
-			v.time = value.Time
-		}
-	}
-	return err
-}
-func (v Timestamptz) TimestamptzValue() (pgtype.Timestamptz, error) {
-	return pgtype.Timestamptz{Time: v.time, InfinityModifier: pgtype.InfinityModifier(v.infinity), Valid: true}, nil
-}
-func (v Timestamptz) TextValue() (pgtype.Text, error) {
-	return codecText(&pgtype.TimestamptzCodec{}, pgtype.TimestamptzOID, v)
-}
-
-// Timestamp is a PostgreSQL timestamp without time zone: a wall-clock reading, held in UTC, or
-// one of the infinities. Its zero value is the finite zero time.
-type Timestamp struct {
-	time     time.Time
-	infinity int8
-}
-
-var (
-	TimestampInfinity    = Timestamp{infinity: 1}
-	TimestampNegInfinity = Timestamp{infinity: -1}
-)
-
-const timestampLayout = "2006-01-02T15:04:05.999999999"
-
-// TimestampOf keeps the wall clock of t and drops its location.
-func TimestampOf(t time.Time) Timestamp {
-	return Timestamp{time: time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)}
-}
-func (v Timestamp) Time() (time.Time, bool) { return v.time, v.infinity == 0 }
-func (v Timestamp) Infinity() int           { return int(v.infinity) }
-func (v Timestamp) String() string {
-	return temporalString(v.infinity, func() string { return v.time.Format(timestampLayout) })
-}
-func (v Timestamp) MarshalText() ([]byte, error) { return []byte(v.String()), nil }
-func (v *Timestamp) UnmarshalText(text []byte) error {
-	infinity, t, err := temporalParse(string(text), "timestamp", timestampLayout)
-	if err == nil {
-		*v = Timestamp{time: t, infinity: infinity}
-	}
-	return err
-}
-func (v *Timestamp) ScanTimestamp(value pgtype.Timestamp) error {
-	if !value.Valid {
-		return fmt.Errorf("cannot scan NULL into pgsid.Timestamp")
-	}
-	infinity, err := infinityOf(value.InfinityModifier)
-	if err == nil {
-		*v = Timestamp{infinity: infinity}
-		if infinity == 0 {
-			*v = TimestampOf(value.Time)
-		}
-	}
-	return err
-}
-func (v Timestamp) TimestampValue() (pgtype.Timestamp, error) {
-	return pgtype.Timestamp{Time: v.time, InfinityModifier: pgtype.InfinityModifier(v.infinity), Valid: true}, nil
-}
-func (v Timestamp) TextValue() (pgtype.Text, error) {
-	return codecText(&pgtype.TimestampCodec{}, pgtype.TimestampOID, v)
-}
 
 // Interval is a PostgreSQL interval: months, days and microseconds, kept apart as PostgreSQL
 // keeps them, or one of the infinities. Its zero value is the finite empty interval.
@@ -403,28 +305,4 @@ func codecText(codec pgtype.Codec, oid uint32, value any) (pgtype.Text, error) {
 		return pgtype.Text{}, err
 	}
 	return pgtype.Text{String: string(text), Valid: true}, nil
-}
-func temporalParse(text, name, layout string) (int8, time.Time, error) {
-	switch text {
-	case "infinity":
-		return 1, time.Time{}, nil
-	case "-infinity":
-		return -1, time.Time{}, nil
-	}
-	t, err := time.Parse(layout, text)
-	if err != nil {
-		return 0, time.Time{}, fmt.Errorf("invalid %s %q: %w", name, text, err)
-	}
-	return 0, t, nil
-}
-func infinityOf(modifier pgtype.InfinityModifier) (int8, error) {
-	switch modifier {
-	case pgtype.Finite:
-		return 0, nil
-	case pgtype.Infinity:
-		return 1, nil
-	case pgtype.NegativeInfinity:
-		return -1, nil
-	}
-	return 0, fmt.Errorf("invalid infinity modifier %v", modifier)
 }

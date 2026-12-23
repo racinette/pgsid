@@ -869,29 +869,19 @@ pub fn date(value: &::pgsid::Date) -> DateValue {
     }
 }
 
-// Microseconds from 2000-01-01 00:00, or none where the server's input refuses the instant: from
-// 4714-11-24 00:00 BC up to, not including, 294277-01-01.
-fn instant(value: chrono::NaiveDateTime) -> Option<i64> {
-    let epoch = chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
-    let micros = (value - epoch).num_microseconds()?;
-    (micros >= -211813488000000000 && micros < 9223371331200000000).then_some(micros)
-}
-
+/// A timestamp's payload, but for one the server holds and its input refuses, as `date` has it: the
+/// moment after the last, and a few days before the first.
 pub fn timestamp(value: &::pgsid::Timestamp) -> TimestampValue {
-    match value {
-        ::pgsid::Timestamp::Infinity => make_stored_timestamp_value(i64::MAX),
-        ::pgsid::Timestamp::NegInfinity => make_stored_timestamp_value(i64::MIN),
-        ::pgsid::Timestamp::Finite(time) => instant(*time)
-            .map_or(TimestampValue::Error(make_sql_error(DATE_OUT_OF_RANGE)), make_stored_timestamp_value),
+    match ::pgsid::wrap::timestamp(value) {
+        TimestampValue::Value(count) => make_timestamp_value(count),
+        read => read,
     }
 }
 
 pub fn timestamptz(value: &::pgsid::Timestamptz) -> TimestamptzValue {
-    match value {
-        ::pgsid::Timestamptz::Infinity => make_stored_timestamptz_value(i64::MAX),
-        ::pgsid::Timestamptz::NegInfinity => make_stored_timestamptz_value(i64::MIN),
-        ::pgsid::Timestamptz::Finite(time) => instant(time.naive_utc())
-            .map_or(TimestamptzValue::Error(make_sql_error(DATE_OUT_OF_RANGE)), make_stored_timestamptz_value),
+    match ::pgsid::wrap::timestamptz(value) {
+        TimestamptzValue::Value(count) => make_timestamptz_value(count),
+        read => read,
     }
 }
 

@@ -117,8 +117,8 @@ func failures(t *testing.T, input PublicContainersCheckInput) map[string]pgsid.C
 	return out
 }
 func valid() PublicContainersCheckInput {
-	start := pgsid.TimestamptzOf(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
-	end := pgsid.TimestamptzOf(time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
+	start := pgsid.MustTimestamptzFromTime(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
+	end := pgsid.MustTimestamptzFromTime(time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
 	return PublicContainersCheckInput{
 		Span:      pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](10))),
 		Stamps:    pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(start), pgsid.Exclusive(end))),
@@ -166,7 +166,7 @@ func outcome(t *testing.T, input PublicContainersCheckInput) string {
 	return ""
 }
 func TestServerOutcomes(t *testing.T) {
-	start := pgsid.TimestamptzOf(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
+	start := pgsid.MustTimestamptzFromTime(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 	cases := map[string]func(*PublicContainersCheckInput){
 		"valid": func(*PublicContainersCheckInput) {},
 		"canonical span": func(input *PublicContainersCheckInput) {

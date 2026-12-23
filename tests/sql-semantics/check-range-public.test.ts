@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -48,9 +49,8 @@ const span = (lower: unknown, upper: unknown, lowerInclusive = true, upperInclus
   upper: upper === null ? null : { value: upper, inclusive: upperInclusive },
 })
 const day = (date: string) => date
-const micros = (iso: string, field: 'localMicroseconds' | 'epochMicroseconds') => ({
-  [field]: BigInt(Date.parse(iso)) * 1000n,
-})
+const { timestamp, timestamptz } = await publicValueConstructors()
+const micros = (iso: string): bigint => BigInt(Date.parse(iso)) * 1000n
 // Each case sets one column; the others stay NULL, so only that column's CHECK can decide.
 const cases: Partial<Record<(typeof columns)[number], unknown>>[] = [
   { seats: span(1, 10, true, true) },
@@ -68,19 +68,19 @@ const cases: Partial<Record<(typeof columns)[number], unknown>>[] = [
   { days: span(day('2026-11-01'), day('2026-11-08')) },
   { days: span(day('2026-11-01'), day('2026-11-08'), true, true) },
   { days: span(day('2026-11-01'), day('2026-11-02'), false, false) },
-  { local: span(micros('2000-01-01T00:00:00Z', 'localMicroseconds'), null) },
-  { local: span(micros('1999-12-31T23:59:59Z', 'localMicroseconds'), null) },
-  { local: span({ infinity: -1 }, null) },
+  { local: span(timestamp(micros('2000-01-01T00:00:00Z')), null) },
+  { local: span(timestamp(micros('1999-12-31T23:59:59Z')), null) },
+  { local: span(timestamp('-infinity'), null) },
   {
     instants: span(
-      micros('2026-11-07T00:00:00Z', 'epochMicroseconds'),
-      micros('2026-11-07T00:00:00Z', 'epochMicroseconds'),
+      timestamptz(micros('2026-11-07T00:00:00Z')),
+      timestamptz(micros('2026-11-07T00:00:00Z')),
     ),
   },
   {
     instants: span(
-      micros('2026-11-07T00:00:00Z', 'epochMicroseconds'),
-      micros('2026-11-07T00:00:00Z', 'epochMicroseconds'),
+      timestamptz(micros('2026-11-07T00:00:00Z')),
+      timestamptz(micros('2026-11-07T00:00:00Z')),
       true,
       true,
     ),

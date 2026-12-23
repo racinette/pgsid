@@ -9,11 +9,7 @@ export type GetEventRow = {
     "payload": _PgsidJson<import("../../jsonschemas/index.js").EventPayload>;
     "actor": _PgsidJson<import("../../jsonschemas/index.js").EventPayloadActor> | null;
     "state": import("../../schema/public/enums.js").EventState;
-    "created_at": {
-        readonly epochMicroseconds: bigint;
-    } | {
-        readonly infinity: 1 | -1;
-    };
+    "created_at": _PgsidPg.Timestamptz;
     "joined_account_id": _PgsidPg.Int8 | null;
     "display_name": string | null;
 } & ({

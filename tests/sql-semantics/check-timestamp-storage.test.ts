@@ -27,6 +27,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 
 const wire = (type: string, sql: string) =>
@@ -404,6 +405,7 @@ it('admits projected and rounded timestamp rows, containers and captured constan
         // The stored value as a public value: microseconds from the Unix epoch, read from the
         // binary send form, or a signed infinity. Projections below the first Julian day and
         // readings rounded past the last one stay exact even though the server cannot print them.
+        const stamp = (await publicValueConstructors())[type as 'timestamp' | 'timestamptz']
         const { sendHex, sign } = (
             await pg.query<{ sendHex: string | null; sign: number | null }>(
               `SELECT CASE WHEN isfinite(v) THEN encode(${type}_send(v),'hex') END "sendHex",
@@ -414,13 +416,10 @@ it('admits projected and rounded timestamp rows, containers and captured constan
           ).rows[0]!,
           stored =
             sign !== null
-              ? { infinity: sign }
+              ? stamp(sign > 0 ? 'infinity' : '-infinity')
               : sendHex === null
                 ? null
-                : {
-                    [type === 'timestamp' ? 'localMicroseconds' : 'epochMicroseconds']:
-                      Buffer.from(sendHex, 'hex').readBigInt64BE() + 946684800000000n,
-                  }
+                : stamp(Buffer.from(sendHex, 'hex').readBigInt64BE() + 946684800000000n)
         // A reading rounded past the last input value is stored, but the server rejects its own
         // text for it as input, so a public value naming it fails as that input does.
         const rejected = await pg

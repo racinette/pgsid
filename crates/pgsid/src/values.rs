@@ -17,6 +17,7 @@ mod network;
 mod range;
 mod settings;
 mod temporal;
+mod timestamp;
 mod unanswered;
 mod uuid;
 /// Each type's public value from its evaluator value, for generated code.
@@ -45,8 +46,7 @@ pub use range::{Multirange, Range};
 pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IdentifierInput, IntervalStyle, LongBits, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
 pub use std::ops::Bound;
 pub use temporal::Interval;
-#[cfg(feature = "chrono")]
-pub use temporal::{Timestamp, Timestamptz};
+pub use timestamp::{Timestamp, TimestampFields, Timestamptz};
 #[doc(hidden)]
 pub use unanswered::unanswered;
 pub use uuid::Uuid;

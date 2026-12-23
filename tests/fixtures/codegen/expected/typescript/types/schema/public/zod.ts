@@ -7,6 +7,7 @@ import { evaluatePublicEventsConstraints, evaluatePublicDefaultEventIdDomainCons
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 import * as _pgsidNumericCodec from "@pgsid/runtime/internal/numeric-codec";
+import * as _pgsidTimestamptzCodec from "@pgsid/runtime/internal/timestamptz-codec";
 export const accountsSelectSchema = z.object({
     "id": z.custom<globalThis.NonNullable<InferSelect<tables.Accounts>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a bigint value" }),
     "display_name": z.string().regex(/^[^\uD800-\uDFFF]*$/u)
@@ -27,7 +28,7 @@ export const eventsSelectSchema = z.object({
     "audit": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["audit"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "audit")), { error: "Expected a jsonb value" }).nullable(),
     "metadata": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["source", _pgsidCodecs.encodeText], ["confidence", _pgsidNumericCodec.encodeNumeric]], "metadata")), { error: "Expected a public.event_metadata value" }).nullable(),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
-    "created_at": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeTimestamptz(value, "created_at")), { error: "Expected a timestamp with time zone value" })
+    "created_at": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidTimestamptzCodec.encodeTimestamptz(value, "created_at")), { error: "Expected a timestamp with time zone value" })
 });
 export const eventsInsertSchema = z.object({
     "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")) && _pgsidCheckRefinements.pgsidDomain((row: never) => evaluatePublicEventIdDomainConstraints({}, row), value)), { error: "Expected a public.event_id value" }),
@@ -39,7 +40,7 @@ export const eventsInsertSchema = z.object({
     "audit": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["audit"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "audit")), { error: "Expected a jsonb value" }).nullable().optional(),
     "metadata": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["source", _pgsidCodecs.encodeText], ["confidence", _pgsidNumericCodec.encodeNumeric]], "metadata")), { error: "Expected a public.event_metadata value" }).nullable().optional(),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
-    "created_at": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeTimestamptz(value, "created_at")), { error: "Expected a timestamp with time zone value" }).optional()
+    "created_at": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidTimestamptzCodec.encodeTimestamptz(value, "created_at")), { error: "Expected a timestamp with time zone value" }).optional()
 });
 export const eventsUpdateSchema = z.object({
     "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")) && _pgsidCheckRefinements.pgsidDomain((row: never) => evaluatePublicEventIdDomainConstraints({}, row), value)), { error: "Expected a public.event_id value" }).optional(),
@@ -51,7 +52,7 @@ export const eventsUpdateSchema = z.object({
     "audit": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["audit"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "audit")), { error: "Expected a jsonb value" }).nullable().optional(),
     "metadata": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["source", _pgsidCodecs.encodeText], ["confidence", _pgsidNumericCodec.encodeNumeric]], "metadata")), { error: "Expected a public.event_metadata value" }).nullable().optional(),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
-    "created_at": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeTimestamptz(value, "created_at")), { error: "Expected a timestamp with time zone value" }).optional()
+    "created_at": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidTimestamptzCodec.encodeTimestamptz(value, "created_at")), { error: "Expected a timestamp with time zone value" }).optional()
 });
 export function withEventsChecks<S extends z.ZodType<object>>(settings: _CheckSettings, schema: S): S { return _pgsidCheckRefinements.pgsidChecked(schema, (row: never) => evaluatePublicEventsConstraints(settings, row)); }
 export const labelsSelectSchema = z.object({

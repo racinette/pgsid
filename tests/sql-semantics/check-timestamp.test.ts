@@ -27,6 +27,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { zoneFilesDecide } from './check-declared-temporal-input.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const run = promisify(execFile)
@@ -433,7 +434,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       })
     for (const [payload, text] of [
       [-211813574400000000n, '4714-11-23 00:00:00 BC'],
-      [9223371331200000000n, '294277-01-01 00:00:00'],
+      [9223371331200000000n, '294277-01-01 00:00:00.000000'],
     ] as const) {
       await expect(pg.query('SELECT $1::timestamp', [text])).rejects.toMatchObject({
         code: '22008',
@@ -516,26 +517,26 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
     } = evaluating(await import(pathToFileURL(join(directory, 'js/checks.js')).href))
     // Public timestamps as PostgreSQL stores them: microseconds from the Unix epoch, a wall-clock
     // reading for timestamp and an instant for timestamptz, read from the binary send form
-    // (extract(epoch) rounds near the end of the range), or a signed infinity.
+    // (extract(epoch) rounds near the end of the range), or an infinity.
+    const constructors = await publicValueConstructors()
     const publicStamp = async (
       sql: string,
       parameters: unknown[],
-      field: 'localMicroseconds' | 'epochMicroseconds',
+      type: 'timestamp' | 'timestamptz',
     ): Promise<unknown> => {
-      const send = field === 'localMicroseconds' ? 'timestamp_send' : 'timestamptz_send'
       const { wire, sign } = (
         await pg.query<{ wire: string | null; sign: number | null }>(
-          `SELECT CASE WHEN isfinite(v) THEN encode(${send}(v),'hex') END AS wire,
+          `SELECT CASE WHEN isfinite(v) THEN encode(${type}_send(v),'hex') END AS wire,
              CASE WHEN v = 'infinity' THEN 1 WHEN v = '-infinity' THEN -1 END AS sign
            FROM (SELECT ${sql} AS v) value`,
           parameters,
         )
       ).rows[0]!
       return sign !== null
-        ? { infinity: sign }
+        ? constructors[type](sign > 0 ? 'infinity' : '-infinity')
         : wire === null
           ? null
-          : { [field]: Buffer.from(wire, 'hex').readBigInt64BE() + 946684800000000n }
+          : constructors[type](Buffer.from(wire, 'hex').readBigInt64BE() + 946684800000000n)
     }
     const cases: GoCheckCase[] = []
     for (const [local, instant] of [
@@ -561,12 +562,8 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       }
       const row = { local_at: microseconds.get(local), instant_at: microseconds.get(instant) }
       const results = evaluate({
-        local_at: await publicStamp('$1::timestamp', [local], 'localMicroseconds'),
-        instant_at: await publicStamp(
-          "timezone('UTC',$1::timestamp)",
-          [instant],
-          'epochMicroseconds',
-        ),
+        local_at: await publicStamp('$1::timestamp', [local], 'timestamp'),
+        instant_at: await publicStamp("timezone('UTC',$1::timestamp)", [instant], 'timestamptz'),
       })
       expect(results[0].result).toEqual({
         ok: true,
@@ -608,8 +605,8 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
               : `${kind} '2000-01-01 00:00:00${kind === 'timestamptz' ? 'Z' : ''}' + INTERVAL '${micros} microseconds'`
       const wrapped = {
         ...row,
-        local_at: await publicStamp(inputSql('timestamp', local), [], 'localMicroseconds'),
-        instant_at: await publicStamp(inputSql('timestamptz', instant), [], 'epochMicroseconds'),
+        local_at: await publicStamp(inputSql('timestamp', local), [], 'timestamp'),
+        instant_at: await publicStamp(inputSql('timestamptz', instant), [], 'timestamptz'),
       }
       await pg.exec('BEGIN')
       let sqlstate: string | undefined
@@ -655,11 +652,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
-    const epoch2000 = await publicStamp(
-      "TIMESTAMPTZ '2000-01-01 00:00:00Z'",
-      [],
-      'epochMicroseconds',
-    )
+    const epoch2000 = await publicStamp("TIMESTAMPTZ '2000-01-01 00:00:00Z'", [], 'timestamptz')
     for (const invalid of [
       new Date(),
       0n,
@@ -671,31 +664,34 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       { kind: 'Null' },
       { kind: 'Unknown' },
       runtime.makeTimestampValue(0n),
-      { localMicroseconds: 0 },
-      { localMicroseconds: '0' },
-      { epochMicroseconds: 0n },
-      { infinity: 0 },
+      constructors.date('2000-01-01'),
+      constructors.timestamptz(0n),
     ])
       expect(() => evaluate({ local_at: invalid, instant_at: epoch2000 })).toThrow(TypeError)
-    // The internal infinity sentinels are no finite readings: sent as their text, they lie past
-    // the range timestamp input accepts, and fail the check reading them as the server would.
-    for (const invalid of [
-      { localMicroseconds: 9223372036854775807n + 946684800000000n },
-      { localMicroseconds: -9223372036854775808n + 946684800000000n },
-    ])
+    // The server holds the first reading past the range its input reads and a few days before it,
+    // and refuses each as an input: a check reading it fails with the server's error for its text.
+    for (const [count, text] of [
+      [9223371331200000000n, '294277-01-01 00:00:00.000000'],
+      [-211813488000000001n, '4714-11-23 23:59:59.999999 BC'],
+    ] as const) {
+      const refused = await pg.query('SELECT $1::text::timestamp', [text]).then(
+        () => undefined,
+        ({ code, message }: { code: string; message: string }) => ({ kind: 'sql', code, message }),
+      )
+      expect(refused).toMatchObject({ code: '22008' })
       expect(
-        evaluate({ local_at: invalid, instant_at: epoch2000 }).map(
-          ({ result }: { result: unknown }) => result,
-        ),
-      ).toEqual([
-        { ok: false, error: { kind: 'sql', code: '22008', message: 'timestamp out of range' } },
-      ])
+        evaluate({
+          local_at: constructors.timestamp(count + 946684800000000n),
+          instant_at: epoch2000,
+        }).map(({ result }: { result: unknown }) => result),
+      ).toEqual([{ ok: false, error: refused }])
+    }
     expect(
       evaluateDomain({
         value: await publicStamp(
           "TIMESTAMP '2000-01-01 00:00:00' - INTERVAL '1 microsecond'",
           [],
-          'localMicroseconds',
+          'timestamp',
         ),
       })[0].result,
     ).toEqual({ ok: true, value: false })
@@ -753,13 +749,18 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       join(root, 'consumer.ts'),
       `import { evaluatePublicUtcAgreementChecks, evaluatePublicValidLocalTimeDomainChecks } from './schema/public/checks.js'
 import type { NestedLocalTime, ValidLocalTime } from './schema/public/domains.js'
-evaluatePublicUtcAgreementChecks({}, { local_at: { localMicroseconds: 0n } as NestedLocalTime, instant_at: { epochMicroseconds: 0n } })
-evaluatePublicUtcAgreementChecks({}, { local_at: null, instant_at: { infinity: 1 } })
-evaluatePublicValidLocalTimeDomainChecks({}, { value: { localMicroseconds: 0n } as ValidLocalTime })
+import { pg } from '@pgsid/runtime'
+const reading = pg.timestamp.must(1970, 1, 1)
+const instant = pg.timestamptz.fromEpochMicroseconds.must(0n)
+evaluatePublicUtcAgreementChecks({}, { local_at: reading as NestedLocalTime, instant_at: instant })
+evaluatePublicUtcAgreementChecks({}, { local_at: null, instant_at: pg.timestamptz.infinity })
+evaluatePublicValidLocalTimeDomainChecks({}, { value: reading as ValidLocalTime })
 // @ts-expect-error native date objects require caller conversion
 evaluatePublicUtcAgreementChecks({}, { local_at: new Date() })
 // @ts-expect-error an instant is not a wall-clock timestamp
-evaluatePublicUtcAgreementChecks({}, { instant_at: { localMicroseconds: 0n } })
+evaluatePublicUtcAgreementChecks({}, { instant_at: reading })
+// @ts-expect-error a wall-clock timestamp is not an instant
+evaluatePublicUtcAgreementChecks({}, { local_at: instant })
 `,
     )
     expect(strictestDiagnostics([join(root, 'consumer.ts')])).toEqual([])

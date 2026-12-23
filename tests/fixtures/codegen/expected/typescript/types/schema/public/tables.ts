@@ -23,11 +23,7 @@ export type Events = helpers.TableTypes<{
         readonly "confidence": _PgsidPg.Numeric | null;
     } | null;
     "note": string | null;
-    "created_at": {
-        readonly epochMicroseconds: bigint;
-    } | {
-        readonly infinity: 1 | -1;
-    };
+    "created_at": _PgsidPg.Timestamptz;
 }, {
     "id": import("./domains.js").EventId;
     "default_id"?: import("./domains.js").DefaultEventId;
@@ -41,11 +37,7 @@ export type Events = helpers.TableTypes<{
         readonly "confidence": _PgsidPg.Numeric | null;
     } | null;
     "note"?: string | null;
-    "created_at"?: {
-        readonly epochMicroseconds: bigint;
-    } | {
-        readonly infinity: 1 | -1;
-    };
+    "created_at"?: _PgsidPg.Timestamptz;
 }, {
     "id"?: import("./domains.js").EventId;
     "default_id"?: import("./domains.js").DefaultEventId;
@@ -59,11 +51,7 @@ export type Events = helpers.TableTypes<{
         readonly "confidence": _PgsidPg.Numeric | null;
     } | null;
     "note"?: string | null;
-    "created_at"?: {
-        readonly epochMicroseconds: bigint;
-    } | {
-        readonly infinity: 1 | -1;
-    };
+    "created_at"?: _PgsidPg.Timestamptz;
 }>;
 export type Labels = helpers.TableTypes<{
     "code": string;

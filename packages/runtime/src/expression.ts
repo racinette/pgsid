@@ -11,15 +11,27 @@ export function expressionInput(
   if (typeof text !== 'string') return { ok: false, error: new ConversionError(text.refused) }
   return { ok: true, value: { kind: 'Value', value: new TextEncoder().encode(text) } }
 }
-// The text of the value of the expression named. A value the evaluator does not answer is thrown,
-// saying why and naming the settings it waits on: those the evaluation tells through the
-// requirement code given, or where it tells none, the absent ones among those it reads.
+// The text of the value of the expression named.
 export function expressionText(
   name: string,
   value: checkruntime.TextValue,
   requirement?: () => number,
   absent?: () => readonly string[],
 ): Result<string | null, ExpressionError> {
+  return expressionPayload(name, value, requirement, absent)
+}
+// The payload of the value of the expression named. A value the evaluator does not answer is
+// thrown, saying why and naming the settings it waits on: those the evaluation tells through the
+// requirement code given, or where it tells none, the absent ones among those it reads.
+export function expressionPayload<P>(
+  name: string,
+  value:
+    | { readonly kind: 'Unknown' | 'Unimplemented' | 'Null' | 'NonNull' }
+    | { readonly kind: 'Value'; readonly value: P }
+    | { readonly kind: 'Error'; readonly value: checkruntime.SqlError },
+  requirement?: () => number,
+  absent?: () => readonly string[],
+): Result<P | null, ExpressionError> {
   switch (value.kind) {
     case 'Value':
       return { ok: true, value: value.value }
@@ -53,16 +65,16 @@ export function expressionText(
   )
 }
 // The value read from the text the server would send, by the value's codec, as a query reads a
-// column: a text the codec cannot read, or a NULL the value's type cannot hold, fails as reading the
-// server's value into that type would.
-export function expressionValue<T>(
-  text: string | null,
-  decode: (text: string | null) => unknown,
+// column, or made of its payload: a text the codec cannot read, or a NULL the value's type cannot
+// hold, fails as reading the server's value into that type would.
+export function expressionValue<T, P = string>(
+  payload: P | null,
+  decode: (payload: P | null) => unknown,
   nullness: 'value' | 'nullable' | 'null',
 ): Result<T, ExpressionError> {
   let value: unknown
   try {
-    value = decode(text)
+    value = decode(payload)
   } catch (error) {
     return {
       ok: false,

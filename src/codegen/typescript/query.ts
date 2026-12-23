@@ -1818,7 +1818,7 @@ const renderWrapper = (
       reading.kind === 'date'
         ? ['dateRefusal', '22008', []]
         : reading.kind === 'timestamp'
-          ? ['encodedTimestampRefusal', '22008', []]
+          ? [`${reading.type}Refusal`, '22008', []]
           : reading.kind === 'interval'
             ? ['encodedIntervalRefusal', '22008', []]
             : reading.kind === 'line'
@@ -1850,8 +1850,8 @@ const renderWrapper = (
       constant(
         refused,
         factory.createCallExpression(factory.createIdentifier(reader), undefined, [
-          // A date is read as it is, not as the text sent.
-          reading.kind === 'date' ? raw(parameter) : text,
+          // A date and a timestamp are read as they are, not as the text sent.
+          reading.kind === 'date' || reading.kind === 'timestamp' ? raw(parameter) : text,
           ...args,
         ]),
       ),

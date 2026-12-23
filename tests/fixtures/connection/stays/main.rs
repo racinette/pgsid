@@ -27,8 +27,8 @@ fn starts(settings: &Settings, at: Timestamptz) -> String {
     let params = DayParams { at: Some(at) };
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| day(settings, &params))) {
         Ok(answer) => {
-            let Some(Timestamptz::Finite(start)) = answer.unwrap() else { panic!("no finite day") };
-            start.timestamp().to_string()
+            let start = answer.unwrap().expect("no day");
+            (start.epoch_microseconds().to_i64().unwrap() / 1_000_000).to_string()
         }
         Err(panic) => *panic.downcast::<String>().unwrap(),
     }
@@ -51,19 +51,18 @@ async fn main() {
         let mut own = Vec::new();
         for given in input["Cases"].as_array().unwrap() {
             let transaction = client.transaction().await.unwrap();
-            let at = Timestamptz::Finite(text(given, "At").parse().unwrap());
+            let at = Timestamptz::parse(&text(given, "At")).unwrap();
             let row = InsertStayParams { id: 1, at, label: Some(text(given, "Label")) };
             let mut said = outcome(insert_stay(&transaction, &row).await);
             if said == "accepted" {
                 let read = get_stay(&transaction, &GetStayParams { id: Some(1) }).await.unwrap().unwrap();
-                let Timestamptz::Finite(back) = read.at else { panic!("an infinite instant") };
-                said += &format!(" {}", back.timestamp());
+                said += &format!(" {}", read.at.epoch_microseconds().to_i64().unwrap() / 1_000_000);
             }
             own.push(said);
             transaction.rollback().await.unwrap();
         }
         outcomes.push(own);
-        let at = || Timestamptz::Finite(text(&input["Cases"][0], "At").parse().unwrap());
+        let at = || Timestamptz::parse(&text(&input["Cases"][0], "At")).unwrap();
         let settings = client.settings();
         let copied = Settings { time_zone: Some(TimeZone::new("Asia/Kolkata").unwrap()), ..settings.clone() };
         let lacking = Settings { time_zone: None, ..settings.clone() };

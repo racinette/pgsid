@@ -161,9 +161,9 @@ it('validates multirange array and domain-cell profiles before copying public in
           : metadata.subtype === 'pg_catalog.int8'
             ? BigInt(value)
             : metadata.subtype === 'pg_catalog."timestamp"'
-              ? { localMicroseconds: BigInt(Date.parse(value + 'Z')) * 1000n }
+              ? constructors.timestamp(BigInt(Date.parse(value + 'Z')) * 1000n)
               : metadata.subtype === 'pg_catalog.timestamptz'
-                ? { epochMicroseconds: BigInt(Date.parse(value.replace('+00', 'Z'))) * 1000n }
+                ? constructors.timestamptz(BigInt(Date.parse(value.replace('+00', 'Z'))) * 1000n)
                 : metadata.subtype === 'pg_catalog."numeric"'
                   ? constructors.numeric(value)
                   : metadata.subtype === 'pg_catalog.date'

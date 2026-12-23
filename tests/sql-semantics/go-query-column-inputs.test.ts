@@ -221,6 +221,37 @@ func heldDate() pgsid.Date {
 	return held
 }
 
+// A timestamp and an instant at the end of the range, which the server holds and refuses to read.
+func heldTimestamps() (pgsid.Timestamp, pgsid.Timestamptz) {
+	var local pgsid.Timestamp
+	var instant pgsid.Timestamptz
+	end := time.Date(294277, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := local.ScanTimestamp(pgtype.Timestamp{Time: end, Valid: true}); err != nil {
+		panic(err)
+	}
+	if err := instant.ScanTimestamptz(pgtype.Timestamptz{Time: end, Valid: true}); err != nil {
+		panic(err)
+	}
+	return local, instant
+}
+
+// Times whose microseconds wrap round an int64 into an infinity or a recent year are refused.
+func TestTimesBeyondTimestamps(t *testing.T) {
+	for _, beyond := range []time.Time{
+		time.Unix(946684800+math.MaxInt64/1000000, (math.MaxInt64%1000000)*1000).UTC(),
+		time.Unix(946684800+18446744073709+800000000, 551616000).UTC(),
+		time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		_, local := pgsid.TimestampFromTime(beyond)
+		_, instant := pgsid.TimestamptzFromTime(beyond)
+		for _, err := range []error{local, instant} {
+			if said := describe(err); said != "22008 timestamp out of range []" {
+				t.Errorf("%v: %s", beyond, said)
+			}
+		}
+	}
+}
+
 func TestColumnInputs(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
@@ -240,19 +271,17 @@ func TestColumnInputs(t *testing.T) {
 	dateNegInf := datePtr(pgsid.DateNegInfinity)
 	dateOutOfRange := datePtr(heldDate())
 
-	tsOk := tsPtr(pgsid.TimestampOf(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)))
-	tsEarly := tsPtr(pgsid.TimestampOf(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)))
-	tsZoned := tsPtr(pgsid.TimestampOf(time.Date(2024, 1, 1, 0, 0, 1, 0, time.FixedZone("PLUS", 5*3600))))
-	tsRoundUp := tsPtr(pgsid.TimestampOf(time.Date(2024, 1, 1, 0, 0, 0, 600000000, time.UTC)))
-	tsRoundDown := tsPtr(pgsid.TimestampOf(time.Date(2024, 1, 1, 0, 0, 0, 400000000, time.UTC)))
-	tsOutOfRange := tsPtr(pgsid.TimestampOf(time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC)))
-	tsWrapInf := tsPtr(pgsid.TimestampOf(time.Unix(946684800+math.MaxInt64/1000000, (math.MaxInt64%1000000)*1000).UTC()))
-	tsWrapOk := tsPtr(pgsid.TimestampOf(time.Unix(946684800+18446744073709+800000000, 551616000).UTC()))
+	tsOk := tsPtr(pgsid.MustTimestampFromTime(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)))
+	tsEarly := tsPtr(pgsid.MustTimestampFromTime(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)))
+	tsZoned := tsPtr(pgsid.MustTimestampFromTime(time.Date(2024, 1, 1, 0, 0, 1, 0, time.FixedZone("PLUS", 5*3600))))
+	tsRoundUp := tsPtr(pgsid.MustTimestampFromTime(time.Date(2024, 1, 1, 0, 0, 0, 600000000, time.UTC)))
+	tsRoundDown := tsPtr(pgsid.MustTimestampFromTime(time.Date(2024, 1, 1, 0, 0, 0, 400000000, time.UTC)))
+	endOfRange, endInstant := heldTimestamps()
+	tsOutOfRange := tsPtr(endOfRange)
 
-	tstzOk := tstzPtr(pgsid.TimestamptzOf(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)))
-	tstzEarly := tstzPtr(pgsid.TimestamptzOf(time.Date(2024, 1, 1, 2, 0, 0, 0, time.FixedZone("PLUS", 5*3600))))
-	tstzOutOfRange := tstzPtr(pgsid.TimestamptzOf(time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC)))
-	tstzWrapInf := tstzPtr(pgsid.TimestamptzOf(time.Unix(946684800+math.MaxInt64/1000000, (math.MaxInt64%1000000)*1000).UTC()))
+	tstzOk := tstzPtr(pgsid.MustTimestamptzFromTime(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)))
+	tstzEarly := tstzPtr(pgsid.MustTimestamptzFromTime(time.Date(2024, 1, 1, 2, 0, 0, 0, time.FixedZone("PLUS", 5*3600))))
+	tstzOutOfRange := tstzPtr(endInstant)
 
 	lineBad := &pgsid.Line{A: 0, B: 0, C: 1}
 	lineRefused := &pgsid.Line{A: 1, B: 0, C: 0}
@@ -341,18 +370,12 @@ func TestColumnInputs(t *testing.T) {
 			func(q *Queries) error { return q.InsertTs0(ctx, InsertTs0Params{Ts0: pgsid.NullFromPtr(tsRoundDown)}) }},
 		{"timestamp out of range", "INSERT INTO shapes (ts) VALUES ($1)", tsOutOfRange,
 			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: pgsid.NullFromPtr(tsOutOfRange)}) }},
-		{"timestamp int64 wrap to infinity", "INSERT INTO shapes (ts) VALUES ($1)", tsWrapInf,
-			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: pgsid.NullFromPtr(tsWrapInf)}) }},
-		{"timestamp int64 wrap to recent", "INSERT INTO shapes (ts) VALUES ($1)", tsWrapOk,
-			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: pgsid.NullFromPtr(tsWrapOk)}) }},
 		{"a recent timestamptz", "INSERT INTO shapes (tstz) VALUES ($1)", tstzOk,
 			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: pgsid.NullFromPtr(tstzOk)}) }},
 		{"an early timestamptz with zone", "INSERT INTO shapes (tstz) VALUES ($1)", tstzEarly,
 			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: pgsid.NullFromPtr(tstzEarly)}) }},
 		{"timestamptz out of range", "INSERT INTO shapes (tstz) VALUES ($1)", tstzOutOfRange,
 			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: pgsid.NullFromPtr(tstzOutOfRange)}) }},
-		{"timestamptz int64 wrap to infinity", "INSERT INTO shapes (tstz) VALUES ($1)", tstzWrapInf,
-			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: pgsid.NullFromPtr(tstzWrapInf)}) }},
 		{"a point left", "INSERT INTO shapes (p) VALUES ($1)", pointer(point(-1, 0)),
 			func(q *Queries) error { return q.InsertP(ctx, InsertPParams{P: pgsid.NullFromPtr(pointer(point(-1, 0)))}) }},
 		{"a point right", "INSERT INTO shapes (p) VALUES ($1)", pointer(point(1, 0)),

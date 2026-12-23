@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -136,29 +135,8 @@ func checkPublicTextValue(value string, settings pgsid.Settings) (checkruntime.T
 	}
 	return pgsid.WrapText(value), ""
 }
-func checkPublicInstant(instant time.Time, discardZone bool) (int64, bool) {
-	if discardZone {
-		instant = time.Date(instant.Year(), instant.Month(), instant.Day(), instant.Hour(), instant.Minute(), instant.Second(), instant.Nanosecond(), time.UTC)
-	}
-	micros := instant.Unix()*1000000 + int64(instant.Nanosecond())/1000 - 946684800000000
-	if micros == 9223372036854775807 || micros == -9223372036854775808 {
-		return micros, true
-	}
-	return micros, micros >= -211813488000000000 && micros < 9223371331200000000
-}
 func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzValue {
-	instant, finite := value.Time()
-	if !finite {
-		if value.Infinity() > 0 {
-			return checkruntime.MakeStoredTimestamptzValue(9223372036854775807)
-		}
-		return checkruntime.MakeStoredTimestamptzValue(-9223372036854775808)
-	}
-	micros, ok := checkPublicInstant(instant, false)
-	if !ok {
-		return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueError, Error: checkruntime.MakeSqlErrorMessage(3452552, "timestamp out of range")}
-	}
-	return checkruntime.MakeStoredTimestamptzValue(micros)
+	return checkruntime.MakeTimestamptzValue(pgsid.WrapTimestamptz(value).Value)
 }
 func checkPublicNumeric(value pgsid.Numeric) checkruntime.NumericValue {
 	return pgsid.WrapNumeric(value)

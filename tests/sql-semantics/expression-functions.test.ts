@@ -10,6 +10,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import {
   goSettings,
   pgliteSettings,
@@ -165,6 +166,8 @@ let queriesModule: Record<string, (...args: unknown[]) => Promise<Outcome>>
 let numeric: (text: string) => unknown
 let uuid: (text: string) => unknown
 let date: (text: string) => unknown
+let timestamp: Awaited<ReturnType<typeof publicValueConstructors>>['timestamp']
+let timestamptz: typeof timestamp
 let json: (text: string) => unknown
 let queryable: unknown
 let UnansweredError: new (...args: never[]) => Error
@@ -265,10 +268,7 @@ sql:
     uuid: { must(text: string): unknown }
   }
   uuid = (text) => uuids.uuid.must(text)
-  const dates = (await import(typescriptRuntimeModule('pg/date'))) as {
-    date: { parse: { must(text: string): unknown } }
-  }
-  date = (text) => dates.date.parse.must(text)
+  ;({ date, timestamp, timestamptz } = await publicValueConstructors())
   const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
     jsonText(text: string): unknown
   }
@@ -406,7 +406,7 @@ describe('expression functions in TypeScript', () => {
     ['Picked', [{ n: null }]],
     ['Positional', [5, 7]],
     ['Later', [{ day: date('2024-02-28'), days: 2 }]],
-    ['Stamp', [{ at: { localMicroseconds: 0n } }]],
+    ['Stamp', [{ at: timestamp(0n) }]],
     ['Doubled', [{ span: { months: 1, days: 2, microseconds: 3000000n } }]],
     ['Bytes', [{ data: new Uint8Array([1, 2, 3]) }]],
     ['Queried', [{ doc: json('{"a": 1}'), path: '$.a' }]],
@@ -522,7 +522,7 @@ describe('expression functions in TypeScript', () => {
     ['Truthy', [{ a: true }]],
     ['Truthy', [{ a: false }]],
     ['Truthy', [{ a: null }]],
-    ['NextDay', [{ at: { epochMicroseconds: 1710102600000000n } }]],
+    ['NextDay', [{ at: timestamptz(1710102600000000n) }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -754,13 +754,16 @@ void numeric
     })
   })
   it('fails as reading into the value type fails, for a text its codec cannot read', async () => {
-    const stamp = (await fed('Stamp', "{ kind: 'Value', value: 'not a timestamp' }"))['stamp']!(
-      ...given('Stamp', [{ at: { localMicroseconds: 0n } }]),
-    ) as { ok: boolean; error?: { kind: string; message: string; cause?: unknown } }
-    expect({ ok: stamp.ok, kind: stamp.error?.kind }).toEqual({ ok: false, kind: 'conversion' })
+    const doubled = (await fed('Doubled', "{ kind: 'Value', value: 'not an interval' }"))[
+      'doubled'
+    ]!(...given('Doubled', [{ span: { months: 1, days: 2, microseconds: 3000000n } }])) as {
+      ok: boolean
+      error?: { kind: string; message: string; cause?: unknown }
+    }
+    expect({ ok: doubled.ok, kind: doubled.error?.kind }).toEqual({ ok: false, kind: 'conversion' })
     // The codec's own error is kept as the cause, its message as the failure's.
-    expect(stamp.error?.cause).toBeInstanceOf(Error)
-    expect(stamp.error?.message).toBe((stamp.error?.cause as Error).message)
+    expect(doubled.error?.cause).toBeInstanceOf(Error)
+    expect(doubled.error?.message).toBe((doubled.error?.cause as Error).message)
   })
   it('keeps the first row when a WHERE equality makes DISTINCT constant', async () => {
     // With x = 1 in WHERE, PostgreSQL's planner proves DISTINCT x constant and stops at the first row.
@@ -1200,10 +1203,10 @@ func TestConversion(t *testing.T) {
 	if _, err := readPicked(nil); kind(err) != "conversion" || err.Error() != "pgsid: The value is NULL, which its type cannot hold" {
 		t.Errorf("a NULL where the value cannot be NULL: %v", err)
 	}
-	unreadable := "not a timestamp"
-	_, err := readStamp(&unreadable)
+	unreadable := "not an interval"
+	_, err := readDoubled(&unreadable)
 	if kind(err) != "conversion" || !errors.As(err, &conversion) || conversion.Unwrap() == nil || err.Error() != conversion.Unwrap().Error() {
-		t.Errorf("an unreadable timestamp: %v", err)
+		t.Errorf("an unreadable interval: %v", err)
 	}
 	// The value declares two dimensions, so an array of one fails as a query's column does.
 	flat := "{1,2}"

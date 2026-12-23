@@ -38,6 +38,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -358,15 +359,15 @@ describe('Rust text-to-timestamp CHECK casts', () => {
       await import(pathToFileURL(join(root, 'js/checks.js')).href),
     )
     // The anchor the INSERTs write, as the public wall-clock reading PostgreSQL reports for it.
-    const anchor = {
-      localMicroseconds: BigInt(
+    const anchor = (await publicValueConstructors()).timestamp(
+      BigInt(
         (
           await pg.query<{ micros: string }>(
             "SELECT (extract(epoch FROM TIMESTAMP '2000-01-01 00:00:00+00') * 1000000)::int8::text AS micros",
           )
         ).rows[0]!.micros,
       ),
-    }
+    )
     const cases: GoCheckCase[] = []
     const byTableRowCast = castTableDecides(pg, 'timestamp')
     const byTableRow = async (raw: string | null) =>

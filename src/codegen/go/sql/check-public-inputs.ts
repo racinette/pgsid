@@ -202,46 +202,22 @@ func checkPublicDate(value pgsid.Date) checkruntime.DateValue {
   return read
 }`,
   },
-  checkPublicInstant: {
-    dependencies: [],
-    packages: ['time'],
-    source: `// Microseconds from 2000-01-01 as pgx encodes them in binary (wrapping int64 as pgx does), or
-// false when timestamp_recv/timestamptz_recv rejects the wire int64 as out of range.
-func checkPublicInstant(instant time.Time, discardZone bool) (int64, bool) {
-  if discardZone {
-    instant = time.Date(instant.Year(), instant.Month(), instant.Day(), instant.Hour(), instant.Minute(), instant.Second(), instant.Nanosecond(), time.UTC)
-  }
-  micros := instant.Unix()*1000000 + int64(instant.Nanosecond())/1000 - 946684800000000
-  if micros == 9223372036854775807 || micros == -9223372036854775808 { return micros, true }
-  return micros, micros >= -211813488000000000 && micros < 9223371331200000000
-}`,
-  },
   checkPublicTimestamp: {
     values: ['Timestamp'],
-    dependencies: ['checkPublicInstant'],
-    source: `func checkPublicTimestamp(value pgsid.Timestamp) checkruntime.TimestampValue {
-  instant, finite := value.Time()
-  if !finite {
-    if value.Infinity() > 0 { return checkruntime.MakeStoredTimestampValue(9223372036854775807) }
-    return checkruntime.MakeStoredTimestampValue(-9223372036854775808)
-  }
-  micros, ok := checkPublicInstant(instant, true)
-  if !ok { return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueError, Error: checkruntime.MakeSqlErrorMessage(3452552, "timestamp out of range")} }
-  return checkruntime.MakeStoredTimestampValue(micros)
+    dependencies: [],
+    source: `// A timestamp the server holds and timestamp_recv refuses, the moment after the last or one a few days
+// before the first, reads as the refusal.
+func checkPublicTimestamp(value pgsid.Timestamp) checkruntime.TimestampValue {
+  return checkruntime.MakeTimestampValue(pgsid.WrapTimestamp(value).Value)
 }`,
   },
   checkPublicTimestamptz: {
     values: ['Timestamptz'],
-    dependencies: ['checkPublicInstant'],
-    source: `func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzValue {
-  instant, finite := value.Time()
-  if !finite {
-    if value.Infinity() > 0 { return checkruntime.MakeStoredTimestamptzValue(9223372036854775807) }
-    return checkruntime.MakeStoredTimestamptzValue(-9223372036854775808)
-  }
-  micros, ok := checkPublicInstant(instant, false)
-  if !ok { return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueError, Error: checkruntime.MakeSqlErrorMessage(3452552, "timestamp out of range")} }
-  return checkruntime.MakeStoredTimestamptzValue(micros)
+    dependencies: [],
+    source: `// A timestamptz the server holds and timestamptz_recv refuses, the moment after the last, reads as the
+// refusal.
+func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzValue {
+  return checkruntime.MakeTimestamptzValue(pgsid.WrapTimestamptz(value).Value)
 }`,
   },
   checkPublicInterval: {
@@ -1077,9 +1053,9 @@ export function goCheckPublicConversion(
     case 'DateValue':
       return named('checkPublicDate')
     case 'TimestampValue':
-      return named('checkPublicTimestamp', ['time'])
+      return named('checkPublicTimestamp')
     case 'TimestamptzValue':
-      return named('checkPublicTimestamptz', ['time'])
+      return named('checkPublicTimestamptz')
     case 'IntervalValue':
       return { ...named('checkPublicInterval'), malformable: true }
     case 'TimeValue':

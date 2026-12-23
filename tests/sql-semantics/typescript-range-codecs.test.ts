@@ -46,8 +46,10 @@ const empty = { empty: true as const }
 const tricky = 'a "quoted", \\ value (with) [brackets]'
 let numeric: (value: string) => { toString(): string }
 let date: (text: string) => { toString(): string }
+let timestamp: Awaited<ReturnType<typeof publicValueConstructors>>['timestamp']
+let timestamptz: typeof timestamp
 // Every value is already in the canonical form the server stores, so it reads back unchanged.
-// Numerics and dates are values of their modules, built once those are loaded.
+// Numerics, dates and timestamps are values of their modules, built once those are loaded.
 const rows = () => [
   {
     id: 1,
@@ -55,13 +57,13 @@ const rows = () => [
     wide: span(-9223372036854775808n, null, true, false),
     exact: span(numeric('1.5'), numeric('2.50'), true, true),
     days: span(date('2026-01-01'), date('2026-02-01')),
-    local: span({ infinity: -1 }, { localMicroseconds: 1n }, false, true),
-    instant: span(null, { epochMicroseconds: 0n }, false, false),
+    local: span(timestamp('-infinity'), timestamp(1n), false, true),
+    instant: span(null, timestamptz(0n), false, false),
     words: span('', tricky, true, true),
     fractions: span(-0.5, Number.POSITIVE_INFINITY, false, false),
     bounded: span(5, 50),
     smalls: [span(1, 3), span(5, 8)],
-    instants: [span({ infinity: -1 }, { epochMicroseconds: 0n }, false, false)],
+    instants: [span(timestamptz('-infinity'), timestamptz(0n), false, false)],
     wordsets: [span('', 'b', true, false), span(`z ${tricky}`, null, false, false)],
     list: [span(1, 2), null, empty],
   },
@@ -72,7 +74,7 @@ const rows = () => [
     exact: span(null, null, false, false),
     days: empty,
     local: empty,
-    instant: span({ epochMicroseconds: -1n }, { infinity: 1 }, true, false),
+    instant: span(timestamptz(-1n), timestamptz('infinity'), true, false),
     words: span(null, 'NULL', false, false),
     fractions: empty,
     bounded: null,
@@ -98,21 +100,16 @@ const rows = () => [
     list: null,
   },
 ]
-// A numeric and a date have no fields of their own to compare, so their ranges are compared by
-// their bounds' text.
-const comparable = (row: unknown) => {
-  type Compared = ReturnType<typeof span<unknown>> | typeof empty | null
-  const text = (bound: { value: unknown; inclusive: boolean } | null) =>
-    bound && { ...bound, value: String(bound.value) }
-  const texts = (range: Compared) =>
-    !range || range.empty ? range : { ...range, lower: text(range.lower), upper: text(range.upper) }
-  const read = row as { exact?: Compared; days: Compared }
-  return {
-    ...read,
-    ...(read.exact === undefined ? {} : { exact: texts(read.exact) }),
-    days: texts(read.days),
-  }
-}
+// A numeric, a date and a timestamp have no fields of their own to compare, so each is compared by
+// its class and text.
+const comparable = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(comparable)
+    : value === null || typeof value !== 'object'
+      ? value
+      : value.constructor === Object
+        ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, comparable(item)]))
+        : `${value.constructor.name} ${String(value)}`
 
 let root: string
 let db: PGlite
@@ -155,7 +152,7 @@ sql:
       }
     ).numeric,
   )
-  date = (await publicValueConstructors()).date
+  ;({ date, timestamp, timestamptz } = await publicValueConstructors())
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)
@@ -242,11 +239,13 @@ void [small, open, bareNumber, inclusive, bare, flat]
 
   it('reads the server canonical form of discrete ranges and multiranges', async () => {
     const read = await runtime['canonical']!(await connected(helpers.fromPglite(db)))
-    expect(comparable(read)).toEqual({
-      small: span(1, 6),
-      days: span('2026-01-01', '2026-02-01'),
-      smalls: [span(1, 6), span(8, 9)],
-    })
+    expect(comparable(read)).toEqual(
+      comparable({
+        small: span(1, 6),
+        days: span(date('2026-01-01'), date('2026-02-01')),
+        smalls: [span(1, 6), span(8, 9)],
+      }),
+    )
   })
 
   it('rejects malformed range parameters', async () => {

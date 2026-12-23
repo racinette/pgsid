@@ -215,18 +215,10 @@ export function checkParameterParts(value: unknown, part: ParameterPart): Parame
           break
         case 'numeric':
         case 'date':
+        case 'timestamp':
+        case 'timestamptz':
           gt = (lo.value as { compare(other: unknown): number }).compare(hi.value) > 0
           break
-        case 'timestamp':
-        case 'timestamptz': {
-          const field = part.compare === 'timestamp' ? 'localMicroseconds' : 'epochMicroseconds'
-          const rank = (v: Record<string, unknown>): [number, bigint] =>
-            'infinity' in v ? [v.infinity as number, 0n] : [0, v[field] as bigint]
-          const a = rank(lo.value as Record<string, unknown>),
-            b = rank(hi.value as Record<string, unknown>)
-          gt = a[0] !== b[0] ? a[0] > b[0] : a[1] > b[1]
-          break
-        }
       }
       return gt
         ? {

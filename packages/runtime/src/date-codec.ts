@@ -1,4 +1,4 @@
-import { makeStoredDateValue, type DateValue } from './evaluator/checkruntime/values.js'
+import { makeStoredDateValue, dateNull, type DateValue } from './evaluator/checkruntime/values.js'
 import { civilDays, encodeInvalid, plainValue, serverDate } from './codecs.js'
 import { ConversionError } from './queryable.js'
 import { Date, dateOfPayload, datePayload } from './date.js'
@@ -43,4 +43,17 @@ export function dateRefusal(value: unknown): string | null {
 // The evaluator's value of a date, which holds its payload as it is, and the date of a payload.
 export const isDate = (value: unknown): value is Date => value instanceof Date
 export const wrapDate = (value: Date): DateValue => ({ kind: 'Value', value: datePayload(value) })
-export const unwrapDate = (days: number): Date => dateOfPayload(days)
+export function unwrapDate(days: number): Date {
+  return dateOfPayload(days)
+}
+// The evaluator's value of an expression's parameter, for a date its input refuses the failure
+// the server reads it with.
+export function receivedDate(value: unknown, name: string): DateValue {
+  value = plainValue(value)
+  if (value === null || value === undefined) return dateNull()
+  if (!isDate(value)) return encodeInvalid(name, 'date')
+  const refused = dateRefusal(value)
+  return refused === null
+    ? wrapDate(value)
+    : { kind: 'Error', value: { state: Number.parseInt('22008', 36), message: refused } }
+}

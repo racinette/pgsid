@@ -3871,7 +3871,21 @@ func parameterInstantMicros(instant time.Time, discardZone bool) (int64, bool) {
   if micros == 9223372036854775807 || micros == -9223372036854775808 { return micros, true }
   return micros, micros >= -211813488000000000 && micros < 9223371331200000000
 }
+// The microseconds from 2000-01-01 pgx sends for a timestamp, whether the server takes them, and
+// whether they are read here, as for a date.
 func parameterTimestampMicros(value any, discardZone bool) (int64, bool, bool) {
+  switch raw := value.(type) {
+  case pgsid.Timestamp:
+    if discardZone {
+      micros := pgsid.WrapTimestamp(raw).Value
+      return micros, checkruntime.MakeTimestampValue(micros).Kind == checkruntime.TimestampValueValue, true
+    }
+  case pgsid.Timestamptz:
+    if !discardZone {
+      micros := pgsid.WrapTimestamptz(raw).Value
+      return micros, checkruntime.MakeTimestamptzValue(micros).Kind == checkruntime.TimestamptzValueValue, true
+    }
+  }
   if discardZone {
     if valuer, ok := value.(pgtype.TimestampValuer); ok {
       v, err := valuer.TimestampValue()

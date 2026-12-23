@@ -29,7 +29,8 @@ const kindObject = (kind: string, extra: readonly ts.PropertyAssignment[] = []):
 const scalarCallback = (
   reader:
     | 'dateRefusal'
-    | 'encodedTimestampRefusal'
+    | 'timestampRefusal'
+    | 'timestamptzRefusal'
     | 'encodedIntervalRefusal'
     | 'encodedLineRefusal'
     | 'encodedCircleRefusal'
@@ -63,7 +64,7 @@ const scalarCallback = (
           value,
           factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
         )
-      : reader === 'dateRefusal'
+      : reader === 'dateRefusal' || reader === 'timestampRefusal' || reader === 'timestamptzRefusal'
         ? value
         : factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
   const sqlResult =
@@ -378,13 +379,8 @@ export function typescriptParameterParts(
             readers.add('dateRefusal')
             return scalarCallback('dateRefusal', '22008', [])
           case 'timestamp':
-            readers.add('encodedTimestampRefusal')
-            return scalarCallback(
-              'encodedTimestampRefusal',
-              '22008',
-              [],
-              type.name === 'pg_catalog.timestamptz' ? 'encodeTimestamptz' : 'encodeTimestamp',
-            )
+            readers.add(`${reading.type}Refusal`)
+            return scalarCallback(`${reading.type}Refusal`, '22008', [])
           case 'interval':
             readers.add('encodedIntervalRefusal')
             return scalarCallback('encodedIntervalRefusal', '22008', [], 'encodeInterval')

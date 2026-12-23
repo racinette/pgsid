@@ -2,6 +2,8 @@
 // sign and six or more year digits for a year four digits do not hold.
 
 // A day read from text: where it ends, why it is refused, and its count of days since 2000-01-01.
+// One no date reaches has a count too, since a timestamp's clock or offset can lead back to a day
+// that one does: the exact count where the server computes one, else the extreme on its side.
 #[derive(Clone, Copy)]
 struct IsoDate {
     refusal: i32,
@@ -31,7 +33,18 @@ fn iso_date_fields(year: i32, month: i32, day: i32, end: usize) -> IsoDate {
             days: days,
         };
     };
-    iso_date_refused(ISO_REFUSED_RANGE, end)
+    let mut far: i32 = 2147483647;
+    if year < 0 {
+        far = -2147483647 - 1;
+        if year == -4713 && month == 11 {
+            far = (temporal_julian_from_calendar(year, month, day) - 2451545i64) as i32;
+        };
+    };
+    IsoDate {
+        refusal: ISO_REFUSED_RANGE,
+        end: end,
+        days: far,
+    }
 }
 
 // The day written at a place of the text.

@@ -6,6 +6,7 @@ import { printItem } from '../rust/ast.js'
 import { checkEvaluatorBodies, checkEvaluatorRuntime } from './check-evaluator-assets.js'
 import { checkRustAsset } from './check-rust-assets.js'
 import type { CheckRustParts } from './check-rust-source.js'
+import { checkRustValueType } from './check-rust-value-types.js'
 import { parameterTextConversion } from './parameter-text.js'
 
 // Transpiler JSON AST shapes (matching tools/check-transpiler/typescript/transpile.ts).
@@ -1899,6 +1900,9 @@ export function evaluatorFunctionOutcome(
   return summarizeVal(analyzer.analyzeFunction(functionName, args))
 }
 
+// 22008, datetime_field_overflow, as the evaluator holds a SQLSTATE.
+const payloadRefusal = Number.parseInt('22008', 36)
+
 export interface TextParameterInputFact {
   readonly nullable: boolean
   /** Encoded text format guaranteed by the target's parameter encoder. */
@@ -1907,6 +1911,8 @@ export interface TextParameterInputFact {
   readonly canInputConversion: boolean
   /** Whether handing the encoded string to the evaluator can fail with UnsupportedError. */
   readonly canInputUnsupported: boolean
+  /** The payload type of a parameter handed over as the evaluator's value, not as text. */
+  readonly payload?: string
 }
 
 export interface BinaryParameterInputFact {
@@ -1993,6 +1999,18 @@ export class ExpressionModuleOutcomeAnalyzer {
       if (!param) return openExpressionOutcome()
       if (param.canInputConversion) inputConversion = true
       if (param.canInputUnsupported) inputUnsupported = true
+      if (param.payload !== undefined) {
+        // A value the server holds and its input refuses is handed over as that failure.
+        receivedByInput.set(
+          inputName,
+          this.analyzer.makeValueEnum(checkRustValueType(param.payload), {
+            value: true,
+            null: param.nullable,
+            errors: [payloadRefusal],
+          }),
+        )
+        continue
+      }
       const bytea = this.analyzer.makeValueEnum('ByteaValue', {
         value: { kind: 'text', fact: param.textFact },
         null: param.nullable,

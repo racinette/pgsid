@@ -16,6 +16,7 @@ import { connected } from '../support/connected.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 
 const run = promisify(execFile)
 const go = process.env['PGSID_GO_BINARY'] ?? 'go'
@@ -54,16 +55,17 @@ const cases = [
   { At: '2024-01-01T10:00:00Z', Label: 'a' },
 ]
 const micros = (text: string): bigint => BigInt(Date.parse(text)) * 1000n
+type Instant = { epochMicroseconds(): { toString(): string } }
+const epochSeconds = (value: Instant): bigint =>
+  BigInt(value.epochMicroseconds().toString()) / 1_000_000n
+const { timestamptz } = await publicValueConstructors()
 const seconds = (item: { At: string }): number => Date.parse(item.At) / 1000
 const id = int4.int4.must(1)
 
 let root: string
 let insertStay: Query
 let getStay: Query
-let day: (
-  settings: object,
-  params: object,
-) => { ok: boolean; value?: { epochMicroseconds: bigint } }
+let day: (settings: object, params: object) => { ok: boolean; value?: Instant }
 const programs: { name: string; said: (sessions: Session[]) => Promise<Said> }[] = []
 
 beforeAll(async () => {
@@ -193,14 +195,14 @@ const typescriptSaid = (sessions: Session[]): Promise<Said> =>
         sent = 0
         const result = await insertStay(own, {
           id,
-          at: { epochMicroseconds: micros(item.At) },
+          at: timestamptz(micros(item.At)),
           label: item.Label,
         })
         if (result.ok) {
           const read = await getStay(own, { id })
           if (!read.ok) throw read.error
-          const { at } = read.value as { at: { epochMicroseconds: bigint } }
-          said.push(`accepted ${at.epochMicroseconds / 1_000_000n}`)
+          const { at } = read.value as { at: Instant }
+          said.push(`accepted ${epochSeconds(at)}`)
         } else {
           if (!('constraint' in result.error)) throw result.error
           said.push(`${sent ? 'sent' : 'unsent'} ${String(result.error.constraint)}`)
@@ -209,11 +211,11 @@ const typescriptSaid = (sessions: Session[]): Promise<Said> =>
       }
       outcomes.push(said)
     }
-    const at = { epochMicroseconds: micros(cases[0]!.At) }
+    const at = timestamptz(micros(cases[0]!.At))
     const starts = (settings: Settings): string => {
       try {
         const answer = day(settings, { at })
-        return String(answer.value!.epochMicroseconds / 1_000_000n)
+        return String(epochSeconds(answer.value!))
       } catch (error) {
         return (error as Error).message
       }
@@ -333,10 +335,9 @@ describe('generated queries over PGlite', () => {
         getStay(await connected(fromPg(client!)), { id: int4.int4.must(7) }),
       )
     try {
-      expect(await read('ISO, DMY')).toEqual({
-        ok: true,
-        value: { at: { epochMicroseconds: micros('2024-01-01T10:00:00Z') } },
-      })
+      const answered = await read('ISO, DMY')
+      if (!answered.ok) throw answered.error
+      expect(String((answered.value as { at: Instant }).at)).toBe('2024-01-01T10:00:00.000000Z')
       const refused = await read('SQL, DMY')
       expect(refused).toMatchObject({ ok: false, error: { kind: 'conversion' } })
       expect(!refused.ok && refused.error.message).toMatch(/\bdateStyle\b/u)

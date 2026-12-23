@@ -75,6 +75,14 @@
       "types": "./dist/pg/timetz.d.ts",
       "default": "./dist/pg/timetz.js"
     },
+    "./pg/timestamp": {
+      "types": "./dist/pg/timestamp.d.ts",
+      "default": "./dist/pg/timestamp.js"
+    },
+    "./pg/timestamptz": {
+      "types": "./dist/pg/timestamptz.d.ts",
+      "default": "./dist/pg/timestamptz.js"
+    },
     "./pg/collation": {
       "types": "./dist/pg/collation.d.ts",
       "default": "./dist/pg/collation.js"

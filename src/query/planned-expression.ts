@@ -2313,16 +2313,18 @@ function asRoot(node: IrNode): EvalBoolExpression | null {
 
 // What a generated function evaluates for a value it renders, the rendering bound over the value
 // as `rendered`: the server plans the value, and renders what it computes as it sends it, which
-// no plan includes. Null where the bound value is not found inside the rendering.
+// no plan includes. `settings`, each "name=value", are those the rendering runs under over the
+// ones the value is computed under. Null where the bound value is not found inside the rendering.
 export function renderedExpression(
   planned: PlannedExpression,
   value: EvalBoolExpression,
   rendered: EvalBoolExpression,
   type: string,
   requirement?: (waits: readonly IrNode[]) => number,
+  settings: readonly string[] = [],
 ): EvalBoolExpression | null {
   if (planned.kind !== 'run') return evaluatedExpression(planned, type, requirement)
-  if (planned.expression === value) return rendered
+  if (planned.expression === value && settings.length === 0) return rendered
   // Synthetic row-column names (__pgsid_row_N) depend on counter state when each tree was bound;
   // alpha-renaming them in traversal order lets the value match its occurrence inside `rendered`.
   const canonicalKeyOf = (node: unknown): string => {
@@ -2350,7 +2352,10 @@ export function renderedExpression(
     const root = asRoot(node as IrNode)
     if (wanted.has(canonicalKeyOf(node)) || (root !== null && wanted.has(canonicalKeyOf(root)))) {
       found = true
-      return fit(planned.expression, familyOf(node as IrNode) ?? 'scalar')
+      const family = familyOf(node as IrNode) ?? 'scalar'
+      if (settings.length === 0) return fit(planned.expression, family)
+      const operand = fit(planned.expression, 'scalar') as EvalExpression
+      return fit({ kind: 'caller-settings', type: irType(operand) as ScalarType, operand }, family)
     }
     if (Array.isArray(node)) {
       const items = node.map(replace)
@@ -2362,5 +2367,16 @@ export function renderedExpression(
       : Object.fromEntries(entries)
   }
   const result = replace(rendered) as EvalBoolExpression
-  return found ? result : null
+  if (!found) return null
+  if (settings.length === 0) return result
+  if (result.kind !== 'eval-scalar') return null
+  return {
+    ...result,
+    expression: {
+      kind: 'routine-settings',
+      type: type as ScalarType,
+      settings,
+      operand: result.expression,
+    },
+  }
 }

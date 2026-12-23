@@ -68,15 +68,6 @@ pub fn sql__pg_catalog__make_timestamp__n30u(
                         d,
                     ));
                 };
-                if y < -4714 || y > 294276 {
-                    return TimestampValue::Error(sql_error_date_ymd(
-                        CLOCK_RANGE,
-                        "date out of range: ",
-                        y,
-                        m,
-                        d,
-                    ));
-                };
                 let mut calendar_year = y;
                 if y < 0 {
                     calendar_year = calendar_year + 1;
@@ -94,13 +85,38 @@ pub fn sql__pg_catalog__make_timestamp__n30u(
                         d,
                     ));
                 };
+                if timestamp_day_convertible(calendar_year, m) == false {
+                    return TimestampValue::Error(sql_error_date_ymd(
+                        CLOCK_RANGE,
+                        "date out of range: ",
+                        y,
+                        m,
+                        d,
+                    ));
+                };
                 let days = temporal_julian_from_calendar(calendar_year, m, d) - 2451545i64;
-                let clock = sql__pg_catalog__make_time__6c3q(hour, minute, second);
+                let clock = sql__pg_catalog__make_time__6c3q(hour.clone(), minute.clone(), second.clone());
                 if let TimeValue::Error(error) = clock {
                     return TimestampValue::Error(error);
                 };
                 if let TimeValue::Value(time) = clock {
-                    return make_timestamp_value(days * 86400000000i64 + time);
+                    let made = timestamp_on_day(days, time);
+                    if let TimestampValue::Error(_) = made {
+                        let seconds = float8_semantic(second);
+                        if let Int4Value::Value(h) = hour {
+                            if let Int4Value::Value(n) = minute {
+                                if let Float8Value::Value(bits) = seconds {
+                                    return TimestampValue::Error(timestamp_fields_range_error(
+                                        y,
+                                        m,
+                                        d,
+                                        time_constructor_text(h, n, bits).as_str(),
+                                    ));
+                                };
+                            };
+                        };
+                    };
+                    return made;
                 };
             };
         };

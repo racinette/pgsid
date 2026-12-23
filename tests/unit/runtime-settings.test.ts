@@ -505,9 +505,10 @@ describe("the packages' state", () => {
   ]
 
   it('has the package-level variables it had, and no other', () => {
-    // The Go value code's: the infinite values of four types, and the pgx type map that element
-    // texts are written through, made on first use; and the time of the last version 7 uuid, which
-    // the server keeps for a session too, so that each is greater than the one before.
+    // The Go value code's: the infinite values of four types; the pattern of the server's text of a
+    // timestamp, which nothing changes; the pgx type map that element texts are written through,
+    // made on first use; and the time of the last version 7 uuid, which the server keeps for a
+    // session too, so that each is greater than the one before.
     expect(
       Object.fromEntries(
         goFiles('go').flatMap((path) => {
@@ -518,14 +519,9 @@ describe("the packages' state", () => {
     ).toEqual({
       'go/date.go': ['DateInfinity', 'DateNegInfinity'],
       'go/range.go': ['textMapOnce', 'textMap'],
-      'go/temporal.go': [
-        'TimestamptzInfinity',
-        'TimestamptzNegInfinity',
-        'TimestampInfinity',
-        'TimestampNegInfinity',
-        'IntervalInfinity',
-        'IntervalNegInfinity',
-      ],
+      'go/temporal.go': ['IntervalInfinity', 'IntervalNegInfinity'],
+      'go/timestamp.go': ['serverTimeText', 'TimestampInfinity', 'TimestampNegInfinity'],
+      'go/timestamptz.go': ['TimestamptzInfinity', 'TimestamptzNegInfinity'],
       'go/uuid.go': ['uuidV7'],
     })
     expect(goFiles('go/null').flatMap((path) => goVariables(read(path)))).toEqual([])
@@ -592,6 +588,8 @@ describe("the packages' state", () => {
       'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'],
       'numeric.ts': ['payloadOf', 'received', 'made'],
       'time.ts': ['payloadOf', 'made'],
+      'timestamp.ts': ['payloadOf', 'made'],
+      'timestamptz.ts': ['payloadOf', 'made'],
       'timetz.ts': ['payloadOf', 'made'],
       'uuid.ts': ['payloadOf', 'made', 'lastMilliseconds', 'lastFraction'],
     })

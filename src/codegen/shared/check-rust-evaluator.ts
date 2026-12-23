@@ -2613,7 +2613,7 @@ export function emitCheckRustEvaluator(
         const output = derived(
           'setting_date_style',
           int(dateFormatCode(format)),
-          format === 'unknown' ? int(0) : operand('date_output'),
+          format === 'kept' ? operand('date_output') : int(0),
           kept,
         )
         applied.set('date_order', kept).set('date_output', output)

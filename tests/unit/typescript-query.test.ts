@@ -365,10 +365,10 @@ describe('renderTypescriptQueryArtifacts', () => {
     const types = compact(rendered.types!)
     const runtime = compact(rendered.runtime!)
     expect(types).toContain(
-      'readonly [ { readonly localMicroseconds: bigint; } | { readonly infinity: 1 | -1; }, string | _PgsidPg.Typed<"text", string> | null | _PgsidPg.Typed<"text", null> ]',
+      'readonly [ _PgsidPg.Timestamp, string | _PgsidPg.Typed<"text", string> | null | _PgsidPg.Typed<"text", null> ]',
     )
     expect(types).toContain(
-      'readonly [ { readonly localMicroseconds: bigint; } | { readonly infinity: 1 | -1; } | null, string | _PgsidPg.Typed<"text", string> ]',
+      'readonly [ _PgsidPg.Timestamp | null, string | _PgsidPg.Typed<"text", string> ]',
     )
     expect(runtime).toContain('db: pgsid.Connection, ...params: DeleteOldParams')
     expect(runtime).toContain('return { ok: true, value: result.value.rowCount ?? 0 }')

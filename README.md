@@ -318,12 +318,12 @@ stops where the project lacks it or has another version. The generated Go needs
 the module `github.com/racinette/pgsid/go`, and `github.com/jackc/pgx/v5`, which
 it brings (`go get github.com/racinette/pgsid/go`). The generated Rust needs the
 crate `pgsid`, and the crates `tokio-postgres`, `postgres-types` and `serde`
-(both with the `derive` feature), `postgres-protocol`, `chrono`, `serde_json`
-and `bytes`, plus an async runtime such as `tokio` for the example above:
+(both with the `derive` feature), `postgres-protocol`, `serde_json` and `bytes`,
+plus an async runtime such as `tokio` for the example above:
 
 ```sh
 cargo add pgsid
-cargo add tokio-postgres postgres-protocol chrono serde_json bytes
+cargo add tokio-postgres postgres-protocol serde_json bytes
 cargo add postgres-types serde --features postgres-types/derive,serde/derive
 cargo add tokio --features rt-multi-thread,macros
 ```

@@ -21,8 +21,7 @@ getrandom = "0.4"
 uuid = { version = "1", optional = true, default-features = false }
 
 [features]
-# Conversions of dates and times to and from chrono's types, and the timestamps, which hold them.
+# Conversions of dates, times and timestamps to and from chrono's types.
 chrono = ["dep:chrono", "postgres-types/with-chrono-0_4", "tokio-postgres/with-chrono-0_4"]
-default = ["chrono"]
 # Conversions to and from the uuid crate's type.
 uuid = ["dep:uuid"]

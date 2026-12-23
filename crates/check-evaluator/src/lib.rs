@@ -404,6 +404,10 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/date_iso.rs");
     include!("operations/pg_catalog/clock_fields.rs");
     include!("operations/pg_catalog/clock_iso.rs");
+    include!("operations/pg_catalog/timestamp_fields.rs");
+    include!("operations/pg_catalog/timestamp_iso.rs");
+    include!("operations/pg_catalog/timestamptz_unix.rs");
+    include!("operations/pg_catalog/timezone_text_waits.rs");
     include!("operations/pg_catalog/bit.rs");
     include!("operations/pg_catalog/bit_bitwise.rs");
     include!("operations/pg_catalog/bit_cast.rs");

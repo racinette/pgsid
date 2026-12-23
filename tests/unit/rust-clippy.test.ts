@@ -23,7 +23,7 @@ it('copies, rather than clones, exactly the values types that derive Copy', asyn
       // The fields a value's accessor gives are no value of a column either.
       if (
         match[1]!.split(',').some((item) => item.trim() === 'Copy') &&
-        !['TimeFields', 'TimetzFields'].includes(match[2]!)
+        !['TimeFields', 'TimetzFields', 'TimestampFields'].includes(match[2]!)
       )
         derived.add(match[2]!)
   }

@@ -65,7 +65,6 @@ const main = `mod db;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use chrono::{TimeZone, Utc};
 use db::pgsid::*;
 use db::public::*;
 
@@ -81,7 +80,7 @@ fn base(id: i32) -> Items {
         label: Some(Code::A),
         note: Some(Present("n".to_owned())),
         at: Some(Date::new(2020, 1, 2).unwrap()),
-        stamp: Some(Timestamptz::Finite(Utc.with_ymd_and_hms(2026, 5, 6, 7, 8, 9).unwrap())),
+        stamp: Some(Timestamptz::parse("2026-05-06T07:08:09Z").unwrap()),
         span: Some(Interval::Finite { months: 0, days: 1, microseconds: 0 }),
         ratio: Some(0.5),
         flag: Some(true),
@@ -113,7 +112,7 @@ async fn main() {
         ("name padded beyond its length", Items { name: Some("abc     ".to_owned()), ..base(10) }),
         ("old date", Items { at: Some(Date::new(1999, 1, 1).unwrap()), ..base(11) }),
         ("infinite date", Items { at: Some(Date::INFINITY), ..base(12) }),
-        ("late stamp", Items { stamp: Some(Timestamptz::Finite(Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap())), ..base(13) }),
+        ("late stamp", Items { stamp: Some(Timestamptz::parse("2100-01-01T00:00:00Z").unwrap()), ..base(13) }),
         ("empty span", Items { span: Some(Interval::Finite { months: 0, days: 0, microseconds: 0 }), ..base(14) }),
         ("NaN ratio", Items { ratio: Some(f64::NAN), ..base(15) }),
         ("sad", Items { feeling: Some(Mood::Sad), ..base(16) }),

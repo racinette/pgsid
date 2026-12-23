@@ -162,6 +162,12 @@ pub fn sql__pg_catalog__make_time__6c3q(
     time_unresolved(unresolved_flavor)
 }
 fn time_constructor_range_error(hour: i32, minute: i32, seconds_bits: i64) -> SqlError {
+    let mut message = "time field value out of range: ".to_owned();
+    message.push_str(time_constructor_text(hour, minute, seconds_bits).as_str());
+    make_sql_error_owned(CLOCK_RANGE, message)
+}
+// A clock's fields as the constructors' errors print them.
+fn time_constructor_text(hour: i32, minute: i32, seconds_bits: i64) -> String {
     let seconds = float8_number(seconds_bits);
     let mut second_text = String::new();
     let infinity = float8_number(9218868437227405312i64);
@@ -181,15 +187,12 @@ fn time_constructor_range_error(hour: i32, minute: i32, seconds_bits: i64) -> Sq
             second_text.push_str(text.as_str());
         };
     };
-    let hour_text = sql_error_i64_text(hour as i64);
-    let minute_text = sql_error_two_digits(minute);
-    let mut message = "time field value out of range: ".to_owned();
-    message.push_str(hour_text.as_str());
-    message.push(':');
-    message.push_str(minute_text.as_str());
-    message.push(':');
-    message.push_str(second_text.as_str());
-    make_sql_error_owned(CLOCK_RANGE, message)
+    let mut output = sql_error_i64_text(hour as i64);
+    output.push(':');
+    output.push_str(sql_error_two_digits(minute).as_str());
+    output.push(':');
+    output.push_str(second_text.as_str());
+    output
 }
 fn clock_date_timestamp(date: DateValue, clock: TimeValue) -> TimestampValue {
     let mut unresolved_flavor: i32 = 0;

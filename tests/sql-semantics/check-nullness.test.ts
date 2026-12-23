@@ -87,6 +87,8 @@ describe('CHECK input nullness', () => {
   let date: (text: string) => unknown
   let time: (microseconds: bigint) => unknown
   let timetz: (microseconds: bigint, offsetSeconds: number) => unknown
+  let timestamp: Awaited<ReturnType<typeof publicValueConstructors>>['timestamp']
+  let timestamptz: typeof timestamp
 
   beforeAll(async () => {
     pg = await PGlite.create()
@@ -234,7 +236,8 @@ describe('CHECK input nullness', () => {
     ).evaluatePublicNullInputsChecks
     runtime = await import(pathToFileURL(join(directory, 'js/checks-rust/checks.js')).href)
     internal = internalCheckRows(ts.checks, runtime)
-    ;({ numeric, uuid, date, time, timetz } = await publicValueConstructors())
+    ;({ numeric, uuid, date, time, timetz, timestamp, timestamptz } =
+      await publicValueConstructors())
 
     for (const nulls of ['structs']) {
       const root = join(directory, nulls)
@@ -415,13 +418,13 @@ fn nullness() {
       if (day instanceof Date) portable['day'] = date(day.toISOString().slice(0, 10))
       const instant = portable['instant']
       if (instant instanceof Date)
-        portable['instant'] = { epochMicroseconds: BigInt(instant.getTime()) * 1000n }
+        portable['instant'] = timestamptz(BigInt(instant.getTime()) * 1000n)
       // The driver read the unzoned timestamp as local time; its wall clock is the public value.
       const local = portable['local_time']
       if (local instanceof Date)
-        portable['local_time'] = {
-          localMicroseconds: BigInt(local.getTime() - local.getTimezoneOffset() * 60_000) * 1000n,
-        }
+        portable['local_time'] = timestamp(
+          BigInt(local.getTime() - local.getTimezoneOffset() * 60_000) * 1000n,
+        )
       for (const name of ['amount', 'price', 'nested_price'])
         if (typeof portable[name] === 'string') portable[name] = numeric(portable[name])
       if (typeof portable['identifier'] === 'string')

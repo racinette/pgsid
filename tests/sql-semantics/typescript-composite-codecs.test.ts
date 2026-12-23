@@ -9,6 +9,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
+import { timestamptzModule } from '../support/timestamptz-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE TYPE address AS (street text, number integer, tags text[]);
@@ -30,17 +31,22 @@ const address = (street: string | null, number: number | null, tags: (string | n
   number,
   tags,
 })
-// A numeric is written here as { numeric: text }: sent as the numeric module's value, and read
-// back into that form, since the value has no fields of its own for toEqual to compare.
+// A numeric is written here as { numeric: text } and an instant as { instant: text }: sent as the
+// value of its module, and read back into that form, since the value has no fields of its own for
+// toEqual to compare.
 const n = (text: string) => ({ numeric: text })
+const at = (text: string) => ({ instant: text })
 let numeric: (value: string) => unknown
+let instant: (text: string) => unknown
 const send = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.map(send)
     : value && typeof value === 'object'
       ? 'numeric' in value && typeof value.numeric === 'string'
         ? numeric(value.numeric)
-        : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, send(item)]))
+        : 'instant' in value && typeof value.instant === 'string'
+          ? instant(value.instant)
+          : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, send(item)]))
       : value
 const read = (value: unknown): unknown =>
   Array.isArray(value)
@@ -48,7 +54,9 @@ const read = (value: unknown): unknown =>
     : value && typeof value === 'object'
       ? value.constructor?.name === 'Numeric'
         ? n(String(value))
-        : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, read(item)]))
+        : value.constructor?.name === 'Timestamptz'
+          ? at(String(value))
+          : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, read(item)]))
       : value
 const rows = [
   {
@@ -57,7 +65,7 @@ const rows = [
       name: tricky,
       home: address('', 7, [tricky, null, 'NULL', '']),
       balance: n('-12.50'),
-      seen: { epochMicroseconds: 1n },
+      seen: at('1970-01-01T00:00:00.000001Z'),
       stay: {
         empty: false,
         lower: { value: 1, inclusive: true },
@@ -65,7 +73,7 @@ const rows = [
       },
     },
     everyone: [
-      { name: 'NULL', home: null, balance: null, seen: { infinity: 1 }, stay: { empty: true } },
+      { name: 'NULL', home: null, balance: null, seen: at('infinity'), stay: { empty: true } },
       null,
       { name: null, home: address(null, null, null), balance: n('NaN'), seen: null, stay: null },
     ],
@@ -121,6 +129,7 @@ sql:
       }
     ).numeric,
   )
+  instant = (await timestamptzModule()).timestamptz.parse.must
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)

@@ -82,6 +82,22 @@ export interface TypescriptExpressionArtifacts {
 // The runtime package's reader of a setting as the evaluator takes it.
 const typescriptSettingArgument = (name: SettingName): string => `${camelCase(name)}Argument`
 
+// The names a payload type's codec goes by, and its payload's TypeScript type.
+const payloadCodecs: Readonly<Record<string, { name: string; payload: ts.TypeNode }>> = {
+  'pg_catalog.date': {
+    name: 'Date',
+    payload: factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword),
+  },
+  'pg_catalog."timestamp"': {
+    name: 'Timestamp',
+    payload: factory.createKeywordTypeNode(ts.SyntaxKind.BigIntKeyword),
+  },
+  'pg_catalog.timestamptz': {
+    name: 'Timestamptz',
+    payload: factory.createKeywordTypeNode(ts.SyntaxKind.BigIntKeyword),
+  },
+}
+
 function typescriptParameterInputFact(
   codec: TypescriptCodec,
   nullable: boolean,
@@ -274,7 +290,7 @@ export function renderTypescriptExpressionArtifacts(
     checkRustParts: null,
     diagnostics: [{ code: 'expression-unsupported', severity: 'error', queryId, message }],
   })
-  const binding = analysis.expressionBindings?.text
+  const binding = analysis.expressionBindings?.payload
   if (!binding) return failed(`Expression ${JSON.stringify(analysis.query.name)} did not bind`)
   if (binding.kind === 'refused')
     return failed(
@@ -306,7 +322,7 @@ export function renderTypescriptExpressionArtifacts(
     [
       {
         expression: planned.value,
-        type: 'pg_catalog.text',
+        type: bound.valueType,
         ...checkRustValueEntryNames(
           'expression',
           ...(options.module === undefined ? [] : [options.module]),
@@ -405,17 +421,25 @@ export function renderTypescriptExpressionArtifacts(
     : (claim?.notNull ?? false)
       ? 'value'
       : 'nullable'
+  const payload = payloadCodecs[bound.valueType]
   const outcome = createExpressionModuleOutcomeAnalyzer(group.parts).analyzeTextExpression({
     entry,
     bindEntries: readings,
-    parameters: parameters.map((parameter, index) =>
-      typescriptParameterInputFact(
-        parameter.codec,
-        !(analysis.contract.params[index]?.notNull ?? false),
-      ),
-    ),
+    parameters: parameters.map((parameter, index) => {
+      const nullable = !(analysis.contract.params[index]?.notNull ?? false)
+      const received = bound.payloadInputs[`$${index + 1}`]
+      return received === undefined
+        ? typescriptParameterInputFact(parameter.codec, nullable)
+        : {
+            nullable,
+            textFact: 'any',
+            canInputConversion: false,
+            canInputUnsupported: false,
+            payload: received,
+          }
+    }),
     outputNullness,
-    canOutputDecodeConversion: typescriptOutputDecodeCanFail(valueCodec),
+    canOutputDecodeConversion: payload === undefined && typescriptOutputDecodeCanFail(valueCodec),
   })
   const fallible = isFallibleOutcome(outcome)
 
@@ -434,6 +458,7 @@ export function renderTypescriptExpressionArtifacts(
     (analysis.description?.types ?? []).map((type) => [type.oid, type]),
   )
   const convertedInput = (input: string): boolean =>
+    !Object.hasOwn(bound.payloadInputs, input) &&
     textReadsEncoding(
       analysis.description?.parameterTypeOids?.[Number(input.slice(1)) - 1] ?? 0,
       describedTypes,
@@ -513,7 +538,9 @@ export function renderTypescriptExpressionArtifacts(
         ),
       ],
     )
-  const encoded = (input: string): ts.Expression => {
+  const parameterRead = (
+    input: string,
+  ): { codec: TypescriptCodec; read: ts.Expression; name: ts.Expression } => {
     const number = Number(input.slice(1))
     const parameter = parameters[number - 1]
     if (!parameter) throw new Error(`Expression input ${input} names no parameter`)
@@ -523,14 +550,30 @@ export function renderTypescriptExpressionArtifacts(
         ? factory.createNumericLiteral(number - 1)
         : factory.createStringLiteral(parameter.key),
     )
+    return {
+      codec: parameter.codec,
+      read,
+      name: factory.createStringLiteral(parameter.key ?? input),
+    }
+  }
+  const encoded = (input: string): ts.Expression => {
+    const { codec, read, name } = parameterRead(input)
     return factory.createCallExpression(factory.createIdentifier('expressionInput'), undefined, [
-      encodeExpression(parameter.codec, read, factory.createStringLiteral(parameter.key ?? input)),
+      encodeExpression(codec, read, name),
     ])
   }
+  // A payload type's parameter is handed over as the evaluator's value, with no text between.
+  const receivedPayload = (input: string, type: string): ts.Expression => {
+    const { read, name } = parameterRead(input)
+    return factory.createCallExpression(
+      factory.createIdentifier(`received${payloadCodecs[type]!.name}`),
+      undefined,
+      [read, name],
+    )
+  }
   const argument = (input: string): ts.Expression => received.get(input)!
-  const encodings = inputNames.map(encoded)
   const args = entry.inputs.map((input) => argument(input.name))
-  const text = factory.createIdentifier('text')
+  const text = factory.createIdentifier(payload === undefined ? 'text' : 'payload')
   const entryCall = (entryName: string, inputs: ts.Expression[]): ts.Expression =>
     factory.createCallExpression(
       factory.createPropertyAccessExpression(
@@ -552,6 +595,7 @@ export function renderTypescriptExpressionArtifacts(
       settings: readonly SettingName[]
     },
     given: ts.Expression[],
+    reader = 'expressionText',
   ): ts.Expression => {
     const inputs = [
       ...given,
@@ -570,7 +614,7 @@ export function renderTypescriptExpressionArtifacts(
         factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
         value,
       )
-    return factory.createCallExpression(factory.createIdentifier('expressionText'), undefined, [
+    return factory.createCallExpression(factory.createIdentifier(reader), undefined, [
       factory.createStringLiteral(analysis.query.name),
       entryCall(called.entryName, inputs),
       ...(called.requirementEntryName
@@ -646,7 +690,10 @@ export function renderTypescriptExpressionArtifacts(
   const decodedText = factory.createIdentifier('value')
   const decoded = factory.createCallExpression(
     factory.createIdentifier('expressionValue'),
-    [factory.createTypeReferenceNode(valueTypeName)],
+    [
+      factory.createTypeReferenceNode(valueTypeName),
+      ...(payload === undefined ? [] : [payload.payload]),
+    ],
     [
       factory.createPropertyAccessExpression(text, 'value'),
       factory.createArrowFunction(
@@ -655,7 +702,19 @@ export function renderTypescriptExpressionArtifacts(
         [factory.createParameterDeclaration(undefined, undefined, decodedText)],
         undefined,
         factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-        decodeExpression(valueCodec, decodedText),
+        payload === undefined
+          ? decodeExpression(valueCodec, decodedText)
+          : factory.createConditionalExpression(
+              factory.createStrictEquality(decodedText, factory.createNull()),
+              undefined,
+              factory.createNull(),
+              undefined,
+              factory.createCallExpression(
+                factory.createIdentifier(`unwrap${payload.name}`),
+                undefined,
+                [decodedText],
+              ),
+            ),
       ),
       factory.createStringLiteral(outputNullness),
     ],
@@ -710,11 +769,16 @@ export function renderTypescriptExpressionArtifacts(
             ),
           ),
         ),
-        ...inputNames.flatMap((input, position) => [
-          constant(inputs.get(input)!, encodings[position]!),
-          failedWith(inputs.get(input)!),
-          constant(received.get(input)!, receive(input)),
-        ]),
+        ...inputNames.flatMap((input) => {
+          const payload = bound.payloadInputs[input]
+          return payload !== undefined
+            ? [constant(received.get(input)!, receivedPayload(input, payload))]
+            : [
+                constant(inputs.get(input)!, encoded(input)),
+                failedWith(inputs.get(input)!),
+                constant(received.get(input)!, receive(input)),
+              ]
+        }),
         // The server reads every parameter, in turn, before it plans the statement.
         ...readings.flatMap((reading, at) => {
           const read = factory.createIdentifier(`read${at + 1}`)
@@ -729,7 +793,10 @@ export function renderTypescriptExpressionArtifacts(
             failedWith(read),
           ]
         }),
-        constant(text, textOf(entry, args)),
+        constant(
+          text,
+          textOf(entry, args, payload === undefined ? 'expressionText' : 'expressionPayload'),
+        ),
         failedWith(text),
         ...returned,
       ],
@@ -771,7 +838,7 @@ export function renderTypescriptExpressionArtifacts(
         ? [typesNamespaceImport('pgsidSettings', typescriptSettingsModule)]
         : []),
       namespaceImport('_checkRust', options.checkRustModuleSpecifier),
-      ...(inputNames.length
+      ...(inputNames.some((input) => !Object.hasOwn(bound.payloadInputs, input))
         ? [
             namespaceImport(
               '_checkRustOperations',
