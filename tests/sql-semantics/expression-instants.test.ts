@@ -18,12 +18,14 @@ import {
   type ServerSettings,
 } from '../support/expression-settings.js'
 
-// An expression function's dates, timestamps and instants are handed across as the values they are:
+// An expression function's dates, timestamps, instants and intervals are handed across as the values they are:
 // each target answers what the server computes with no setting given, where none decides the
 // answer, and with a session's whose style no codec reads, alone and inside an array, a range, a
 // multirange, a record and a domain. What a setting does decide still takes it.
 const schema = `CREATE DOMAIN moment AS timestamptz CONSTRAINT moment_near CHECK (VALUE < '3000-01-01 00:00:00+00'::timestamptz);
 CREATE TYPE visit AS (day date, local timestamp, at timestamptz, note text);
+CREATE DOMAIN brief AS interval CONSTRAINT brief_month CHECK (VALUE <= interval '1 month');
+CREATE TYPE stay AS (span interval, note text);
 `
 const expressions = {
   Same: 'SELECT @at::timestamptz AS value',
@@ -37,9 +39,17 @@ const expressions = {
   Periods: 'SELECT @spans::tstzmultirange AS value',
   Visited:
     'SELECT ROW(@day::date, @local::timestamp, @at::timestamptz, @note::text)::visit AS value',
+  Lasting: 'SELECT @span::interval AS value',
+  Longer: "SELECT @span::interval + interval '1 day' AS value",
+  Brief: 'SELECT @span::brief AS value',
+  Lengths: 'SELECT @spans::interval[] AS value',
+  Stayed: 'SELECT ROW(@span::interval, @note::text)::stay AS value',
+  Reread: "SELECT ('{' || @text::text || '}')::interval[] AS value",
   // These read the session's settings: a text is in its style, and a day begins in its zone.
   Written: 'SELECT @at::timestamptz::text AS value',
   WrittenAll: 'SELECT ARRAY[@at::timestamptz]::text AS value',
+  WrittenSpan: 'SELECT @span::interval::text AS value',
+  WrittenSpans: 'SELECT ARRAY[@span::interval]::text AS value',
   Started: "SELECT date_trunc('day', @at::timestamptz) AS value",
 }
 
@@ -48,6 +58,7 @@ const far = '+012026-12-20T10:11:12.000000Z'
 const ancient = '-000043-03-15T00:00:00.000000Z'
 const day = '2026-12-20'
 const local = '2026-12-20T10:11:12.500000'
+const span = 'P-1Y-2M40DT-25H-30M-6.5S'
 const beyond = '3000-01-01T00:00:00.000000Z'
 
 // The server's text of a value in the canonical form, whatever the session's style.
@@ -62,12 +73,15 @@ CREATE FUNCTION shown(value timestamptz) RETURNS text LANGUAGE sql AS $$
   SELECT shown(value AT TIME ZONE 'UTC') || CASE WHEN isfinite(value) THEN 'Z' ELSE '' END $$;
 CREATE FUNCTION shown(value date) RETURNS text LANGUAGE sql AS $$
   SELECT split_part(shown(value::timestamp), 'T', 1) $$;
+CREATE FUNCTION shown(value interval) RETURNS text LANGUAGE sql SET IntervalStyle = 'iso_8601' AS $$
+  SELECT coalesce(value::text, 'null') $$;
 `
 const instants = {
   at: "timestamptz '2026-03-08 04:30:00.5+00'",
   far: "timestamptz '12026-12-20 10:11:12+00'",
   ancient: "timestamptz '0044-03-15 00:00:00+00 BC'",
 }
+const held = `interval '${span}'`
 // What each call answers, computed by the server.
 const answered = [
   `shown(${instants.at})`,
@@ -82,6 +96,13 @@ const answered = [
   `(SELECT string_agg(shown(lower(value)) || ' ' || shown(upper(value)), ' ') FROM unnest(tstzmultirange(tstzrange(${instants.ancient}, ${instants.at}))) AS value)`,
   `(SELECT concat_ws(' ', shown((value).day), shown((value).local), shown((value).at), (value).note)
     FROM (SELECT ROW(date '2026-12-20', timestamp '2026-12-20 10:11:12.5', ${instants.at}, 'noted')::visit AS value) AS visited)`,
+  `shown(${held})`,
+  "shown(interval 'infinity')",
+  `shown(${held} + interval '1 day')`,
+  `shown(${held}::brief)`,
+  `(SELECT string_agg(shown(value), ' ') FROM unnest(ARRAY[${held}, NULL, '-infinity']) AS value)`,
+  `shown(${held}) || ' noted'`,
+  `(SELECT string_agg(shown(value), ' ') FROM unnest(ARRAY[${held}, 'P1M']) AS value)`,
 ]
 
 const styled = {
@@ -90,6 +111,7 @@ const styled = {
   timeZone: 'America/New_York',
   timeZoneAbbreviations: 'Default',
   dateStyle: { format: 'SQL', order: 'DMY' },
+  intervalStyle: 'sql_standard',
 } as unknown as Partial<ServerSettings>
 // A record's text field alone is converted between the encodings, in Rust from the server's.
 const encodings = { serverEncoding: 'UTF8', clientEncoding: 'UTF8' } as const
@@ -105,6 +127,8 @@ let answers: string[]
 let written: string
 let writtenAll: string
 let started: string
+let writtenSpan: string
+let writtenSpans: string
 
 beforeAll(async () => {
   buildTypescriptRuntime()
@@ -116,16 +140,21 @@ beforeAll(async () => {
     await db.exec("SET TimeZone = 'UTC'")
     answers = []
     for (const sql of answered) answers.push(await inSession(sql))
-    await db.exec("SET TimeZone = 'America/New_York'; SET DateStyle = 'SQL, DMY'")
+    await db.exec(
+      "SET TimeZone = 'America/New_York'; SET DateStyle = 'SQL, DMY'; SET IntervalStyle = 'sql_standard'",
+    )
     for (const [index, sql] of answered.entries())
       expect(await inSession(sql), sql).toBe(answers[index])
     written = await inSession(instants.at)
     writtenAll = await inSession(`ARRAY[${instants.at}]`)
+    writtenSpan = await inSession(held)
+    writtenSpans = await inSession(`ARRAY[${held}]`)
     started = await inSession(`shown(date_trunc('day', ${instants.at}))`)
   } finally {
     await db.close()
   }
   expect([written, started]).toEqual(['07/03/2026 23:30:00.5 EST', '2026-03-07T05:00:00.000000Z'])
+  expect(writtenSpan).toBe('-1-2 +40 -25:30:06.5')
   root = await mkdtemp(join(tmpdir(), 'pgsid-expression-instants-'))
   await mkdir(join(root, 'expressions'))
   await writeFile(join(root, 'schema.sql'), schema)
@@ -205,6 +234,9 @@ const loaded = async () => {
       typescriptRuntimeModule('pg/timestamp')
     )) as typeof import('../../packages/runtime/src/pg/timestamp.js')),
     ...(await timestamptzModule()),
+    ...((await import(
+      typescriptRuntimeModule('pg/interval')
+    )) as typeof import('../../packages/runtime/src/pg/interval.js')),
   }
   return { calls, sources, pg }
 }
@@ -215,6 +247,7 @@ it('answers in TypeScript with the values as they are', async () => {
   const [near, later, earlier] = [instant(at), instant(far), instant(ancient)]
   const date = pg.date.parse.must(day)
   const reading = pg.timestamp.parse.must(local)
+  const lasting = pg.interval.parse.must(span)
   const bounds = (lower: unknown, upper: unknown) => ({
     empty: false,
     lower: { value: lower, inclusive: true },
@@ -233,6 +266,14 @@ it('answers in TypeScript with the values as they are', async () => {
       calls['Period']!(settings, { a: near, b: later }),
       calls['Periods']!(settings, { spans: [bounds(earlier, near)] }),
       calls['Visited']!(settings, { day: date, local: reading, at: near, note: 'noted' }),
+      // Nothing here can fail, and the value is answered as it is.
+      { ok: true, value: calls['Lasting']!(settings, { span: lasting }) } as const,
+      { ok: true, value: calls['Lasting']!(settings, { span: pg.interval.infinity }) } as const,
+      calls['Longer']!(settings, { span: lasting }),
+      calls['Brief']!(settings, { span: lasting }),
+      calls['Lengths']!(settings, { spans: [lasting, null, pg.interval.negInfinity] }),
+      calls['Stayed']!(settings, { span: lasting, note: 'noted' }),
+      calls['Reread']!(settings, { text: `${span},P1M` }),
     ]
     expect(results.map((result) => (result.ok ? shown(result.value) : result.error))).toEqual(
       answers,
@@ -242,6 +283,9 @@ it('answers in TypeScript with the values as they are', async () => {
       ok: false,
       error: { code: '23514' },
     })
+    expect(
+      calls['Brief']!(settings, { span: pg.interval.must({ months: 1, microseconds: 1n }) }),
+    ).toMatchObject({ ok: false, error: { code: '23514' } })
     // The server holds the first moment after the range its input reads, and refuses it.
     const { unwrapTimestamptz } = (await import(
       typescriptRuntimeModule('timestamptz-codec')
@@ -262,6 +306,11 @@ it('answers in TypeScript with the values as they are', async () => {
   expect(shown((calls['Started']!(session, { at: near }) as { value: unknown }).value)).toBe(
     started,
   )
+  expect(calls['WrittenSpan']!(session, { span: lasting })).toBe(writtenSpan)
+  expect(calls['WrittenSpans']!(session, { span: lasting })).toBe(writtenSpans)
+  expect(() =>
+    calls['WrittenSpan']!({ ...session, intervalStyle: undefined }, { span: lasting }),
+  ).toThrow(expect.objectContaining({ settings: ['intervalStyle'] }))
   for (const [name, waits] of [
     ['Written', ['timeZone', 'dateStyle']],
     ['Started', ['timeZone']],
@@ -269,8 +318,20 @@ it('answers in TypeScript with the values as they are', async () => {
     expect(() => calls[name]!({ ...session, timeZone: undefined }, { at: near })).toThrow(
       expect.objectContaining({ settings: expect.arrayContaining([waits[0]]) }),
     )
-  for (const name of ['Same', 'Tomorrow', 'Later', 'Several', 'Days', 'Period', 'Periods'])
+  for (const name of [
+    'Same',
+    'Tomorrow',
+    'Later',
+    'Several',
+    'Days',
+    'Period',
+    'Periods',
+    'Lasting',
+    'Longer',
+    'Lengths',
+  ])
     expect(sources[name], name).not.toMatch(/settings/iu)
+  for (const name of ['Brief', 'Stayed']) expect(sources[name], name).not.toMatch(/intervalStyle/u)
   expect(sources['Visited']).toContain('Reads the settings serverEncoding, clientEncoding. ')
 
   // Every text a parameter is sent as is encoded, and every text an instant is written as or read
@@ -301,6 +362,8 @@ it('answers in TypeScript with the values as they are', async () => {
       ['Later', { local: reading }],
       ['Due', { at: near }],
       ['Bounded', { at: near }],
+      ['Lasting', { span: lasting }],
+      ['Longer', { span: lasting }],
     ] as const)
       expect(passed(name, params), name).toEqual([0, 0, 0])
     const [encoded, padded, read] = passed('Days', { days: [date] })
@@ -355,6 +418,7 @@ func answer[T any](t *testing.T) func(value T, err pgsid.ExpressionFailure) T {
 func TestInstants(t *testing.T) {
 	at, far, ancient := pgsid.MustParseTimestamptz("${at}"), pgsid.MustParseTimestamptz("${far}"), pgsid.MustParseTimestamptz("${ancient}")
 	day, local := pgsid.MustParseDate("${day}"), pgsid.MustParseTimestamp("${local}")
+	lasting := pgsid.MustParseInterval("${span}")
 	for name, settings := range map[string]pgsid.Settings{"unset": encodings(), "styled": styled()} {
 		var got []string
 		add := func(text string, err error) {
@@ -418,6 +482,37 @@ func TestInstants(t *testing.T) {
 			value, err := Visited(settings, VisitedParams{Day: some(day), Local: some(local), At: some(at), Note: some("noted")})
 			add(shown(value.Day)+" "+shown(value.Local)+" "+shown(value.At)+" "+value.Note.V, err)
 		}
+		for _, span := range []pgsid.Interval{lasting, pgsid.IntervalInfinity} {
+			add(shown(Lasting(LastingParams{Span: some(span)})), nil)
+		}
+		{
+			value, err := Longer(LongerParams{Span: some(lasting)})
+			add(shown(value), err)
+		}
+		{
+			value, err := Brief(settings, BriefParams{Span: some(lasting)})
+			add(shown(value), err)
+		}
+		{
+			value, err := Lengths(LengthsParams{Spans: some([]pgsid.Null[pgsid.Interval]{some(lasting), {}, some(pgsid.IntervalNegInfinity)})})
+			var texts []string
+			for _, item := range value.V {
+				texts = append(texts, shown(item))
+			}
+			add(strings.Join(texts, " "), err)
+		}
+		{
+			value, err := Stayed(settings, StayedParams{Span: some(lasting), Note: some("noted")})
+			add(shown(value.Span)+" "+value.Note.V, err)
+		}
+		{
+			value, err := Reread(settings, RereadParams{Text: some("${span},P1M")})
+			var texts []string
+			for _, item := range value.V {
+				texts = append(texts, shown(item))
+			}
+			add(strings.Join(texts, " "), err)
+		}
 		if got, want := strings.Join(got, "\\n"), ${JSON.stringify(answers.join('\n'))}; got != want {
 			t.Errorf("%s answers\\n%s\\nand the server\\n%s", name, got, want)
 		}
@@ -426,6 +521,9 @@ func TestInstants(t *testing.T) {
 		}
 		if _, err := Bounded(settings, BoundedParams{At: some(pgsid.MustParseTimestamptz("${beyond}"))}); err == nil || !strings.Contains(err.Error(), "moment_near") {
 			t.Errorf("a moment refused as %v", err)
+		}
+		if _, err := Brief(settings, BriefParams{Span: some(pgsid.IntervalOf(1, 0, 1))}); err == nil || !strings.Contains(err.Error(), "brief_month") {
+			t.Errorf("a span refused as %v", err)
 		}
 		// The server holds the first moment after the range its input reads, and refuses it.
 		if _, err := Same(SameParams{At: some(pgsid.UnwrapTimestamptz(9223371331200000000))}); err == nil || err.Error() != "timestamp out of range (SQLSTATE 22008)" {
@@ -437,6 +535,12 @@ func TestInstants(t *testing.T) {
 	}
 	if value, err := WrittenAll(styled(), WrittenAllParams{At: some(at)}); err != nil || value != ${JSON.stringify(writtenAll)} {
 		t.Errorf("written as %v, %v", value, err)
+	}
+	if value := WrittenSpan(styled(), WrittenSpanParams{Span: some(lasting)}); value.V != ${JSON.stringify(writtenSpan)} {
+		t.Errorf("written as %v", value)
+	}
+	if value := WrittenSpans(styled(), WrittenSpansParams{Span: some(lasting)}); value != ${JSON.stringify(writtenSpans)} {
+		t.Errorf("written as %v", value)
 	}
 	if value, err := Started(styled(), StartedParams{At: some(at)}); err != nil || shown(value) != ${JSON.stringify(started)} {
 		t.Errorf("started at %v, %v", value, err)
@@ -455,9 +559,11 @@ func TestInstants(t *testing.T) {
 // would be another.
 func TestValuesHaveNoTextBetween(t *testing.T) {
 	at, day := some(pgsid.MustParseTimestamptz("${at}")), some(pgsid.MustParseDate("${day}"))
+	lasting := some(pgsid.MustParseInterval("${span}"))
 	for name, call := range map[string]func(){
 		"Same":     func() { _, _ = Same(SameParams{At: at}) },
 		"Tomorrow": func() { _, _ = Tomorrow(TomorrowParams{Day: day}) },
+		"Lasting":  func() { _ = Lasting(LastingParams{Span: lasting}) },
 	} {
 		if allocated := testing.AllocsPerRun(100, call); allocated > 2 {
 			t.Errorf("%s allocates %v times", name, allocated)
@@ -496,9 +602,9 @@ mod expressions {
     pub mod spans;
 }
 
-use db::public::Moment;
+use db::public::{Brief, Moment};
 use expressions::spans::*;
-use pgsid::{Bound, Date, Multirange, Range, Settings, Timestamp, Timestamptz};
+use pgsid::{Bound, Date, Interval, Multirange, Range, Settings, Timestamp, Timestamptz};
 
 fn shown<T: std::fmt::Display>(value: Option<T>) -> String {
     value.map_or("null".to_owned(), |value| value.to_string())
@@ -516,6 +622,7 @@ fn main() {
     let (at, far, ancient) = (instant("${at}"), instant("${far}"), instant("${ancient}"));
     let day = Date::parse("${day}").unwrap();
     let local = Timestamp::parse("${local}").unwrap();
+    let lasting = Interval::parse("${span}").unwrap();
     let styled: Settings = ${rustSettings(styled)};
     for settings in [${rustSettings(encodings)}, styled.clone()] {
         println!("{}", shown(same(&SameParams { at: Some(at) }).unwrap()));
@@ -531,12 +638,23 @@ fn main() {
         println!("{}", periods(&PeriodsParams { spans: Some(spans) }).unwrap().unwrap().0.into_iter().map(period).collect::<Vec<_>>().join(" "));
         let visit = visited(&settings, &VisitedParams { day: Some(day), local: Some(local), at: Some(at), note: Some("noted".to_owned()) }).unwrap();
         println!("{} {} {} {}", shown(visit.day), shown(visit.local), shown(visit.at), shown(visit.note));
+        println!("{}", shown(self::lasting(&LastingParams { span: Some(lasting) }).unwrap()));
+        println!("{}", shown(self::lasting(&LastingParams { span: Some(Interval::INFINITY) }).unwrap()));
+        println!("{}", shown(longer(&LongerParams { span: Some(lasting) }).unwrap()));
+        println!("{}", shown(brief(&settings, &BriefParams { span: Some(Brief(lasting)) }).unwrap()));
+        println!("{}", lengths(&LengthsParams { spans: Some(vec![Some(lasting), None, Some(Interval::NEG_INFINITY)]) }).unwrap().unwrap().into_iter().map(shown).collect::<Vec<_>>().join(" "));
+        let stay = stayed(&settings, &StayedParams { span: Some(lasting), note: Some("noted".to_owned()) }).unwrap();
+        println!("{} {}", shown(stay.span), shown(stay.note));
+        println!("{}", reread(&settings, &RereadParams { text: Some("${span},P1M".to_owned()) }).unwrap().unwrap().into_iter().map(shown).collect::<Vec<_>>().join(" "));
+        assert!(brief(&settings, &BriefParams { span: Some(Brief(Interval::of(1, 0, 1))) }).is_err());
         assert_eq!(same(&SameParams { at: None }).unwrap(), None);
         assert!(bounded(&settings, &BoundedParams { at: Some(Moment(instant("${beyond}"))) }).is_err());
         assert!(same(&SameParams { at: Some(pgsid::unwrap::timestamptz(9223371331200000000)) }).is_err());
     }
     assert_eq!(written(&styled, &WrittenParams { at: Some(at) }).unwrap().as_deref(), Some(${JSON.stringify(written)}));
     assert_eq!(written_all(&styled, &WrittenAllParams { at: Some(at) }).unwrap(), ${JSON.stringify(writtenAll)});
+    assert_eq!(written_span(&styled, &WrittenSpanParams { span: Some(lasting) }).unwrap().as_deref(), Some(${JSON.stringify(writtenSpan)}));
+    assert_eq!(written_spans(&styled, &WrittenSpansParams { span: Some(lasting) }).unwrap(), ${JSON.stringify(writtenSpans)});
     assert_eq!(shown(started(&styled, &StartedParams { at: Some(at) }).unwrap()), ${JSON.stringify(started)});
 }
 

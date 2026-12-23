@@ -2368,6 +2368,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustTimetz',
         '_checkRustTimestamp',
         '_checkRustTimestamptz',
+        '_checkRustInterval',
       ].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
@@ -2812,6 +2813,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustTimetz', typescriptRuntimeHelpersModule('timetz-codec')],
               ['_checkRustTimestamp', typescriptRuntimeHelpersModule('timestamp-codec')],
               ['_checkRustTimestamptz', typescriptRuntimeHelpersModule('timestamptz-codec')],
+              ['_checkRustInterval', typescriptRuntimeHelpersModule('interval-codec')],
             ] as const
           )
             .filter(([module]) => runtimeModules.has(module))
@@ -3230,18 +3232,6 @@ function checkRustPublicArray(value: unknown, name: string, elementType: string,
   }
   return parts.done() ?? _checkRust.finishArrayArguments(args)
 }
-function checkRustPublicInterval(value: object, name: string): _checkRust.IntervalValue | CheckReadFault {
-  if ('infinity' in value && (value.infinity === 1 || value.infinity === -1))
-    return value.infinity === 1 ? _checkRust.makeIntervalValue(2147483647, 2147483647, 9223372036854775807n) : _checkRust.makeIntervalValue(-2147483648, -2147483648, -9223372036854775808n)
-  const months = (value as Record<string, unknown>)['months'], days = (value as Record<string, unknown>)['days'], micros = (value as Record<string, unknown>)['microseconds']
-  if (typeof months !== 'number' || typeof days !== 'number' || typeof micros !== 'bigint') return checkRustInvalid(name)
-  const int32 = (part: number) => Number.isInteger(part) && part >= -2147483648 && part <= 2147483647
-  if (!int32(months) || !int32(days) || micros < -9223372036854775808n || micros > 9223372036854775807n) return checkRustMalformed(name)
-  // The server keeps an infinite interval as every field at its extreme, so a finite one of that
-  // encoding is refused before it is sent.
-  if ((months === 2147483647 && days === 2147483647 && micros === 9223372036854775807n) || (months === -2147483648 && days === -2147483648 && micros === -9223372036854775808n)) return checkRustMalformed(name)
-  return _checkRust.makeIntervalValue(months, days, micros)
-}
 // Public coordinates are numbers; the server's geometric payloads keep each float's exact bits.
 function checkRustFloatBits(value: unknown, name: string): bigint {
   if (typeof value !== 'number') return checkRustInvalid(name)
@@ -3400,10 +3390,10 @@ function checkRustTimetz(row: object, name: string): _checkRust.TimetzValue | Ch
   return checkRustInvalid(name)
 }
 function checkRustInterval(row: object, name: string): _checkRust.IntervalValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.intervalUnknown()
   if (value === null) return _checkRust.intervalNull()
-  if (value && typeof value === 'object') return checkRustPublicInterval(value, name)
+  if (_checkRustInterval.isInterval(value)) return _checkRustInterval.wrapInterval(value)
   return checkRustInvalid(name)
 }
 function checkRustFloat4(row: object, name: string): _checkRust.Float4Value {

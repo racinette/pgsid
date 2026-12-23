@@ -120,14 +120,17 @@ import them. Keep schema-only helpers with their callables.
   clock then the offset. Interval values retain months, days and microseconds;
   comparisons use thirty-day months without changing the stored components.
   Infinity uses PostgreSQL's reserved component triples. Arithmetic preserves
-  component overflow, infinity errors and clock wrapping. Public times hold the
-  payload, which a check wraps as it is; interval inputs use checked payload
-  wrappers rather than host date objects. `clock_fields.rs` makes a time from
+  component overflow, infinity errors and clock wrapping. Public times and
+  intervals hold the payload, which a check wraps as it is. `clock_fields.rs` makes a time from
   integer fields, a count or an offset, refusing what `make_time_value` leaves
   unresolved, and gives a count's fields; `clock_iso.rs` and `date_iso.rs` read
   and write the one ISO 8601 text of the public types, sharing `iso_text.rs`,
   and take no setting; `timestamp_fields.rs` and `timestamp_iso.rs` build the
-  timestamps' on them.
+  timestamps' on them. `interval_fields.rs` folds an interval's parts into its
+  three components, refusing a sum past their widths, and gives its fields and
+  the key that equal intervals share; `interval_iso.rs` holds the ISO 8601
+  duration, which interval input reads after ParseDateTime refuses a text and
+  the public types read alone.
   Date, time, timestamp and interval text follow ParseDateTime and the Decode
   routines step by step, errors in their order included. Where the session zone,
   its abbreviation table, the date order, the IntervalStyle, the deployment's

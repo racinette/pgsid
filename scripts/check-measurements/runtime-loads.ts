@@ -33,6 +33,8 @@ const entries: readonly (readonly [string, string])[] = [
   ['timestamp codec', 'timestamp-codec.js'],
   ['timestamptz', 'pg/timestamptz.js'],
   ['timestamptz codec', 'timestamptz-codec.js'],
+  ['interval', 'pg/interval.js'],
+  ['interval codec', 'interval-codec.js'],
   ['expression conversions', 'expression.js'],
   ['every helper', 'runtime.js'],
   ['the evaluator values alone', 'evaluator/checkruntime/values.js'],

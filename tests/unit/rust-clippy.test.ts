@@ -20,10 +20,16 @@ it('copies, rather than clones, exactly the values types that derive Copy', asyn
     if (file === 'settings.rs') continue
     const source = await readFile(new URL(file, directory), 'utf8')
     for (const match of source.matchAll(/#\[derive\(([^)]*)\)\]\s*pub (?:struct|enum) (\w+)/gu))
-      // The fields a value's accessor gives are no value of a column either.
+      // Nor are the fields a value's accessor gives, or the parts one is made from.
       if (
         match[1]!.split(',').some((item) => item.trim() === 'Copy') &&
-        !['TimeFields', 'TimetzFields', 'TimestampFields'].includes(match[2]!)
+        ![
+          'TimeFields',
+          'TimetzFields',
+          'TimestampFields',
+          'IntervalFields',
+          'IntervalParts',
+        ].includes(match[2]!)
       )
         derived.add(match[2]!)
   }

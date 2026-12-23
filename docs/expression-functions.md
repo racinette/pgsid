@@ -125,11 +125,10 @@ A value that depends on a setting the caller does not give, such as the text of
 a floating-point value without the digit setting, or on the
 database itself, such as the collation's order of texts, is undecided, and the
 call unanswered. That means only the database can compute the value; it is not
-an error in the expression. Dates and timestamps are exchanged as the values they
-are, so one returned, or given as a parameter, waits on no setting by itself.
-TypeScript and Go exchange an interval as text, which depends on the interval
-style there, and a parameter that holds a domain inside a container is read under
-the settings, as the domain's own checks are.
+an error in the expression. Dates, timestamps and intervals are exchanged as the
+values they are, so one returned, or given as a parameter, waits on no setting by
+itself. A parameter that holds a domain inside a container is read under the
+settings, as the domain's own checks are.
 
 ## Results
 

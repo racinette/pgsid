@@ -12,24 +12,6 @@ export function encodeInvalid(name: string, type: string): never {
 export function encodeRefused(name: string, type: string): { readonly refused: string } {
   return { refused: 'Parameter ' + name + ' holds a malformed ' + type + ' value' }
 }
-export function encodedIntervalRefusal(text: string | null): string | null | undefined {
-  if (text === null || text === 'infinity' || text === '-infinity') return null
-  const match = /^([+-]?[0-9]+) mons ([+-]?[0-9]+) days ([+-]?[0-9]+) microseconds$/u.exec(text)
-  if (!match) return undefined
-  const mons = BigInt(match[1]!),
-    days = BigInt(match[2]!),
-    micros = BigInt(match[3]!)
-  if (
-    mons > -2147483648n &&
-    mons < 2147483647n &&
-    days > -2147483648n &&
-    days < 2147483647n &&
-    micros > -9223372036854775808n &&
-    micros < 9223372036854775807n
-  )
-    return null
-  return undefined
-}
 export function encodedLineRefusal(text: string | null): string | null | undefined {
   if (text === null) return null
   const match = /^\{([^,]+),([^,]+),([^}]+)\}$/u.exec(text)
@@ -708,17 +690,7 @@ export function encodeMultirange(
   }
   return '{' + ranges.join(',') + '}'
 }
-// Calendar arithmetic is proleptic Gregorian with astronomical years, as the server's is; output is
-// read in the ISO date style that client libraries already assume.
-export function temporalOutput(type: string, value: string): never {
-  throw new TypeError(
-    'Unexpected ' +
-      type +
-      ' output ' +
-      JSON.stringify(value) +
-      '; generated code reads the ISO DateStyle and the postgres or iso_8601 IntervalStyle',
-  )
-}
+// Calendar arithmetic is proleptic Gregorian with astronomical years, as the server's is.
 export function civilDays(year: number, month: number, day: number): number {
   const shifted = month <= 2 ? year - 1 : year
   const era = Math.floor(shifted / 400)
@@ -829,79 +801,6 @@ export function decodedRow<Row>(read: () => Row): Result<Row, ConversionError> {
     if (error instanceof ConversionError) return { ok: false, error }
     throw error
   }
-}
-export function decodeInterval(value: string | null): unknown {
-  if (value === null) return null
-  if (value === 'infinity') return { infinity: 1 }
-  if (value === '-infinity') return { infinity: -1 }
-  const fraction = (
-    sign: string | undefined,
-    whole: string | undefined,
-    part: string | undefined,
-  ) =>
-    (sign === '-' ? -1n : 1n) *
-    (BigInt(whole ?? 0) * 1000000n + BigInt((part ?? '').padEnd(6, '0')))
-  const postgres =
-    /^(?:([+-]?[0-9]+) years? ?)?(?:([+-]?[0-9]+) mons? ?)?(?:([+-]?[0-9]+) days? ?)?(?:([+-])?([0-9]+):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,6}))?)?$/u.exec(
-      value,
-    )
-  if (postgres && value !== '')
-    return {
-      months: Number(postgres[1] ?? 0) * 12 + Number(postgres[2] ?? 0),
-      days: Number(postgres[3] ?? 0),
-      microseconds:
-        (postgres[4] === '-' ? -1n : 1n) *
-          ((BigInt(postgres[5] ?? 0) * 3600n + BigInt(postgres[6] ?? 0) * 60n) * 1000000n) +
-        fraction(postgres[4], postgres[7], postgres[8]),
-    }
-  const iso =
-    /^P(?:(-?[0-9]+)Y)?(?:(-?[0-9]+)M)?(?:(-?[0-9]+)D)?(?:T(?:(-?[0-9]+)H)?(?:(-?[0-9]+)M)?(?:(-?)([0-9]+)(?:\.([0-9]{1,6}))?S)?)?$/u.exec(
-      value,
-    )
-  if (!iso) return temporalOutput('interval', value)
-  return {
-    months: Number(iso[1] ?? 0) * 12 + Number(iso[2] ?? 0),
-    days: Number(iso[3] ?? 0),
-    microseconds:
-      (BigInt(iso[4] ?? 0) * 3600n + BigInt(iso[5] ?? 0) * 60n) * 1000000n +
-      fraction(iso[6], iso[7], iso[8]),
-  }
-}
-export function encodeInterval(
-  value: unknown,
-  name: string,
-): string | null | { readonly refused: string } {
-  if (value === null || value === undefined) return null
-  if (
-    value &&
-    typeof value === 'object' &&
-    'infinity' in value &&
-    (value.infinity === 1 || value.infinity === -1)
-  )
-    return value.infinity === 1 ? 'infinity' : '-infinity'
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('months' in value) ||
-    !('days' in value) ||
-    !('microseconds' in value) ||
-    typeof value.months !== 'number' ||
-    typeof value.days !== 'number' ||
-    typeof value.microseconds !== 'bigint'
-  )
-    return encodeInvalid(name, 'interval')
-  if (!Number.isSafeInteger(value.months) || !Number.isSafeInteger(value.days))
-    return encodeRefused(name, 'interval')
-  // Under the SQL-standard style a leading minus also negates later unsigned fields.
-  const signed = (part: number | bigint) => (part < 0 ? '' : '+') + part
-  return (
-    signed(value.months) +
-    ' mons ' +
-    signed(value.days) +
-    ' days ' +
-    signed(value.microseconds) +
-    ' microseconds'
-  )
 }
 // Geometric output prints each float the way float8 output does, so every coordinate reads back
 // exactly; input is written in the same notation.

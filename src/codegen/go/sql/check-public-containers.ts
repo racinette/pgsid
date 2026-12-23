@@ -53,13 +53,11 @@ const noteOf = (message: GoExpression): GoExpression =>
   go.composite(go.ident('checkReadNote'), [go.keyValue('message', message)])
 
 // The fixed converters each family's public value goes through, by runtime value type.
-const typedConverters: Readonly<
-  Record<string, { name: string; type?: string; malformable?: boolean }>
-> = {
+const typedConverters: Readonly<Record<string, { name: string; type?: string }>> = {
   DateValue: { name: 'checkPublicDate', type: 'Date' },
   TimestampValue: { name: 'checkPublicTimestamp', type: 'Timestamp' },
   TimestamptzValue: { name: 'checkPublicTimestamptz', type: 'Timestamptz' },
-  IntervalValue: { name: 'checkPublicInterval', type: 'Interval', malformable: true },
+  IntervalValue: { name: 'checkPublicInterval', type: 'Interval' },
   TimeValue: { name: 'checkPublicTime', type: 'Time' },
   TimetzValue: { name: 'checkPublicTimetz', type: 'Timetz' },
   PointValue: { name: 'checkPublicPoint', type: 'Point' },
@@ -310,7 +308,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           ),
         ),
       ])
-      return wrap(typed.malformable ? steps.checked(converted) : converted)
+      return wrap(converted)
     }
     // JSON and JSONB values inside binary containers bypass pgtype.TextValuer in pgx and go
     // through JSONCodec (verbatim for string/[]byte/json.RawMessage, encoding/json.Marshal else).

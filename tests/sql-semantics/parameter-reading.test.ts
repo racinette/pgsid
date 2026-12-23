@@ -19,7 +19,8 @@ import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 const schema = `CREATE DOMAIN tag AS text CONSTRAINT tag_short CHECK (length(VALUE) < 10);
 CREATE DOMAIN small AS int2 CONSTRAINT small_pos CHECK (VALUE > 0);
 CREATE DOMAIN span AS interval CONSTRAINT span_pos CHECK (VALUE > '0');
-CREATE TYPE spanned AS (span interval, n integer);
+CREATE TYPE keyspan AS RANGE (subtype = bytea);
+CREATE TYPE keyed AS (keys keyspan, n integer);
 CREATE TYPE labelled AS (label varchar(5), n integer);
 CREATE TYPE bundle AS (items labelled[], note text, data jsonb);
 CREATE TABLE notes (
@@ -28,7 +29,7 @@ CREATE TABLE notes (
   c text,
   d small,
   e int2 CONSTRAINT e_pos CHECK (e > 0),
-  s spanned CONSTRAINT s_counted CHECK ((s).n > 0)
+  s keyed CONSTRAINT s_counted CHECK ((s).n > 0)
 );
 CREATE TABLE boxes (
   a tag,
@@ -173,7 +174,6 @@ const goTest = `package notes
 import (
 	"context"
 	"errors"
-	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -268,10 +268,10 @@ func TestParameterReading(t *testing.T) {
 		t.Fatal(err)
 	}
 	long := "${long}"
-	// A finite interval of the infinity's own fields, which pgx refuses to send.
-	infinite := pgsid.IntervalOf(math.MaxInt32, math.MaxInt32, math.MaxInt64)
+	// A range whose bound is no bytes, which pgx refuses to send.
+	unbounded := pgsid.RangeOf(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
 	one := int32(1)
-	spanned := public.Spanned{Span: pgsid.NullFromPtr(&infinite), N: pgsid.NullFromPtr(&one)}
+	keyed := public.Keyed{Keys: pgsid.NullFromPtr(&unbounded), N: pgsid.NullFromPtr(&one)}
 	labelled := func(label string) public.Labelled { return public.Labelled{Label: pgsid.NullFromPtr(&label), N: pgsid.NullFromPtr(&one)} }
 	bundle := func(items []public.Labelled, note string) public.Bundle {
 		data, err := pgsid.JSONText[any]("{}")
@@ -301,8 +301,8 @@ func TestParameterReading(t *testing.T) {
 			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: pgsid.NullFromPtr(text("x")), A: pgsid.NullFromPtr(tag("\\x00"))}) }, ""},
 		{"positional", "INSERT INTO notes (c, a) VALUES ($1, $2)", []string{"$1", "$2"}, []any{text("\\x00"), tag(long)},
 			func(q *Queries) error { return q.InsertPositional(ctx, InsertPositionalParams{Param1: pgsid.NullFromPtr(text("\\x00")), Param2: pgsid.NullFromPtr(tag(long))}) }, ""},
-		{"unsent", "INSERT INTO notes (s, a) VALUES ($1, $2)", []string{"s", "a"}, []any{&spanned, tag(long)},
-			func(q *Queries) error { return q.InsertSA(ctx, InsertSAParams{S: pgsid.NullFromPtr(&spanned), A: pgsid.NullFromPtr(tag(long))}) }, "malformed s"},
+		{"unsent", "INSERT INTO notes (s, a) VALUES ($1, $2)", []string{"s", "a"}, []any{&keyed, tag(long)},
+			func(q *Queries) error { return q.InsertSA(ctx, InsertSAParams{S: pgsid.NullFromPtr(&keyed), A: pgsid.NullFromPtr(tag(long))}) }, "malformed s"},
 		{"table check", "INSERT INTO notes (e, d) VALUES ($1, $2)", []string{"e", "d"}, []any{int2(0), small(1)},
 			func(q *Queries) error { return q.InsertED(ctx, InsertEDParams{E: pgsid.NullFromPtr(int2(0)), D: pgsid.NullFromPtr(small(1))}) }, ""},
 		{"stored", "INSERT INTO notes (a, b) VALUES ($1, $2)", []string{"a", "b"}, []any{tag("ok"), text("ok")},

@@ -31,7 +31,6 @@ const scalarCallback = (
     | 'dateRefusal'
     | 'timestampRefusal'
     | 'timestamptzRefusal'
-    | 'encodedIntervalRefusal'
     | 'encodedLineRefusal'
     | 'encodedCircleRefusal'
     | 'encodedPathRefusal'
@@ -381,9 +380,6 @@ export function typescriptParameterParts(
           case 'timestamp':
             readers.add(`${reading.type}Refusal`)
             return scalarCallback(`${reading.type}Refusal`, '22008', [])
-          case 'interval':
-            readers.add('encodedIntervalRefusal')
-            return scalarCallback('encodedIntervalRefusal', '22008', [], 'encodeInterval')
           case 'line':
             readers.add('encodedLineRefusal')
             return scalarCallback('encodedLineRefusal', '22P02', [], 'encodeLine')

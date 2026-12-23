@@ -85,3 +85,12 @@ func wrapTimestampCodec(m *pgtype.Map, oid uint32, containers [][2]uint32, wrap 
 		m.RegisterType(&pgtype.Type{Name: held.Name, OID: held.OID, Codec: codec})
 	}
 }
+
+// The simple protocol has no parameter type to plan by, so pgx sends these values as their text.
+func codecText(codec pgtype.Codec, oid uint32, value any) (pgtype.Text, error) {
+	text, err := codec.PlanEncode(nil, oid, pgtype.TextFormatCode, value).Encode(value, nil)
+	if err != nil {
+		return pgtype.Text{}, err
+	}
+	return pgtype.Text{String: string(text), Valid: true}, nil
+}

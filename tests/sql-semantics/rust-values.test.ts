@@ -86,7 +86,7 @@ async fn main() {
                 instant: Some(instant),
                 local: Some(local),
                 day: Some(day),
-                gap: Some(Interval::Finite { months: 14, days: -3, microseconds: 3_600_000_001 }),
+                gap: Some(Interval::of(14, -3, 3_600_000_001)),
                 span: Some(Range::Bounds { lower: Bound::Excluded(1), upper: Bound::Included(9) }),
                 stamps: Some(Range::Bounds { lower: Bound::Included(Timestamptz::NEG_INFINITY), upper: Bound::Unbounded }),
                 many: Some(Multirange(vec![
@@ -113,7 +113,7 @@ async fn main() {
                 id: 2,
                 feeling: None, couple: Some(Pair { left_side: None, label: None }), amount: None, nested: None,
                 instant: Some(Timestamptz::INFINITY), local: Some(Timestamp::NEG_INFINITY), day: Some(Date::INFINITY),
-                gap: Some(Interval::NegInfinity), span: Some(Range::Empty), stamps: None, many: Some(Multirange(vec![])),
+                gap: Some(Interval::NEG_INFINITY), span: Some(Range::Empty), stamps: None, many: Some(Multirange(vec![])),
                 doc: Some(Json::from_text("null").unwrap()), plain: None, items: Some(vec![]), words: None, flag: false,
             },
             vec![

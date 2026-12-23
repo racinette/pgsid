@@ -59,22 +59,29 @@ the generated queries prepared or registered, where pgx alone stops at the year
 
 ## Intervals
 
-An interval is a struct whose fields are unexported, built from months, days and
-microseconds, or one of the two infinities. It is read only through methods that
-report whether it is finite before handing out its parts, which it keeps apart,
-as the server does, since a month has no fixed number of days and a day no fixed
-number of microseconds across a time-zone change. Its zero value is the empty
-interval.
+An interval is a struct around the server's three counts, unexported: months,
+days and microseconds, which stay apart since a month has no fixed number of days
+and a day no fixed number of microseconds across a time-zone change. Its zero
+value is the empty interval. The two infinities are the counts at their extremes,
+as the server keeps them, and give no counts back. An interval is made from its
+parts, years to microseconds, which fold into the counts; from the counts, which
+nothing refuses; from a Go duration; or from an ISO 8601 duration, the text it
+prints. What the server refuses is returned as an error with its SQLSTATE and
+message, and a form of each panics instead.
+
+`==` does not compile on intervals, nor on what holds one, since equal intervals
+can hold different counts: the server reckons a month as thirty days and a day as
+24 hours. Equality and order are methods and give the server's answer, a key is
+the same string for equal intervals and serves a map, and a separate test tells
+apart equal intervals of different counts.
 
 It implements pgx's typed scanner and valuer interfaces, so pgx moves it in its
 binary format without any registration, and in the text format of the simple
 protocol. That text follows the session's interval style, and is read from the
 server's default style and from the ISO 8601 style, the one its own text form
-and JSON use; the other styles are refused rather than misread. PostgreSQL
-stores an infinite interval as every field at its extreme, so a finite interval
-holding exactly those fields is refused before it is sent. A NULL needs the null
-wrapper around a value of any of these types; scanning one into the value itself
-is an error.
+and JSON use; the other styles are refused rather than misread. A NULL needs the
+null wrapper around a value of any of these types; scanning one into the value
+itself is an error.
 
 ## Geometric shapes
 

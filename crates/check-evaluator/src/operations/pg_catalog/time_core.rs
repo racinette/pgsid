@@ -1,4 +1,5 @@
-fn interval_special(value: IntervalPayload) -> i32 {
+// 1 for infinity, -1 for -infinity and 0 for a finite interval.
+pub fn interval_special(value: IntervalPayload) -> i32 {
     if value.months == 2147483647
         && value.days == 2147483647
         && value.time == 9223372036854775807i64
@@ -22,30 +23,39 @@ fn clock_order(left: i64, right: i64) -> i32 {
     }
     0
 }
+// What a finite interval compares by: its length in whole days, a month being thirty and a day
+// twenty-four hours, and the microseconds of a day beyond them.
+#[derive(Clone, Copy)]
+pub struct IntervalSpan {
+    pub days: i64,
+    pub microseconds: i64,
+}
+pub fn interval_length(value: IntervalPayload) -> IntervalSpan {
+    let mut days =
+        (value.months as i64) * 30i64 + (value.days as i64) + value.time / 86400000000i64;
+    let mut microseconds = value.time % 86400000000i64;
+    if microseconds < 0i64 {
+        days = days - 1i64;
+        microseconds = microseconds + 86400000000i64;
+    };
+    IntervalSpan {
+        days: days,
+        microseconds: microseconds,
+    }
+}
 fn interval_order(left: IntervalPayload, right: IntervalPayload) -> i32 {
     let a_special = interval_special(left);
     let b_special = interval_special(right);
     if a_special != 0 || b_special != 0 {
         return clock_order(a_special as i64, b_special as i64);
     }
-    let mut a_days = (left.months as i64) * 30i64 + (left.days as i64) + left.time / 86400000000i64;
-    let mut b_days =
-        (right.months as i64) * 30i64 + (right.days as i64) + right.time / 86400000000i64;
-    let mut a_remainder = left.time % 86400000000i64;
-    let mut b_remainder = right.time % 86400000000i64;
-    if a_remainder < 0i64 {
-        a_days = a_days - 1i64;
-        a_remainder = a_remainder + 86400000000i64;
-    };
-    if b_remainder < 0i64 {
-        b_days = b_days - 1i64;
-        b_remainder = b_remainder + 86400000000i64;
-    };
-    let days = clock_order(a_days, b_days);
+    let a = interval_length(left);
+    let b = interval_length(right);
+    let days = clock_order(a.days, b.days);
     if days != 0 {
         return days;
     }
-    clock_order(a_remainder, b_remainder)
+    clock_order(a.microseconds, b.microseconds)
 }
 // time + zone * USECS_PER_SEC as the server computes it, wrapping past the int64 range: a value
 // read across the elements of an array can be any bits.

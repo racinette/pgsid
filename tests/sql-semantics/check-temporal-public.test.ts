@@ -8,7 +8,9 @@ import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 
-const { date, time, timetz, timestamp, timestamptz } = await publicValueConstructors()
+const { date, time, timetz, timestamp, timestamptz, interval } = await publicValueConstructors()
+// The counts that stand for infinity.
+const infinite = interval(2147483647, 2147483647, 9223372036854775807n)
 
 const schema = `CREATE DOMAIN workday AS date CHECK (extract(isodow FROM VALUE) < 6);
 CREATE TABLE windows (
@@ -55,11 +57,11 @@ const cases: Record<string, unknown>[] = [
   { zoned: timetz(7_200_000_000n, 3_600) },
   { zoned: timetz(7_200_000_000n, 7_200) },
   { zoned: timetz(0n, -7_200) },
-  { span: { months: 11, days: 30, microseconds: 0n } },
-  { span: { months: 12, days: 0, microseconds: 0n } },
-  { span: { months: 0, days: -1, microseconds: 1n } },
-  { span: { months: 0, days: 0, microseconds: -86_400_000_000n } },
-  { span: { infinity: 1 } },
+  { span: interval(11, 30, 0n) },
+  { span: interval(12, 0, 0n) },
+  { span: interval(0, -1, 1n) },
+  { span: interval(0, 0, -86_400_000_000n) },
+  { span: infinite },
   { office: date('2026-11-06') },
   { office: date('2026-11-07') },
 ]
@@ -157,12 +159,13 @@ describe('temporal CHECKs on public TypeScript values', () => {
       )
     expect(results({ day: date('1999-12-31') })['modern_day']).toEqual({ ok: true, value: false })
     expect(results({ day: date('2000-01-01') })['modern_day']).toEqual({ ok: true, value: true })
-    expect(results({ span: { infinity: 1 } })['short_span']).toEqual({ ok: true, value: false })
+    expect(results({ span: infinite })['short_span']).toEqual({ ok: true, value: false })
     expect(results({})['modern_day']).toMatchObject({
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
     expect(() => results({ day: new Date() })).toThrow(TypeError)
+    expect(() => results({ span: { months: 1, days: 0, microseconds: 0n } })).toThrow(TypeError)
     expect(() => results({ instant: timestamp(1n) })).toThrow(TypeError)
     expect(() => results({ instant: '2026-11-07T00:00:00Z' })).toThrow(TypeError)
   })

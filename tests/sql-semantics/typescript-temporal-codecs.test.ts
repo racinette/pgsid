@@ -11,7 +11,9 @@ import { succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 
-const { date, time, timetz, timestamp, timestamptz } = await publicValueConstructors()
+const { date, time, timetz, timestamp, timestamptz, interval } = await publicValueConstructors()
+// The counts that stand for infinity.
+const infinite = interval(2147483647, 2147483647, 9223372036854775807n)
 
 const schema = `CREATE TABLE moments (
   id integer PRIMARY KEY, day date, local timestamp, instant timestamptz, clock time, zoned timetz,
@@ -43,7 +45,7 @@ const cases: {
       instant: timestamptz(0n),
       clock: time(1n),
       zoned: timetz(47_655_000_001n, 19_815),
-      span: { months: 14, days: -3, microseconds: 14_706_000_007n },
+      span: interval(14, -3, 14_706_000_007n),
       instants: [timestamptz(-1n), null, timestamptz('infinity')],
     },
     day: '2026-11-07',
@@ -60,7 +62,7 @@ const cases: {
       instant: timestamptz(9_224_318_015_999_999_999n),
       clock: time(86_400_000_000n),
       zoned: timetz(0n, -57_540),
-      span: { months: 0, days: 0, microseconds: -9_223_372_036_854_775_807n },
+      span: interval(0, 0, -9_223_372_036_854_775_807n),
       instants: [],
     },
     day: '4714-11-24 BC',
@@ -77,7 +79,7 @@ const cases: {
       instant: timestamptz(-210_866_803_200_000_000n),
       clock: null,
       zoned: null,
-      span: { infinity: 1 },
+      span: infinite,
       instants: null,
     },
     day: '5874897-12-31',
@@ -94,7 +96,7 @@ const cases: {
       instant: timestamptz('-infinity'),
       clock: time(0n),
       zoned: timetz(86_400_000_000n, 0),
-      span: { months: 0, days: 0, microseconds: 0n },
+      span: interval(0, 0, 0n),
       instants: [timestamptz(1_793_000_000_000_000n)],
     },
     day: '0001-02-29 BC',
@@ -111,7 +113,7 @@ const cases: {
       instant: timestamptz(-62_135_596_800_000_001n),
       clock: null,
       zoned: null,
-      span: { months: -2_147_483_647, days: 2_147_483_647, microseconds: 1n },
+      span: interval(-2_147_483_647, 2_147_483_647, 1n),
       instants: null,
     },
     day: 'infinity',
@@ -230,7 +232,7 @@ describe('TypeScript temporal codecs', () => {
           shown(moment),
         )
       await db.exec("SET intervalstyle = 'sql_standard'")
-      await expect(runtime['getMoment']!(queryable, { id: 1 })).rejects.toThrow(/IntervalStyle/u)
+      await expect(runtime['getMoment']!(queryable, { id: 1 })).rejects.toThrow(/intervalStyle/u)
       await db.exec("RESET intervalstyle; SET datestyle = 'SQL, DMY'")
       await expect(runtime['getMoment']!(queryable, { id: 1 })).rejects.toThrow(/dateStyle/iu)
     } finally {
@@ -271,7 +273,8 @@ describe('TypeScript temporal codecs', () => {
       ['clock', { microseconds: 1n }],
       ['zoned', { microseconds: 1n, offsetSeconds: 0 }],
       ['zoned', time(1n)],
-      ['span', { months: 1.5, days: 0, microseconds: 0n }],
+      ['span', { months: 1, days: 0, microseconds: 0n }],
+      ['span', 'P1M'],
     ] as const)
       await expect(
         runtime['insertMoment']!(queryable, { ...base, [column]: value }),

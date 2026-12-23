@@ -412,7 +412,7 @@ export function payload(
     case 'TimestamptzValue':
       return checks('timestamptz', reference)
     case 'IntervalValue':
-      return checks('interval', reference)
+      return wrap('interval', reference)
     case 'TimeValue':
       return wrap('time', reference)
     case 'TimetzValue':

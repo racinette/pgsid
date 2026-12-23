@@ -89,6 +89,7 @@ describe('CHECK input nullness', () => {
   let timetz: (microseconds: bigint, offsetSeconds: number) => unknown
   let timestamp: Awaited<ReturnType<typeof publicValueConstructors>>['timestamp']
   let timestamptz: typeof timestamp
+  let interval: Awaited<ReturnType<typeof publicValueConstructors>>['interval']
 
   beforeAll(async () => {
     pg = await PGlite.create()
@@ -236,7 +237,7 @@ describe('CHECK input nullness', () => {
     ).evaluatePublicNullInputsChecks
     runtime = await import(pathToFileURL(join(directory, 'js/checks-rust/checks.js')).href)
     internal = internalCheckRows(ts.checks, runtime)
-    ;({ numeric, uuid, date, time, timetz, timestamp, timestamptz } =
+    ;({ numeric, uuid, date, time, timetz, timestamp, timestamptz, interval } =
       await publicValueConstructors())
 
     for (const nulls of ['structs']) {
@@ -432,7 +433,7 @@ fn nullness() {
       for (const name of ['duration', 'domain_duration', 'clock', 'zoned_clock', 'domain_clock']) {
         if (portable[name] === undefined || portable[name] === null) continue
         portable[name] = name.includes('duration')
-          ? { months: 0, days: 0, microseconds: 3_600_000_000n }
+          ? interval(0, 0, 3_600_000_000n)
           : name === 'clock'
             ? time(43_200_000_000n)
             : timetz(43_200_000_000n, 7200)
@@ -492,10 +493,7 @@ fn nullness() {
 
   it('preserves clock and interval payload states and rejects malformed known payloads', () => {
     const zone = [{ kind: 'Value', value: { time: 0n, zone: 2147483648 } }]
-    const months = [
-      { months: 2147483648, days: 0, microseconds: 0n },
-      { kind: 'Value', value: { time: 0n, months: 2147483648, days: 0 } },
-    ]
+    const months = [{ kind: 'Value', value: { time: 0n, months: 2147483648, days: 0 } }]
     const malformed: Record<string, object[]> = {
       clock: [{ microseconds: -1 }, { kind: 'Value', value: -1n }],
       zoned_clock: zone,
@@ -537,6 +535,11 @@ fn nullness() {
     // The fields of a zoned time are no value of it.
     for (const name of ['zoned_clock', 'domain_clock'])
       expect(() => evaluate({ [name]: { microseconds: 0n, offsetSeconds: 0 } }), name).toThrow(
+        TypeError,
+      )
+    // Nor are an interval's counts.
+    for (const name of ['duration', 'domain_duration'])
+      expect(() => evaluate({ [name]: { months: 1, days: 0, microseconds: 0n } }), name).toThrow(
         TypeError,
       )
   })

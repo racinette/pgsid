@@ -5442,14 +5442,11 @@ func checkRustTimetz[T any](field checkOptional[T]) checkruntime.TimetzValue {
   if value, ok := any(field.value).(checkruntime.TimetzValue); ok { return value }
   return checkruntime.TimetzUnresolved(2)
 }
-func checkRustInterval[T any](field checkOptional[T]) (checkruntime.IntervalValue, bool) {
-  if !field.set { return checkruntime.IntervalUnknown(), true }
-  if field.null { return checkruntime.IntervalNull(), true }
-  if value, ok := any(field.value).(checkruntime.IntervalValue); ok {
-    if value.Kind == checkruntime.IntervalValueValue && (value.Value.Months < -2147483648 || value.Value.Months > 2147483647 || value.Value.Days < -2147483648 || value.Value.Days > 2147483647) { return checkruntime.IntervalValue{}, false }
-    return value, true
-  }
-  return checkruntime.IntervalUnresolved(2), true
+func checkRustInterval[T any](field checkOptional[T]) checkruntime.IntervalValue {
+  if !field.set { return checkruntime.IntervalUnknown() }
+  if field.null { return checkruntime.IntervalNull() }
+  if value, ok := any(field.value).(checkruntime.IntervalValue); ok { return value }
+  return checkruntime.IntervalUnresolved(2)
 }
 func checkRustTimestamp[T any](field checkOptional[T]) checkruntime.TimestampValue {
   if !field.set { return checkruntime.TimestampUnknown() }

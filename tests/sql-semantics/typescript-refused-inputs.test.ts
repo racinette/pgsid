@@ -10,10 +10,8 @@ import { typescriptSettings } from '../support/expression-settings.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // A value its TypeScript type allows that no driver sends, such as a fractional integer, a lone
-// surrogate in text, an interval of fractional months or of the infinity's own fields, or a
-// polygon without points, is returned as
-// an error, as a Go value its type allows and the server cannot read is. A value its type rules
-// out is still a type error. A domain column's parameter meets its domain's checks before the
+// surrogate in text or a polygon without points, is returned as an error, as a Go value its type
+// allows and the server cannot read is. A value its type rules out is still a type error. A domain column's parameter meets its domain's checks before the
 // query is sent, also where a mapping gives the column a JSON Schema's type and where no schema
 // output is generated.
 const schema = `CREATE DOMAIN positive AS integer CONSTRAINT positive_value CHECK (VALUE > 0);
@@ -151,8 +149,6 @@ describe('the schema-level CHECK API', () => {
     const checks = await load()
     for (const [input, value] of [
       ['label', 'a\ud800'],
-      ['span', { months: 1.5, days: 0, microseconds: 0n }],
-      ['span', { months: 2147483647, days: 2147483647, microseconds: 9223372036854775807n }],
       ['area', { points: [] }],
       ['counts', [1, 2.5]],
       ['amount', 1.5],
@@ -175,6 +171,8 @@ describe('the schema-level CHECK API', () => {
       ['day', '2000-01-01'],
       ['clock', { microseconds: 0n }],
       ['clock', '00:00:00'],
+      ['span', { months: 1, days: 0, microseconds: 0n }],
+      ['span', 'P1M'],
       ['area', '((0,0))'],
     ] as const)
       expect(() => checks['evaluatePublicItemsChecks']!({ [input]: value }), input).toThrow(
@@ -262,16 +260,15 @@ describe('generated queries', () => {
       })
       expect(note.sent.count).toBe(0)
     }
-    const day = counted()
-    const span = { months: 0.5, days: 0, microseconds: 0n }
-    expect(await insertDay(day.db, { id: 1, day: null, clock: null, span })).toEqual({
-      ok: false,
-      error: expect.objectContaining({ kind: 'conversion' }),
-    })
-    expect([label.sent.count, day.sent.count]).toEqual([0, 0])
+    expect(label.sent.count).toBe(0)
     // A value its type rules out is still a type error.
+    const day = counted()
     await expect(noteItem(counted().db, { id: '1', note: 'a' })).rejects.toThrow(TypeError)
-    for (const typed of [{ day: '2000-01-01' }, { clock: { microseconds: 0n } }])
+    for (const typed of [
+      { day: '2000-01-01' },
+      { clock: { microseconds: 0n } },
+      { span: { months: 1, days: 0, microseconds: 0n } },
+    ])
       await expect(
         insertDay(day.db, { id: 1, day: null, clock: null, span: null, ...typed }),
       ).rejects.toThrow(TypeError)

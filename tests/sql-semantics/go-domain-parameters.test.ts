@@ -10,9 +10,10 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 
 // A domain over a composite whose fields hold values a Go type allows that no server input reads:
-// a polygon without points, which the server refuses reading it, and a finite interval of the
-// infinity's own fields, which pgx refuses to send.
-const schema = `CREATE TYPE address AS (street text, number integer, area polygon, span interval);
+// a polygon without points, which the server refuses reading it, and a range whose bound is no
+// bytes, which pgx refuses to send.
+const schema = `CREATE TYPE keyspan AS RANGE (subtype = bytea);
+CREATE TYPE address AS (street text, number integer, area polygon, keys keyspan);
 CREATE DOMAIN numbered AS address CHECK ((VALUE).number > 0);
 CREATE TABLE people (id integer PRIMARY KEY, mail numbered);
 `
@@ -32,7 +33,6 @@ const goTest = `package people
 import (
 	"context"
 	"errors"
-	"math"
 	"os"
 	"testing"
 
@@ -67,22 +67,22 @@ func TestDomainParameters(t *testing.T) {
 	if err := pgsidpgx.RegisterTypes(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
-	infinite := pgsid.IntervalOf(math.MaxInt32, math.MaxInt32, math.MaxInt64)
+	unbounded := pgsid.RangeOf(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
 	polygon := "22P03 invalid number of points in external \\"polygon\\" value"
 	for _, c := range []struct {
 		name   string
 		number int32
 		area   *pgsid.Polygon
-		span   *pgsid.Interval
+		keys   *pgsid.Range[[]byte]
 		server string
 	}{
 		{"empty polygon, failing check", 0, &pgsid.Polygon{}, nil, polygon},
 		{"empty polygon", 1, &pgsid.Polygon{}, nil, polygon},
-		{"infinite interval, failing check", 0, nil, &infinite, "unsent"},
-		{"infinite interval", 1, nil, &infinite, "unsent"},
+		{"bound of nothing, failing check", 0, nil, &unbounded, "unsent"},
+		{"bound of nothing", 1, nil, &unbounded, "unsent"},
 	} {
 		number := c.number
-		value := public.Numbered{Number: pgsid.NullFromPtr(&number), Area: pgsid.NullFromPtr(c.area), Span: pgsid.NullFromPtr(c.span)}
+		value := public.Numbered{Number: pgsid.NullFromPtr(&number), Area: pgsid.NullFromPtr(c.area), Keys: pgsid.NullFromPtr(c.keys)}
 		_, err := conn.Exec(ctx, "INSERT INTO people (id, mail) VALUES ($1, $2)", int32(1), value)
 		var pgErr *pgconn.PgError
 		got := "stored"

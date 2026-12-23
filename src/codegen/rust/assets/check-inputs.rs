@@ -885,15 +885,6 @@ pub fn timestamptz(value: &::pgsid::Timestamptz) -> TimestamptzValue {
     }
 }
 
-/// The server keeps an infinite interval as every field at its extreme.
-pub fn interval(value: &::pgsid::Interval) -> IntervalValue {
-    match value {
-        ::pgsid::Interval::Infinity => make_interval_value(i32::MAX, i32::MAX, i64::MAX),
-        ::pgsid::Interval::NegInfinity => make_interval_value(i32::MIN, i32::MIN, i64::MIN),
-        ::pgsid::Interval::Finite { months, days, microseconds } => make_interval_value(*months, *days, *microseconds),
-    }
-}
-
 fn bits(value: f64) -> i64 {
     value.to_bits() as i64
 }

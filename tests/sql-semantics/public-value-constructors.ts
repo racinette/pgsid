@@ -5,6 +5,7 @@ export type PublicJson = { readonly text: string; value(): unknown }
 export type PublicUuid = { toString(): string }
 export type PublicDate = { toString(): string }
 export type PublicTimestamp = { toString(): string }
+export type PublicInterval = { toString(): string }
 export type PublicTime = { readonly microseconds: bigint; toString(): string }
 export type PublicTimetz = {
   readonly microseconds: bigint
@@ -13,8 +14,8 @@ export type PublicTimetz = {
 }
 
 // The constructors of the public values that are not plain data: numerics, uuids, dates, times,
-// timestamps and JSON containers, from the runtime package generated code imports, for suites that call the generated CHECK API
-// without building a project.
+// timestamps, intervals and JSON containers, from the runtime package generated code imports, for
+// suites that call the generated CHECK API without building a project.
 export async function publicValueConstructors(): Promise<{
   numeric(value: string | bigint): PublicNumeric
   json(value: unknown): PublicJson
@@ -26,6 +27,7 @@ export async function publicValueConstructors(): Promise<{
   // Both by their count of microseconds since 1970-01-01 00:00:00, at no zone and at UTC.
   timestamp(microseconds: bigint | 'infinity' | '-infinity'): PublicTimestamp
   timestamptz(microseconds: bigint | 'infinity' | '-infinity'): PublicTimestamp
+  interval(months: number, days: number, microseconds: bigint): PublicInterval
 }> {
   const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric: { must(value: string | bigint): PublicNumeric }
@@ -52,6 +54,11 @@ export async function publicValueConstructors(): Promise<{
   const { unwrapTimestamptz } = (await import(typescriptRuntimeModule('timestamptz-codec'))) as {
     unwrapTimestamptz(count: bigint): PublicTimestamp
   }
+  const { interval } = (await import(typescriptRuntimeModule('pg/interval'))) as {
+    interval: {
+      of: { must(months: number, days: number, microseconds: bigint): PublicInterval }
+    }
+  }
   // The server's count, from 2000-01-01, whose ends are the infinities.
   const stored = (microseconds: bigint | 'infinity' | '-infinity'): bigint =>
     microseconds === 'infinity'
@@ -72,5 +79,6 @@ export async function publicValueConstructors(): Promise<{
       timetz.of.must(time.fromMicroseconds.must(microseconds), offsetSeconds),
     timestamp: (microseconds) => unwrapTimestamp(stored(microseconds)),
     timestamptz: (microseconds) => unwrapTimestamptz(stored(microseconds)),
+    interval: (months, days, microseconds) => interval.of.must(months, days, microseconds),
   }
 }

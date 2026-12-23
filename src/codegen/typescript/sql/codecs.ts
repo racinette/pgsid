@@ -76,8 +76,7 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Timestamptz: '_PgsidPg.Timestamptz',
   Time: '_PgsidPg.Time',
   Timetz: '_PgsidPg.Timetz',
-  Interval:
-    '{ readonly months: number; readonly days: number; readonly microseconds: bigint } | { readonly infinity: 1 | -1 }',
+  Interval: '_PgsidPg.Interval',
   Point: point,
   Line: '{ readonly a: number; readonly b: number; readonly c: number }',
   Lseg: `{ readonly start: ${point}; readonly end: ${point} }`,
@@ -427,7 +426,6 @@ export type ParameterInputReading =
   | { readonly kind: 'accepts' }
   | { readonly kind: 'date' }
   | { readonly kind: 'timestamp'; readonly type: 'timestamp' | 'timestamptz' }
-  | { readonly kind: 'interval' }
   | { readonly kind: 'line' }
   | { readonly kind: 'circle' }
   | { readonly kind: 'path' }
@@ -462,15 +460,15 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   cidin: { kind: 'accepts' },
   float4in: { kind: 'accepts' },
   // A uuid, a numeric and a clock are made by their constructors, which read them as the server
-  // does.
+  // does, and any three counts are an interval.
   uuid_in: { kind: 'accepts' },
   numeric_in: { kind: 'accepts' },
   time_in: { kind: 'accepts' },
   timetz_in: { kind: 'accepts' },
+  interval_in: { kind: 'accepts' },
   date_in: { kind: 'date' },
   timestamp_in: { kind: 'timestamp', type: 'timestamp' },
   timestamptz_in: { kind: 'timestamp', type: 'timestamptz' },
-  interval_in: { kind: 'interval' },
   line_in: { kind: 'line' },
   circle_in: { kind: 'circle' },
   path_in: { kind: 'path' },

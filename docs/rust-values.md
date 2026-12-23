@@ -56,11 +56,24 @@ text.
 
 ## Intervals
 
-An interval is an enum of a finite value and the two infinities, so infinity is
-a value of its own. A finite interval keeps its months, days and microseconds
-apart, as the server does, since a month has no fixed number of days and a day
-no fixed number of microseconds across a time-zone change. One holding the
-encoding of an infinity, which the server cannot store, is refused when written.
+An interval holds the server's three counts, private: months, days and
+microseconds, which stay apart since a month has no fixed number of days and a
+day no fixed number of microseconds across a time-zone change. The two
+infinities are constants, which the server keeps as the counts at their
+extremes, and give no count. An interval is made from its parts, years to
+microseconds, which fold into the counts and are refused where the server
+refuses them; from the counts, which nothing refuses; or from an ISO 8601
+duration, the text it displays, whose fields can each have a sign. No other text
+is read, since how the server reads one can depend on the session. It gives back
+the counts, and the fields the server prints it by.
+
+Equality, order and hash are the server's, which reckon a month as thirty days
+and a day as 24 hours, so intervals that differ can be equal, and an ordered or
+hashed set holds one of them. A separate test compares the counts. The key is no
+text of the interval, as other types' keys are, but the reckoned time, the same
+in every target. JSON holds the text as a string. An interval of microseconds
+alone converts to and from chrono's duration under the `chrono` feature; one of
+months or days gives none.
 
 ## Numerics
 

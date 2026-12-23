@@ -29,6 +29,7 @@ const payloadTypes: ReadonlySet<string> = new Set([
   'pg_catalog.date',
   'pg_catalog."timestamp"',
   'pg_catalog.timestamptz',
+  'pg_catalog."interval"',
 ])
 
 // An expression function as the generated code evaluates it: the value computed from the
@@ -286,7 +287,11 @@ export const holdsPayload = (
 
 // The style a container of them is written in, which the generated code's codecs read and write:
 // the session's would change the text and not the value it stands for.
-const payloadStyle: readonly string[] = ['DateStyle=ISO, YMD', 'TimeZone=UTC']
+const payloadStyle: readonly string[] = [
+  'DateStyle=ISO, YMD',
+  'TimeZone=UTC',
+  'IntervalStyle=postgres',
+]
 const payloadInputStyle: readonly string[] = [
   ...payloadStyle,
   'timezone_abbreviations=Default',

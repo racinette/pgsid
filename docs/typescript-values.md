@@ -34,8 +34,11 @@ timestamp and a timestamp with time zone are frozen values of a class each, hold
 the server's count of microseconds, infinities included. A timestamp gives its
 fields; an instant gives the microseconds since the Unix epoch, as a numeric, and
 is made from them, from a JavaScript date, from ISO 8601 text with an offset, or
-from any text by the settings the call is given. An interval keeps its months, days
-and microseconds apart as the server does, an infinite one a value of its own.
+from any text by the settings the call is given. An interval is a frozen value too,
+whose months, days and microseconds stay apart as the server keeps them. It is
+made from its parts, from those counts, or from an ISO 8601 duration, the text it
+prints. A month equals thirty days and a day 24 hours, so equal intervals can
+differ: they share a key, and a separate test tells them apart.
 Geometric values are objects of exact float coordinates. A JSON value is a
 container of the server's JSON text, `PgsidJson<T>`: `text` is that text,
 exactly, and `value()` parses it with `JSON.parse` on first use, so numbers

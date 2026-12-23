@@ -33,7 +33,6 @@ const goMalformableAdapters: ReadonlySet<string> = new Set([
   'checkRustInt2',
   'checkRustInt4',
   'checkRustInt8',
-  'checkRustInterval',
   'checkRustJson',
   'checkRustJsonb',
   'checkRustJsonpath',
@@ -223,19 +222,7 @@ func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzVal
   checkPublicInterval: {
     values: ['Interval'],
     dependencies: [],
-    source: `// The server keeps an infinite interval as every field at its extreme; a finite interval of that
-// encoding is refused before it is sent.
-func checkPublicInterval(value pgsid.Interval) (checkruntime.IntervalValue, bool) {
-  months, days, micros, finite := value.Parts()
-  if !finite {
-    if value.Infinity() > 0 { return checkruntime.MakeIntervalValue(2147483647, 2147483647, 9223372036854775807), true }
-    return checkruntime.MakeIntervalValue(-2147483648, -2147483648, -9223372036854775808), true
-  }
-  if (months == 2147483647 && days == 2147483647 && micros == 9223372036854775807) || (months == -2147483648 && days == -2147483648 && micros == -9223372036854775808) {
-    return checkruntime.IntervalValue{}, false
-  }
-  return checkruntime.MakeIntervalValue(int(months), int(days), micros), true
-}`,
+    source: `func checkPublicInterval(value pgsid.Interval) checkruntime.IntervalValue { return pgsid.WrapInterval(value) }`,
   },
   checkPublicTime: {
     values: ['Time'],
@@ -1057,7 +1044,7 @@ export function goCheckPublicConversion(
     case 'TimestamptzValue':
       return named('checkPublicTimestamptz')
     case 'IntervalValue':
-      return { ...named('checkPublicInterval'), malformable: true }
+      return named('checkPublicInterval')
     case 'TimeValue':
       return named('checkPublicTime')
     case 'TimetzValue':

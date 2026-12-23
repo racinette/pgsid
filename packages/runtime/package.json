@@ -83,6 +83,10 @@
       "types": "./dist/pg/timestamptz.d.ts",
       "default": "./dist/pg/timestamptz.js"
     },
+    "./pg/interval": {
+      "types": "./dist/pg/interval.d.ts",
+      "default": "./dist/pg/interval.js"
+    },
     "./pg/collation": {
       "types": "./dist/pg/collation.d.ts",
       "default": "./dist/pg/collation.js"

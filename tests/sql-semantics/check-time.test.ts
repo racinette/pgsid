@@ -405,8 +405,7 @@ describe('time, timetz and interval CHECK values', () => {
           bigint | { time: bigint; zone: number } | { time: bigint; days: number; months: number }
         if (typeof payload === 'bigint') return temporal.time(payload)
         if (index === 1 && 'zone' in payload) return temporal.timetz(payload.time, 0 - payload.zone)
-        if ('days' in payload)
-          return { months: payload.months, days: payload.days, microseconds: payload.time }
+        if ('days' in payload) return temporal.interval(payload.months, payload.days, payload.time)
         throw new Error('unexpected clock payload')
       })
       const wrapped = { local_time: localTime, zoned_time: zonedTime, span: interval }
@@ -447,7 +446,7 @@ describe('time, timetz and interval CHECK values', () => {
       expect(item.result).toMatchObject({ ok: false, error: { kind: 'database' } })
     const midnight = temporal.time(0n)
     const zonedMidnight = temporal.timetz(0n, 0)
-    const zeroSpan = { months: 0, days: 0, microseconds: 0n }
+    const zeroSpan = temporal.interval(0, 0, 0n)
     // The valid neighbours decide the check, so each invalid input below is what leaves it open.
     expect(
       evaluate({ local_time: midnight, zoned_time: zonedMidnight, span: zeroSpan }).find(

@@ -81,9 +81,9 @@ const publicScalars = {
     [0n, -7200],
   ],
   'pg_catalog."interval"': [
-    { months: 0, days: 0, microseconds: 0n },
-    { months: 1, days: 0, microseconds: 0n },
-    { months: 0, days: 60, microseconds: 0n },
+    [0, 0, 0n],
+    [1, 0, 0n],
+    [0, 60, 0n],
   ],
   'pg_catalog.money': [],
   'pg_catalog."char"': ['', 'A', '\\377'],
@@ -298,7 +298,11 @@ it('validates public scalar range payloads, compiled support and snapshots indep
                   ? publicScalars[backend.type]!.map((value) =>
                       constructors.timetz(...(value as [bigint, number])),
                     )
-                  : publicScalars[backend.type]!
+                  : backend.type === 'pg_catalog."interval"'
+                    ? publicScalars[backend.type]!.map((value) =>
+                        constructors.interval(...(value as [number, number, bigint])),
+                      )
+                    : publicScalars[backend.type]!
       const publicRow = {
           v: span(pa, pb),
           w: span(pb, pc),

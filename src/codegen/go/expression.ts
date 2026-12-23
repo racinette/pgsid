@@ -230,6 +230,7 @@ const payloadNames: Readonly<Record<string, string>> = {
   'pg_catalog.date': 'Date',
   'pg_catalog."timestamp"': 'Timestamp',
   'pg_catalog.timestamptz': 'Timestamptz',
+  'pg_catalog."interval"': 'Interval',
 }
 
 // A parameter of a payload type as the evaluator's value, for one its input refuses the failure
@@ -240,7 +241,12 @@ func expressionInput${name}(value pgsid.${name}, valid bool) checkruntime.${name
 	if !valid {
 		return checkruntime.${name}Null()
 	}
-	return checkruntime.Make${name}Value(pgsid.Wrap${name}(value).Value)
+	return ${
+    // Interval input refuses no interval.
+    name === 'Interval'
+      ? 'pgsid.WrapInterval(value)'
+      : `checkruntime.Make${name}Value(pgsid.Wrap${name}(value).Value)`
+  }
 }
 func expression${name}(name string, value checkruntime.${name}Value, requirement func() int, absent func() []string) (*pgsid.${name}, pgsid.ExpressionFailure) {
 	if value.Kind == checkruntime.${name}ValueValue {

@@ -6,13 +6,13 @@ use pgsid_check_evaluator::checkruntime::{
     convert_client_text, make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
     make_int4_value, make_int8_value, make_name_text_value, make_oid_value,
     make_text_value, make_xid8_bits, make_xid_value, BoolValue,
-    ByteaValue, CidValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, NumericValue, OidValue,
+    ByteaValue, CidValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, IntervalValue, NumericValue, OidValue,
     TextConversion, TextValue, TimeValue, TimestampValue, TimestamptzValue, TimetzValue, UuidValue, Xid8Value, XidValue, TEXT_ENCODING_LATIN1,
     TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
 use crate::text_arguments::TextArgument;
-use crate::{Cid, Date, Numeric, Oid, ServerEncoding, Time, Timestamp, Timestamptz, Timetz, Uuid, Xid, Xid8};
+use crate::{Cid, Date, Interval, Numeric, Oid, ServerEncoding, Time, Timestamp, Timestamptz, Timetz, Uuid, Xid, Xid8};
 
 pub fn boolean(value: &bool) -> BoolValue {
     make_bool_value(*value)
@@ -66,6 +66,9 @@ pub fn timestamp(value: &Timestamp) -> TimestampValue {
 }
 pub fn timestamptz(value: &Timestamptz) -> TimestamptzValue {
     TimestamptzValue::Value(value.payload())
+}
+pub fn interval(value: &Interval) -> IntervalValue {
+    IntervalValue::Value(value.payload())
 }
 pub fn uuid(value: &Uuid) -> UuidValue {
     UuidValue::Value(value.payload())

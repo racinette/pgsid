@@ -505,10 +505,10 @@ describe("the packages' state", () => {
   ]
 
   it('has the package-level variables it had, and no other', () => {
-    // The Go value code's: the infinite values of four types; the pattern of the server's text of a
-    // timestamp, which nothing changes; the pgx type map that element texts are written through,
-    // made on first use; and the time of the last version 7 uuid, which the server keeps for a
-    // session too, so that each is greater than the one before.
+    // The Go value code's: the infinite values of four types; the patterns of the server's text of
+    // a timestamp and of an interval, which nothing changes; the pgx type map that element texts are
+    // written through, made on first use; and the time of the last version 7 uuid, which the server
+    // keeps for a session too, so that each is greater than the one before.
     expect(
       Object.fromEntries(
         goFiles('go').flatMap((path) => {
@@ -518,8 +518,8 @@ describe("the packages' state", () => {
       ),
     ).toEqual({
       'go/date.go': ['DateInfinity', 'DateNegInfinity'],
+      'go/interval.go': ['postgresIntervalText', 'IntervalInfinity', 'IntervalNegInfinity'],
       'go/range.go': ['textMapOnce', 'textMap'],
-      'go/temporal.go': ['IntervalInfinity', 'IntervalNegInfinity'],
       'go/timestamp.go': ['serverTimeText', 'TimestampInfinity', 'TimestampNegInfinity'],
       'go/timestamptz.go': ['TimestamptzInfinity', 'TimestamptzNegInfinity'],
       'go/uuid.go': ['uuidV7'],
@@ -586,6 +586,7 @@ describe("the packages' state", () => {
     expect(typescript).toEqual({
       'date.ts': ['payloadOf', 'made'],
       'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'],
+      'interval.ts': ['payloadOf', 'made'],
       'numeric.ts': ['payloadOf', 'received', 'made'],
       'time.ts': ['payloadOf', 'made'],
       'timestamp.ts': ['payloadOf', 'made'],

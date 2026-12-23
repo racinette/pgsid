@@ -156,7 +156,7 @@ func TestTemporalRoundTrip(t *testing.T) {
 				t.Errorf("%d: span writes %s, the server %s", c.params.Id, span.String(), *c.texts[3])
 			}
 			var parsed pgsid.Interval
-			if err := parsed.UnmarshalText([]byte(*c.texts[3])); err != nil || parsed != *span {
+			if err := parsed.UnmarshalText([]byte(*c.texts[3])); err != nil || !parsed.IsIdentical(*span) {
 				t.Errorf("%d: span reads back %v, %v", c.params.Id, parsed, err)
 			}
 		}
@@ -187,7 +187,7 @@ func TestTemporalReads(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT 'infinity'::timestamptz, '-infinity'::timestamp, 'infinity'::date, '-infinity'::interval").Scan(&instant, &local, &day, &span); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := instant.Time(); ok || instant != pgsid.TimestamptzInfinity || local != pgsid.TimestampNegInfinity || day != pgsid.DateInfinity || span.Infinity() != -1 {
+	if _, ok := instant.Time(); ok || instant != pgsid.TimestamptzInfinity || local != pgsid.TimestampNegInfinity || day != pgsid.DateInfinity || !span.IsIdentical(pgsid.IntervalNegInfinity) {
 		t.Fatalf("infinities read as %v %v %v %v", instant, local, day, span)
 	}
 	if _, _, _, ok := span.Parts(); ok {
@@ -228,17 +228,17 @@ func TestTemporalReads(t *testing.T) {
 func TestTemporalRefusals(t *testing.T) {
 	ctx := context.Background()
 	conn := connect(t, ctx)
-	// A finite interval cannot be sent as the bytes PostgreSQL reads as infinity.
-	var echoed string
-	err := conn.QueryRow(ctx, "SELECT $1::interval::text", pgsid.IntervalOf(math.MaxInt32, math.MaxInt32, math.MaxInt64)).Scan(&echoed)
-	if err == nil {
-		t.Fatalf("sent as %s", echoed)
+	// The counts that stand for an infinity are sent as it, in either format.
+	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeDescribeExec, pgx.QueryExecModeSimpleProtocol} {
+		var greatest, least string
+		err := conn.QueryRow(ctx, "SELECT $1::interval::text, $2::interval::text", mode,
+			pgsid.IntervalOf(math.MaxInt32, math.MaxInt32, math.MaxInt64), pgsid.IntervalOf(math.MinInt32, math.MinInt32, math.MinInt64),
+		).Scan(&greatest, &least)
+		if err != nil || greatest != "infinity" || least != "-infinity" {
+			t.Errorf("sent as %s and %s, %v", greatest, least, err)
+		}
 	}
-	err = conn.QueryRow(ctx, "SELECT $1::interval::text", pgx.QueryExecModeSimpleProtocol, pgsid.IntervalOf(math.MinInt32, math.MinInt32, math.MinInt64)).Scan(&echoed)
-	if err == nil {
-		t.Fatalf("sent as text %s", echoed)
-	}
-	for _, source := range []string{"", "P", "PT", "1D", "P1", "P1S", "PT1D", "P1DT", "PT1.0000001S", "PT1H2", "PT--1S", "P99999999999Y"} {
+	for _, source := range []string{"", "P", "1D", "P1S", "PT1D", "PT1H2", "PT--1S", "P99999999999Y"} {
 		var span pgsid.Interval
 		if span.UnmarshalText([]byte(source)) == nil {
 			t.Errorf("%q read as %v", source, span)
@@ -270,7 +270,7 @@ func TestTemporalIntervalText(t *testing.T) {
 			t.Errorf("%s: writes %s, the server %s", source, span.String(), server)
 		}
 		var parsed pgsid.Interval
-		if err := parsed.UnmarshalText([]byte(server)); err != nil || parsed != span {
+		if err := parsed.UnmarshalText([]byte(server)); err != nil || !parsed.IsIdentical(span) {
 			t.Errorf("%s: %s reads back as %v, %v", source, server, parsed, err)
 		}
 		var same bool
@@ -286,10 +286,10 @@ func TestTemporalIntervalText(t *testing.T) {
 			err := conn.QueryRow(ctx, "SELECT $1::text::interval", pgx.QueryExecModeSimpleProtocol, source).Scan(&read)
 			switch {
 			case style == "postgres" || style == "iso_8601":
-				if err != nil || read != span {
+				if err != nil || !read.IsIdentical(span) {
 					t.Errorf("%s: %s text reads as %v, %v", source, style, read, err)
 				}
-			case err == nil && read != span:
+			case err == nil && !read.IsIdentical(span):
 				t.Errorf("%s: %s text misread as %v", source, style, read)
 			}
 		}
@@ -315,7 +315,7 @@ func TestTemporalIntervalText(t *testing.T) {
 		"1 year -2 mons +3 days -04:05:06.5": pgsid.IntervalOf(10, 3, -14706500000),
 	} {
 		var read pgsid.Interval
-		if err := read.ScanText(pgtype.Text{String: source, Valid: true}); err != nil || read != expected {
+		if err := read.ScanText(pgtype.Text{String: source, Valid: true}); err != nil || !read.IsIdentical(expected) {
 			t.Errorf("%q reads as %v, %v", source, read, err)
 		}
 	}

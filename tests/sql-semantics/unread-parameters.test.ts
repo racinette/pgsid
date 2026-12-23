@@ -594,7 +594,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'interval valid',
       fn: 'insertIv',
       sql: 'INSERT INTO items (iv, x) VALUES ($1, $2)',
-      arg: { months: 1, days: 2, microseconds: 3000n },
+      arg: temporal.interval(1, 2, 3000n),
       wire: '+1 mons +2 days +3000 microseconds',
       key: 'iv',
     },

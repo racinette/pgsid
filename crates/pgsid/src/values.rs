@@ -12,6 +12,7 @@ mod error;
 mod expression;
 mod geometry;
 mod identifiers;
+mod interval;
 mod json;
 mod network;
 mod range;
@@ -40,12 +41,12 @@ pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_doma
 pub use expression::ExpressionError;
 pub use geometry::{Circle, Line, Lseg, Path, PgBox, Point, Polygon};
 pub use identifiers::{Char, Cid, Money, Oid, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Xid, Xid8};
+pub use interval::{Interval, IntervalFields, IntervalParts};
 pub use json::Json;
 pub use network::{Cidr, Inet, Macaddr, Macaddr8};
 pub use range::{Multirange, Range};
 pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IdentifierInput, IntervalStyle, LongBits, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
 pub use std::ops::Bound;
-pub use temporal::Interval;
 pub use timestamp::{Timestamp, TimestampFields, Timestamptz};
 #[doc(hidden)]
 pub use unanswered::unanswered;

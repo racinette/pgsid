@@ -2000,13 +2000,14 @@ export class ExpressionModuleOutcomeAnalyzer {
       if (param.canInputConversion) inputConversion = true
       if (param.canInputUnsupported) inputUnsupported = true
       if (param.payload !== undefined) {
-        // A value the server holds and its input refuses is handed over as that failure.
+        // A value the server holds and its input refuses is handed over as that failure; interval
+        // input refuses none.
         receivedByInput.set(
           inputName,
           this.analyzer.makeValueEnum(checkRustValueType(param.payload), {
             value: true,
             null: param.nullable,
-            errors: [payloadRefusal],
+            errors: param.payload === 'pg_catalog."interval"' ? [] : [payloadRefusal],
           }),
         )
         continue

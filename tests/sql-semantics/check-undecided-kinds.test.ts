@@ -37,7 +37,8 @@ CREATE TABLE kinds (
 );
 CREATE TABLE notes (x xml, CONSTRAINT x_present CHECK (x IS NOT NULL));
 CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
-CREATE TABLE spans (span interval, CONSTRAINT span_present CHECK (span IS NOT NULL));
+CREATE TYPE keyspan AS RANGE (subtype = bytea);
+CREATE TABLE spans (span keyspan, CONSTRAINT span_present CHECK (span IS NOT NULL));
 CREATE TABLE grants (
   grantee oid,
   grantor oid,
@@ -357,18 +358,18 @@ func TestZeroInputIsOmitted(t *testing.T) {
 // conversion error whose cause names the input, while an empty polygon (which pgx sends and
 // PostgreSQL rejects with 22P03) reports that SQL error on the check.
 func TestMalformedInput(t *testing.T) {
-	span := pgsid.IntervalOf(2147483647, 2147483647, 9223372036854775807)
+	span := pgsid.RangeOf(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
 	results, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{Span: pgsid.KnownCheckValue(span)})
 	var conversion *pgsid.ConversionError
 	var input *pgsid.CheckInputError
 	if results != nil || !errors.As(err, &conversion) || !errors.As(err, &input) || input.Input != "span" {
-		t.Fatalf("extreme finite interval: %v %#v", results, err)
+		t.Fatalf("bound of nothing: %v %#v", results, err)
 	}
 	if err.Error() != "CHECK input span holds a malformed value" || errors.Unwrap(conversion) != error(input) {
-		t.Fatalf("extreme finite interval: %q", err.Error())
+		t.Fatalf("bound of nothing: %q", err.Error())
 	}
 	if _, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{}); err != nil {
-		t.Fatalf("an omitted interval: %v", err)
+		t.Fatalf("an omitted range: %v", err)
 	}
 	polygonResults, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{Area: pgsid.KnownCheckValue(pgsid.Polygon{})})
 	if err != nil || len(polygonResults) != 1 {

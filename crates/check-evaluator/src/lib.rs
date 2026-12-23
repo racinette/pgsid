@@ -232,6 +232,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/timezone_recurring.rs");
     include!("operations/pg_catalog/timezone_output.rs");
     include!("operations/pg_catalog/timezone_casts.rs");
+    include!("operations/pg_catalog/datetime_parts.rs");
     include!("operations/pg_catalog/datetime_input.rs");
     include!("operations/pg_catalog/timezone_input.rs");
     include!("operations/pg_catalog/timezone_range_input.rs");
@@ -408,6 +409,8 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/timestamp_iso.rs");
     include!("operations/pg_catalog/timestamptz_unix.rs");
     include!("operations/pg_catalog/timezone_text_waits.rs");
+    include!("operations/pg_catalog/interval_fields.rs");
+    include!("operations/pg_catalog/interval_iso.rs");
     include!("operations/pg_catalog/bit.rs");
     include!("operations/pg_catalog/bit_bitwise.rs");
     include!("operations/pg_catalog/bit_cast.rs");

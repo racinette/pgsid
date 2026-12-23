@@ -96,6 +96,16 @@ const payloadCodecs: Readonly<Record<string, { name: string; payload: ts.TypeNod
     name: 'Timestamptz',
     payload: factory.createKeywordTypeNode(ts.SyntaxKind.BigIntKeyword),
   },
+  // The three counts, an object of the evaluator's, whose type the codec tells.
+  'pg_catalog."interval"': {
+    name: 'Interval',
+    payload: factory.createIndexedAccessTypeNode(
+      factory.createTypeReferenceNode('Parameters', [
+        factory.createTypeQueryNode(factory.createIdentifier('unwrapInterval')),
+      ]),
+      factory.createLiteralTypeNode(factory.createNumericLiteral(0)),
+    ),
+  },
 }
 
 function typescriptParameterInputFact(

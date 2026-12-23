@@ -168,6 +168,7 @@ let uuid: (text: string) => unknown
 let date: (text: string) => unknown
 let timestamp: Awaited<ReturnType<typeof publicValueConstructors>>['timestamp']
 let timestamptz: typeof timestamp
+let interval: Awaited<ReturnType<typeof publicValueConstructors>>['interval']
 let json: (text: string) => unknown
 let queryable: unknown
 let UnansweredError: new (...args: never[]) => Error
@@ -268,7 +269,7 @@ sql:
     uuid: { must(text: string): unknown }
   }
   uuid = (text) => uuids.uuid.must(text)
-  ;({ date, timestamp, timestamptz } = await publicValueConstructors())
+  ;({ date, timestamp, timestamptz, interval } = await publicValueConstructors())
   const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
     jsonText(text: string): unknown
   }
@@ -407,7 +408,7 @@ describe('expression functions in TypeScript', () => {
     ['Positional', [5, 7]],
     ['Later', [{ day: date('2024-02-28'), days: 2 }]],
     ['Stamp', [{ at: timestamp(0n) }]],
-    ['Doubled', [{ span: { months: 1, days: 2, microseconds: 3000000n } }]],
+    ['Doubled', [{ span: interval(1, 2, 3000000n) }]],
     ['Bytes', [{ data: new Uint8Array([1, 2, 3]) }]],
     ['Queried', [{ doc: json('{"a": 1}'), path: '$.a' }]],
     ['Queried', [{ doc: json('{"a": 1}'), path: '$.a / 0' }]],
@@ -754,16 +755,16 @@ void numeric
     })
   })
   it('fails as reading into the value type fails, for a text its codec cannot read', async () => {
-    const doubled = (await fed('Doubled', "{ kind: 'Value', value: 'not an interval' }"))[
-      'doubled'
-    ]!(...given('Doubled', [{ span: { months: 1, days: 2, microseconds: 3000000n } }])) as {
+    const located = (await fed('Located', "{ kind: 'Value', value: 'not a point' }"))['located']!(
+      ...given('Located', [{ x: 1.5, y: -2 }]),
+    ) as {
       ok: boolean
       error?: { kind: string; message: string; cause?: unknown }
     }
-    expect({ ok: doubled.ok, kind: doubled.error?.kind }).toEqual({ ok: false, kind: 'conversion' })
+    expect({ ok: located.ok, kind: located.error?.kind }).toEqual({ ok: false, kind: 'conversion' })
     // The codec's own error is kept as the cause, its message as the failure's.
-    expect(doubled.error?.cause).toBeInstanceOf(Error)
-    expect(doubled.error?.message).toBe((doubled.error?.cause as Error).message)
+    expect(located.error?.cause).toBeInstanceOf(Error)
+    expect(located.error?.message).toBe((located.error?.cause as Error).message)
   })
   it('keeps the first row when a WHERE equality makes DISTINCT constant', async () => {
     // With x = 1 in WHERE, PostgreSQL's planner proves DISTINCT x constant and stops at the first row.
@@ -1203,10 +1204,10 @@ func TestConversion(t *testing.T) {
 	if _, err := readPicked(nil); kind(err) != "conversion" || err.Error() != "pgsid: The value is NULL, which its type cannot hold" {
 		t.Errorf("a NULL where the value cannot be NULL: %v", err)
 	}
-	unreadable := "not an interval"
-	_, err := readDoubled(&unreadable)
+	unreadable := "not a point"
+	_, err := readLocated(&unreadable)
 	if kind(err) != "conversion" || !errors.As(err, &conversion) || conversion.Unwrap() == nil || err.Error() != conversion.Unwrap().Error() {
-		t.Errorf("an unreadable interval: %v", err)
+		t.Errorf("an unreadable point: %v", err)
 	}
 	// The value declares two dimensions, so an array of one fails as a query's column does.
 	flat := "{1,2}"
