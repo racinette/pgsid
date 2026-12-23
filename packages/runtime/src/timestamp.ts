@@ -8,14 +8,13 @@ import {
   timestampFromIsoText,
 } from './evaluator/pg_catalog/timestamp_iso.js'
 import { SqlError, type Result } from './queryable.js'
-import { constructor, must, partRefusal, result, type Constructor } from './pg/results.js'
-import { Typed, typedToken, type NullType } from './pg/typed.js'
+import { partRefusal, result } from './pg/results.js'
 
-// The timestamp's class and type object, with the payload accessors the codec and the checks read:
-// the public module re-exports the class and the type object alone. The evaluator modules named
+// The timestamp's class and constructors, with the payload accessors the codec and the checks read:
+// the public module re-exports the class and the constructors alone. The evaluator modules named
 // here hold what a timestamp calls, so that reading one loads no other part of the evaluator.
 
-const making = Symbol('pgsid.timestamp')
+const making = /* @__PURE__ */ Symbol('pgsid.timestamp')
 let payloadOf: (value: Timestamp) => bigint
 let made: (count: bigint) => Timestamp
 
@@ -44,8 +43,9 @@ export interface TimestampFields {
 /**
  * A PostgreSQL timestamp without time zone: a day and a clock from 4714-11-24 00:00:00 BC to
  * 294276-12-31 23:59:59.999999, or one of the infinities. It is no instant, and has no count from
- * the Unix epoch. Its constructor is private: `pg.timestamp` makes one from its fields, from ISO
- * 8601 text or from a JavaScript Date, and refuses what the server refuses. It is frozen.
+ * the Unix epoch. Its constructor is private: `pg.timestamp` makes one from its fields,
+ * `pg.parseTimestamp` from ISO 8601 text, and `pg.timestampFromUtc` and `pg.timestampFromLocal`
+ * from a JavaScript Date, and each refuses what the server refuses. It is frozen.
  *
  * Years are numbered astronomically everywhere: 1 BC is year 0, and 44 BC is year -43.
  */
@@ -139,31 +139,34 @@ const operand = (value: unknown): TimestampValue => {
 }
 const undecided = (): Error => new Error('The evaluator left a timestamp comparison undecided')
 
-class TimestampNull extends Typed<'timestamp', null> {
-  constructor() {
-    super(typedToken(), 'timestamp', null)
-  }
-}
-
-type Fields = [
+/**
+ * The timestamp of an astronomical year, a month, a day, an hour, a minute, a second and a
+ * microsecond, the clock's each 0 where it is left out. Second 60 with no microseconds is the
+ * next minute, and hour 24 is the end of the day. Fields that are no timestamp are refused with
+ * the server's error.
+ */
+export const timestamp = (
   year: number,
   month: number,
   day: number,
-  hour?: number,
-  minute?: number,
-  second?: number,
-  microsecond?: number,
-]
-
-const fromFields = (
-  ...[year, month, day, hour = 0, minute = 0, second = 0, microsecond = 0]: Fields
+  hour = 0,
+  minute = 0,
+  second = 0,
+  microsecond = 0,
 ): TimestampResult =>
   partRefusal({ year, month, day, hour, minute, second, microsecond }) ??
   result(timestampFromFields(year, month, day, hour, minute, second, microsecond), made)
-const fromText = (text: string): TimestampResult => {
+
+/**
+ * Reads ISO 8601 text of the form a timestamp's `toString` writes, with a fraction of any length,
+ * which the server's rounding brings to six digits, or none. No other form the server takes is
+ * read, since those depend on the session, an offset least of all, which it ignores.
+ */
+export const parseTimestamp = (text: string): TimestampResult => {
   if (typeof text !== 'string') throw new TypeError('A timestamp is parsed from a string')
   return result(timestampFromIsoText(text), made)
 }
+
 const fromDate = (
   value: globalThis.Date,
   count: (value: globalThis.Date) => bigint,
@@ -182,42 +185,18 @@ const localCount = (at: globalThis.Date): bigint =>
   ) *
     1000n
 
-export interface TimestampType extends Constructor<Fields, Timestamp>, NullType<'timestamp'> {
-  /**
-   * The timestamp of an astronomical year, a month, a day, an hour, a minute, a second and a
-   * microsecond, the clock's each 0 where it is left out. Second 60 with no microseconds is the
-   * next minute, and hour 24 is the end of the day. Fields that are no timestamp are refused with
-   * the server's error.
-   */
-  (...fields: Fields): TimestampResult
-  /**
-   * Reads ISO 8601 text of the form `toString` writes, with a fraction of any length, which the
-   * server's rounding brings to six digits, or none. No other form the server takes is read, since
-   * those depend on the session, an offset least of all, which it ignores.
-   */
-  readonly parse: Constructor<[text: string], Timestamp>
-  /** The day and clock a JavaScript Date reads in UTC. */
-  readonly fromUtc: Constructor<[value: globalThis.Date], Timestamp>
-  /** The day and clock a JavaScript Date reads in the process's time zone. */
-  readonly fromLocal: Constructor<[value: globalThis.Date], Timestamp>
-  readonly infinity: Timestamp
-  readonly negInfinity: Timestamp
-}
+/** The day and clock a JavaScript Date reads in UTC. */
+export const timestampFromUtc = (value: globalThis.Date): TimestampResult =>
+  fromDate(value, (at) => BigInt(at.getTime()) * 1000n - unixMicroseconds)
 
-/** timestamp without time zone. */
-export const timestamp: TimestampType = /* @__PURE__ */ Object.freeze(
-  /* @__PURE__ */ Object.assign((...fields: Fields) => fromFields(...fields), {
-    must: (...fields: Fields): Timestamp => must(fromFields(...fields)),
-    parse: /* @__PURE__ */ constructor(fromText),
-    fromUtc: /* @__PURE__ */ constructor((value: globalThis.Date) =>
-      fromDate(value, (at) => BigInt(at.getTime()) * 1000n - unixMicroseconds),
-    ),
-    fromLocal: /* @__PURE__ */ constructor((value: globalThis.Date) => fromDate(value, localCount)),
-    infinity: /* @__PURE__ */ made!(infinite),
-    negInfinity: /* @__PURE__ */ made!(negInfinite),
-    null: /* @__PURE__ */ new TimestampNull(),
-  }),
-)
+/** The day and clock a JavaScript Date reads in the process's time zone. */
+export const timestampFromLocal = (value: globalThis.Date): TimestampResult =>
+  fromDate(value, localCount)
+
+/** The infinity after every timestamp. */
+export const timestampInfinity: Timestamp = /* @__PURE__ */ made!(infinite)
+/** The infinity before every timestamp. */
+export const timestampNegInfinity: Timestamp = /* @__PURE__ */ made!(negInfinite)
 
 // The evaluator's payload of a timestamp, and the timestamp of one, for the codec and the checks.
 export const timestampPayload = (value: Timestamp): bigint => payloadOf(value)

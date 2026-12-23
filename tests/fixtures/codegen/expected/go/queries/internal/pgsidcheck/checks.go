@@ -1566,12 +1566,15 @@ type checkMet struct {
 	domain string
 }
 
-func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
+func checkOrder(columns []string, stages []checkStage, every bool) ([]checkMet, error) {
 	results := make([][]checkEvaluation, len(stages))
 	var rejected error
 	for index, stage := range stages {
 		checks, err := stage.evaluate()
 		if _, conversion := err.(*pgsid.ConversionError); conversion {
+			if stage.column != "" {
+				return nil, pgsid.NewConversionError(&pgsid.CheckInputError{Input: stage.column})
+			}
 			return nil, err
 		}
 		if err != nil {
@@ -1592,25 +1595,33 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
 	listed := map[string]bool{}
 	for _, column := range columns {
 		listed[column] = true
-		var reading *checkMet
+		var undecided, failed []checkMet
 		for index, stage := range stages {
 			for _, check := range results[index] {
-				if readOf(stage, check) != column || !checkReadingFirst(reading, check) {
+				if readOf(stage, check) != column {
 					continue
 				}
-				reading = &checkMet{check, stage.domain}
+				if _, sql := check.failure.(*pgsid.SQLError); sql {
+					failed = append(failed, checkMet{check, stage.domain})
+				} else {
+					undecided = append(undecided, checkMet{check, stage.domain})
+				}
 			}
 		}
-		if reading != nil {
-			met = append(met, *reading)
+		readings := append(undecided, failed...)
+		if len(readings) > 0 && !every {
+			met = append(met, readings[0])
 			continue
 		}
+		met = append(met, readings...)
 		for index, stage := range stages {
 			if stage.column != column {
 				continue
 			}
 			for _, check := range results[index] {
-				met = append(met, checkMet{check, stage.domain})
+				if readOf(stage, check) == "" {
+					met = append(met, checkMet{check, stage.domain})
+				}
 			}
 		}
 	}
@@ -1634,6 +1645,17 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
 		}
 	}
 	return met, nil
+}
+func checkRowResults(columns []string, stages ...checkStage) ([]checkEvaluation, error) {
+	met, err := checkOrder(columns, stages, true)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]checkEvaluation, len(met))
+	for index, item := range met {
+		results[index] = item.checkEvaluation
+	}
+	return results, nil
 }
 
 type checkColumns []string
@@ -1668,7 +1690,7 @@ func (columns checkColumns) readFirst(checks []checkEvaluation, err error) ([]ch
 	return met, nil
 }
 func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFailure, bool) {
-	met, err := checkOrder(columns, stages)
+	met, err := checkOrder(columns, stages, false)
 	if err != nil {
 		return err.(pgsid.CheckValidationFailure), true
 	}
@@ -1733,14 +1755,6 @@ func checkDomainOrder(planning, rest []checkEvaluation) []checkEvaluation {
 		}
 	}
 	return met
-}
-func checkReadingFirst(found *checkMet, check checkEvaluation) bool {
-	if found == nil {
-		return true
-	}
-	_, foundSQL := found.failure.(*pgsid.SQLError)
-	_, sql := check.failure.(*pgsid.SQLError)
-	return foundSQL && !sql
 }
 func checkNotNull(nulls map[string]bool, filled []string, owner, constraint, column, message string) checkEvaluation {
 	evaluation := checkEvaluation{owner: owner, constraint: constraint, column: column}

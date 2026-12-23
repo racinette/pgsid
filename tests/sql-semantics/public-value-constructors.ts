@@ -1,3 +1,5 @@
+import { must } from '../../packages/runtime/src/pg/must.js'
+import type { Result } from '../../packages/runtime/src/queryable.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 export type PublicNumeric = { toString(): string }
@@ -38,23 +40,23 @@ export async function publicValueConstructors(): Promise<{
   varbit(text: string): PublicText
 }> {
   const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
-    numeric: { must(value: string | bigint): PublicNumeric }
+    numeric(value: string | bigint): Result<PublicNumeric, unknown>
   }
   const { json, jsonText } = (await import(typescriptRuntimeModule('queryable'))) as {
     json(value: unknown): PublicJson
     jsonText(text: string): PublicJson
   }
   const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
-    uuid: { must(text: string): PublicUuid }
+    uuid(text: string): Result<PublicUuid, unknown>
   }
-  const { date } = (await import(typescriptRuntimeModule('pg/date'))) as {
-    date: { parse: { must(text: string): PublicDate } }
+  const { parseDate } = (await import(typescriptRuntimeModule('pg/date'))) as {
+    parseDate(text: string): Result<PublicDate, unknown>
   }
-  const { time } = (await import(typescriptRuntimeModule('pg/time'))) as {
-    time: { fromMicroseconds: { must(microseconds: bigint): PublicTime } }
+  const { timeFromMicroseconds } = (await import(typescriptRuntimeModule('pg/time'))) as {
+    timeFromMicroseconds(microseconds: bigint): Result<PublicTime, unknown>
   }
-  const { timetz } = (await import(typescriptRuntimeModule('pg/timetz'))) as {
-    timetz: { of: { must(time: PublicTime, offsetSeconds: number): PublicTimetz } }
+  const { timetzOf } = (await import(typescriptRuntimeModule('pg/timetz'))) as {
+    timetzOf(time: PublicTime, offsetSeconds: number): Result<PublicTimetz, unknown>
   }
   const { unwrapTimestamp } = (await import(typescriptRuntimeModule('timestamp-codec'))) as {
     unwrapTimestamp(count: bigint): PublicTimestamp
@@ -62,12 +64,10 @@ export async function publicValueConstructors(): Promise<{
   const { unwrapTimestamptz } = (await import(typescriptRuntimeModule('timestamptz-codec'))) as {
     unwrapTimestamptz(count: bigint): PublicTimestamp
   }
-  const { interval } = (await import(typescriptRuntimeModule('pg/interval'))) as {
-    interval: {
-      of: { must(months: number, days: number, microseconds: bigint): PublicInterval }
-    }
+  const { intervalOf } = (await import(typescriptRuntimeModule('pg/interval'))) as {
+    intervalOf(months: number, days: number, microseconds: bigint): Result<PublicInterval, unknown>
   }
-  type FromText = { must(text: string): PublicText }
+  type FromText = (text: string) => Result<PublicText, unknown>
   const { inet, cidr } = (await import(typescriptRuntimeModule('pg/network'))) as {
     inet: FromText
     cidr: FromText
@@ -90,22 +90,22 @@ export async function publicValueConstructors(): Promise<{
   // Suites build these from what PostgreSQL already accepted, so a rejected value is a
   // defect of the suite rather than an outcome it asserts.
   return {
-    numeric: (value) => generated.numeric.must(value),
+    numeric: (value) => must(generated.numeric(value)),
     json,
     jsonText,
-    uuid: (text) => uuid.must(text),
-    date: (text) => date.parse.must(text),
-    time: (microseconds) => time.fromMicroseconds.must(microseconds),
+    uuid: (text) => must(uuid(text)),
+    date: (text) => must(parseDate(text)),
+    time: (microseconds) => must(timeFromMicroseconds(microseconds)),
     timetz: (microseconds, offsetSeconds) =>
-      timetz.of.must(time.fromMicroseconds.must(microseconds), offsetSeconds),
+      must(timetzOf(must(timeFromMicroseconds(microseconds)), offsetSeconds)),
     timestamp: (microseconds) => unwrapTimestamp(stored(microseconds)),
     timestamptz: (microseconds) => unwrapTimestamptz(stored(microseconds)),
-    interval: (months, days, microseconds) => interval.of.must(months, days, microseconds),
-    inet: (text) => inet.must(text),
-    cidr: (text) => cidr.must(text),
-    macaddr: (text) => macaddr.must(text),
-    macaddr8: (text) => macaddr8.must(text),
-    bit: (text) => bit.must(text),
-    varbit: (text) => varbit.must(text),
+    interval: (months, days, microseconds) => must(intervalOf(months, days, microseconds)),
+    inet: (text) => must(inet(text)),
+    cidr: (text) => must(cidr(text)),
+    macaddr: (text) => must(macaddr(text)),
+    macaddr8: (text) => must(macaddr8(text)),
+    bit: (text) => must(bit(text)),
+    varbit: (text) => must(varbit(text)),
   }
 }

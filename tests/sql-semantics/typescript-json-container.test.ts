@@ -23,10 +23,10 @@ SELECT payload, raw FROM events WHERE id = @id;
 const usage = `import type { GetEventRow } from './generated/types/events/GetEvent.js'
 import type { AddEventParams } from './generated/types/events/AddEvent.js'
 import { json, jsonText, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
-import { pg } from '@pgsid/runtime'
+import * as pg from '@pgsid/runtime/pg'
 declare function expectType<T>(value: T): void
 declare const row: GetEventRow
-const id = pg.int4.must(1)
+const id = pg.must(pg.int4(1))
 expectType<PgsidJson<{ name: string }> | null>(row.payload)
 expectType<PgsidJson<PgsidJsonValue> | null>(row.raw)
 if (row.payload) {

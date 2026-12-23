@@ -1,6 +1,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import ts from 'typescript'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import type { Settings } from '../../packages/runtime/src/settings.js'
 import * as runtimeSettings from '../../packages/runtime/src/settings.js'
 import { renderGoSchemaCheckArtifacts as renderGo } from '../../src/codegen/go/sql/catalog-checks.js'
@@ -27,12 +28,17 @@ export const settingsOf = (declared: CheckExecutionContext = {}): Settings =>
   Object.fromEntries(
     declaredSettings(plain(declared)).map(({ field, value }) => [
       field.name,
-      (runtimeSettings as unknown as Record<string, { must: (value: unknown) => unknown }>)[
-        field.name
-      ]!.must(
-        field.name === 'xpathPowerOfTenBits'
-          ? (value as readonly string[]).map((word) => BigInt(`0x${word}`))
-          : value,
+      must(
+        (
+          runtimeSettings as unknown as Record<
+            string,
+            (value: unknown) => runtimeSettings.SettingResult<unknown>
+          >
+        )[field.name]!(
+          field.name === 'xpathPowerOfTenBits'
+            ? (value as readonly string[]).map((word) => BigInt(`0x${word}`))
+            : value,
+        ),
       ),
     ]),
   )
@@ -42,7 +48,8 @@ const plain = ({ rowOrder: _, ...settings }: CheckExecutionContext): DeclaredSet
 const typescriptValue = (declared: CheckExecutionContext): string =>
   `{ ${declaredSettings(plain(declared))
     .map(
-      ({ field, value }) => `${field.name}: ${typescriptSettingValue(field, value, '_declared')}`,
+      ({ field, value }) =>
+        `${field.name}: ${typescriptSettingValue(field, value, '_declared', '_must')}`,
     )
     .join(', ')} }`
 
@@ -133,6 +140,7 @@ export function declareTypescript(
         path,
         declares
           ? `${text}
+import { must as _must } from '@pgsid/runtime/pg/must'
 import * as _declared from '@pgsid/runtime/settings'
 import type { Settings as _DeclaredSettings } from '@pgsid/runtime/settings'
 ${marker}${JSON.stringify(plain(declared))}
@@ -193,6 +201,7 @@ const declareTypescriptQueries = (source: string, declared: CheckExecutionContex
   `${source
     .replace(/\bdb: pgsid\.Connection\b/gu, 'db: pgsid.Queryable')
     .replace(/\bdb\.settings\b/gu, '_declaredSettings')}
+import { must as _must } from '@pgsid/runtime/pg/must'
 import * as _declared from '@pgsid/runtime/settings'
 import type { Settings as _DeclaredSettings } from '@pgsid/runtime/settings'
 export const _declaredSettings: _DeclaredSettings = ${typescriptValue(declared)}

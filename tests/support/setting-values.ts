@@ -79,17 +79,18 @@ type Profile = NonNullable<DeclaredSettings['regexCharacterProfile']>
 const words = (value: unknown): string =>
   (value as readonly string[]).map((word) => `0x${word}`).join(', ')
 
-/** A setting's value as a TypeScript expression, over the runtime's settings module. */
+/** A setting's value as a TypeScript expression, over the runtime's settings module and `must`. */
 export const typescriptSettingValue = (
   field: SettingField,
   value: unknown,
   settings: string,
+  must = 'must',
 ): string =>
-  `${settings}.${field.name}.must(${
+  `${must}(${settings}.${field.name}(${
     field.name === 'xpathPowerOfTenBits'
       ? `[${words(value).replace(/\w+/gu, '$&n')}]`
       : JSON.stringify(value)
-  })`
+  }))`
 
 /** A setting's value as a Go expression of the module's type for it. */
 export const goSettingValue = (field: SettingField, value: unknown): string => {

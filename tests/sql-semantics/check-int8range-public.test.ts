@@ -148,11 +148,11 @@ describe('int8range as a public TypeScript value', () => {
 import { getBooking } from './generated/runtime/booking/GetBooking.js'
 import { evaluatePublicBookingChecks } from './generated/schema/public/checks.js'
 import type { Booking } from './generated/schema/public/tables.js'
-import { pg } from '@pgsid/runtime'
+import * as pg from '@pgsid/runtime/pg'
 declare const db: Parameters<typeof insertBooking>[0]
-// An integer is its type's value, which its type object makes, a range's bound included.
-const id = (value: number) => pg.int4.must(value)
-const int8 = (value: bigint) => pg.int8.must(value).value
+// An integer is its type's value, which its constructor makes, a range's bound included.
+const id = (value: number) => pg.must(pg.int4(value))
+const int8 = (value: bigint) => pg.must(pg.int8(value)).value
 export async function usage(): Promise<bigint | null | undefined> {
   await insertBooking(db, { id: id(1), seats: { empty: false, lower: { value: int8(1n), inclusive: true }, upper: { value: int8(5n), inclusive: false } } })
   await insertBooking(db, { id: id(5), seats: { empty: false, lower: null, upper: { value: int8(5n), inclusive: true } } })

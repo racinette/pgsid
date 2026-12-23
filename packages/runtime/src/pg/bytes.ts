@@ -1,10 +1,10 @@
-import { Typed, typedToken, type NullType } from './typed.js'
+import { Typed, typedToken } from './typed.js'
 
-class ByteaValue<V extends Uint8Array | null> extends Typed<'bytea', V> {
-  constructor(value: V) {
-    super(typedToken(), 'bytea', value)
+class ByteaNull extends Typed<'bytea', null> {
+  constructor() {
+    super(typedToken(), 'bytea', null)
   }
 }
 
-/** bytea: a Uint8Array says its type itself, so the type object only has its NULL. */
-export const bytea: NullType<'bytea'> = Object.freeze({ null: new ByteaValue(null) })
+/** The NULL of bytea, whose values, a Uint8Array each, say their type themselves. */
+export const nullBytea: Typed<'bytea', null> = /* @__PURE__ */ new ByteaNull()

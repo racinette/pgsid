@@ -95,7 +95,7 @@ describe('generated TypeScript project', () => {
         import type { EventActors, Events } from './schema/public/tables.js'
         import { getEvent, isGetEventPayload } from './runtime/events/GetEvent.js'
         import { json, type PgsidJson } from '@pgsid/runtime/queryable'
-        import { pg } from '@pgsid/runtime'
+        import * as pg from '@pgsid/runtime/pg'
         import {
           type GetEventParams,
           type GetEventRow,
@@ -105,11 +105,11 @@ describe('generated TypeScript project', () => {
         declare const db: Parameters<typeof getEvent>[0]
         declare const row: GetEventRow
 
-        // An integer is its type's value, which its type object makes; a bare number is not one.
-        const one = pg.int4.must(1).value
+        // An integer is its type's value, which its constructor makes; a bare number is not one.
+        const one = pg.must(pg.int4(1)).value
         const params = { id: one } satisfies GetEventParams
         void getEvent(db, params)
-        void getEvent(db, { id: pg.int4.must(1) })
+        void getEvent(db, { id: pg.must(pg.int4(1)) })
         // @ts-expect-error a bare number is not an int4
         void getEvent(db, { id: 1 })
         expectType<PgsidJson<{ actor: number }>>(row.payload)
@@ -291,13 +291,13 @@ describe('generated TypeScript project', () => {
       `
       import type {GetEventRow} from './events/GetEvent.js';
       import type {Document} from './jsonschemas/Document.js';
-      import {pg} from '@pgsid/runtime';
+      import * as pg from '@pgsid/runtime/pg';
       declare const row: GetEventRow;
       // A domain over int8 is the runtime's int8 value with the domain's brand.
       export const id: pg.Int8 & {readonly __brand: 'public.event_id'} = row.id;
       export const child: (pg.Int8 & {readonly __brand: 'public.child_id'}) | null = row.child;
       export const state: 'ready' | 'done' = row.state;
-      export const numbers: GetEventRow['numbers'] = [pg.int4.must(1).value, null];
+      export const numbers: GetEventRow['numbers'] = [pg.must(pg.int4(1)).value, null];
       // @ts-expect-error An int4 element is its type's value, not a bare number.
       export const bareNumbers: GetEventRow['numbers'] = [1, null];
       export const container: {

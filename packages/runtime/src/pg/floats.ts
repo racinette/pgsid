@@ -1,14 +1,7 @@
 import { float4Number, makeTextValue } from '../evaluator/checkruntime/values.js'
 import { float4FromText } from '../evaluator/pg_catalog/float_input.js'
 import { evaluated, expect } from './refusal.js'
-import {
-  Typed,
-  checkedType,
-  taggingType,
-  typedToken,
-  type CheckedType,
-  type TaggingType,
-} from './typed.js'
+import { Typed, typedResult, typedToken, type TypedResult } from './typed.js'
 import type { Float4 } from './typed.js'
 export type { Float4, Float8 } from './typed.js'
 
@@ -28,20 +21,23 @@ class Float8Value<V extends number | null> extends Typed<'float8', V> {
  * which the typed value holds. A finite number that rounds to an infinity, and one other than
  * zero that rounds to zero, are out of range.
  */
-export const float4: CheckedType<'float4', Float4, number> = checkedType(
-  (value: Float4 | null) => new Float4Value(value),
-  (value: number) => {
-    expect(value, 'number', 'float4')
+export const float4 = (value: number): TypedResult<'float4', Float4> => {
+  expect(value, 'number', 'float4')
+  return typedResult(
     // A single already, NaN, an infinity and a signed zero included, is its own reading.
-    if (Number.isNaN(value) || Math.fround(value) === value) return { value: value as Float4 }
-    return evaluated(
-      float4FromText(makeTextValue(String(value))),
-      (bits: number) => float4Number(bits) as Float4,
-    )
-  },
-)
+    Number.isNaN(value) || Math.fround(value) === value
+      ? { value: value as Float4 }
+      : evaluated(
+          float4FromText(makeTextValue(String(value))),
+          (bits: number) => float4Number(bits) as Float4,
+        ),
+    (held) => new Float4Value(held),
+  )
+}
+/** The NULL of float4. */
+export const nullFloat4: Typed<'float4', null> = /* @__PURE__ */ new Float4Value(null)
 
 /** float8: every number is one. */
-export const float8: TaggingType<'float8', number, number> = taggingType(
-  (value: number | null) => new Float8Value(value),
-)
+export const float8 = (value: number): Typed<'float8', number> => new Float8Value(value)
+/** The NULL of float8. */
+export const nullFloat8: Typed<'float8', null> = /* @__PURE__ */ new Float8Value(null)

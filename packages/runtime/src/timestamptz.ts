@@ -5,11 +5,11 @@ import { timestamptzEqK4n3 } from './evaluator/pg_catalog/timestamptz.js'
 import { timestamptzUnixMicroseconds } from './evaluator/pg_catalog/timestamptz_unix.js'
 import { numericOfPayload, type Numeric } from './numeric.js'
 
-// The timestamptz's class, with the payload accessors the codec, the type object and the checks
-// read. The type object is a module of its own, because the server's reading of a text loads the
-// time zones' rules, which reading a value of a row does not need.
+// The timestamptz's class, with the payload accessors the codec, the constructors and the checks
+// read. The constructors are a module of their own, because the server's reading of a text loads
+// the time zones' rules, which reading a value of a row does not need.
 
-const making = Symbol('pgsid.timestamptz')
+const making = /* @__PURE__ */ Symbol('pgsid.timestamptz')
 let payloadOf: (value: Timestamptz) => bigint
 let made: (count: bigint) => Timestamptz
 
@@ -24,9 +24,11 @@ const javascriptMilliseconds = 8640000000000000n
 /**
  * A PostgreSQL timestamp with time zone: an instant from 4714-11-24 00:00:00 BC to
  * 294276-12-31 23:59:59.999999, both at UTC, or one of the infinities. It holds no time zone, and
- * so has no fields. Its constructor is private: `pg.timestamptz` makes one from a count of
- * microseconds since the Unix epoch, from a JavaScript Date or from text, and refuses what the
- * server refuses. It is frozen.
+ * so has no fields. Its constructor is private: `pg.timestamptz` makes one from text,
+ * read by the settings given, `pg.parseTimestamptz` from ISO 8601 text,
+ * `pg.timestamptzFromEpochMicroseconds` from a count since the Unix epoch and
+ * `pg.timestamptzFromDate` from a JavaScript Date, and each refuses what the server refuses. It is
+ * frozen.
  */
 export class Timestamptz {
   readonly #count: bigint
@@ -113,7 +115,7 @@ const operand = (value: unknown): TimestamptzValue => {
 }
 const undecided = (): Error => new Error('The evaluator left a timestamptz comparison undecided')
 
-// The evaluator's payload of a timestamptz, and the timestamptz of one, for the type object, the
-// codec and the checks.
+// The evaluator's payload of a timestamptz, and the timestamptz of one, for the constructors,
+// the codec and the checks.
 export const timestamptzPayload = (value: Timestamptz): bigint => payloadOf(value)
 export const timestamptzOfPayload = (count: bigint): Timestamptz => made(count)

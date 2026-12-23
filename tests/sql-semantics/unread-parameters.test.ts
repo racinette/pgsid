@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
+import type { Result as MadeResult } from '../../packages/runtime/src/queryable.js'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -479,15 +481,12 @@ it('decides unread numeric, temporal, geometric, json, network and container par
     jsonText: (text: string) => unknown
   }
   const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
-    uuid: { must(text: string): unknown }
+    uuid(text: string): MadeResult<unknown, unknown>
   }
   const numMod = (await import(typescriptRuntimeModule('pg/numeric'))) as {
-    numeric: {
-      (value: string | bigint): { ok: boolean; error?: unknown }
-      must(value: string | bigint): unknown
-    }
+    numeric(value: string | bigint): MadeResult<unknown, unknown>
   }
-  const numOf = (text: string) => numMod.numeric.must(text)
+  const numOf = (text: string) => must(numMod.numeric(text))
   const temporal = await publicValueConstructors()
   // The server holds these values and refuses to read them; only what decodes them gives one.
   const { decodeDate } = (await import(typescriptRuntimeModule('date-codec'))) as {
@@ -723,8 +722,8 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'uuid valid',
       fn: 'insertU',
       sql: 'INSERT INTO items (u, x) VALUES ($1, $2)',
-      // A uuid is made by its type object, which refuses the text the server's input refuses.
-      arg: uuid.must('550e8400-e29b-41d4-a716-446655440000'),
+      // A uuid is made by its constructor, which refuses the text the server's input refuses.
+      arg: must(uuid('550e8400-e29b-41d4-a716-446655440000')),
       wire: '550e8400-e29b-41d4-a716-446655440000',
       key: 'u',
     },
@@ -954,7 +953,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
   }
   const made = numMod.numeric(past)
   expect(made.ok).toBe(false)
-  expect(describeTs(made.error)).toBe(describeTs(refused))
+  expect(describeTs(made.ok ? undefined : made.error)).toBe(describeTs(refused))
 
   // Run Go cases against live PGlite + pgx.
   await writeFile(join(root, 'generated/go/queries/items/unread_test.go'), goTest)

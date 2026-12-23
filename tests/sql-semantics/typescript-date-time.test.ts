@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The public date, time and timetz against PostgreSQL itself: what each constructor makes and
 // refuses, the text and the parts of each value, its order and its key, and what a value read from a
 // row does with the server's text.
 const pg = {
+  must,
   ...((await import(
     typescriptRuntimeModule('pg/date')
   )) as typeof import('../../packages/runtime/src/pg/date.js')),
@@ -50,7 +52,7 @@ const refusal = async (sql: string, params: unknown[] = []): Promise<string> =>
     (error: { code: string; message: string }) => `${error.code} ${error.message}`,
   )
 
-const day = pg.date.must
+const day = (...parts: Parameters<typeof pg.date>) => pg.must(pg.date(...parts))
 const madeDates = [
   { value: day(2026, 12, 20), text: '2026-12-20', server: '2026-12-20', days: 9850 },
   { value: day(2000, 1, 1), text: '2000-01-01', server: '2000-01-01', days: 0 },
@@ -72,8 +74,8 @@ const madeDates = [
   { value: day(-43, 3, 15), text: '-000043-03-15', server: '0044-03-15 BC', days: -746117 },
   { value: day(10000, 1, 1), text: '+010000-01-01', server: '10000-01-01', days: 2921940 },
   { value: day(1, 1, 1), text: '0001-01-01', server: '0001-01-01', days: -730119 },
-  { value: pg.date.infinity, text: 'infinity', server: 'infinity', days: 2147483647 },
-  { value: pg.date.negInfinity, text: '-infinity', server: '-infinity', days: -2147483648 },
+  { value: pg.dateInfinity, text: 'infinity', server: 'infinity', days: 2147483647 },
+  { value: pg.dateNegInfinity, text: '-infinity', server: '-infinity', days: -2147483648 },
 ]
 
 describe('pg.date', () => {
@@ -82,7 +84,7 @@ describe('pg.date', () => {
       expect(String(value)).toBe(text)
       expect(value.key()).toBe(text)
       expect(JSON.stringify(value)).toBe(`"${text}"`)
-      expect(String(pg.date.parse.must(text))).toBe(text)
+      expect(String(pg.must(pg.parseDate(text)))).toBe(text)
       expect(dates.wrapDate(value), text).toEqual({ kind: 'Value', value: days })
       expect(await scalar('$1::text::date', [server])).toBe(server)
       const parts = value.ymd()
@@ -120,7 +122,7 @@ describe('pg.date', () => {
       ])
       const numbered = year <= 0 ? server.replace(/: -\d+/u, `: ${year}`) : server
       expect(got).toBe(numbered)
-      expect(() => pg.date.must(year, month, date)).toThrow(got.slice(6))
+      expect(() => pg.must(pg.date(year, month, date))).toThrow(got.slice(6))
     }
     for (const parts of [
       [2026.5, 1, 1],
@@ -132,24 +134,24 @@ describe('pg.date', () => {
 
   it('reads the ISO text it writes and no other', () => {
     for (const text of ['01/02/2026', '20261220', '0044-03-15 BC', ' 2026-12-20', '', 'today'])
-      expect(shown(pg.date.parse(text))).toBe(`22007 invalid input syntax for type date: "${text}"`)
-    expect(shown(pg.date.parse('2026-02-30'))).toBe(
+      expect(shown(pg.parseDate(text))).toBe(`22007 invalid input syntax for type date: "${text}"`)
+    expect(shown(pg.parseDate('2026-02-30'))).toBe(
       '22008 date/time field value out of range: "2026-02-30"',
     )
-    expect(() => pg.date.parse(5 as never)).toThrow(TypeError)
+    expect(() => pg.parseDate(5 as never)).toThrow(TypeError)
   })
 
   it('converts from and to a JavaScript Date', () => {
-    expect(shown(pg.date.fromUtc(new Date('2026-12-20T23:30:00Z')))).toBe('2026-12-20')
-    expect(shown(pg.date.fromLocal(new Date(2026, 11, 20, 23, 30)))).toBe('2026-12-20')
-    expect(shown(pg.date.fromUtc(new Date(Number.NaN)))).toMatch(/^22023 /u)
-    expect(shown(pg.date.fromUtc(new Date(-8.64e15)))).toBe('22008 date out of range')
+    expect(shown(pg.dateFromUtc(new Date('2026-12-20T23:30:00Z')))).toBe('2026-12-20')
+    expect(shown(pg.dateFromLocal(new Date(2026, 11, 20, 23, 30)))).toBe('2026-12-20')
+    expect(shown(pg.dateFromUtc(new Date(Number.NaN)))).toMatch(/^22023 /u)
+    expect(shown(pg.dateFromUtc(new Date(-8.64e15)))).toBe('22008 date out of range')
     expect(day(2026, 12, 20).toUtc()!.toISOString()).toBe('2026-12-20T00:00:00.000Z')
     const local = day(50, 12, 20).toLocal()!
     expect([local.getFullYear(), local.getMonth(), local.getDate(), local.getHours()]).toEqual([
       50, 11, 20, 0,
     ])
-    for (const value of [pg.date.infinity, pg.date.negInfinity, day(5874897, 12, 31)])
+    for (const value of [pg.dateInfinity, pg.dateNegInfinity, day(5874897, 12, 31)])
       expect([value.toUtc(), value.toLocal()]).toEqual([null, null])
   })
 
@@ -195,21 +197,21 @@ describe('pg.date', () => {
     expect(dates.wrapDate(held)).toEqual({ kind: 'Value', value: -2451552 })
     expect(held.ymd()).toEqual({ year: -4713, month: 11, day: 17 })
     expect(String(held)).toBe('-004713-11-17')
-    expect(shown(pg.date.parse('-004713-11-17'))).toMatch(/^22008 /u)
+    expect(shown(pg.parseDate('-004713-11-17'))).toMatch(/^22008 /u)
     expect(dates.encodeDate(held, 'day')).toBe(text)
     expect(`22008 ${dates.dateRefusal(held)}`).toBe(await refusal('$1::text::date', [text]))
   })
 
   it('has a typed NULL, and values made and changed only by its functions', () => {
-    expect([pg.date.null.type, pg.date.null.value]).toEqual(['date', null])
-    expect(dates.encodeDate(pg.date.null, 'day')).toBeNull()
+    expect([pg.nullDate.type, pg.nullDate.value]).toEqual(['date', null])
+    expect(dates.encodeDate(pg.nullDate, 'day')).toBeNull()
     expect(() => new (pg.Date as unknown as new () => unknown)()).toThrow(TypeError)
     expect(Object.isFrozen(day(2026, 1, 1))).toBe(true)
     expect(() => dates.encodeDate('2026-01-01', 'day')).toThrow(TypeError)
   })
 })
 
-const at = pg.time.must
+const at = (...parts: Parameters<typeof pg.time>) => pg.must(pg.time(...parts))
 const madeTimes = [
   { value: at(10, 11, 12, 500000), text: '10:11:12.500000', count: 36672500000n },
   { value: at(10), text: '10:00:00.000000', count: 36000000000n },
@@ -226,8 +228,8 @@ describe('pg.time', () => {
       expect(String(value)).toBe(text)
       expect(value.microseconds).toBe(count)
       expect(times.wrapTime(value)).toEqual({ kind: 'Value', value: count })
-      expect(pg.time.fromMicroseconds.must(count).equals(value)).toBe(true)
-      expect(pg.time.parse.must(text).equals(value)).toBe(true)
+      expect(pg.must(pg.timeFromMicroseconds(count)).equals(value)).toBe(true)
+      expect(pg.must(pg.parseTime(text)).equals(value)).toBe(true)
       expect(JSON.stringify(value)).toBe(`"${text}"`)
       expect(await scalar(`(extract(epoch FROM '${text}'::time) * 1000000)::bigint`)).toBe(
         String(count),
@@ -255,20 +257,20 @@ describe('pg.time', () => {
     }
     expect(shown(pg.time(10.5))).toMatch(/^22023 /u)
     for (const count of [86400000001n, -1n, 2n ** 70n])
-      expect(shown(pg.time.fromMicroseconds(count))).toBe('22008 time out of range')
-    expect(() => pg.time.fromMicroseconds(1 as never)).toThrow(TypeError)
+      expect(shown(pg.timeFromMicroseconds(count))).toBe('22008 time out of range')
+    expect(() => pg.timeFromMicroseconds(1 as never)).toThrow(TypeError)
   })
 
   it('reads the text the server reads, in its one form', async () => {
     for (const text of ['10:11:12.5', '23:59:59.9999995', '23:59:60', '24:00:00', '10:11:12'])
       expect(
-        await scalar('$1::text::time = $2::text::time', [text, shown(pg.time.parse(text))]),
+        await scalar('$1::text::time = $2::text::time', [text, shown(pg.parseTime(text))]),
       ).toBe('true')
-    expect(shown(pg.time.parse('23:59:59.9999995'))).toBe('24:00:00.000000')
+    expect(shown(pg.parseTime('23:59:59.9999995'))).toBe('24:00:00.000000')
     for (const text of ['24:00:00.000001', '25:00:00'])
-      expect(shown(pg.time.parse(text))).toBe(await refusal('$1::text::time', [text]))
+      expect(shown(pg.parseTime(text))).toBe(await refusal('$1::text::time', [text]))
     for (const text of ['10:11:12+02', '10:11:12Z', '10:11', '101112', 'infinity', ''])
-      expect(shown(pg.time.parse(text))).toBe(`22007 invalid input syntax for type time: "${text}"`)
+      expect(shown(pg.parseTime(text))).toBe(`22007 invalid input syntax for type time: "${text}"`)
   })
 
   it('orders, equals and keys times as the server does', async () => {
@@ -280,7 +282,7 @@ describe('pg.time', () => {
         expect(left.value.key() === right.value.key()).toBe(order === 0)
       }
     expect(() => (at(1) as unknown as number) + 1).toThrow(TypeError)
-    expect(() => at(1).compare(pg.timetz.must(1, 0, 0, 0, 0) as never)).toThrow(TypeError)
+    expect(() => at(1).compare(pg.must(pg.timetz(1, 0, 0, 0, 0)) as never)).toThrow(TypeError)
   })
 
   it('sends back what the server sent', async () => {
@@ -288,12 +290,12 @@ describe('pg.time', () => {
       const read = times.decodeTime(await scalar('$1::text::time', [server]))
       expect(await scalar('$1::text::time', [times.encodeTime(read, 'clock')])).toBe(server)
     }
-    expect([times.decodeTime(null), times.encodeTime(pg.time.null, 'clock')]).toEqual([null, null])
+    expect([times.decodeTime(null), times.encodeTime(pg.nullTime, 'clock')]).toEqual([null, null])
     expect(() => times.encodeTime({ microseconds: 1n }, 'clock')).toThrow(TypeError)
   })
 })
 
-const tz = pg.timetz.parse.must
+const tz = (text: string) => pg.must(pg.parseTimetz(text))
 const madeZoned = [
   '10:11:12.000000+02:00',
   '10:11:12.000000+05:30:15',
@@ -314,7 +316,7 @@ const madeZoned = [
 
 describe('pg.timetz', () => {
   it('makes a time at an offset, held as the server holds it', async () => {
-    const value = pg.timetz.must(10, 11, 12, 0, 7200)
+    const value = pg.must(pg.timetz(10, 11, 12, 0, 7200))
     expect(String(value)).toBe('10:11:12.000000+02:00')
     expect([value.offsetSeconds, value.microseconds]).toEqual([7200, 36672000000n])
     expect(timetzs.wrapTimetz(value)).toEqual({
@@ -329,13 +331,13 @@ describe('pg.timetz', () => {
       offsetSeconds: 7200,
     })
     expect(await scalar('$1::text::timetz', [String(value)])).toBe('10:11:12+02')
-    expect(String(pg.timetz.must(10, 11, 12, 0, 19815))).toBe('10:11:12.000000+05:30:15')
+    expect(String(pg.must(pg.timetz(10, 11, 12, 0, 19815)))).toBe('10:11:12.000000+05:30:15')
     expect(String(tz('08:00:00Z'))).toBe('08:00:00.000000+00:00')
     expect(tz('10:00:00+02:00').time.equals(at(10))).toBe(true)
     for (const offset of [57599, -57599])
-      expect(pg.timetz.of.must(at(10), offset).offsetSeconds).toBe(offset)
+      expect(pg.must(pg.timetzOf(at(10), offset)).offsetSeconds).toBe(offset)
     for (const offset of [57600, -57600, 2147483647, -2147483648])
-      expect(shown(pg.timetz.of(at(10), offset))).toBe('22009 time zone displacement out of range')
+      expect(shown(pg.timetzOf(at(10), offset))).toBe('22009 time zone displacement out of range')
     expect(shown(pg.timetz(10, 0, 0, 0, 0.5))).toMatch(/^22023 /u)
     expect(shown(pg.timetz(25, 0, 0, 0, 0))).toMatch(/^22008 /u)
   })
@@ -343,11 +345,11 @@ describe('pg.timetz', () => {
   it('reads the text it writes and an ISO offset, and no other', async () => {
     for (const text of madeZoned) expect(String(tz(text))).toBe(text)
     for (const text of ['10:11:12', '10:11:12+02', '10:11:12z', '10:11:12 +02:00', 'now'])
-      expect(shown(pg.timetz.parse(text))).toBe(
+      expect(shown(pg.parseTimetz(text))).toBe(
         `22007 invalid input syntax for type time with time zone: "${text}"`,
       )
     for (const text of ['10:11:12+16:00', '25:11:12+10:00'])
-      expect(shown(pg.timetz.parse(text))).toBe(await refusal('$1::text::timetz', [text]))
+      expect(shown(pg.parseTimetz(text))).toBe(await refusal('$1::text::timetz', [text]))
   })
 
   it('orders, equals and keys values, and takes them to UTC, as the server does', async () => {
@@ -378,7 +380,7 @@ describe('pg.timetz', () => {
       const read = timetzs.decodeTimetz(await scalar('$1::text::timetz', [server]))
       expect(await scalar('$1::text::timetz', [timetzs.encodeTimetz(read, 'zoned')])).toBe(server)
     }
-    expect(timetzs.encodeTimetz(pg.timetz.null, 'zoned')).toBeNull()
+    expect(timetzs.encodeTimetz(pg.nullTimetz, 'zoned')).toBeNull()
     expect(() => timetzs.encodeTimetz(at(1), 'zoned')).toThrow(TypeError)
   })
 })

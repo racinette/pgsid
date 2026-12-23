@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import * as settings from '../../packages/runtime/src/settings.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import {
@@ -45,7 +46,7 @@ it('admits captured native XPath decimal powers through settings without assumin
     const context = under(words)
     // The runtime's constructor of the setting takes the words captured, and no other list.
     const powers = (bits: readonly string[]) => bits.map((word) => BigInt(`0x${word}`))
-    expect(settings.xpathPowerOfTenBits.must(powers(words)).value).toEqual(powers(words))
+    expect(must(settings.xpathPowerOfTenBits(powers(words))).value).toEqual(powers(words))
     const invalid: unknown[] = [
       [],
       powers(words.slice(1)),

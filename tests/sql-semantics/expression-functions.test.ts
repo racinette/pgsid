@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
+import type { Result } from '../../packages/runtime/src/queryable.js'
 import { buildProject } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -258,17 +260,13 @@ sql:
     )
   }
   const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
-    numeric(text: string): { ok: true; value: unknown } | { ok: false; error: unknown }
+    numeric(text: string): Result<unknown, unknown>
   }
-  numeric = (text) => {
-    const parsed = generated.numeric(text)
-    if (!parsed.ok) throw parsed.error
-    return parsed.value
-  }
+  numeric = (text) => must(generated.numeric(text))
   const uuids = (await import(typescriptRuntimeModule('pg/uuid'))) as {
-    uuid: { must(text: string): unknown }
+    uuid(text: string): Result<unknown, unknown>
   }
-  uuid = (text) => uuids.uuid.must(text)
+  uuid = (text) => must(uuids.uuid(text))
   ;({ date, timestamp, timestamptz, interval } = await publicValueConstructors())
   const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
     jsonText(text: string): unknown
@@ -553,13 +551,13 @@ import { picked } from './generated/expressions/runtime/values/Picked.js'
 import type { QueriedError } from './generated/expressions/runtime/values/Queried.js'
 import type { ReplacedError } from './generated/expressions/runtime/values/Replaced.js'
 import { numeric, type Numeric } from '@pgsid/runtime/pg/numeric'
-import { pg } from '@pgsid/runtime'
+import * as pg from '@pgsid/runtime/pg'
 import type { ConversionError, ExpressionError, Result, SqlError } from '@pgsid/runtime/queryable'
 import type { Settings } from '@pgsid/runtime'
 declare const settings: Settings
 declare function expectType<T>(value: T): void
-// An integer parameter takes its type's value, which its type object makes.
-const int4 = (value: number) => pg.int4.must(value).value
+// An integer parameter takes its type's value, which its constructor makes.
+const int4 = (value: number) => pg.must(pg.int4(value)).value
 declare const price: Numeric
 const result = discounted({ price, rate: null })
 expectType<Result<Numeric | null, ExpressionError>>(result)

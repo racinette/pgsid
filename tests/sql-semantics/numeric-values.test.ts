@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
+import type { Result as MadeResult } from '../../packages/runtime/src/queryable.js'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -380,7 +382,7 @@ const texts = (value: unknown): unknown =>
 
 it('writes, reads and checks numerics in TypeScript as the server does', async () => {
   const { numeric } = (await import(typescriptRuntimeModule('pg/numeric'))) as {
-    numeric: { must(value: string): Numeric }
+    numeric(value: string): MadeResult<Numeric, unknown>
   }
   const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): unknown
@@ -389,7 +391,7 @@ it('writes, reads and checks numerics in TypeScript as the server does', async (
   const { insertSale } = (await import(
     join(root, 'generated/ts/runtime/sales/InsertSale.ts')
   )) as Module
-  const number = numeric.must
+  const number = (text: string) => must(numeric(text))
   const span = (lower: string, upper: string) => ({
     empty: false,
     lower: { value: number(lower), inclusive: true },
@@ -488,18 +490,18 @@ it('writes, reads and checks numerics in TypeScript as the server does', async (
 it('types a numeric apart from text, numbers and the absent value', async () => {
   await writeFile(
     join(root, 'usage.ts'),
-    `import { pg } from '@pgsid/runtime'
+    `import * as pg from '@pgsid/runtime/pg'
 import { numeric, type Numeric, type NumericResult } from '@pgsid/runtime/pg/numeric'
 import type { InsertSaleParams } from './generated/ts/types/sales/InsertSale.js'
 export function usage(price: pg.Numeric, scale: pg.Int4) {
-  const made: Numeric = numeric.must('1.50')
+  const made: Numeric = pg.must(numeric('1.50'))
   const sum: NumericResult = price.add(made)
   const exact: InsertSaleParams['exact'] = made
   const absent: InsertSaleParams['maybe'] = null
   // A scale is the number an int4 column holds, or any number.
   const rounded = [price.round(scale), price.round(2), price.trunc()]
   // @ts-expect-error a typed value is no scale
-  price.round(pg.int4.must(2))
+  price.round(pg.must(pg.int4(2)))
   // @ts-expect-error the constructor takes no null
   numeric(null)
   // @ts-expect-error the constructor takes no number, whose digits are not the ones written

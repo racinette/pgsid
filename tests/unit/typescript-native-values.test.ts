@@ -15,15 +15,16 @@ buildTypescriptRuntime()
 type Loaded = any
 const load = async (path: string): Promise<Loaded> =>
   import(pathToFileURL(join(repository, 'packages/runtime/dist', path)).href)
-const { pg, settings } = await load('index.js')
+const { settings } = await load('index.js')
+const pg = await load('pg/index.js')
 const utf8 = {
-  serverEncoding: settings.serverEncoding.must('UTF8'),
-  maxIdentifierBytes: settings.maxIdentifierBytes.must(63),
+  serverEncoding: pg.must(settings.serverEncoding('UTF8')),
+  maxIdentifierBytes: pg.must(settings.maxIdentifierBytes(63)),
 }
 const codecs = await load('codecs.js')
 const wraps = await load('wraps.js')
 
-// The native values of the TypeScript package: what the type objects accept and refuse, with the
+// The native values of the TypeScript package: what the constructors accept and refuse, with the
 // server's error for the text it reads; the typed value; what the compiler admits; and the round
 // trip of each type through a server as a parameter and a column.
 
@@ -32,7 +33,7 @@ const refused = (result: { ok: boolean; error?: { code: string; message: string 
 const held = (result: { ok: true; value: { value: unknown } } | { ok: false }) =>
   result.ok ? result.value.value : result
 
-describe('the type objects of the native types', () => {
+describe('the constructors of the native types', () => {
   it.each([
     [() => pg.int2(32767), 'ok'],
     [() => pg.int2(-32768), 'ok'],
@@ -87,7 +88,7 @@ describe('the type objects of the native types', () => {
   })
 
   it('throws from must, and from a call given another primitive', () => {
-    expect(() => pg.int4.must(2147483648)).toThrow(
+    expect(() => pg.must(pg.int4(2147483648))).toThrow(
       'value "2147483648" is out of range for type integer',
     )
     expect(() => pg.int4('5' as never)).toThrow(TypeError)
@@ -97,7 +98,7 @@ describe('the type objects of the native types', () => {
 
 describe('the typed value', () => {
   it('holds its type and its plain value, frozen', () => {
-    const value = pg.int4.must(5)
+    const value = pg.must(pg.int4(5))
     expect([value.type, value.value, typeof value.value]).toEqual(['int4', 5, 'number'])
     expect(Object.isFrozen(value)).toBe(true)
     expect(Object.keys(value).sort()).toEqual(['type', 'value'])
@@ -105,9 +106,9 @@ describe('the typed value', () => {
   })
 
   it('is a NULL of its type, the same object on every read', () => {
-    expect([pg.int4.null.type, pg.int4.null.value]).toEqual(['int4', null])
-    expect(pg.int4.null).toBe(pg.int4.null)
-    expect(pg.bytea.null.type).toBe('bytea')
+    expect([pg.nullInt4.type, pg.nullInt4.value]).toEqual(['int4', null])
+    expect(pg.nullInt4).toBe(pg.nullInt4)
+    expect(pg.nullBytea.type).toBe('bytea')
   })
 
   it('is given directly by the types that cannot refuse, which check nothing', () => {
@@ -119,19 +120,24 @@ describe('the typed value', () => {
   })
 
   it('has a class for each type, which nothing else constructs', () => {
-    const classes = [pg.int2.must(1), pg.int4.must(1), pg.text.must(utf8, 'a'), pg.oid.must(1)].map(
-      (value) => Object.getPrototypeOf(value) as object,
-    )
+    const classes = [
+      pg.must(pg.int2(1)),
+      pg.must(pg.int4(1)),
+      pg.must(pg.text(utf8, 'a')),
+      pg.must(pg.oid(1)),
+    ].map((value) => Object.getPrototypeOf(value) as object)
     expect(new Set(classes).size).toBe(4)
     const Construct = pg.Typed as unknown as new (...args: unknown[]) => unknown
     expect(() => new Construct(Symbol('x'), 'int4', 5)).toThrow(TypeError)
   })
 
   it('is sent as the value it holds, and its NULL as NULL', () => {
-    expect(codecs.encodeInt4(pg.int4.must(7), 'n')).toBe('7')
-    expect(codecs.encodeInt4(pg.int4.null, 'n')).toBe(null)
-    expect(codecs.encodeText(pg.text.must(utf8, 'a'), 't')).toBe('a')
-    expect(codecs.encodeXid8(pg.xid8.must(18446744073709551615n), 'x')).toBe('18446744073709551615')
+    expect(codecs.encodeInt4(pg.must(pg.int4(7)), 'n')).toBe('7')
+    expect(codecs.encodeInt4(pg.nullInt4, 'n')).toBe(null)
+    expect(codecs.encodeText(pg.must(pg.text(utf8, 'a')), 't')).toBe('a')
+    expect(codecs.encodeXid8(pg.must(pg.xid8(18446744073709551615n)), 'x')).toBe(
+      '18446744073709551615',
+    )
   })
 })
 
@@ -160,7 +166,8 @@ describe('the compiler', () => {
     const file = join(scratch, 'types.ts')
     writeFileSync(
       file,
-      `import { pg, type Settings } from ${JSON.stringify(join(repository, 'packages/runtime/dist/index.js'))}
+      `import type { Settings } from ${JSON.stringify(join(repository, 'packages/runtime/dist/index.js'))}
+import * as pg from ${JSON.stringify(join(repository, 'packages/runtime/dist/pg/index.js'))}
 declare const int2: pg.Int2
 declare const int4: pg.Int4
 declare const oid: pg.Oid
@@ -182,29 +189,29 @@ float8Parameter(1.5)
 // @ts-expect-error An int4 is no float8.
 float8Parameter(int4)
 // @ts-expect-error A typed value is no number.
-const g: number = pg.int4.must(1)
+const g: number = pg.must(pg.int4(1))
 // @ts-expect-error A typed int4 is no typed int2.
-const h: pg.Typed<'int2', pg.Int2> = pg.int4.must(1)
+const h: pg.Typed<'int2', pg.Int2> = pg.must(pg.int4(1))
 // @ts-expect-error The typed value has no public constructor.
 new pg.Typed('int4', 5)
 int4Parameter(int4)
-int4Parameter(pg.int4.must(7))
+int4Parameter(pg.must(pg.int4(7)))
 int4Parameter(null)
-int4Parameter(pg.int4.null)
+int4Parameter(pg.nullInt4)
 // @ts-expect-error A bare number is no int4 parameter.
 int4Parameter(5)
 // @ts-expect-error A typed int2 is no int4 parameter.
-int4Parameter(pg.int2.must(5))
+int4Parameter(pg.must(pg.int2(5)))
 // @ts-expect-error A typed int8 is no int4 parameter.
-int4Parameter(pg.int8.must(5n))
+int4Parameter(pg.must(pg.int8(5n)))
 const result: { ok: true; value: pg.Typed<'int2', pg.Int2> } | { ok: false } = pg.int2(1)
 declare const settings: Settings
-const typedText: pg.Typed<'text', string> = pg.text.must(settings, 'a')
-const varchar: pg.Typed<'varchar', string> = pg.varchar.must(settings, 'a')
+const typedText: pg.Typed<'text', string> = pg.must(pg.text(settings, 'a'))
+const varchar: pg.Typed<'varchar', string> = pg.must(pg.varchar(settings, 'a'))
 // @ts-expect-error The constructor takes no null.
 pg.text(settings, null)
 // @ts-expect-error A typed text of another's making carries no encoding and no collation.
-const bare: pg.Text = pg.text.null
+const bare: pg.Text = pg.nullText
 // @ts-expect-error A typed varchar is no typed text.
 const notText: pg.Typed<'text', string> = varchar
 void [a, b, c, d, e, f, g, h, result, typedText, notText, bare]
@@ -305,9 +312,8 @@ describe('a round trip through the server', () => {
   ] as const)(
     '%s, as the plain value and as the typed value',
     async (type, encode, decode, values) => {
-      const typeObject = (pg as unknown as Record<string, unknown>)[
-        type === 'float8' ? 'float8' : type
-      ] as ((value: unknown) => unknown) & { must?: (value: unknown) => unknown; null: unknown }
+      const none = pg[`null${type[0]!.toUpperCase()}${type.slice(1)}`]
+      expect(none).toBeInstanceOf(pg.Typed)
       for (const value of values) {
         expect(
           Object.is(await roundTrip(type, encode, decode, value), value) ||
@@ -318,15 +324,15 @@ describe('a round trip through the server', () => {
         else {
           const typed =
             type === 'text' || type === 'name'
-              ? pg[type].must(utf8, value as string)
-              : typeObject.must
-                ? typeObject.must(value)
-                : typeObject(value)
+              ? pg.must(pg[type](utf8, value as string))
+              : type === 'float8' || type === 'bool'
+                ? pg[type](value)
+                : pg.must(pg[type](value))
           expect(Object.is(await roundTrip(type, encode, decode, typed), value)).toBe(true)
         }
       }
       expect(await roundTrip(type, encode, decode, null)).toBe(null)
-      expect(await roundTrip(type, encode, decode, typeObject.null)).toBe(null)
+      expect(await roundTrip(type, encode, decode, none)).toBe(null)
     },
   )
 })

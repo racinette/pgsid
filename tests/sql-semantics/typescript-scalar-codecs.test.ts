@@ -45,7 +45,7 @@ const named = (row: Record<string, unknown>) => ({
 // Coordinates include values a decimal rendering could lose: signed zero, the smallest subnormal,
 // NaN and infinities. Text types read back as the server's canonical text; a JSON value is a
 // container of it, built once the generated support module is loaded, and a uuid, an address and a
-// bit string the value its type object makes.
+// bit string the value its constructor makes.
 const rows = () =>
   [
     {
@@ -170,11 +170,11 @@ describe('TypeScript scalar codecs', () => {
       `import { getShape } from './generated/runtime/shapes/GetShape.js'
 import type { Shapes } from './generated/schema/public/tables.js'
 import { json, jsonText, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
-import { pg } from '@pgsid/runtime'
+import * as pg from '@pgsid/runtime/pg'
 declare const db: Parameters<typeof getShape>[0]
 export async function usage() {
-  // An integer parameter takes its type's value, which its type object makes.
-  const read = await getShape(db, { id: pg.int4.must(1) })
+  // An integer parameter takes its type's value, which its constructor makes.
+  const read = await getShape(db, { id: pg.must(pg.int4(1)) })
   const row = read.ok ? read.value : undefined
   const document: PgsidJson<PgsidJsonValue> | null | undefined = row?.document
   const text: string | undefined = row?.document?.text
@@ -244,7 +244,7 @@ export async function usage() {
       ['document', { nested: [1] }],
       ['document', 'a JSON string'],
       ['document', { text: '{}' }],
-      // These are sent only as the values their type objects make.
+      // These are sent only as the values their constructors make.
       ['ident', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'],
       ['mask', '0101'],
       ['host', '10.0.0.1'],

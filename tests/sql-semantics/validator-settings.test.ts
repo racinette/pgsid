@@ -38,8 +38,7 @@ const given: { sql: string; settings: boolean }[] = [
   { sql: "INSERT INTO stays VALUES (1, 'C', 1)", settings: false },
 ]
 
-// How many checks each evaluator gives: a table's own, with those of its columns' domains except in
-// Go.
+// How many checks each evaluator gives: a table's own, with those of its columns' domains.
 const withDomains = [1, 1, 2, 2, 3]
 
 let root: string
@@ -99,11 +98,11 @@ it('take the settings only where a check reads one, in TypeScript', async () => 
   await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
   await writeFile(
     join(root, 'usage.ts'),
-    `import { pg } from '@pgsid/runtime'
+    `import * as pg from '@pgsid/runtime/pg'
 import type { Settings } from '@pgsid/runtime/settings'
 import * as checks from './generated/schema/public/checks.js'
 import type { Late, Positive } from './generated/schema/public/domains.js'
-const n = (value: number) => pg.int4.must(value).value
+const n = (value: number) => pg.must(pg.int4(value)).value
 const room = (value: number) => n(value) as Positive
 const guest = (value: string) => value as Late
 export const validated = (settings: Settings) =>
@@ -200,14 +199,14 @@ func main() {
 			count(db.EvaluatePublicLateDomainChecks(none, db.PublicLateCheckInput{})),
 			count(db.EvaluatePublicRoomsChecks(db.PublicRoomsCheckInput{})),
 			count(db.EvaluatePublicGuestsChecks(none, db.PublicGuestsCheckInput{})),
-			count(db.EvaluatePublicStaysChecks(db.PublicStaysCheckInput{})),
+			count(db.EvaluatePublicStaysChecks(none, db.PublicStaysCheckInput{})),
 		},
 	})
 }
 `,
   )
   const { stdout } = await run(process.env['PGSID_GO_BINARY'] ?? 'go', ['run', '.'], { cwd: root })
-  expect(JSON.parse(stdout)).toEqual({ ...expected(messageOf), evaluated: [1, 1, 1, 1, 1] })
+  expect(JSON.parse(stdout)).toEqual({ ...expected(messageOf), evaluated: withDomains })
 }, 300_000)
 
 it('take the settings only where a check reads one, in Rust', async () => {

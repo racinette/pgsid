@@ -9,17 +9,11 @@ import {
   type MacaddrValue,
 } from './evaluator/checkruntime/values.js'
 import { encodeInvalid, plainValue } from './codecs.js'
-import {
-  Macaddr,
-  Macaddr8,
-  macaddr8OfPayload,
-  macaddr8Payload,
-  macaddrOfPayload,
-  macaddrPayload,
-} from './macaddr.js'
+import { Macaddr, macaddrOfPayload, macaddrPayload } from './macaddr.js'
+import { Macaddr8, macaddr8OfPayload, macaddr8Payload } from './macaddr8.js'
 
-// A macaddr and a macaddr8 are read into the MAC address module's values and sent as their text.
-// They are apart from the other codecs because that module loads part of the evaluator.
+// A macaddr and a macaddr8 are read into the values of their modules and sent as their text.
+// They are apart from the other codecs because those modules load part of the evaluator.
 const decoded = (read: MacaddrValue | Macaddr8Value): MacAddress => {
   if (read.kind !== 'Value')
     throw new Error('The server sent a MAC address its input does not read')

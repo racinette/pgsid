@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -483,17 +484,17 @@ type Result = { ok: true; value?: unknown } | { ok: false; error: Failure }
 type Module = Record<string, (...args: unknown[]) => Promise<Result>>
 
 const loaded = async () => {
-  const { timestamp } = (await import(
+  const timestamps = (await import(
     typescriptRuntimeModule('pg/timestamp')
   )) as typeof import('../../packages/runtime/src/pg/timestamp.js')
-  const { timestamptz } = await timestamptzModule()
+  const instants = await timestamptzModule()
   const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): unknown
   }
   const query: Module = {}
   for (const name of ['InsertStay', 'GetStay', 'Echo', 'Held'])
     Object.assign(query, await import(join(root, `generated/ts/runtime/stays/${name}.ts`)))
-  return { timestamp, timestamptz, query, queryable: await connected(fromPglite(db)) }
+  return { ...timestamps, ...instants, query, queryable: await connected(fromPglite(db)) }
 }
 // A row's values by their class and text, which an opaque value holds no field of its own to
 // compare by.
@@ -515,29 +516,38 @@ const insertedAs = async (n: number, column: string, text: string) =>
   )
 
 it('writes, reads and checks the values in TypeScript as the server does', async () => {
-  const { timestamp, timestamptz, query, queryable } = await loaded()
-  const seen = timestamptz.parse.must('2026-12-20T10:11:12.5+05:30')
-  const planned = timestamp.must(-43, 3, 15, 1, 2, 3, 4)
+  const {
+    parseTimestamp,
+    timestamp,
+    timestampInfinity,
+    parseTimestamptz,
+    timestamptzInfinity,
+    timestamptzNegInfinity,
+    query,
+    queryable,
+  } = await loaded()
+  const seen = must(parseTimestamptz('2026-12-20T10:11:12.5+05:30'))
+  const planned = must(timestamp(-43, 3, 15, 1, 2, 3, 4))
   const span = {
     empty: false,
     lower: { value: seen, inclusive: true },
-    upper: { value: timestamptz.infinity, inclusive: false },
+    upper: { value: timestamptzInfinity, inclusive: false },
   }
   for (const row of [
     {
       n: 1,
       opened: seen,
-      closed: timestamptz.infinity,
+      closed: timestamptzInfinity,
       planned,
-      instants: [seen, null, timestamptz.negInfinity],
-      locals: [planned, null, timestamp.infinity],
+      instants: [seen, null, timestamptzNegInfinity],
+      locals: [planned, null, timestampInfinity],
       span,
       spans: [span],
       plan: { empty: false, lower: { value: planned, inclusive: false }, upper: null },
       first: seen,
-      visit: { seen, planned: timestamp.must(2026, 12, 20, 9, 30, 0, 1) },
+      visit: { seen, planned: must(timestamp(2026, 12, 20, 9, 30, 0, 1)) },
     },
-    { n: 2, opened: timestamptz.negInfinity, ...unset },
+    { n: 2, opened: timestamptzNegInfinity, ...unset },
   ]) {
     expect(await query['insertStay']!(queryable, row)).toEqual({ ok: true, value: undefined })
     // Text in the session's time zone is the same instant.
@@ -556,7 +566,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   expect(types).toContain('"instants": (_PgsidPg.Timestamptz | null)[] | null;')
 
   for (const { text, server: serverText, zoned, zonedServer, epoch } of moments) {
-    const values = { planned: timestamp.parse.must(text), seen: timestamptz.parse.must(zoned) }
+    const values = { planned: must(parseTimestamp(text)), seen: must(parseTimestamptz(zoned)) }
     expect([
       values.planned.key(),
       values.seen.key(),
@@ -570,21 +580,21 @@ it('writes, reads and checks the values in TypeScript as the server does', async
     })
   }
 
-  const start = timestamptz.parse.must(opened)
+  const start = must(parseTimestamptz(opened))
   const inserted = async (n: number, change: object) =>
     outcome(await query['insertStay']!(queryable, { n, opened: start, ...unset, ...change }))
   for (const [index, [column, text]] of refusals.entries()) {
-    const value = column === 'planned' ? timestamp.parse.must(text) : timestamptz.parse.must(text)
+    const value = column === 'planned' ? must(parseTimestamp(text)) : must(parseTimestamptz(text))
     expect(await inserted(30 + index, { [column]: value }), `${column} ${text}`).toBe(
       await insertedAs(50 + index, column, text),
     )
   }
   // An array's element, a range's bound and a record's field reach the checks as they are.
-  const early = timestamptz.parse.must('1999-01-01T00:00:00Z')
+  const early = must(parseTimestamptz('1999-01-01T00:00:00Z'))
   for (const [change, constraint] of [
-    [{ instants: [timestamptz.parse.must('3000-01-01T00:00:00Z')] }, 'stays_first'],
+    [{ instants: [must(parseTimestamptz('3000-01-01T00:00:00Z'))] }, 'stays_first'],
     [{ span: { ...span, lower: { value: early, inclusive: true } } }, 'stays_span'],
-    [{ visit: { seen: null, planned: timestamp.must(1999, 1, 1) } }, 'stays_visit'],
+    [{ visit: { seen: null, planned: must(timestamp(1999, 1, 1)) } }, 'stays_visit'],
   ] as const)
     expect(await inserted(70, change)).toBe(`23514 ${constraint}`)
   await expect(
@@ -593,7 +603,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
 }, 300_000)
 
 it('reads a moment the server holds and refuses in TypeScript, and names the style it cannot read', async () => {
-  const { timestamptz, query, queryable } = await loaded()
+  const { parseTimestamptz, query, queryable } = await loaded()
   const read = (await query['held']!(queryable)) as {
     value: { planned: unknown; seen: unknown }
   }
@@ -624,7 +634,7 @@ it('reads a moment the server holds and refuses in TypeScript, and names the sty
     expect(
       await query['insertStay']!(queryable, {
         n: 80,
-        opened: timestamptz.parse.must(opened),
+        opened: must(parseTimestamptz(opened)),
         ...unset,
         ...change,
       }),
@@ -644,19 +654,19 @@ it('reads a moment the server holds and refuses in TypeScript, and names the sty
 }, 300_000)
 
 it('reads the payloads in a CHECK, in each target, with no text between', async () => {
-  const { timestamp, timestamptz } = await loaded()
+  const { timestamp, parseTimestamptz } = await loaded()
   // The checks decide with every way from a value to its text, its count or its fields taken away.
   const checks = (await import(join(root, 'generated/ts/schema/public/checks.ts'))) as Record<
     string,
     (settings: object, row: object) => unknown
   >
-  const instant = timestamptz.parse.must(opened)
-  const reading = timestamp.must(2026, 12, 20)
+  const instant = must(parseTimestamptz(opened))
+  const reading = must(timestamp(2026, 12, 20))
   const span = { empty: false, lower: { value: instant, inclusive: true }, upper: null }
   const row = {
     n: 1,
     opened: instant,
-    closed: timestamptz.parse.must('2026-12-19T00:00:00Z'),
+    closed: must(parseTimestamptz('2026-12-19T00:00:00Z')),
     planned: reading,
     instants: [instant],
     span,
@@ -723,11 +733,11 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
 it('takes neither type for the other where a program is compiled in TypeScript', async () => {
   await writeFile(
     join(root, 'usage.ts'),
-    `import { pg } from '@pgsid/runtime'
+    `import * as pg from '@pgsid/runtime/pg'
 import type { InsertStayParams } from './generated/ts/types/stays/InsertStay.js'
 declare const stay: InsertStayParams
-const instant = pg.timestamptz.fromEpochMicroseconds.must(0n)
-const reading = pg.timestamp.must(2026, 1, 1)
+const instant = pg.must(pg.timestamptzFromEpochMicroseconds(0n))
+const reading = pg.must(pg.timestamp(2026, 1, 1))
 export const right: InsertStayParams = { ...stay, opened: instant, planned: reading }
 // @ts-expect-error a timestamp is no instant
 export const local: InsertStayParams = { ...stay, opened: reading }
@@ -736,9 +746,9 @@ export const zoned: InsertStayParams = { ...stay, planned: instant }
 // @ts-expect-error a JavaScript Date is converted by the caller
 export const native: InsertStayParams = { ...stay, opened: new Date() }
 // @ts-expect-error an instant is not made from a number
-pg.timestamptz.fromEpochMicroseconds(0)
+pg.timestamptzFromEpochMicroseconds(0)
 // @ts-expect-error a NULL is of its own type
-export const absent: InsertStayParams = { ...stay, closed: pg.timestamp.null }
+export const absent: InsertStayParams = { ...stay, closed: pg.nullTimestamp }
 `,
   )
   expect(strictestDiagnostics([join(root, 'usage.ts')])).toEqual([])

@@ -1,4 +1,3 @@
-export * as pg from './pg/index.js'
 export {
   connect,
   Connection,

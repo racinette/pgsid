@@ -1,4 +1,4 @@
-import { typescriptQueryableModule, typescriptRuntimePackage } from '../runtime-package.js'
+import { typescriptQueryableModule, typescriptValuesModule } from '../runtime-package.js'
 import { factory, printNode } from '../ast.js'
 import { generatedHeaderLine } from '../../generated-header.js'
 import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
@@ -101,39 +101,52 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
 // The value types generated declarations name are the runtime package's, imported under names that
 // start with an underscore, which no name of a table, enum or domain does: the JSON value, the
 // JSON container, which keeps the server's text and parses it on demand, and the namespace of the
-// value types, imported for its types alone so that it loads nothing.
+// value types' module. They are imported for their types alone, so that they load nothing.
+const valuesNamespace = '_PgsidPg'
 const helperTypes = [
-  { local: '_PgsidPg', name: 'pg', module: typescriptRuntimePackage },
-  { local: '_PgsidJsonValue', name: 'PgsidJsonValue', module: typescriptQueryableModule },
-  { local: '_PgsidJson', name: 'PgsidJson', module: typescriptQueryableModule },
+  { local: '_PgsidJsonValue', name: 'PgsidJsonValue' },
+  { local: '_PgsidJson', name: 'PgsidJson' },
 ] as const
 
 // The imports of the helper types a printed module names, which go after the header the module
 // opens with, or first in source without one.
 export const withTypescriptJsonValue = (source: string): string => {
-  const used = helperTypes.filter(({ local }) => new RegExp(`\\b${local}\\b`, 'u').test(source))
-  if (!used.length) return source
-  const imports = [...new Set(used.map((type) => type.module))]
+  const names = (local: string) => new RegExp(`\\b${local}\\b`, 'u').test(source)
+  const used = helperTypes.filter(({ local }) => names(local))
+  const imported = [
+    ...(names(valuesNamespace)
+      ? [
+          {
+            module: typescriptValuesModule,
+            bindings: factory.createNamespaceImport(factory.createIdentifier(valuesNamespace)),
+          },
+        ]
+      : []),
+    ...(used.length
+      ? [
+          {
+            module: typescriptQueryableModule,
+            bindings: factory.createNamedImports(
+              used.map((type) =>
+                factory.createImportSpecifier(
+                  false,
+                  factory.createIdentifier(type.name),
+                  factory.createIdentifier(type.local),
+                ),
+              ),
+            ),
+          },
+        ]
+      : []),
+  ]
+  if (!imported.length) return source
+  const imports = imported
     .map(
-      (module) =>
+      ({ module, bindings }) =>
         `${printNode(
           factory.createImportDeclaration(
             undefined,
-            factory.createImportClause(
-              true,
-              undefined,
-              factory.createNamedImports(
-                used
-                  .filter((type) => type.module === module)
-                  .map((type) =>
-                    factory.createImportSpecifier(
-                      false,
-                      factory.createIdentifier(type.name),
-                      factory.createIdentifier(type.local),
-                    ),
-                  ),
-              ),
-            ),
+            factory.createImportClause(true, undefined, bindings),
             factory.createStringLiteral(module),
           ),
         )}\n`,

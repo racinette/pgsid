@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -62,10 +63,7 @@ type Value = {
   compare(other: unknown): number
 }
 type Made = { ok: true; value: Value } | { ok: false; error: { code: string; message: string } }
-export type TextValueModule = Record<
-  string,
-  ((text: string) => Made) & { must(text: string): Value }
->
+export type TextValueModule = Record<string, (text: string) => Made>
 
 type Expected = { text: string; canonical: string; key: string }
 type Refused = { text: string; code: string; message: string }
@@ -556,7 +554,7 @@ sql:
       const result = await query['insertHeld']!(queryable, {
         n: 30 + index,
         ...unset,
-        [column]: pg[name]!.must(text),
+        [column]: must(pg[name]!(text)),
       })
       expect(
         // The generated error of a check names it, where the server's error names none.
@@ -594,11 +592,11 @@ sql:
   it('takes the values alone where a program is compiled in TypeScript', async () => {
     await writeFile(
       join(root, 'usage.ts'),
-      `import { pg } from '@pgsid/runtime'
+      `import * as pg from '@pgsid/runtime/pg'
 import type { InsertHeldParams } from './generated/ts/types/held/InsertHeld.js'
 declare const row: InsertHeldParams
 export const right: InsertHeldParams = { ...row }
-export const read = [${family.types.map(({ name, texts }) => `pg.${name}.must(${quoted(texts[0]!)})`).join(', ')}]
+export const read = [${family.types.map(({ name, texts }) => `pg.must(pg.${name}(${quoted(texts[0]!)}))`).join(', ')}]
 ${family.mistaken.map(([reason, line]) => `// @ts-expect-error ${reason}\n${line}`).join('\n')}
 `,
     )

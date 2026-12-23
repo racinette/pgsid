@@ -15,7 +15,7 @@ import type { deleteFinishedEventsParamsSchema } from './generated/typescript/ru
 import type { DeleteFinishedEventsParams } from './generated/typescript/types/queries/events/DeleteFinishedEvents.js'
 import type { getBillingEventRowSchema } from './generated/typescript/runtime/queries/events/GetBillingEvent.js'
 import type { z } from 'zod/v4'
-import { pg } from '@pgsid/runtime'
+import * as pg from '@pgsid/runtime/pg'
 import type { GetEventTypesRow } from './generated/typescript/types/queries/events/GetEventTypes.js'
 import type { GetBillingEventRow } from './generated/typescript/types/queries/events/GetBillingEvent.js'
 import type { Events as BillingEvents } from './generated/typescript/types/schema/billing/tables.js'
@@ -45,7 +45,7 @@ declare const types: GetEventTypesRow
 expectType<DefaultEventId | null>(types.default_id)
 expectType<(EventState | null)[] | null>(types.states)
 expectType<(number | null)[]>(types.numbers)
-const nullableMembers: GetEventTypesRow['numbers'] = [pg.int4.must(1).value, null]
+const nullableMembers: GetEventTypesRow['numbers'] = [pg.must(pg.int4(1)).value, null]
 void nullableMembers
 // @ts-expect-error Array member types remain constrained.
 const wrongMembers: GetEventTypesRow['numbers'] = ['bad']

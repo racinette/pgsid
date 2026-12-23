@@ -134,7 +134,7 @@ export function encodedJsonbRefusal(
   }
   return null
 }
-// A typed value, made by the type object of any copy of the runtime package, is sent as the value
+// A typed value, made by the constructor of any copy of the runtime package, is sent as the value
 // it holds, and its NULL as NULL. The encoder does not ask its type again: the parameter's type
 // admits the typed value of its own type alone.
 export function plainValue(value: unknown): unknown {

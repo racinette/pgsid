@@ -1,5 +1,5 @@
 import { connectionSettingsQuery } from './connection-query.js'
-import { collation, type Collation } from './pg/collation.js'
+import { collationC, type Collation } from './pg/collation.js'
 import {
   queryResult,
   type DriverError,
@@ -149,9 +149,9 @@ const readers: { readonly [Name in SettingName]: Reader<Name> } = {
   defaultCtype: reader(settings.defaultCtype),
   // The server's answer names the character type whose profile is the same everywhere.
   regexCharacterProfile: {
-    read: (text) => (text === 'C' ? collation.c.regexCharacterProfile! : undefined),
+    read: (text) => (text === 'C' ? collationC.regexCharacterProfile! : undefined),
     text: (setting) =>
-      JSON.stringify(setting.value) === JSON.stringify(collation.c.regexCharacterProfile!.value)
+      JSON.stringify(setting.value) === JSON.stringify(collationC.regexCharacterProfile!.value)
         ? 'C'
         : 'another profile',
   },

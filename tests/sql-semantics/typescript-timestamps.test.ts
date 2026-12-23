@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { timestamptzModule } from '../support/timestamptz-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { typescriptSettings } from '../support/expression-settings.js'
@@ -8,10 +9,28 @@ import { typescriptSettings } from '../support/expression-settings.js'
 // refuses, the count from the Unix epoch, the text and the fields of each value, its order and its
 // key, any text read by a call's settings, and what a value read from a row does with the server's
 // text.
-const { Timestamp, timestamp } = (await import(
+const {
+  nullTimestamp,
+  parseTimestamp,
+  Timestamp,
+  timestamp,
+  timestampFromLocal,
+  timestampFromUtc,
+  timestampInfinity,
+  timestampNegInfinity,
+} = (await import(
   typescriptRuntimeModule('pg/timestamp')
 )) as typeof import('../../packages/runtime/src/pg/timestamp.js')
-const { Timestamptz, timestamptz } = await timestamptzModule()
+const {
+  nullTimestamptz,
+  parseTimestamptz,
+  Timestamptz,
+  timestamptz,
+  timestamptzFromDate,
+  timestamptzFromEpochMicroseconds,
+  timestamptzInfinity,
+  timestamptzNegInfinity,
+} = await timestamptzModule()
 const { numeric } = (await import(
   typescriptRuntimeModule('pg/numeric')
 )) as typeof import('../../packages/runtime/src/pg/numeric.js')
@@ -60,7 +79,7 @@ const under = async <T>(settings: string, work: () => Promise<T>): Promise<T> =>
   }
 }
 
-const at = timestamp.must
+const at = (...fields: Parameters<typeof timestamp>) => must(timestamp(...fields))
 // The value, its text, the server's text for it, which at UTC a timestamptz adds +00 to, and the
 // count the server holds.
 const moments = [
@@ -134,9 +153,9 @@ const moments = [
     server: '294276-12-31 23:59:59.999999',
     count: 9223371331199999999n,
   },
-  { local: timestamp.infinity, text: 'infinity', server: 'infinity', count: 9223372036854775807n },
+  { local: timestampInfinity, text: 'infinity', server: 'infinity', count: 9223372036854775807n },
   {
-    local: timestamp.negInfinity,
+    local: timestampNegInfinity,
     text: '-infinity',
     server: '-infinity',
     count: -9223372036854775808n,
@@ -146,7 +165,7 @@ const moments = [
   const zoned = finite ? `${moment.text}Z` : moment.text
   return {
     ...moment,
-    instant: timestamptz.parse.must(zoned),
+    instant: must(parseTimestamptz(zoned)),
     zoned,
     zonedServer: finite ? moment.server.replace(/( BC)?$/u, (era) => `+00${era}`) : moment.server,
   }
@@ -158,7 +177,7 @@ describe('pg.timestamp', () => {
       expect(String(local)).toBe(text)
       expect(local.key()).toBe(text)
       expect(JSON.stringify(local)).toBe(`"${text}"`)
-      expect(String(timestamp.parse.must(text))).toBe(text)
+      expect(String(must(parseTimestamp(text)))).toBe(text)
       expect(await scalar('$1::text::timestamp', [server])).toBe(server)
       const held = await heldCount('timestamp', server)
       expect(locals.wrapTimestamp(local), text).toEqual({ kind: 'Value', value: held })
@@ -223,33 +242,33 @@ describe('pg.timestamp', () => {
   })
 
   it('reads the ISO text it writes, and none with an offset', async () => {
-    expect(String(timestamp.parse.must('2026-12-20T10:11:12'))).toBe('2026-12-20T10:11:12.000000')
+    expect(String(must(parseTimestamp('2026-12-20T10:11:12')))).toBe('2026-12-20T10:11:12.000000')
     for (const text of ['2026-12-20T10:11:12.1234567', '2026-12-20T23:59:60'])
       expect(
         await scalar('$1::text::timestamp = $2::text::timestamp', [
           text,
-          String(timestamp.parse.must(text)),
+          String(must(parseTimestamp(text))),
         ]),
       ).toBe('true')
     for (const text of ['2026-12-20T10:11:12Z', '2026-12-20T10:11:12+05:30', '2026-12-20', 'now'])
-      expect(shown(timestamp.parse(text))).toBe(
+      expect(shown(parseTimestamp(text))).toBe(
         `22007 invalid input syntax for type timestamp: "${text}"`,
       )
-    expect(() => timestamp.parse(5 as never)).toThrow(TypeError)
+    expect(() => parseTimestamp(5 as never)).toThrow(TypeError)
   })
 
   it('converts from and to a JavaScript Date', () => {
-    const utc = timestamp.fromUtc.must(new Date('2026-12-20T10:11:12.345Z'))
+    const utc = must(timestampFromUtc(new Date('2026-12-20T10:11:12.345Z')))
     expect(utc.fields()).toMatchObject({ hour: 10, minute: 11, second: 12, microsecond: 345000 })
     expect(utc.toUtc()!.toISOString()).toBe('2026-12-20T10:11:12.345Z')
     const local = new Date(2026, 11, 20, 10, 11, 12, 345)
-    expect(String(timestamp.fromLocal.must(local))).toBe('2026-12-20T10:11:12.345000')
-    expect(timestamp.fromLocal.must(local).toLocal()!.getTime()).toBe(local.getTime())
-    expect(shown(timestamp.fromUtc(new Date(Number.NaN)))).toMatch(/^22023 /u)
-    expect(shown(timestamp.fromUtc(new Date(-8.64e15)))).toMatch(/^22008 timestamp out of range/u)
+    expect(String(must(timestampFromLocal(local)))).toBe('2026-12-20T10:11:12.345000')
+    expect(must(timestampFromLocal(local)).toLocal()!.getTime()).toBe(local.getTime())
+    expect(shown(timestampFromUtc(new Date(Number.NaN)))).toMatch(/^22023 /u)
+    expect(shown(timestampFromUtc(new Date(-8.64e15)))).toMatch(/^22008 timestamp out of range/u)
     // The millisecond that contains the reading.
     expect(at(1969, 12, 31, 23, 59, 59, 998500).toUtc()!.getTime()).toBe(-2)
-    for (const value of [timestamp.infinity, timestamp.negInfinity])
+    for (const value of [timestampInfinity, timestampNegInfinity])
       expect([value.fields(), value.toUtc(), value.toLocal()]).toEqual([null, null, null])
     expect(at(294276, 12, 31).toUtc()).toBeNull()
   })
@@ -267,7 +286,7 @@ describe('pg.timestamptz', () => {
       expect(String(epoch)).toBe(
         local.isFinite ? String(held + 946684800000000n) : zoned.replace('infinity', 'Infinity'),
       )
-      expect(timestamptz.fromEpochMicroseconds.must(epoch).equals(instant)).toBe(true)
+      expect(must(timestamptzFromEpochMicroseconds(epoch)).equals(instant)).toBe(true)
       expect(epoch.scale).toBe(local.isFinite ? 0 : null)
       // The server's own count is of seconds, which it rounds near the ends of the range.
       if (count !== undefined && local.isFinite && count < 2n ** 62n && count > -(2n ** 57n))
@@ -283,17 +302,17 @@ describe('pg.timestamptz', () => {
     ] as const)
       expect(
         await scalar('$1::text::timestamptz', [
-          String(timestamptz.fromEpochMicroseconds.must(count)),
+          String(must(timestamptzFromEpochMicroseconds(count))),
         ]),
       ).toBe(server)
     for (const [text, epoch] of [
       ['-004713-11-24T00:00:00.000000Z', -210866803200000000n],
       ['+294276-12-31T23:59:59.999999Z', 9224318015999999999n],
     ] as const) {
-      const value = timestamptz.fromEpochMicroseconds.must(epoch)
+      const value = must(timestamptzFromEpochMicroseconds(epoch))
       expect([String(value), String(value.epochMicroseconds())]).toEqual([text, String(epoch)])
     }
-    const of = (text: string) => shown(timestamptz.fromEpochMicroseconds(numeric.must(text)))
+    const of = (text: string) => shown(timestamptzFromEpochMicroseconds(must(numeric(text))))
     expect(['Infinity', '-Infinity', '5.00', 'NaN', '1.5'].map(of)).toEqual([
       'infinity',
       '-infinity',
@@ -302,8 +321,8 @@ describe('pg.timestamptz', () => {
       '22023 timestamp cannot have a fraction of a microsecond',
     ])
     for (const count of [-210866803200000001n, 9224318016000000000n, 2n ** 64n, -(2n ** 70n)])
-      expect(shown(timestamptz.fromEpochMicroseconds(count))).toBe('22008 timestamp out of range')
-    expect(() => timestamptz.fromEpochMicroseconds(0 as never)).toThrow(TypeError)
+      expect(shown(timestamptzFromEpochMicroseconds(count))).toBe('22008 timestamp out of range')
+    expect(() => timestamptzFromEpochMicroseconds(0 as never)).toThrow(TypeError)
   })
 
   it('reads the ISO text it writes, at any offset, as the server does', async () => {
@@ -318,11 +337,11 @@ describe('pg.timestamptz', () => {
       expect(
         await scalar('$1::text::timestamptz = $2::text::timestamptz', [
           text,
-          String(timestamptz.parse.must(text)),
+          String(must(parseTimestamptz(text))),
         ]),
         text,
       ).toBe('true')
-    expect(String(timestamptz.parse.must('2026-12-20T10:11:12.123456+05:30'))).toBe(
+    expect(String(must(parseTimestamptz('2026-12-20T10:11:12.123456+05:30')))).toBe(
       '2026-12-20T04:41:12.123456Z',
     )
     for (const text of [
@@ -331,28 +350,28 @@ describe('pg.timestamptz', () => {
       '2026-12-20T10:11:12+05',
       '2026-12-20t10:11:12z',
     ])
-      expect(shown(timestamptz.parse(text))).toBe(
+      expect(shown(parseTimestamptz(text))).toBe(
         `22007 invalid input syntax for type timestamp with time zone: "${text}"`,
       )
     for (const text of ['2026-12-20T10:11:12+16:00', '2026-12-20T25:11:12Z'])
-      expect(shown(timestamptz.parse(text))).toBe(await refusal('$1::text::timestamptz', [text]))
+      expect(shown(parseTimestamptz(text))).toBe(await refusal('$1::text::timestamptz', [text]))
   })
 
   it('converts from and to a JavaScript Date', () => {
-    const epoch = timestamptz.fromEpochMicroseconds.must(0n)
-    expect(timestamptz.fromDate.must(new Date(0)).equals(epoch)).toBe(true)
-    expect(shown(timestamptz.fromDate(new Date(Number.NaN)))).toMatch(/^22023 /u)
-    expect(shown(timestamptz.fromDate(new Date(-8.64e15)))).toBe('22008 timestamp out of range')
+    const epoch = must(timestamptzFromEpochMicroseconds(0n))
+    expect(must(timestamptzFromDate(new Date(0))).equals(epoch)).toBe(true)
+    expect(shown(timestamptzFromDate(new Date(Number.NaN)))).toMatch(/^22023 /u)
+    expect(shown(timestamptzFromDate(new Date(-8.64e15)))).toBe('22008 timestamp out of range')
     for (const [count, milliseconds] of [
       [1500n, 1],
       [-1500n, -2],
       [-1000n, -1],
     ] as const)
-      expect(timestamptz.fromEpochMicroseconds.must(count).toDate()!.getTime()).toBe(milliseconds)
+      expect(must(timestamptzFromEpochMicroseconds(count)).toDate()!.getTime()).toBe(milliseconds)
     for (const value of [
-      timestamptz.fromEpochMicroseconds.must(9224318015999999999n),
-      timestamptz.infinity,
-      timestamptz.negInfinity,
+      must(timestamptzFromEpochMicroseconds(9224318015999999999n)),
+      timestamptzInfinity,
+      timestamptzNegInfinity,
     ])
       expect(value.toDate()).toBeNull()
   })
@@ -404,8 +423,8 @@ describe('pg.timestamptz', () => {
         if (text === 'infinity') expect(shown(read)).toBe('infinity')
         else expect(expected, `${text} under ${set}`).toBe(server)
       }
-    expect(String(timestamptz.must({}, '2026-01-02 10:00+02'))).toBe('2026-01-02T08:00:00.000000Z')
-    expect(() => timestamptz.must(sessions[0]!.settings, 'not a time')).toThrow('invalid input')
+    expect(String(must(timestamptz({}, '2026-01-02 10:00+02')))).toBe('2026-01-02T08:00:00.000000Z')
+    expect(() => must(timestamptz(sessions[0]!.settings, 'not a time'))).toThrow('invalid input')
   })
 
   it('throws for a text that turns on a setting not given, naming it, and for the clock', async () => {
@@ -464,7 +483,7 @@ it('orders, equals and keys the values of both types as the server does', async 
   expect(() => local.equals(instant as never)).toThrow(TypeError)
   expect(() => instant.compare(local as never)).toThrow(TypeError)
   expect(() => (local as unknown as number) + 1).toThrow(TypeError)
-  expect(() => instant < timestamptz.infinity).toThrow(TypeError)
+  expect(() => instant < timestamptzInfinity).toThrow(TypeError)
 })
 
 it('sends back what the server sent, whatever the session', async () => {
@@ -528,19 +547,19 @@ it('keeps a moment the server holds and refuses to read, and refuses it with its
   expect(`22008 ${instants.timestamptzRefusal(instant)}`).toBe(
     await refusal('$1::text::timestamptz', [`${end}+00`]),
   )
-  expect(shown(timestamptz.parse(String(instant)))).toMatch(/^22008 /u)
+  expect(shown(parseTimestamptz(String(instant)))).toMatch(/^22008 /u)
   expect(locals.timestampRefusal(at(2026, 1, 1))).toBeNull()
 })
 
 it('has typed NULLs, and values made and changed only by its functions', () => {
-  expect([timestamp.null.type, timestamp.null.value]).toEqual(['timestamp', null])
-  expect([timestamptz.null.type, timestamptz.null.value]).toEqual(['timestamptz', null])
-  expect(locals.encodeTimestamp(timestamp.null, 'local')).toBeNull()
-  expect(instants.encodeTimestamptz(timestamptz.null, 'instant')).toBeNull()
+  expect([nullTimestamp.type, nullTimestamp.value]).toEqual(['timestamp', null])
+  expect([nullTimestamptz.type, nullTimestamptz.value]).toEqual(['timestamptz', null])
+  expect(locals.encodeTimestamp(nullTimestamp, 'local')).toBeNull()
+  expect(instants.encodeTimestamptz(nullTimestamptz, 'instant')).toBeNull()
   for (const made of [Timestamp, Timestamptz])
     expect(() => new (made as unknown as new () => unknown)()).toThrow(TypeError)
-  expect(Object.isFrozen(at(2026, 1, 1)) && Object.isFrozen(timestamptz.infinity)).toBe(true)
-  expect(() => locals.encodeTimestamp(timestamptz.infinity, 'local')).toThrow(TypeError)
+  expect(Object.isFrozen(at(2026, 1, 1)) && Object.isFrozen(timestamptzInfinity)).toBe(true)
+  expect(() => locals.encodeTimestamp(timestamptzInfinity, 'local')).toThrow(TypeError)
   expect(() => instants.encodeTimestamptz(at(2026, 1, 1), 'instant')).toThrow(TypeError)
   expect(() => instants.encodeTimestamptz(new Date(0), 'instant')).toThrow(TypeError)
 })

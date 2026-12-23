@@ -177,9 +177,11 @@ describe('the modules of the package that need no evaluation', () => {
 
 const groups = ['boolean', 'integers', 'floats', 'text', 'bytes', 'identifiers']
 // What a text value is made with: the conversion to the server's encoding, the settings that give
-// it and the collation, and the error of one that is missing.
+// it and the collation, whose parts are settings known to be valid, and the error of one that is
+// missing.
 const textOwn = [
   'pg/collation.js',
+  'pg/must.js',
   'settings.js',
   'text-arguments.js',
   'text-encoding.js',
@@ -232,17 +234,21 @@ describe('the native values', () => {
     expect(evaluatorModules(runtime).filter((path) => path.startsWith('pg_catalog/'))).toEqual([])
   })
 
-  it('are all the root export pg, which loads every group and the one table a timestamptz text needs', () => {
-    const { runtime } = loaded(join(built, 'index.js'))
+  it('are all one module, which loads every group and the one table a timestamptz text needs, and no part of the root', () => {
+    const { runtime } = loaded(join(built, 'pg/index.js'))
     for (const group of [...groups, 'uuid', 'numeric']) expect(runtime).toContain(`pg/${group}.js`)
-    expect(runtime).toContain('settings.js')
-    expect(runtime).toContain('version.js')
+    const root = loaded(join(built, 'index.js')).runtime
+    expect(root).toContain('settings.js')
+    expect(root).toContain('version.js')
+    for (const group of [...groups, 'uuid', 'numeric', 'index'])
+      expect(root).not.toContain(`pg/${group}.js`)
     // A timestamptz read from any text by the settings reads a zone's rules; its value, which a
     // row holds, is of a module apart that reads none.
     const tablesOf = (path: string) =>
       tables.filter((table) => loaded(join(built, path)).runtime.includes(table))
     const zones = ['evaluator/pg_catalog/timezone_tables.js']
-    expect(tablesOf('index.js')).toEqual(zones)
+    expect(tablesOf('index.js')).toEqual([])
+    expect(tablesOf('pg/index.js')).toEqual(zones)
     expect(tablesOf('pg/timestamptz.js')).toEqual(zones)
     for (const path of ['timestamptz.js', 'timestamptz-codec.js', 'pg/timestamp.js', 'pg/date.js'])
       expect(tablesOf(path), path).toEqual([])
@@ -255,7 +261,7 @@ describe("a schema's constants of its columns", () => {
 
   it('load the collations and the settings their parts are, and no module of the evaluator', () => {
     const { runtime, other } = loaded(columns())
-    expect(runtime).toEqual(['pg/collation.js', 'settings.js'])
+    expect(runtime).toEqual(['pg/collation.js', 'pg/must.js', 'settings.js'])
     expect(other).toEqual([])
   })
 
@@ -292,9 +298,11 @@ await build({ entry: ['${name}.js'], outDir: 'bundled', format: 'esm', noExterna
 describe('the uuid', () => {
   // The uuid's own modules: its public module, the module of its class with what generated code
   // reads of it, the text wrap its constructor reads text through with the conversion that makes,
-  // and the typed NULL and refusal.
+  // the typed NULL, and the refusal, the result that holds it and the value of one known good.
   const own = [
+    'pg/must.js',
     'pg/refusal.js',
+    'pg/results.js',
     'pg/typed.js',
     'pg/uuid.js',
     'queryable.js',
@@ -322,7 +330,10 @@ describe('the uuid', () => {
   it("has a codec that loads the uuid's class and the other codecs, and nothing more", () => {
     expect(loaded(join(built, 'uuid-codec.js')).runtime).toEqual(
       [
-        ...loaded(join(built, 'pg/uuid.js')).runtime.filter((path) => path !== 'pg/uuid.js'),
+        // The typed NULL is the public module's alone.
+        ...loaded(join(built, 'pg/uuid.js')).runtime.filter(
+          (path) => !['pg/uuid.js', 'pg/typed.js'].includes(path),
+        ),
         'codecs.js',
         'uuid-codec.js',
       ].sort(),
@@ -338,8 +349,10 @@ describe('the modules of the package that evaluate', () => {
     expect(runtime.filter((path) => !path.startsWith('evaluator/'))).toEqual([
       'numeric.js',
       'pg/integers.js',
+      'pg/must.js',
       'pg/numeric.js',
       'pg/refusal.js',
+      'pg/results.js',
       'pg/typed.js',
       'queryable.js',
       'text-encoding.js',

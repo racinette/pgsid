@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import ts from 'typescript'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { collation } from '../../packages/runtime/src/pg/collation.js'
+import { collationC } from '../../packages/runtime/src/pg/collation.js'
 import { staleRuntimePackages, writeRuntimePackages } from '../../scripts/build-runtime-packages.js'
 import { goVersionArtifact, renderGoVersion } from '../../src/codegen/go/version.js'
 import { printRustItems } from '../../src/codegen/rust/ast.js'
@@ -228,7 +228,9 @@ it("holds a TypeScript application's settings as constants of the package's type
     await write(
       name,
       'settings.ts',
-      `import { settings } from "@pgsid/runtime";\n${declaredSettings(settings)
+      `import { settings } from "@pgsid/runtime";\nimport { must } from "@pgsid/runtime/pg";\n${declaredSettings(
+        settings,
+      )
         .map(
           ({ field, value }) =>
             `export const ${field.name}: settings.${field.type} = ${typescriptSettingValue(field, value, 'settings')};\n`,
@@ -541,6 +543,7 @@ ${statement}
 // with one changed leaves the first as it was, and a setting given in another's place, or under no
 // setting's name, must not compile.
 const typescriptObjects = `import { settings, type Settings } from "@pgsid/runtime";
+import { must } from "@pgsid/runtime/pg";
 import * as every from "./every/settings.js";
 
 function clock(given: Settings): string {
@@ -549,7 +552,7 @@ function clock(given: Settings): string {
 const full: Settings = { ...every };
 console.log(JSON.stringify([
   clock(full),
-  clock({ ...full, timeZone: settings.timeZone.must("UTC") }),
+  clock({ ...full, timeZone: must(settings.timeZone("UTC")) }),
   clock({ timeZone: every.timeZone, dateStyle: undefined, strict: true }),
   clock({}),
 ]));
@@ -821,7 +824,10 @@ it('makes settings without the evaluator or the value types', async () => {
     ['own', 'import * as settings from "@pgsid/runtime/settings"'],
   ] as const) {
     const entry = join(consumer, `${name}.js`)
-    await writeFile(entry, `${imports}\nconsole.log(settings.timeZone.must("UTC").value)\n`)
+    await writeFile(
+      entry,
+      `${imports}\nimport { must } from "@pgsid/runtime/pg"\nconsole.log(must(settings.timeZone("UTC")).value)\n`,
+    )
     // In a process of its own: the bundler's messages are not read right in a test's.
     await output(
       process.execPath,
@@ -874,7 +880,7 @@ it("gives C the character profile PostgreSQL's regular expressions read", async 
          FROM (SELECT generate_series(1, 12287) UNION ALL SELECT generate_series(65536, 1114111, 997)) AS asked (n)`,
     )
     expect(rows.length).toBeGreaterThan(13_000)
-    const { ranges, cases } = collation.c.regexCharacterProfile!.value
+    const { ranges, cases } = collationC.regexCharacterProfile!.value
     const mask = (point: number): number => {
       let index = 0
       while (ranges[index + 1]! < point) index += 3

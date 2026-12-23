@@ -1,18 +1,27 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import type { IntervalParts } from '../../packages/runtime/src/pg/interval.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The public interval against PostgreSQL itself: what each constructor makes and refuses, the three
 // counts, the text and the fields of each value, its order and its key, and what a value read from
 // a row does with the server's text under each style.
-const { Interval, interval } = (await import(
+const {
+  Interval,
+  interval,
+  intervalInfinity,
+  intervalNegInfinity,
+  intervalOf,
+  nullInterval,
+  parseInterval,
+} = (await import(
   typescriptRuntimeModule('pg/interval')
 )) as typeof import('../../packages/runtime/src/pg/interval.js')
 const { decodeInterval, encodeInterval, unwrapInterval, wrapInterval } = (await import(
   typescriptRuntimeModule('interval-codec')
 )) as typeof import('../../packages/runtime/src/interval-codec.js')
-const { date } = (await import(
+const { date, dateInfinity } = (await import(
   typescriptRuntimeModule('pg/date')
 )) as typeof import('../../packages/runtime/src/pg/date.js')
 
@@ -47,7 +56,7 @@ const under = async <T>(style: string, work: () => Promise<T>): Promise<T> => {
   }
 }
 
-type Value = typeof interval.infinity
+type Value = typeof intervalInfinity
 type Counts = readonly [months: number, days: number, microseconds: bigint]
 // The counts the server holds, which its binary form is.
 const held = async (sql: string, params: unknown[] = []): Promise<Counts> => {
@@ -61,7 +70,7 @@ const counts = (value: Value): Counts => {
   return [months, days, time]
 }
 
-const of = interval.of.must
+const of = (...counts: Parameters<typeof intervalOf>) => must(intervalOf(...counts))
 // The value and its text.
 const values: readonly (readonly [Value, string])[] = [
   [of(0, 0, 0n), 'PT0S'],
@@ -87,8 +96,8 @@ const values: readonly (readonly [Value, string])[] = [
     of(-2147483648, -2147483648, -9223372036854775807n),
     'P-178956970Y-8M-2147483648DT-2562047788H-54.775807S',
   ],
-  [interval.infinity, 'infinity'],
-  [interval.negInfinity, '-infinity'],
+  [intervalInfinity, 'infinity'],
+  [intervalNegInfinity, '-infinity'],
 ]
 
 describe('pg.interval', () => {
@@ -117,16 +126,18 @@ describe('pg.interval', () => {
     }
     expect(
       counts(
-        interval.must({
-          years: 1,
-          months: 2,
-          weeks: 3,
-          days: 4,
-          hours: 5,
-          minutes: 6,
-          seconds: 7,
-          microseconds: 500000n,
-        }),
+        must(
+          interval({
+            years: 1,
+            months: 2,
+            weeks: 3,
+            days: 4,
+            hours: 5,
+            minutes: 6,
+            seconds: 7,
+            microseconds: 500000n,
+          }),
+        ),
       ),
     ).toEqual([14, 25, 18367500000n])
     // Nor are the counts of an infinity, or a sum past 64 bits, an interval of parts.
@@ -138,7 +149,7 @@ describe('pg.interval', () => {
     expect(shown(interval({ days: 1.5 }))).toMatch(/^22023 .*days/u)
     expect(shown(interval({ hours: 2147483648 }))).toMatch(/^22023 .*hours/u)
     expect(shown(interval({ microseconds: 2n ** 63n }))).toMatch(/^22023 .*microseconds/u)
-    expect(() => interval.must({ years: 178956971 })).toThrow('interval out of range')
+    expect(() => must(interval({ years: 178956971 }))).toThrow('interval out of range')
     expect(() => interval({ microseconds: 1 as never })).toThrow(TypeError)
     expect(() => interval({ days: '1' as never })).toThrow(TypeError)
   })
@@ -153,17 +164,17 @@ describe('pg.interval', () => {
       expect(of(months, days, microseconds).isIdentical(value)).toBe(true)
     }
     for (const months of [2147483648, -2147483649])
-      expect(shown(interval.of(months, 0, 0n))).toBe('22015 interval field value out of range')
-    expect(shown(interval.of(0, 0.5, 0n))).toMatch(/^22023 .*days/u)
-    expect(shown(interval.of(0, 0, 2n ** 63n))).toBe('22008 interval out of range')
-    expect(() => interval.of(0, 0, 0 as never)).toThrow(TypeError)
+      expect(shown(intervalOf(months, 0, 0n))).toBe('22015 interval field value out of range')
+    expect(shown(intervalOf(0, 0.5, 0n))).toMatch(/^22023 .*days/u)
+    expect(shown(intervalOf(0, 0, 2n ** 63n))).toBe('22008 interval out of range')
+    expect(() => intervalOf(0, 0, 0 as never)).toThrow(TypeError)
   })
 
   it('writes the text of the style iso_8601, and reads it back as the server does', async () => {
     for (const [value, text] of values) {
       expect(String(value)).toBe(text)
       expect(JSON.stringify([value])).toBe(`["${text}"]`)
-      expect(interval.parse.must(text).isIdentical(value), text).toBe(true)
+      expect(must(parseInterval(text)).isIdentical(value), text).toBe(true)
       expect(await under('iso_8601', () => scalar('$1::text::interval', [text]))).toBe(text)
       expect(await held('$1::text::interval', [text])).toEqual(counts(value))
     }
@@ -214,17 +225,17 @@ describe('pg.interval', () => {
           server.startsWith('accepted') ? held('$1::text::interval', [text]) : server,
         ),
         text,
-      ).toEqual(((made) => (made.ok ? counts(made.value) : shown(made)))(interval.parse(text)))
+      ).toEqual(((made) => (made.ok ? counts(made.value) : shown(made)))(parseInterval(text)))
     // Only some C libraries read a number below the normal doubles.
-    expect(() => interval.parse('PT1e-310S')).toThrow('interval is unanswered')
+    expect(() => parseInterval('PT1e-310S')).toThrow('interval is unanswered')
     // The server reads these, by rules a session's settings enter or as another style's.
     for (const text of ['1 year', '-P1Y', '01:02:03', ' P1Y', '+infinity']) {
       expect(await refusal('$1::text::interval', [text]), text).toMatch(/^(?:accepted|22007)/u)
-      expect(shown(interval.parse(text))).toBe(
+      expect(shown(parseInterval(text))).toBe(
         `22007 invalid input syntax for type interval: "${text}"`,
       )
     }
-    expect(() => interval.parse(5 as never)).toThrow(TypeError)
+    expect(() => parseInterval(5 as never)).toThrow(TypeError)
   })
 
   it('gives the fields extract does', async () => {
@@ -278,12 +289,12 @@ it('orders, equals and keys values as the server does, and tells the same from t
     '1/0',
     '-1/86399999999',
   ])
-  expect([interval.infinity.key(), interval.negInfinity.key()]).toEqual(['infinity', '-infinity'])
-  const day = date.must(2026, 1, 1)
+  expect([intervalInfinity.key(), intervalNegInfinity.key()]).toEqual(['infinity', '-infinity'])
+  const day = must(date(2026, 1, 1))
   for (const method of ['equals', 'compare', 'isIdentical'] as const)
-    expect(() => interval.infinity[method](day as never)).toThrow(TypeError)
-  expect(() => interval.infinity < interval.negInfinity).toThrow(TypeError)
-  expect(() => (interval.infinity as unknown as number) + 1).toThrow(TypeError)
+    expect(() => intervalInfinity[method](day as never)).toThrow(TypeError)
+  expect(() => intervalInfinity < intervalNegInfinity).toThrow(TypeError)
+  expect(() => (intervalInfinity as unknown as number) + 1).toThrow(TypeError)
 })
 
 it('reads the two styles that differ in form, and sends the same counts under all four', async () => {
@@ -310,14 +321,14 @@ it('reads the two styles that differ in form, and sends the same counts under al
 })
 
 it('has a typed NULL, and values made and changed only by its functions', () => {
-  expect([interval.null.type, interval.null.value]).toEqual(['interval', null])
-  expect(encodeInterval(interval.null, 'value')).toBeNull()
+  expect([nullInterval.type, nullInterval.value]).toEqual(['interval', null])
+  expect(encodeInterval(nullInterval, 'value')).toBeNull()
   expect(() => new (Interval as unknown as new () => unknown)()).toThrow(TypeError)
   const payload = { months: 1, days: 2, time: 3n }
   const value = unwrapInterval(payload)
   payload.months = 5
   expect(counts(value)).toEqual([1, 2, 3n])
   expect(Object.isFrozen(value)).toBe(true)
-  for (const other of ['P1M', { months: 1, days: 0, microseconds: 0n }, date.infinity])
+  for (const other of ['P1M', { months: 1, days: 0, microseconds: 0n }, dateInfinity])
     expect(() => encodeInterval(other, 'value')).toThrow(TypeError)
 })

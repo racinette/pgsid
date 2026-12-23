@@ -540,9 +540,9 @@ describe('portable Rust CHECK timestamptz', () => {
       join(root, 'consumer.ts'),
       `import { evaluatePublicTypedTemporalInputsChecks, evaluatePublicValidInstantDomainChecks } from './schema/public/checks.js'
 import type { NestedInstant, ValidInstant } from './schema/public/domains.js'
-import { pg } from '@pgsid/runtime'
-const instant = pg.timestamptz.fromEpochMicroseconds.must(0n)
-evaluatePublicTypedTemporalInputsChecks({ event_day: pg.date.must(2000, 1, 1), occurred_at: instant as NestedInstant })
+import * as pg from '@pgsid/runtime/pg'
+const instant = pg.must(pg.timestamptzFromEpochMicroseconds(0n))
+evaluatePublicTypedTemporalInputsChecks({ event_day: pg.must(pg.date(2000, 1, 1)), occurred_at: instant as NestedInstant })
 evaluatePublicTypedTemporalInputsChecks({ event_day: null, occurred_at: null })
 evaluatePublicValidInstantDomainChecks({}, { value: instant as ValidInstant })
 // @ts-expect-error native date objects need caller conversion
@@ -550,7 +550,7 @@ evaluatePublicTypedTemporalInputsChecks({ occurred_at: new Date() })
 // @ts-expect-error a date's text needs caller conversion
 evaluatePublicTypedTemporalInputsChecks({ event_day: '2000-01-01' })
 // @ts-expect-error a date is no instant, nor a timestamp
-evaluatePublicTypedTemporalInputsChecks({ occurred_at: pg.timestamp.must(2000, 1, 1) })
+evaluatePublicTypedTemporalInputsChecks({ occurred_at: pg.must(pg.timestamp(2000, 1, 1)) })
 // @ts-expect-error dates and instants have different types
 evaluatePublicTypedTemporalInputsChecks({ event_day: instant })
 // @ts-expect-error temporal domains take an instant

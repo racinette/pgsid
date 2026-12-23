@@ -286,9 +286,9 @@ withPChecks(pUpdateSchema)
     await writeFile(
       join(root, 'tables-usage.ts'),
       `import type { P } from './generated/schema/public/tables.js'
-import { pg } from '@pgsid/runtime'
-// An integer is its type's value, which its type object makes.
-const int4 = (value: number) => pg.int4.must(value).value
+import * as pg from '@pgsid/runtime/pg'
+// An integer is its type's value, which its constructor makes.
+const int4 = (value: number) => pg.must(pg.int4(value)).value
 export const read: P['select'] = { id: int4(1), k: null, v: int4(5), d: null }
 export const kept: P['select'] = { id: int4(2), k: 'z', v: int4(50), d: null }
 export const cleared: P['update'] = { k: null }

@@ -64,9 +64,12 @@ what. A supplied value its Go type holds but no server input reads, such as a
 polygon without points, fails the whole evaluation instead: the evaluation
 returns no results and a conversion failure whose cause names the input.
 
-A table's evaluation lists the checks the table itself declares. Those its
-columns' domains declare are listed by the domains' own evaluations, while
-validating the table runs them too, where the server does.
+A table's evaluation lists the checks of its domain columns first, in column
+order, those of a base domain before those of the domain derived from it, and
+then the checks the table itself declares: the order the server meets them in,
+whichever of them reject. Where reading a column's value fails or is undecided,
+each check reading it has that result, listed at the column's place. A
+conversion failure names the column whose value no server input reads.
 
 ## Validation
 

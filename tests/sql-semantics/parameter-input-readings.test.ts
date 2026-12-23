@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
+import type { Result } from '../../packages/runtime/src/queryable.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
@@ -15,9 +17,9 @@ import { publicValueConstructors } from './public-value-constructors.js'
 buildTypescriptRuntime()
 const temporal = await publicValueConstructors()
 const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
-  uuid: { must(text: string): object }
+  uuid(text: string): Result<object, unknown>
 }
-const typeObjects = (await import(typescriptRuntimeModule('pg/index'))) as Record<
+const constructors = (await import(typescriptRuntimeModule('pg/index'))) as Record<
   string,
   (value: unknown) => { ok: true } | { ok: false; error: { code: string; message: string } }
 >
@@ -48,7 +50,7 @@ const long = 'far too long text'
 const tagShort = '23514 value for domain tag violates check constraint "tag_short" [tag_short]'
 
 // Each call: the column given, its value as the generated query takes it and as the server is sent
-// it, the type object that refuses it as the server does, the domain parameter after it, what the
+// it, the constructor that refuses it as the server does, the domain parameter after it, what the
 // server answers, what the generated query reports locally (where it skips an earlier parameter it
 // leaves undecided or unread), and whether the generated query sends it.
 type Case = {
@@ -116,19 +118,19 @@ const both: Case[] = [
   ...outOfRange('f4', 'float4', 1e-50, '22003 "1e-50" is out of range for type real []'),
   { column: 'f4', value: 1e-45, server: tagShort, sends: false },
   { column: 'f4', value: 0.1, server: tagShort, sends: false },
-  // A uuid is made by its type object, which refuses what the server's input refuses, so the
+  // A uuid is made by its constructor, which refuses what the server's input refuses, so the
   // server reads every uuid sent, as the text a uuid made from braces, upper case and groups of four
   // is sent as.
   {
     column: 'u',
-    value: uuid.must('{A0EEBC99-9C0B4EF8-BB6D6BB9-BD380A11}'),
+    value: must(uuid('{A0EEBC99-9C0B4EF8-BB6D6BB9-BD380A11}')),
     sent: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
     server: tagShort,
     sends: false,
   },
   {
     column: 'u',
-    value: uuid.must('a0eebc999c0b4ef8bb6d6bb9bd380a11'),
+    value: must(uuid('a0eebc999c0b4ef8bb6d6bb9bd380a11')),
     sent: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
     a: 'ok',
     server: 'stored',
@@ -415,10 +417,10 @@ sql:
     const label = `${column} ${String(value)}`
     expect(answer, label).toBe(expected)
     if (made !== undefined) {
-      const refused = typeObjects[made]!(value)
+      const refused = constructors[made]!(value)
       expect(
         [label, refused.ok ? 'made' : `${refused.error.code} ${refused.error.message} []`],
-        'its type object',
+        'its constructor',
       ).toEqual([label, expected])
     }
     sent = 0

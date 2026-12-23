@@ -3,7 +3,7 @@
 // that reads any takes `Settings`, which holds those that are known. A connection keeps
 // those its server reported and the application gave.
 
-const made = Symbol('pgsid.setting')
+const made = /* @__PURE__ */ Symbol('pgsid.setting')
 
 /** One setting's value. A setting's type differs from every other's by the setting's name. */
 export class Setting<Name extends string, Value> {
@@ -42,35 +42,24 @@ class RefusedSetting extends Error implements SettingError {
 export type SettingResult<T> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SettingError }
 
-/**
- * A setting's constructor: it refuses a value the setting cannot have. `must` is the form for a
- * value known to be one it can, and throws where it is not.
- */
-export interface SettingConstructor<Name extends string, Input, Value> {
-  (value: Input): SettingResult<Setting<Name, Value>>
-  must(value: Input): Setting<Name, Value>
-}
+/** A setting's constructor: it refuses a value the setting cannot have. */
+export type SettingConstructor<Name extends string, Input, Value> = (
+  value: Input,
+) => SettingResult<Setting<Name, Value>>
 
 // A constructor from what reads an input: the value held, or nothing where the input is refused.
-const constructor = <Name extends string, Input, Value>(
-  name: Name,
-  expected: string,
-  read: (value: Input) => Value | undefined,
-): SettingConstructor<Name, Input, Value> => {
-  const make = (value: Input): SettingResult<Setting<Name, Value>> => {
+const constructor =
+  <Name extends string, Input, Value>(
+    name: Name,
+    expected: string,
+    read: (value: Input) => Value | undefined,
+  ): SettingConstructor<Name, Input, Value> =>
+  (value) => {
     const held = read(value)
     return held === undefined
       ? { ok: false, error: new RefusedSetting(name, expected) }
       : { ok: true, value: new Setting(made, name, held) }
   }
-  return Object.assign(make, {
-    must: (value: Input): Setting<Name, Value> => {
-      const result = make(value)
-      if (!result.ok) throw result.error
-      return result.value
-    },
-  })
-}
 
 const listed = (values: readonly string[]): string =>
   values.length === 1
@@ -105,10 +94,10 @@ const int4Max = 2147483647
 const lastCodePoint = 0x10ffff
 
 export type DefaultCollation = Setting<'defaultCollation', 'C'>
-export const defaultCollation = oneOf('defaultCollation', ['C'])
+export const defaultCollation = /* @__PURE__ */ oneOf('defaultCollation', ['C'])
 
 export type DefaultCtype = Setting<'defaultCtype', 'C' | 'C.UTF-8'>
-export const defaultCtype = oneOf('defaultCtype', ['C', 'C.UTF-8'])
+export const defaultCtype = /* @__PURE__ */ oneOf('defaultCtype', ['C', 'C.UTF-8'])
 
 /**
  * The character classes and case mappings of the database's locale, as code points: for each run
@@ -120,7 +109,7 @@ export type RegexCharacterProfile = Setting<
   'regexCharacterProfile',
   { readonly ranges: readonly number[]; readonly cases: readonly number[] }
 >
-export const regexCharacterProfile = constructor(
+export const regexCharacterProfile = /* @__PURE__ */ constructor(
   'regexCharacterProfile',
   'class ranges that cover every code point in order, and case mappings in order of their characters',
   (value: { readonly ranges: readonly number[]; readonly cases: readonly number[] }) => {
@@ -165,19 +154,23 @@ export const regexCharacterProfile = constructor(
 )
 
 export type ServerEncoding = Setting<'serverEncoding', 'UTF8' | 'SQL_ASCII' | 'LATIN1'>
-export const serverEncoding = oneOf('serverEncoding', ['UTF8', 'SQL_ASCII', 'LATIN1'])
+export const serverEncoding = /* @__PURE__ */ oneOf('serverEncoding', [
+  'UTF8',
+  'SQL_ASCII',
+  'LATIN1',
+])
 
 export type NativeByteOrder = Setting<'nativeByteOrder', 'little' | 'big'>
-export const nativeByteOrder = oneOf('nativeByteOrder', ['little', 'big'])
+export const nativeByteOrder = /* @__PURE__ */ oneOf('nativeByteOrder', ['little', 'big'])
 
 export type MaxIdentifierBytes = Setting<'maxIdentifierBytes', number>
-export const maxIdentifierBytes = integer('maxIdentifierBytes', 0, int4Max)
+export const maxIdentifierBytes = /* @__PURE__ */ integer('maxIdentifierBytes', 0, int4Max)
 
 export type Trigonometry = Setting<'trigonometry', 'fdlibm'>
-export const trigonometry = oneOf('trigonometry', ['fdlibm'])
+export const trigonometry = /* @__PURE__ */ oneOf('trigonometry', ['fdlibm'])
 
 export type MathLibrary = Setting<'mathLibrary', 'musl'>
-export const mathLibrary = oneOf('mathLibrary', ['musl'])
+export const mathLibrary = /* @__PURE__ */ oneOf('mathLibrary', ['musl'])
 
 const longWidths = [64, 32] as const
 /**
@@ -193,7 +186,7 @@ export type IdentifierInput = Setting<
     readonly longBits: (typeof longWidths)[number]
   }
 >
-export const identifierInput = constructor(
+export const identifierInput = /* @__PURE__ */ constructor(
   'identifierInput',
   'whether a binary prefix is read, whether a hexadecimal prefix alone is, and a long of 64 or 32 bits',
   (value: {
@@ -214,20 +207,20 @@ export const identifierInput = constructor(
 )
 
 export type ArrayNulls = Setting<'arrayNulls', boolean>
-export const arrayNulls = truth('arrayNulls')
+export const arrayNulls = /* @__PURE__ */ truth('arrayNulls')
 
 export type QuoteAllIdentifiers = Setting<'quoteAllIdentifiers', boolean>
-export const quoteAllIdentifiers = truth('quoteAllIdentifiers')
+export const quoteAllIdentifiers = /* @__PURE__ */ truth('quoteAllIdentifiers')
 
 export type ByteaOutput = Setting<'byteaOutput', 'hex' | 'escape'>
-export const byteaOutput = oneOf('byteaOutput', ['hex', 'escape'])
+export const byteaOutput = /* @__PURE__ */ oneOf('byteaOutput', ['hex', 'escape'])
 
 export type TimeZoneAbbreviations = Setting<'timeZoneAbbreviations', 'Default'>
-export const timeZoneAbbreviations = oneOf('timeZoneAbbreviations', ['Default'])
+export const timeZoneAbbreviations = /* @__PURE__ */ oneOf('timeZoneAbbreviations', ['Default'])
 
 /** A time zone's name, of 1 to 255 UTF-16 code units and without a NUL. */
 export type TimeZone = Setting<'timeZone', string>
-export const timeZone = constructor(
+export const timeZone = /* @__PURE__ */ constructor(
   'timeZone',
   'a name of 1 to 255 UTF-16 code units without a NUL',
   (value: string) =>
@@ -240,7 +233,7 @@ export type IntervalStyle = Setting<
   'intervalStyle',
   'postgres' | 'postgres_verbose' | 'sql_standard' | 'iso_8601'
 >
-export const intervalStyle = oneOf('intervalStyle', [
+export const intervalStyle = /* @__PURE__ */ oneOf('intervalStyle', [
   'postgres',
   'postgres_verbose',
   'sql_standard',
@@ -256,9 +249,9 @@ export type DateStyle = Setting<
     readonly order: (typeof dateStyleOrders)[number]
   }
 >
-export const dateStyle = constructor(
+export const dateStyle = /* @__PURE__ */ constructor(
   'dateStyle',
-  `a format, ${listed(dateStyleFormats)}, and an order, ${listed(dateStyleOrders)}`,
+  `a format, ${/* @__PURE__ */ listed(dateStyleFormats)}, and an order, ${/* @__PURE__ */ listed(dateStyleOrders)}`,
   (value: { readonly format: string; readonly order: string }) => {
     const format = among(dateStyleFormats, value?.format)
     const order = among(dateStyleOrders, value?.order)
@@ -269,32 +262,32 @@ export const dateStyle = constructor(
 )
 
 export type XmlOption = Setting<'xmlOption', 'document' | 'content'>
-export const xmlOption = oneOf('xmlOption', ['document', 'content'])
+export const xmlOption = /* @__PURE__ */ oneOf('xmlOption', ['document', 'content'])
 
 export type XmlBinary = Setting<'xmlBinary', 'base64' | 'hex'>
-export const xmlBinary = oneOf('xmlBinary', ['base64', 'hex'])
+export const xmlBinary = /* @__PURE__ */ oneOf('xmlBinary', ['base64', 'hex'])
 
 export type TimeLocale = Setting<'timeLocale', 'C'>
-export const timeLocale = oneOf('timeLocale', ['C'])
+export const timeLocale = /* @__PURE__ */ oneOf('timeLocale', ['C'])
 
 export type MoneyLocale = Setting<'moneyLocale', 'C'>
-export const moneyLocale = oneOf('moneyLocale', ['C'])
+export const moneyLocale = /* @__PURE__ */ oneOf('moneyLocale', ['C'])
 
 export type NumericLocale = Setting<'numericLocale', 'C'>
-export const numericLocale = oneOf('numericLocale', ['C'])
+export const numericLocale = /* @__PURE__ */ oneOf('numericLocale', ['C'])
 
 export type MoneyFractionDigits = Setting<'moneyFractionDigits', number>
-export const moneyFractionDigits = integer('moneyFractionDigits', 0, 10)
+export const moneyFractionDigits = /* @__PURE__ */ integer('moneyFractionDigits', 0, 10)
 
 export type ExtraFloatDigits = Setting<'extraFloatDigits', number>
-export const extraFloatDigits = integer('extraFloatDigits', -15, 3)
+export const extraFloatDigits = /* @__PURE__ */ integer('extraFloatDigits', -15, 3)
 
 export type XpathRecursionLimit = Setting<'xpathRecursionLimit', number>
-export const xpathRecursionLimit = integer('xpathRecursionLimit', 1, int4Max)
+export const xpathRecursionLimit = /* @__PURE__ */ integer('xpathRecursionLimit', 1, int4Max)
 
 /** The binary64 words of the decimal powers XPath's number reading multiplies by, in order. */
 export type XpathPowerOfTenBits = Setting<'xpathPowerOfTenBits', readonly bigint[]>
-export const xpathPowerOfTenBits = constructor(
+export const xpathPowerOfTenBits = /* @__PURE__ */ constructor(
   'xpathPowerOfTenBits',
   '632 strictly increasing words of positive finite binary64 numbers',
   (value: readonly bigint[]) => {
@@ -311,7 +304,7 @@ export const xpathPowerOfTenBits = constructor(
 )
 
 export type ClientEncoding = Setting<'clientEncoding', 'UTF8'>
-export const clientEncoding = oneOf('clientEncoding', ['UTF8'])
+export const clientEncoding = /* @__PURE__ */ oneOf('clientEncoding', ['UTF8'])
 
 /**
  * What is known of a server: any of the settings, and whether one that neither the application nor

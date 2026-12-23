@@ -2029,6 +2029,8 @@ export function renderGoSchemaCheckArtifacts(
   }
   const optionalType = (field: GoCheckInputField | undefined): GoExpression | undefined =>
     field?.exposed.type.kind === 'index' ? field.exposed.type.right : undefined
+  // The stages of each table with domain columns, which its evaluations list the results of.
+  const rowStages = new Map<string, { columns: GoExpression; stages: GoExpression[] }>()
   const validatorDeclarations: GoDeclaration[] = groupInputs.flatMap((group) => {
     const suffix = group.kind === 'domain' ? 'DomainChecks' : 'Checks'
     const input = go.ident('input')
@@ -2077,6 +2079,7 @@ export function renderGoSchemaCheckArtifacts(
             readColumns.map((name) => go.string(name)),
           )
         : go.ident('nil')
+    if (domainEvaluations.length) rowStages.set(group.name, { columns: columnList, stages })
     const declarations: GoDeclaration[] = [
       go.function(
         validate,
@@ -2441,8 +2444,11 @@ export function renderGoSchemaCheckArtifacts(
             : []),
         ])
         // The constraints the input meets, NOT NULL ones among them, in the order the server meets
-        // them; its checks alone are those results, NOT NULL ones aside.
+        // them; its checks alone are those results, NOT NULL ones aside. A table's are its own and
+        // those of its columns' domains, save where a query reads one parameter through its own.
         const constraints = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`
+        const row = parameterReads ? undefined : rowStages.get(name)
+        const listed = goCheckFrom(row ? `Evaluate${goName(name)}Results` : constraints)
         const parameter = [{ names: ['input'], type: go.ident(inputType) }]
         const returned = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
         // The exported evaluations give callers the public results; a query's reading takes the
@@ -2466,16 +2472,21 @@ export function renderGoSchemaCheckArtifacts(
             ...statements,
             go.return(go.call(go.ident(internalName(constraints)), [converted])),
           ]),
+          ...(row
+            ? [
+                go.function(listed, parameter, returned, [
+                  go.return(go.call(go.ident('checkRowResults'), [row.columns, ...row.stages])),
+                ]),
+              ]
+            : []),
           go.function(goCheckFrom(entry), parameter, returned, [
             go.return(
               go.call(go.ident('checkChecksAlone'), [
-                go.call(go.ident(goCheckFrom(constraints)), [go.ident('input')]),
+                go.call(go.ident(listed), [go.ident('input')]),
               ]),
             ),
           ]),
-          go.function(constraints, parameter, exportedResults, [
-            exported(goCheckFrom(constraints)),
-          ]),
+          go.function(constraints, parameter, exportedResults, [exported(listed)]),
           go.function(entry, parameter, exportedResults, [exported(goCheckFrom(entry))]),
         ]
       }),
@@ -3256,16 +3267,20 @@ type checkMet struct {
 // checkOrder is the stages' results in the order the server meets them. It reads every value of a
 // row before the row meets any of its relation's constraints, in the order of the columns given, a
 // domain column's value checked against its domain as it is read; so a result that is the reading
-// of a value stands in that value's place, the first of its readings undecided here where one is,
-// as every check reads the same value, else the first that fails, and the check it stood for is
-// not met. A value no server input reads ends the evaluation with its conversion error; a row no
-// partition takes is rejected once its values are read.
-func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
+// of a value stands in that value's place, those undecided here first, as every check reads the
+// same value. The first reading of a value alone is met, in place of its domain's other results,
+// unless every one is asked for. A value no server input reads ends the evaluation with its
+// conversion error, naming the column; a row no partition takes is rejected once its values are
+// read.
+func checkOrder(columns []string, stages []checkStage, every bool) ([]checkMet, error) {
   results := make([][]checkEvaluation, len(stages))
   var rejected error
   for index, stage := range stages {
     checks, err := stage.evaluate()
-    if _, conversion := err.(*pgsid.ConversionError); conversion { return nil, err }
+    if _, conversion := err.(*pgsid.ConversionError); conversion {
+      if stage.column != "" { return nil, pgsid.NewConversionError(&pgsid.CheckInputError{Input: stage.column}) }
+      return nil, err
+    }
     if err != nil { rejected = err }
     results[index] = checks
   }
@@ -3279,20 +3294,28 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
   listed := map[string]bool{}
   for _, column := range columns {
     listed[column] = true
-    var reading *checkMet
+    var undecided, failed []checkMet
     for index, stage := range stages {
       for _, check := range results[index] {
-        if readOf(stage, check) != column || !checkReadingFirst(reading, check) { continue }
-        reading = &checkMet{check, stage.domain}
+        if readOf(stage, check) != column { continue }
+        if _, sql := check.failure.(*pgsid.SQLError); sql {
+          failed = append(failed, checkMet{check, stage.domain})
+        } else {
+          undecided = append(undecided, checkMet{check, stage.domain})
+        }
       }
     }
-    if reading != nil {
-      met = append(met, *reading)
+    readings := append(undecided, failed...)
+    if len(readings) > 0 && !every {
+      met = append(met, readings[0])
       continue
     }
+    met = append(met, readings...)
     for index, stage := range stages {
       if stage.column != column { continue }
-      for _, check := range results[index] { met = append(met, checkMet{check, stage.domain}) }
+      for _, check := range results[index] {
+        if readOf(stage, check) == "" { met = append(met, checkMet{check, stage.domain}) }
+      }
     }
   }
   if rejected != nil {
@@ -3309,6 +3332,14 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
     }
   }
   return met, nil
+}
+// checkRowResults is every result of a row's stages, in the order the server meets them.
+func checkRowResults(columns []string, stages ...checkStage) ([]checkEvaluation, error) {
+  met, err := checkOrder(columns, stages, true)
+  if err != nil { return nil, err }
+  results := make([]checkEvaluation, len(met))
+  for index, item := range met { results[index] = item.checkEvaluation }
+  return results, nil
 }
 // checkColumns is the columns whose values a row's results read, in column order.
 type checkColumns []string
@@ -3337,7 +3368,7 @@ func (columns checkColumns) readFirst(checks []checkEvaluation, err error) ([]ch
 // checkWalk is the first result of the stages that rejects, in the order the server meets them;
 // checks undecided here are skipped so any definite failure is still reported.
 func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFailure, bool) {
-  met, err := checkOrder(columns, stages)
+  met, err := checkOrder(columns, stages, false)
   if err != nil { return err.(pgsid.CheckValidationFailure), true }
   for _, check := range met {
     value, failure := check.Result()
@@ -3385,14 +3416,6 @@ func checkDomainOrder(planning, rest []checkEvaluation) []checkEvaluation {
     if check.read == "" || check.failure == nil { met = append(met, check) }
   }
   return met
-}
-// checkReadingFirst is whether a value's reading stands for it rather than the one found so far:
-// the first undecided here, else the first that fails.
-func checkReadingFirst(found *checkMet, check checkEvaluation) bool {
-  if found == nil { return true }
-  _, foundSQL := found.failure.(*pgsid.SQLError)
-  _, sql := check.failure.(*pgsid.SQLError)
-  return foundSQL && !sql
 }
 // checkNotNull is a NOT NULL constraint's result for a column's value: NULL, which the server
 // refuses with message, or not. A value the row leaves out is the database's, which filled says is

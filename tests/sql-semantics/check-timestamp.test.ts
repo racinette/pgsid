@@ -749,11 +749,11 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       join(root, 'consumer.ts'),
       `import { evaluatePublicUtcAgreementChecks, evaluatePublicValidLocalTimeDomainChecks } from './schema/public/checks.js'
 import type { NestedLocalTime, ValidLocalTime } from './schema/public/domains.js'
-import { pg } from '@pgsid/runtime'
-const reading = pg.timestamp.must(1970, 1, 1)
-const instant = pg.timestamptz.fromEpochMicroseconds.must(0n)
+import * as pg from '@pgsid/runtime/pg'
+const reading = pg.must(pg.timestamp(1970, 1, 1))
+const instant = pg.must(pg.timestamptzFromEpochMicroseconds(0n))
 evaluatePublicUtcAgreementChecks({}, { local_at: reading as NestedLocalTime, instant_at: instant })
-evaluatePublicUtcAgreementChecks({}, { local_at: null, instant_at: pg.timestamptz.infinity })
+evaluatePublicUtcAgreementChecks({}, { local_at: null, instant_at: pg.timestamptzInfinity })
 evaluatePublicValidLocalTimeDomainChecks({}, { value: reading as ValidLocalTime })
 // @ts-expect-error native date objects require caller conversion
 evaluatePublicUtcAgreementChecks({}, { local_at: new Date() })

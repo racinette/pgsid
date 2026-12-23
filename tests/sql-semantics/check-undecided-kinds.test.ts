@@ -17,7 +17,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
-import { evaluating } from './check-evaluations.js'
+import { evaluated, evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 
@@ -39,6 +39,8 @@ CREATE TABLE notes (x xml, CONSTRAINT x_present CHECK (x IS NOT NULL));
 CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
 CREATE TYPE keyspan AS RANGE (subtype = bytea);
 CREATE TABLE spans (span keyspan, CONSTRAINT span_present CHECK (span IS NOT NULL));
+CREATE DOMAIN wide AS keyspan CONSTRAINT wide_present CHECK (VALUE IS NOT NULL);
+CREATE TABLE wides (held wide);
 CREATE TABLE grants (
   grantee oid,
   grantor oid,
@@ -55,6 +57,18 @@ CREATE TABLE sized (
   c integer,
   CONSTRAINT c_positive CHECK (c > 0),
   CONSTRAINT b_above_a CHECK (b > a)
+);
+CREATE DOMAIN tag AS varchar(3) CONSTRAINT tag_long CHECK (length(VALUE) > 1) CONSTRAINT tag_some CHECK (VALUE <> '');
+CREATE TABLE measured (
+  a tiny,
+  label tag,
+  marks small[],
+  b small,
+  c integer NOT NULL,
+  CONSTRAINT b_above_a CHECK (b > a),
+  CONSTRAINT c_positive CHECK (c > 0),
+  CONSTRAINT label_known CHECK (label <> 'xyz'),
+  CONSTRAINT marks_present CHECK (cardinality(marks) > 0)
 );
 CREATE TABLE thirds (
   n integer,
@@ -371,6 +385,15 @@ func TestMalformedInput(t *testing.T) {
 	if _, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{}); err != nil {
 		t.Fatalf("an omitted range: %v", err)
 	}
+	// A domain column's value is named by the column, evaluated or validated.
+	held := PublicWidesCheckInput{Held: pgsid.KnownCheckValue(Wide(span))}
+	results, err = EvaluatePublicWidesChecks(held)
+	if results != nil || !errors.As(err, &input) || input.Input != "held" {
+		t.Fatalf("domain bound of nothing: %v %#v", results, err)
+	}
+	if failure := ValidatePublicWidesChecks(held); !errors.As(failure, &input) || input.Input != "held" {
+		t.Fatalf("domain bound of nothing: %#v", failure)
+	}
 	polygonResults, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{Area: pgsid.KnownCheckValue(pgsid.Polygon{})})
 	if err != nil || len(polygonResults) != 1 {
 		t.Fatalf("empty polygon: %v %#v", polygonResults, err)
@@ -462,6 +485,23 @@ func TestGrantReasons(t *testing.T) {
     },
   )
 }, 240_000)
+
+// A check's result as each target's program shows it.
+type ShownResult = {
+  ok: boolean
+  value?: boolean | null
+  error?: { kind: string; code?: string; waits?: readonly string[]; message: string }
+}
+const shownResult = (result: ShownResult): string =>
+  result.ok
+    ? result.value === null
+      ? 'None'
+      : `Some(${result.value})`
+    : result.error!.kind === 'sql'
+      ? `error ${result.error!.code}`
+      : result.error!.kind === 'database'
+        ? `database ${JSON.stringify(result.error!.waits)} ${result.error!.message}`
+        : `unsupported ${result.error!.message}`
 
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
 const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
@@ -556,26 +596,12 @@ it.skipIf(!cargoAvailable)(
     // A table's list of results is the same in TypeScript: its domain columns' checks first, in
     // column order, a base domain's before its derived domain's, then the table's own.
     const typescript = await typescriptChecks({ serverEncoding: 'UTF8' })
-    const shown = (result: {
-      ok: boolean
-      value?: boolean | null
-      error?: { kind: string; code?: string; waits?: readonly string[]; message: string }
-    }) =>
-      result.ok
-        ? result.value === null
-          ? 'None'
-          : `Some(${result.value})`
-        : result.error!.kind === 'sql'
-          ? `error ${result.error!.code}`
-          : result.error!.kind === 'database'
-            ? `database ${JSON.stringify(result.error!.waits)} ${result.error!.message}`
-            : `unsupported ${result.error!.message}`
     const sized = (
       typescript.evaluatePublicSizedChecks({ a: 7, b: 3 }) as {
         ok: true
-        value: { owner: string; constraint: string; result: Parameters<typeof shown>[0] }[]
+        value: { owner: string; constraint: string; result: ShownResult }[]
       }
-    ).value.map(({ owner, constraint, result }) => `${owner} ${constraint} ${shown(result)}`)
+    ).value.map(({ owner, constraint, result }) => `${owner} ${constraint} ${shownResult(result)}`)
     expect(sized).toEqual([
       'public.small small_bound Some(true)',
       'public.tiny tiny_bound Some(false)',
@@ -597,6 +623,246 @@ it.skipIf(!cargoAvailable)(
       `keyed database [] ${grantReasons.omitted}`,
       `listed database [] ${grantReasons.omitted}`,
     ])
+  },
+  1_000_000,
+)
+
+// Rows of a table with two domain columns over one base domain, one of them through a domain
+// between, a text domain, whose column a table's check reads too, and an array of a domain. Each
+// is written in the three targets, with the list every one of them gives.
+const measured = [
+  {
+    row: { a: 7, label: 'x', marks: [1], b: 3, c: 5 },
+    listed: [
+      'public.small small_bound Some(true)',
+      'public.tiny tiny_bound Some(false)',
+      'public.tag tag_long Some(false)',
+      'public.tag tag_some Some(true)',
+      'public.small small_bound Some(true)',
+      'public.measured b_above_a Some(false)',
+      'public.measured c_positive Some(true)',
+      'public.measured label_known Some(true)',
+      'public.measured marks_present Some(true)',
+    ],
+  },
+  {
+    row: { a: null, label: null, marks: null, b: 12, c: -1 },
+    listed: [
+      'public.small small_bound None',
+      'public.tiny tiny_bound None',
+      'public.tag tag_long None',
+      'public.tag tag_some None',
+      'public.small small_bound Some(false)',
+      'public.measured b_above_a None',
+      'public.measured c_positive Some(false)',
+      'public.measured label_known None',
+      'public.measured marks_present None',
+    ],
+  },
+  // A text its type refuses, and an element its domain does: each check reading the column has the
+  // server's error, at the column's place.
+  {
+    row: { a: 4, label: 'long', marks: [1, 12] },
+    listed: [
+      'public.small small_bound Some(true)',
+      'public.tiny tiny_bound Some(true)',
+      'public.tag tag_long error 22001',
+      'public.tag tag_some error 22001',
+      'public.measured label_known error 22001',
+      'public.measured marks_present error 23514',
+      'public.small small_bound database [] The check reads the omitted input value.',
+      'public.measured b_above_a database [] The check reads the omitted input b.',
+      'public.measured c_positive database [] The check reads the omitted input c.',
+    ],
+  },
+  {
+    row: { label: '', marks: [], b: 4, c: null },
+    listed: [
+      'public.small small_bound database [] The check reads the omitted input value.',
+      'public.tiny tiny_bound database [] The check reads the omitted input value.',
+      'public.tag tag_long Some(false)',
+      'public.tag tag_some Some(false)',
+      'public.small small_bound Some(true)',
+      'public.measured b_above_a database [] The check reads the omitted input a.',
+      'public.measured c_positive None',
+      'public.measured label_known Some(true)',
+      'public.measured marks_present Some(false)',
+    ],
+  },
+] as const
+type Measured = {
+  readonly a?: number | null
+  readonly label?: string | null
+  readonly marks?: readonly number[] | null
+  readonly b?: number | null
+  readonly c?: number | null
+}
+
+const measuredRust = (rows: readonly Measured[]): string => {
+  const given = <T>(value: T | null | undefined, made: (value: T) => string): string =>
+    value === undefined
+      ? 'CheckValue::Omitted'
+      : value === null
+        ? 'CheckValue::Null'
+        : `CheckValue::Value(${made(value)})`
+  const calls = rows.map(
+    ({ a, label, marks, b, c }) => `    show(MeasuredCheckInput {
+        a: ${given(a, (value) => `Tiny(Small(${value}))`)},
+        label: ${given(label, (value) => `Tag(${JSON.stringify(value)}.to_owned())`)},
+        marks: ${given(marks, (value) => `vec![${value.map((mark) => `Some(Small(${mark}))`).join(', ')}]`)},
+        b: ${given(b, (value) => `Small(${value})`)},
+        c: ${given(c, String)},
+    }.evaluate());
+    println!();`,
+  )
+  const shown = main.slice(main.indexOf('// Each check'), main.indexOf('fn main()'))
+  const owned = shown.slice(shown.indexOf('fn show_owned')).replace('show_owned', 'show')
+  return `mod db;
+
+use db::pgsid::*;
+use db::public::*;
+
+${owned}
+fn main() {
+${calls.join('\n')}
+}
+`
+}
+
+const measuredGo = (rows: readonly Measured[]): string => {
+  const given = <T>(
+    name: string,
+    value: T | null | undefined,
+    type: string,
+    made: (value: T) => string,
+  ): string[] =>
+    value === undefined
+      ? []
+      : value === null
+        ? [`${name}: pgsid.NullCheckValue[${type}]()`]
+        : [`${name}: pgsid.KnownCheckValue[${type}](${made(value)})`]
+  const inputs = rows.map(({ a, label, marks, b, c }) => {
+    const fields = [
+      ...given('A', a, 'public.Tiny', String),
+      ...given('Label', label, 'public.Tag', (value) => JSON.stringify(value)),
+      ...given(
+        'Marks',
+        marks,
+        '[]pgsid.Null[public.Small]',
+        (value) =>
+          `[]pgsid.Null[public.Small]{${value.map((mark) => `{V: ${mark}, Valid: true}`).join(', ')}}`,
+      ),
+      ...given('B', b, 'public.Small', String),
+      ...given('C', c, 'int32', String),
+    ]
+    return `public.PublicMeasuredCheckInput{${fields.join(', ')}}`
+  })
+  return `package main
+
+import (
+	"encoding/json"
+	"fmt"
+
+	pgsid "github.com/racinette/pgsid/go"
+	"measured/schema/public"
+)
+
+func show(evaluations []pgsid.CheckEvaluation, err error) {
+	if err != nil {
+		panic(err)
+	}
+	for _, evaluation := range evaluations {
+		value, failure := evaluation.Result()
+		shown := "None"
+		if value.Valid {
+			shown = fmt.Sprintf("Some(%t)", value.V)
+		}
+		switch failure := failure.(type) {
+		case *pgsid.SQLError:
+			shown = "error " + failure.SQLState()
+		case *pgsid.UndecidedDatabase:
+			waits, _ := json.Marshal(append([]string{}, failure.Waits()...))
+			shown = "database " + string(waits) + " " + failure.Reason()
+		case *pgsid.Unsupported:
+			shown = "unsupported " + failure.Reason()
+		}
+		fmt.Println(evaluation.Owner(), evaluation.Constraint(), shown)
+	}
+	fmt.Println()
+}
+
+func main() {
+	rows := []public.PublicMeasuredCheckInput{
+${inputs.map((input) => `		${input},`).join('\n')}
+	}
+	for _, row := range rows {
+		show(public.EvaluatePublicMeasuredChecks(row))
+	}
+	for _, row := range rows {
+		show(public.EvaluatePublicMeasuredConstraints(row))
+	}
+}
+`
+}
+
+it.skipIf(!cargoAvailable)(
+  "lists a table's checks after its domain columns', the same in every target",
+  async () => {
+    const root = await temporary('pgsid-measured-')
+    await writeRustCrate(root, 'pgsid-measured')
+    await writeGoModule(root, 'measured')
+    await writeFile(join(root, 'schema.sql'), schema)
+    await writeFile(
+      join(root, 'pgsid.yaml'),
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n    go:\n      schema: { outDir: schema }\n',
+    )
+    const built = await buildProject({ baseDirectory: root, settings: { serverEncoding: 'UTF8' } })
+    expect(built.state.diagnostics).toEqual([])
+    const rows = measured.map(({ row }) => row)
+    await writeFile(join(root, 'src', 'main.rs'), measuredRust(rows))
+    await mkdir(join(root, 'show'))
+    await writeFile(join(root, 'show/main.go'), measuredGo(rows))
+    const lists = async (command: string, args: readonly string[], env = {}) =>
+      (
+        await run(command, args, {
+          cwd: root,
+          env: { ...process.env, ...env },
+          timeout: 900_000,
+          maxBuffer: 64 * 1024 * 1024,
+        })
+      ).stdout
+        .split('\n\n')
+        .slice(0, -1)
+        .map((list) => list.split('\n'))
+    const generated = await typescriptChecks({ serverEncoding: 'UTF8' })
+    const typescript = (evaluate: string) =>
+      rows.map((row) =>
+        (
+          evaluated(generated[evaluate](row)) as {
+            owner: string
+            constraint: string
+            result: ShownResult
+          }[]
+        ).map(({ owner, constraint, result }) => `${owner} ${constraint} ${shownResult(result)}`),
+      )
+    const expected = measured.map(({ listed }) => listed)
+    expect(typescript('evaluatePublicMeasuredChecks')).toEqual(expected)
+    // With the NOT NULL constraints among them, whose results only these two targets list.
+    const constraints = typescript('evaluatePublicMeasuredConstraints')
+    expect(constraints.map((list) => list.filter((item) => item.includes('not_null')))).toEqual([
+      ['public.measured measured_c_not_null Some(true)'],
+      ['public.measured measured_c_not_null Some(true)'],
+      [
+        'public.measured measured_c_not_null database [] The value of c is left to the database, which may hold NULL.',
+      ],
+      ['public.measured measured_c_not_null error 23502'],
+    ])
+    expect(await lists('go', ['run', './show'])).toEqual([...expected, ...constraints])
+    expect(
+      await lists(cargo, ['run', '--offline', '--quiet'], {
+        CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target'),
+      }),
+    ).toEqual(expected)
   },
   1_000_000,
 )

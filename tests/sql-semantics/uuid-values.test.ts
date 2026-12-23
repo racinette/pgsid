@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
+import type { Result as MadeResult } from '../../packages/runtime/src/queryable.js'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -336,7 +338,11 @@ afterAll(async () => {
 type Result = { ok: true; value?: unknown } | { ok: false; error: { code?: string } }
 type Module = Record<string, (...args: unknown[]) => Promise<Result>>
 type Uuid = { toString(): string; readonly version: number | null }
-type UuidType = { must(text: string): Uuid; v4(): Uuid; v7(): Uuid }
+type UuidModule = {
+  uuid(text: string): MadeResult<Uuid, unknown>
+  uuidV4(): Uuid
+  uuidV7(): Uuid
+}
 
 // A row's values by their text, which a uuid holds no field of its own to compare by.
 const texts = (value: unknown): unknown =>
@@ -349,7 +355,7 @@ const texts = (value: unknown): unknown =>
         : `${value.constructor.name} ${String(value)}`
 
 it('writes, reads, checks and generates uuids in TypeScript as the server does', async () => {
-  const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as { uuid: UuidType }
+  const { uuid, uuidV4, uuidV7 } = (await import(typescriptRuntimeModule('pg/uuid'))) as UuidModule
   const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): unknown
   }
@@ -362,21 +368,21 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
   const rows = [
     {
       n: 1,
-      id: uuid.must(zero),
+      id: must(uuid(zero)),
       maybe: null,
-      ids: [uuid.must(ones), null],
-      owner: uuid.must(sample),
+      ids: [must(uuid(ones)), null],
+      owner: must(uuid(sample)),
       pair: { id: made.value.made, label: 'x' },
     },
     {
       n: 2,
-      id: uuid.must(ones),
-      maybe: uuid.must(sample),
+      id: must(uuid(ones)),
+      maybe: must(uuid(sample)),
       ids: [],
       owner: null,
       pair: { id: null, label: null },
     },
-    { n: 3, id: made.value.made, maybe: uuid.must(zero), ids: null, owner: uuid.v7(), pair: null },
+    { n: 3, id: made.value.made, maybe: must(uuid(zero)), ids: null, owner: uuidV7(), pair: null },
   ]
   for (const row of rows) {
     expect(await query['insertThing']!(queryable, row)).toEqual({ ok: true, value: undefined })
@@ -397,7 +403,7 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
 
   // A CHECK over uuids decides as the server does on insert, and the query sends nothing it
   // refuses.
-  const same = uuid.v4()
+  const same = uuidV4()
   const serverAnswer = async (sql: string, params: unknown[]) =>
     db.query(sql, params).then(
       () => 'stored',
@@ -412,13 +418,13 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
     ],
     [
       12,
-      { id: same, owner: uuid.must(zero) },
+      { id: same, owner: must(uuid(zero)) },
       'INSERT INTO things (n, id, owner) VALUES (22, $1, $2)',
       [String(same), zero],
     ],
     [
       13,
-      { id: same, maybe: uuid.v7(), owner: same },
+      { id: same, maybe: uuidV7(), owner: same },
       'INSERT INTO things (n, id, owner) VALUES (23, $1, $2)',
       [String(same), String(same)],
     ],
@@ -441,7 +447,7 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
     ok: false,
     error: { kind: 'violation', constraint: 'things_distinct' },
   })
-  expect(checks['validatePublicIdentDomainChecks']!({ value: uuid.must(zero) })).toMatchObject({
+  expect(checks['validatePublicIdentDomainChecks']!({ value: must(uuid(zero)) })).toMatchObject({
     ok: false,
     error: { kind: 'violation', constraint: 'ident_set' },
   })
@@ -449,8 +455,8 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
   expect(() => checks['evaluatePublicThingsChecks']!({ id: sample })).toThrow(TypeError)
 
   for (const [value, version] of [
-    [uuid.v4(), 4],
-    [uuid.v7(), 7],
+    [uuidV4(), 4],
+    [uuidV7(), 7],
   ] as const) {
     const read = (await query['inspect']!(queryable, { value })) as {
       ok: true

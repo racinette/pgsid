@@ -94,9 +94,9 @@ const usage = `import {
   validatePublicLedgerRow,
   type CheckValidationFailure,
 } from './generated/schema/public/checks.js'
-import { pg } from '@pgsid/runtime'
+import * as pg from '@pgsid/runtime/pg'
 import type { Result } from '@pgsid/runtime/queryable'
-const id = pg.int4.must(1).value
+const id = pg.must(pg.int4(1)).value
 const complete = { id, amount: null, label: null, divisor: null, codes: null, n: null, tiny: null }
 validatePublicLedgerRow(complete)
 // @ts-expect-error A complete row gives every column.

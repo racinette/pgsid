@@ -151,7 +151,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
     )
     // A domain over int8 is the runtime's int8 value with the domain's brands.
     expect(artifacts['/generated/public/domains.ts']).toContain(
-      'import type { pg as _PgsidPg } from "@pgsid/runtime";',
+      'import type * as _PgsidPg from "@pgsid/runtime/pg";',
     )
     expect(artifacts['/generated/public/domains.ts']).toContain(
       'export type DefaultEventId = _PgsidPg.Int8 &',

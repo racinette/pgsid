@@ -14,11 +14,11 @@ buildTypescriptRuntime()
 type Loaded = any
 const load = async (path: string): Promise<Loaded> =>
   import(pathToFileURL(join(repository, 'packages/runtime/dist', path)).href)
-const { pg } = await load('index.js')
+const pg = await load('pg/index.js')
 const uuidModule = await load('pg/uuid.js')
 const codec = await load('uuid-codec.js')
 
-// The TypeScript uuid: what its type object reads and refuses, each compared with the server's
+// The TypeScript uuid: what its constructors read and refuse, each compared with the server's
 // answer for the same text or bytes; its accessors; the values it generates, read by the server;
 // and its round trip through a server as a parameter and a column.
 
@@ -69,7 +69,7 @@ const server = async (sql: string, params: unknown[]): Promise<string> => {
   }
 }
 
-describe('the type object', () => {
+describe('the constructors', () => {
   it.each([
     sample,
     'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11',
@@ -89,8 +89,8 @@ describe('the type object', () => {
   ])('reads %j as the server reads a uuid parameter', async (text) => {
     const expected = await server('$1::uuid', [text])
     expect(outcome(pg.uuid(text))).toBe(expected)
-    if (expected.startsWith('ok')) expect(pg.uuid.must(text).toString()).toBe(expected.slice(3))
-    else expect(() => pg.uuid.must(text)).toThrow(expected.slice(6))
+    if (expected.startsWith('ok')) expect(pg.must(pg.uuid(text)).toString()).toBe(expected.slice(3))
+    else expect(() => pg.must(pg.uuid(text))).toThrow(expected.slice(6))
   })
 
   it('refuses a NUL as the server converts the text before uuid input reads it', () => {
@@ -101,23 +101,23 @@ describe('the type object', () => {
 
   it('throws, naming the type, for a value that is no string or bytes', () => {
     expect(() => pg.uuid(5)).toThrow(TypeError)
-    expect(() => pg.uuid.fromBytes([1, 2])).toThrow(TypeError)
+    expect(() => pg.uuidFromBytes([1, 2])).toThrow(TypeError)
   })
 
   it('reads bytes as the server receives a uuid', () => {
-    expect(pg.uuid.fromBytes(sampleBytes).value.toString()).toBe(sample)
+    expect(pg.uuidFromBytes(sampleBytes).value.toString()).toBe(sample)
     for (const length of [0, 15, 17]) {
       const bytes = new Uint8Array(length)
       const expected =
         length < 16 ? '08P01 insufficient data left in message' : '22P03 invalid message format'
-      expect(outcome(pg.uuid.fromBytes(bytes))).toBe(expected)
-      expect(() => pg.uuid.fromBytes.must(bytes)).toThrow(expected.slice(6))
+      expect(outcome(pg.uuidFromBytes(bytes))).toBe(expected)
+      expect(() => pg.must(pg.uuidFromBytes(bytes))).toThrow(expected.slice(6))
     }
   })
 
   it('keeps its bytes apart from those it was made from and those it gives', () => {
     const source = sampleBytes.slice()
-    const value = pg.uuid.fromBytes.must(source)
+    const value = pg.must(pg.uuidFromBytes(source))
     source[0] = 0
     const given = value.toBytes()
     expect(given).toEqual(sampleBytes)
@@ -125,9 +125,9 @@ describe('the type object', () => {
     expect(value.toBytes()).toEqual(sampleBytes)
     expect(value.toString()).toBe(sample)
     for (const text of [zero, ones]) {
-      const read = pg.uuid.must(text)
+      const read = pg.must(pg.uuid(text))
       expect(read.toBytes()).toEqual(new Uint8Array(16).fill(text === zero ? 0 : 0xff))
-      expect(pg.uuid.fromBytes.must(read.toBytes()).toString()).toBe(text)
+      expect(pg.must(pg.uuidFromBytes(read.toBytes())).toString()).toBe(text)
     }
   })
 
@@ -143,14 +143,14 @@ describe('the type object', () => {
     ['ffffffff-ffff-7fff-bfff-ffffffffffff', 7],
     ['ffffffff-ffff-1fff-bfff-ffffffffffff', 1],
   ])('gives the version of %s as uuid_extract_version does', async (text, version) => {
-    expect(pg.uuid.must(text).version).toBe(version)
+    expect(pg.must(pg.uuid(text)).version).toBe(version)
     expect(await server('uuid_extract_version($1::uuid)', [text])).toBe(
       version === null ? 'ok null' : `ok ${version}`,
     )
   })
 
   it('is a frozen value whose class nothing else constructs, and no number', () => {
-    const value = pg.uuid.must(sample)
+    const value = pg.must(pg.uuid(sample))
     expect(value).toBeInstanceOf(pg.Uuid)
     expect(pg.Uuid).toBe(uuidModule.Uuid)
     expect(Object.isFrozen(value)).toBe(true)
@@ -163,23 +163,23 @@ describe('the type object', () => {
     expect(() => (value as unknown as number) - 1).toThrow(TypeError)
     expect(() => (value as unknown as number) < 1).toThrow(TypeError)
     expect(() => (value as unknown as number) > 1).toThrow(TypeError)
-    expect(pg.uuid.null.type).toBe('uuid')
-    expect(pg.uuid.null.value).toBe(null)
-    expect(pg.uuid.null).toBeInstanceOf(pg.Typed)
-    expect(Object.isFrozen(pg.uuid)).toBe(true)
+    expect(pg.nullUuid.type).toBe('uuid')
+    expect(pg.nullUuid.value).toBe(null)
+    expect(pg.nullUuid).toBeInstanceOf(pg.Typed)
+    expect(Object.isFrozen(pg.nullUuid)).toBe(true)
   })
 })
 
 describe('the generated values', () => {
   it('are version 4 and distinct, as the server reads them', async () => {
-    const values = Array.from({ length: 1000 }, () => pg.uuid.v4())
+    const values = Array.from({ length: 1000 }, () => pg.uuidV4())
     expect(new Set(values.map(String)).size).toBe(1000)
     for (const value of values) expect(value.version).toBe(4)
     expect(await server('uuid_extract_version($1::uuid)', [values[0]!.toString()])).toBe('ok 4')
   })
 
   it('are version 7, increasing, and of the time they are made, as the server reads them', async () => {
-    const values = Array.from({ length: 2001 }, () => pg.uuid.v7())
+    const values = Array.from({ length: 2001 }, () => pg.uuidV7())
     for (let index = 1; index < values.length; index++) {
       expect(values[index]!.version).toBe(7)
       // Their bytes order as their text does, and the server orders uuids by their bytes.
@@ -211,12 +211,12 @@ describe('the codec', () => {
     const madeByServer = (await db.query<{ value: string }>('SELECT uuidv7()::text AS value'))
       .rows[0]!.value
     for (const text of [zero, ones, sample, madeByServer]) {
-      const read = await roundTrip(pg.uuid.must(text))
+      const read = await roundTrip(pg.must(pg.uuid(text)))
       expect(read).toBeInstanceOf(pg.Uuid)
       expect(String(read)).toBe(text)
     }
     expect(await roundTrip(null)).toBe(null)
-    expect(await roundTrip(pg.uuid.null)).toBe(null)
+    expect(await roundTrip(pg.nullUuid)).toBe(null)
   })
 
   it('refuses to send a string, which only the constructor reads', () => {
@@ -226,7 +226,7 @@ describe('the codec', () => {
   })
 
   it('wraps a uuid as the evaluator payload it holds, and unwraps it unchanged', () => {
-    const value = pg.uuid.must(sample)
+    const value = pg.must(pg.uuid(sample))
     const wrapped = codec.wrapUuid(value)
     expect(wrapped.kind).toBe('Value')
     expect(codec.wrapUuid(value).value).toBe(wrapped.value)
@@ -245,32 +245,32 @@ describe('the compiler', () => {
   })
   afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
-  it('takes a uuid only from the type object, and keeps it apart from text', () => {
+  it('takes a uuid only from its constructors, and keeps it apart from text', () => {
     const file = join(scratch, 'types.ts')
     writeFileSync(
       file,
-      `import { pg } from ${JSON.stringify(join(repository, 'packages/runtime/dist/index.js'))}
-import { uuid, Uuid } from ${JSON.stringify(join(repository, 'packages/runtime/dist/pg/uuid.js'))}
+      `import * as pg from ${JSON.stringify(join(repository, 'packages/runtime/dist/pg/index.js'))}
+import { Uuid, uuidFromBytes } from ${JSON.stringify(join(repository, 'packages/runtime/dist/pg/uuid.js'))}
 declare function uuidParameter(value: pg.Uuid | null): void
 const result = pg.uuid('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11')
 if (result.ok) uuidParameter(result.value)
 else { const code: string = result.error.code; void code }
-uuidParameter(pg.uuid.must(''))
-uuidParameter(pg.uuid.v4())
-uuidParameter(pg.uuid.v7())
-uuidParameter(uuid.fromBytes.must(new Uint8Array(16)))
+uuidParameter(pg.must(pg.uuid('')))
+uuidParameter(pg.uuidV4())
+uuidParameter(pg.uuidV7())
+uuidParameter(pg.must(uuidFromBytes(new Uint8Array(16))))
 uuidParameter(null)
 // @ts-expect-error A string is no uuid parameter.
 uuidParameter('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11')
 // @ts-expect-error The class has no public constructor.
 new Uuid()
 // @ts-expect-error A uuid is no string.
-const text: string = pg.uuid.v4()
-const version: number | null = pg.uuid.v4().version
-const bytes: Uint8Array = pg.uuid.v4().toBytes()
-const typedNull: pg.Typed<'uuid', null> = pg.uuid.null
+const text: string = pg.uuidV4()
+const version: number | null = pg.uuidV4().version
+const bytes: Uint8Array = pg.uuidV4().toBytes()
+const typedNull: pg.Typed<'uuid', null> = pg.nullUuid
 // @ts-expect-error The payload is private.
-pg.uuid.v4().payload
+pg.uuidV4().payload
 void [text, version, bytes, typedNull]
 `,
     )

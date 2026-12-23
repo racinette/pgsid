@@ -64,14 +64,14 @@ import type { AddMemberParams } from './generated/types/q/AddMember.js'
 import type { AddDraftParams } from './generated/types/q/AddDraft.js'
 import type { Payments, PaidView } from './generated/schema/public/tables.js'
 import type { InferInsert, InferSelect, InferUpdate } from './generated/schema/helpers.js'
-import { pg } from '@pgsid/runtime'
+import * as pg from '@pgsid/runtime/pg'
 declare function expectType<T>(value: T): void
-// An integer is its type's value, which its type object makes; a member of an integer literal set
+// An integer is its type's value, which its constructor makes; a member of an integer literal set
 // is that value narrowed to the literal, which nothing makes yet but a cast.
-const int4 = (value: number) => pg.int4.must(value).value
+const int4 = (value: number) => pg.must(pg.int4(value)).value
 const int4Member = <L extends number>(value: L) => int4(value) as L & pg.Int4
-const int8Member = <L extends bigint>(value: L) => pg.int8.must(value).value as L & pg.Int8
-const day = pg.date.must(2024, 1, 1)
+const int8Member = <L extends bigint>(value: L) => pg.must(pg.int8(value)).value as L & pg.Int8
+const day = pg.must(pg.date(2024, 1, 1))
 declare const row: GetPaymentRow
 expectType<'open' | 'closed'>(row.status)
 // An integer literal set narrows the integer type and keeps it.

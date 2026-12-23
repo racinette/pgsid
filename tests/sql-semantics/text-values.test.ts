@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { collation } from '../../packages/runtime/src/pg/collation.js'
+import { collationC, collationPosix } from '../../packages/runtime/src/pg/collation.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import * as values from '../../packages/runtime/src/pg/text.js'
 import { SqlError } from '../../packages/runtime/src/queryable.js'
 import * as settings from '../../packages/runtime/src/settings.js'
@@ -118,14 +119,14 @@ function string(bytes: string): string | null {
 
 function typescriptAnswer(item: Case): string | null {
   const known = {
-    serverEncoding: settings.serverEncoding.must(item.encoding),
-    maxIdentifierBytes: settings.maxIdentifierBytes.must(63),
+    serverEncoding: must(settings.serverEncoding(item.encoding)),
+    maxIdentifierBytes: must(settings.maxIdentifierBytes(63)),
   }
   if (item.op === 'collation') {
     const of = (name: string) =>
       name === 'default'
-        ? values.text.must(known, 'a')
-        : values.text.must(known, 'a', name === 'C' ? collation.c : collation.posix)
+        ? must(values.text(known, 'a'))
+        : must(values.text(known, 'a', name === 'C' ? collationC : collationPosix))
     return argumentCollation('string comparison', [of(item.a), of(item.b!)])!.name
   }
   const a = string(item.a)
@@ -137,7 +138,7 @@ function typescriptAnswer(item: Case): string | null {
       : `${result.error.code} ${result.error.message}`
   }
   const [left, right] = [a, string(item.b!)!].map((value) =>
-    wrapTextValue(values.text.must(known, value)),
+    wrapTextValue(must(values.text(known, value))),
   )
   const { kind, value } = { texteq, textcat, text_lt: textLt, bttextcmp }[item.op]!(
     left,

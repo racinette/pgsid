@@ -31,16 +31,18 @@ import { roundOtcq, truncHay3 } from './evaluator/pg_catalog/numeric_round.js'
 import { scalarNumericFromText } from './evaluator/pg_catalog/scalar_input.js'
 import type { Result, SqlError } from './queryable.js'
 import { int4 } from './pg/integers.js'
-import { evaluated, expect } from './pg/refusal.js'
-import { Typed, typedToken, type Int4, type NullType } from './pg/typed.js'
+import { must } from './pg/must.js'
+import { expect } from './pg/refusal.js'
+import { result } from './pg/results.js'
+import type { Int4 } from './pg/typed.js'
 import { unwrapFloat8, wrapFloat8, wrapInt4, wrapText } from './wraps.js'
 
-// The numeric's class and type object, with the accessors of what a value holds that the codec and
-// the checks call: the public module re-exports the class and the type object alone. The evaluator
+// The numeric's class and constructors, with the accessors of what a value holds that the codec and
+// the checks call: the public module re-exports the class and the constructors alone. The evaluator
 // modules named here hold what a numeric calls, so that reading one loads no other part of the
 // evaluator.
 
-const making = Symbol('pgsid.numeric')
+const making = /* @__PURE__ */ Symbol('pgsid.numeric')
 let payloadOf: (value: Numeric) => NumericVar
 let received: (text: string) => Numeric
 let made: (payload: NumericVar) => Numeric
@@ -50,7 +52,8 @@ export type NumericResult = Result<Numeric, SqlError>
 /**
  * A PostgreSQL numeric: exact, keeping its display scale, NaN and the infinities, with
  * PostgreSQL's own arithmetic, equality and order. Its constructor is private: `pg.numeric` makes
- * one from text, read as numeric input reads it, from a bigint or from a double. It is frozen.
+ * one from text, read as numeric input reads it, or from a bigint, and `pg.numericFromFloat8` from
+ * a double. It is frozen.
  *
  * A column's precision and scale are no part of a value: the server rounds what is written to a
  * `numeric(5,2)` column, or refuses it.
@@ -206,58 +209,27 @@ const operand = (value: unknown): NumericValue => {
 }
 
 const undecided = (): Error => new Error('The evaluator left a numeric comparison undecided')
-function result<T, V>(
-  value: { readonly kind: string; readonly value?: unknown },
-  of: (payload: T) => V,
-): Result<V, SqlError> {
-  const read = evaluated(value, of)
-  return 'error' in read ? { ok: false, error: read.error } : { ok: true, value: read.value }
-}
-const must = (read: NumericResult): Numeric => {
-  if (!read.ok) throw read.error
-  return read.value
-}
 // The value of an operation the server refuses for no numeric.
 const present = (value: NumericValue): Numeric => must(result(value, made))
 
-class NumericNull extends Typed<'numeric', null> {
-  constructor() {
-    super(typedToken(), 'numeric', null)
-  }
-}
-
-const numericOf = (value: string | bigint): NumericResult => {
+/**
+ * Reads text as numeric input does, keeping the scale written, or takes a bigint at scale 0.
+ * What the server refuses is refused with its error.
+ */
+export const numeric = (value: string | bigint): NumericResult => {
   if (typeof value !== 'string' && typeof value !== 'bigint')
     throw new TypeError('A numeric is made from a string or a bigint')
   return result(scalarNumericFromText(wrapText(value.toString())), made)
 }
 
-export interface NumericType extends NullType<'numeric'> {
-  /**
-   * Reads text as numeric input does, keeping the scale written, or takes a bigint at scale 0.
-   * What the server refuses is refused with its error.
-   */
-  (value: string | bigint): NumericResult
-  /** As the call, throwing the error of a refused value. */
-  must(value: string | bigint): Numeric
-  /**
-   * The server's cast from double precision, which keeps 15 significant digits: 0.1 + 0.2 becomes
-   * 0.3.
-   */
-  fromFloat8(value: number): Numeric
+/**
+ * The server's cast from double precision, which keeps 15 significant digits: 0.1 + 0.2 becomes
+ * 0.3.
+ */
+export const numericFromFloat8 = (value: number): Numeric => {
+  expect(value, 'number', 'numeric')
+  return present(numericEv2s(wrapFloat8(value)))
 }
-
-/** numeric. */
-export const numeric: NumericType = Object.freeze(
-  Object.assign((value: string | bigint) => numericOf(value), {
-    must: (value: string | bigint): Numeric => must(numericOf(value)),
-    fromFloat8(value: number): Numeric {
-      expect(value, 'number', 'numeric')
-      return present(numericEv2s(wrapFloat8(value)))
-    },
-    null: new NumericNull(),
-  }),
-)
 
 // The evaluator's payload of a numeric, the numeric of one, and that of text the server sent, for
 // the codec and the checks.

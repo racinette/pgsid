@@ -1,4 +1,4 @@
-import { Typed, taggingType, typedToken, type TaggingType } from './typed.js'
+import { Typed, typedToken } from './typed.js'
 
 class BoolValue<V extends boolean | null> extends Typed<'bool', V> {
   constructor(value: V) {
@@ -7,6 +7,6 @@ class BoolValue<V extends boolean | null> extends Typed<'bool', V> {
 }
 
 /** bool: every boolean is one. */
-export const bool: TaggingType<'bool', boolean, boolean> = taggingType(
-  (value: boolean | null) => new BoolValue(value),
-)
+export const bool = (value: boolean): Typed<'bool', boolean> => new BoolValue(value)
+/** The NULL of bool. */
+export const nullBool: Typed<'bool', null> = /* @__PURE__ */ new BoolValue(null)

@@ -1,3 +1,4 @@
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { textValueSuite } from './text-value-suite.js'
 
 // An address of each family at each end of its prefix lengths, the forms the server reads one in,
@@ -94,56 +95,56 @@ CREATE TABLE held (
 `,
   columns: {
     host: {
-      typescript: (pg) => pg['inet']!.must('10.1.2.3/16'),
+      typescript: (pg) => must(pg['inet']!('10.1.2.3/16')),
       go: 'pgsid.MustParseInet("10.1.2.3/16")',
       rust: 'Inet::parse("10.1.2.3/16").unwrap()',
     },
     net: {
-      typescript: (pg) => pg['cidr']!.must('10.1.0.0/16'),
+      typescript: (pg) => must(pg['cidr']!('10.1.0.0/16')),
       go: 'pgsid.MustParseCidr("10.1.0.0/16")',
       rust: 'Cidr::parse("10.1.0.0/16").unwrap()',
     },
     mac: {
-      typescript: (pg) => pg['macaddr']!.must('08:00:2b:01:02:03'),
+      typescript: (pg) => must(pg['macaddr']!('08:00:2b:01:02:03')),
       go: 'pgsid.MustParseMacaddr("08:00:2b:01:02:03")',
       rust: 'Macaddr::from_bytes([8, 0, 0x2b, 1, 2, 3])',
     },
     wide: {
-      typescript: (pg) => pg['macaddr8']!.must('08:00:2b:ff:fe:02:03:04'),
+      typescript: (pg) => must(pg['macaddr8']!('08:00:2b:ff:fe:02:03:04')),
       go: 'pgsid.MustParseMacaddr8("08:00:2b:ff:fe:02:03:04")',
       rust: 'Macaddr8::from_bytes([8, 0, 0x2b, 0xff, 0xfe, 2, 3, 4])',
     },
     hosts: {
-      typescript: (pg) => [pg['inet']!.must('::1'), null, pg['inet']!.must('10.0.0.1/8')],
+      typescript: (pg) => [must(pg['inet']!('::1')), null, must(pg['inet']!('10.0.0.1/8'))],
       go: '[]pgsid.Null[pgsid.Inet]{some(pgsid.MustParseInet("::1")), {}, some(pgsid.MustParseInet("10.0.0.1/8"))}',
       rust: 'vec![Some(Inet::parse("::1").unwrap()), None, Some(Inet::parse("10.0.0.1/8").unwrap())]',
     },
     macs: {
-      typescript: (pg) => [pg['macaddr']!.must('08:00:2b:01:02:03'), null],
+      typescript: (pg) => [must(pg['macaddr']!('08:00:2b:01:02:03')), null],
       go: '[]pgsid.Null[pgsid.Macaddr]{some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), {}}',
       rust: 'vec![Some(Macaddr::from_bytes([8, 0, 0x2b, 1, 2, 3])), None]',
     },
     span: {
       typescript: (pg) => ({
         empty: false,
-        lower: { value: pg['inet']!.must('10.0.0.1'), inclusive: true },
-        upper: { value: pg['inet']!.must('::1/64'), inclusive: false },
+        lower: { value: must(pg['inet']!('10.0.0.1')), inclusive: true },
+        upper: { value: must(pg['inet']!('::1/64')), inclusive: false },
       }),
       go: 'pgsid.RangeOf(pgsid.Inclusive(pgsid.MustParseInet("10.0.0.1")), pgsid.Exclusive(pgsid.MustParseInet("::1/64")))',
       rust: 'Range::Bounds { lower: Bound::Included(Inet::parse("10.0.0.1").unwrap()), upper: Bound::Excluded(Inet::parse("::1/64").unwrap()) }',
     },
     kept: {
-      typescript: (pg) => pg['inet']!.must('10.0.0.1'),
+      typescript: (pg) => must(pg['inet']!('10.0.0.1')),
       go: 'pgsid.MustParseInet("10.0.0.1")',
       rust: 'Lan(Inet::parse("10.0.0.1").unwrap())',
       domain: 'Lan',
     },
     port: {
       typescript: (pg) => ({
-        host: pg['inet']!.must('10.0.0.1'),
-        net: pg['cidr']!.must('10.0.0.0/8'),
-        mac: pg['macaddr']!.must('08:00:2b:01:02:03'),
-        wide: pg['macaddr8']!.must('08:00:2b:01:02:03:04:05'),
+        host: must(pg['inet']!('10.0.0.1')),
+        net: must(pg['cidr']!('10.0.0.0/8')),
+        mac: must(pg['macaddr']!('08:00:2b:01:02:03')),
+        wide: must(pg['macaddr8']!('08:00:2b:01:02:03:04:05')),
       }),
       go: 'public.Port{Host: some(pgsid.MustParseInet("10.0.0.1")), Net: some(pgsid.MustParseCidr("10.0.0.0/8")), Mac: some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), Wide: some(pgsid.MustParseMacaddr8("08:00:2b:01:02:03:04:05"))}',
       rust: 'Port { host: Some(Inet::parse("10.0.0.1").unwrap()), net: Some(Cidr::parse("10.0.0.0/8").unwrap()), mac: Some(Macaddr::from_bytes([8, 0, 0x2b, 1, 2, 3])), wide: Some(Macaddr8::from_bytes([8, 0, 0x2b, 1, 2, 3, 4, 5])) }',
@@ -169,17 +170,17 @@ CREATE TABLE held (
     ['a text is no inet', "export const text: InsertHeldParams = { ...row, host: '10.0.0.1' }"],
     [
       'a cidr is no inet',
-      "export const net: InsertHeldParams = { ...row, host: pg.cidr.must('10') }",
+      "export const net: InsertHeldParams = { ...row, host: pg.must(pg.cidr('10')) }",
     ],
     [
       'nor an inet a cidr',
-      "export const host: InsertHeldParams = { ...row, net: pg.inet.must('::') }",
+      "export const host: InsertHeldParams = { ...row, net: pg.must(pg.inet('::')) }",
     ],
     [
       'nor the longer MAC address the shorter',
-      "export const mac: InsertHeldParams = { ...row, mac: pg.macaddr8.must('08002b010203') }",
+      "export const mac: InsertHeldParams = { ...row, mac: pg.must(pg.macaddr8('08002b010203')) }",
     ],
-    ['a prefix length is a number', "pg.inet.of(new Uint8Array(4), '24')"],
+    ['a prefix length is a number', "pg.inetOf(new Uint8Array(4), '24')"],
   ],
   comparable: true,
   adapters: {

@@ -22,15 +22,23 @@ const columnsName = (relation: string): string => {
   return reserved.has(name) ? `${name}_` : name
 }
 
-// The runtime's collations, imported under a name no relation's constant takes.
-const collations = '_collation'
+// The runtime's collations and what makes one, by the kind of a column's collation, each imported
+// under its name after an underscore, which no relation's constant takes.
+const collationExports = {
+  default: 'collationDefault',
+  C: 'collationC',
+  POSIX: 'collationPosix',
+  other: 'collation',
+} as const
+type CollationExport = (typeof collationExports)[keyof typeof collationExports]
+const collationExport = (collation: ColumnCollation): CollationExport =>
+  collationExports[typeof collation === 'string' ? collation : 'other']
 
 const collationValue = (collation: ColumnCollation): ts.Expression => {
-  const module = factory.createIdentifier(collations)
-  if (typeof collation === 'string')
-    return factory.createPropertyAccessExpression(module, collation.toLowerCase())
+  const imported = factory.createIdentifier(`_${collationExport(collation)}`)
+  if (typeof collation === 'string') return imported
   const boolean = (value: boolean) => (value ? factory.createTrue() : factory.createFalse())
-  return factory.createCallExpression(module, undefined, [
+  return factory.createCallExpression(imported, undefined, [
     factory.createObjectLiteralExpression([
       factory.createPropertyAssignment('name', factory.createStringLiteral(collation.name)),
       factory.createPropertyAssignment('isDefault', boolean(false)),
@@ -48,12 +56,14 @@ export function renderTypescriptColumns(
   relations: readonly { name: string; columns: readonly ColumnInfo[] }[],
   catalog: CatalogSnapshot,
 ): string {
+  const used = new Set<CollationExport>()
   const declarations = relations.flatMap((relation) => {
     const columns = relation.columns.flatMap((column) => {
       const collation = columnCollation(column, catalog)
       return collation ? [{ name: column.name, collation }] : []
     })
     if (columns.length === 0) return []
+    for (const { collation } of columns) used.add(collationExport(collation))
     const members = columns.map(({ name, collation }) =>
       factory.createPropertyAssignment(
         // Written plainly, this name would give the object a prototype.
@@ -107,9 +117,11 @@ export function renderTypescriptColumns(
   })
   return declarations.length
     ? printFile([
-        ...importDeclarations([
-          { from: typescriptCollationModule, name: 'collation', as: collations },
-        ]),
+        ...importDeclarations(
+          [...used]
+            .sort()
+            .map((name) => ({ from: typescriptCollationModule, name, as: `_${name}` })),
+        ),
         ...declarations,
       ])
     : ''

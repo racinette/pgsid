@@ -208,7 +208,7 @@ error that stopped it as a value:
 ```ts
 import pg from 'pg'
 import { connect } from '@pgsid/runtime/connection'
-import { int4 } from '@pgsid/runtime/pg/integers'
+import { int4, must } from '@pgsid/runtime/pg'
 import { fromPg } from '@pgsid/runtime/queryable'
 import { createUser } from './gen/ts/queries/users/CreateUser.js'
 
@@ -219,8 +219,8 @@ const connected = await connect(fromPg(client))
 if (!connected.ok) throw connected.error
 const db = connected.value
 
-// int4.must throws where the number is no integer of the type; int4 returns the error instead
-const age = int4.must(36).value
+// int4 returns the value or the error for a number that is no integer of the type; must throws it
+const age = must(int4(36)).value
 const created = await createUser(db, { email: 'ada@example.com', age })
 if (created.ok) console.log(created.value) // { id: 1n, email: 'ada@example.com', age: 36 }
 

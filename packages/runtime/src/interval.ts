@@ -15,15 +15,14 @@ import {
   intervalSpecial,
 } from './evaluator/pg_catalog/time_core.js'
 import { SqlError, type Result } from './queryable.js'
-import { constructor, must, partRefusal, result, type Constructor } from './pg/results.js'
-import { Typed, typedToken, type NullType } from './pg/typed.js'
+import { partRefusal, result } from './pg/results.js'
 import { UnansweredError } from './unanswered.js'
 
-// The interval's class and type object, with the payload accessors the codec and the checks read:
-// the public module re-exports the class and the type object alone. The evaluator modules named here
+// The interval's class and constructors, with the payload accessors the codec and the checks read:
+// the public module re-exports the class and the constructors alone. The evaluator modules named here
 // hold what an interval calls, so that reading one loads no other part of the evaluator.
 
-const making = Symbol('pgsid.interval')
+const making = /* @__PURE__ */ Symbol('pgsid.interval')
 let payloadOf: (value: Interval) => IntervalPayload
 let made: (payload: IntervalPayload) => Interval
 
@@ -55,8 +54,8 @@ export interface IntervalFields {
 /**
  * A PostgreSQL interval: a count of months, one of days and one of microseconds, which are kept
  * apart, or one of the infinities. Its constructor is private: `pg.interval` makes one from its
- * parts, from its three counts or from ISO 8601 text, and refuses what the server refuses. It is
- * frozen.
+ * parts, `pg.intervalOf` from its three counts and `pg.parseInterval` from ISO 8601 text, and each
+ * refuses what the server refuses. It is frozen.
  *
  * Two intervals can be equal and not the same: a month equals thirty days and a day twenty-four
  * hours, as PostgreSQL compares them.
@@ -148,18 +147,17 @@ const operand = (value: unknown): Interval => {
 }
 const undecided = (): Error => new Error('The evaluator left an interval comparison undecided')
 
-class IntervalNull extends Typed<'interval', null> {
-  constructor() {
-    super(typedToken(), 'interval', null)
-  }
-}
-
 const isInt64 = (value: bigint): boolean => {
   if (typeof value !== 'bigint') throw new TypeError('A count of microseconds is a bigint')
   return BigInt.asIntN(64, value) === value
 }
 
-const fromParts = ({
+/**
+ * The interval of the parts, which `make_interval` folds: years into months, weeks into days, and
+ * the rest into microseconds. Nothing passes from one of the three counts to another. Parts whose
+ * interval is out of range are refused with the server's error.
+ */
+export const interval = ({
   years = 0,
   months = 0,
   weeks = 0,
@@ -181,7 +179,12 @@ const fromParts = ({
     made,
   )
 }
-const fromCounts = (months: number, days: number, microseconds: bigint): IntervalResult => {
+
+/**
+ * The interval of the three counts it holds. The counts that stand for an infinity are that
+ * infinity.
+ */
+export const intervalOf = (months: number, days: number, microseconds: bigint): IntervalResult => {
   for (const [name, count] of Object.entries({ months, days })) {
     // An integer past 32 bits is one interval input refuses; a fraction has no counterpart there.
     if (!Number.isInteger(count)) return partRefusal({ [name]: count })!
@@ -192,7 +195,15 @@ const fromCounts = (months: number, days: number, microseconds: bigint): Interva
     return { ok: false, error: new SqlError('22008', 'interval out of range') }
   return result(makeIntervalValue(months, days, microseconds), made)
 }
-const fromText = (text: string): IntervalResult => {
+
+/**
+ * Reads an ISO 8601 duration, whatever begins with P, as the server reads it: with weeks, a sign
+ * and a fraction in any field, the form P0001-02-03T04:05:06, and seconds rounded to six digits.
+ * No other form the server takes is read, since those depend on the session. Throws an
+ * UnansweredError where the server's C library decides the text: one with a number too small for
+ * a normal double.
+ */
+export const parseInterval = (text: string): IntervalResult => {
   if (typeof text !== 'string') throw new TypeError('An interval is parsed from a string')
   const read = intervalFromIsoText(text)
   if (read.kind === 'Unknown')
@@ -203,50 +214,18 @@ const fromText = (text: string): IntervalResult => {
   return result(read, made)
 }
 
-export interface IntervalType
-  extends Constructor<[parts: IntervalParts], Interval>, NullType<'interval'> {
-  /**
-   * The interval of the parts, which `make_interval` folds: years into months, weeks into days, and
-   * the rest into microseconds. Nothing passes from one of the three counts to another. Parts whose
-   * interval is out of range are refused with the server's error.
-   */
-  (parts: IntervalParts): IntervalResult
-  /**
-   * The interval of the three counts it holds. The counts that stand for an infinity are that
-   * infinity.
-   */
-  readonly of: Constructor<[months: number, days: number, microseconds: bigint], Interval>
-  /**
-   * Reads an ISO 8601 duration, whatever begins with P, as the server reads it: with weeks, a sign
-   * and a fraction in any field, the form P0001-02-03T04:05:06, and seconds rounded to six digits.
-   * No other form the server takes is read, since those depend on the session. Throws an
-   * UnansweredError where the server's C library decides the text: one with a number too small for
-   * a normal double.
-   */
-  readonly parse: Constructor<[text: string], Interval>
-  readonly infinity: Interval
-  readonly negInfinity: Interval
-}
-
-/** interval. */
-export const interval: IntervalType = /* @__PURE__ */ Object.freeze(
-  /* @__PURE__ */ Object.assign((parts: IntervalParts) => fromParts(parts), {
-    must: (parts: IntervalParts): Interval => must(fromParts(parts)),
-    of: /* @__PURE__ */ constructor(fromCounts),
-    parse: /* @__PURE__ */ constructor(fromText),
-    infinity: /* @__PURE__ */ made!({
-      months: 2147483647,
-      days: 2147483647,
-      time: 9223372036854775807n,
-    }),
-    negInfinity: /* @__PURE__ */ made!({
-      months: -2147483648,
-      days: -2147483648,
-      time: -9223372036854775808n,
-    }),
-    null: /* @__PURE__ */ new IntervalNull(),
-  }),
-)
+/** The infinity after every interval. */
+export const intervalInfinity: Interval = /* @__PURE__ */ made!({
+  months: 2147483647,
+  days: 2147483647,
+  time: 9223372036854775807n,
+})
+/** The infinity before every interval. */
+export const intervalNegInfinity: Interval = /* @__PURE__ */ made!({
+  months: -2147483648,
+  days: -2147483648,
+  time: -9223372036854775808n,
+})
 
 // The evaluator's payload of an interval, and the interval of one, for the codec and the checks.
 export const intervalPayload = (value: Interval): IntervalPayload => payloadOf(value)

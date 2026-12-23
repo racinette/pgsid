@@ -371,12 +371,12 @@ it('types NULL into the write shapes and parameters a foreign table would store 
   })
   await writeFile(
     join(root, 'usage.ts'),
-    `import { pg } from '@pgsid/runtime'
+    `import * as pg from '@pgsid/runtime/pg'
 import type { N, Ni, Np, Pt2 } from './generated/schema/public/tables.js'
 import type { Required } from './generated/schema/public/domains.js'
 import { insertN } from './generated/runtime/rows/InsertN.js'
 declare const one: Required
-const n = (value: number) => pg.int4.must(value).value
+const n = (value: number) => pg.must(pg.int4(value)).value
 export const inserted: N['insert'] = { a: null, b: one }
 export const updated: N['update'] = { a: null }
 export const routed: Np['insert'] = { k: n(2), a: null }

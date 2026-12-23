@@ -10,26 +10,6 @@ export function result<T, V>(
   return 'error' in value ? { ok: false, error: value.error } : { ok: true, value: value.value }
 }
 
-export const must = <V>(made: Result<V, SqlError>): V => {
-  if (!made.ok) throw made.error
-  return made.value
-}
-
-// A constructor that can refuse: its call returns a result, and its must form throws the error.
-export type Constructor<Input extends unknown[], V> = ((...input: Input) => Result<V, SqlError>) & {
-  /** As the call, throwing the error of a refused value. */
-  must(...input: Input): V
-}
-
-export const constructor = <Input extends unknown[], V>(
-  make: (...input: Input) => Result<V, SqlError>,
-): Constructor<Input, V> =>
-  Object.freeze(
-    Object.assign((...input: Input) => make(...input), {
-      must: (...input: Input): V => must(make(...input)),
-    }),
-  )
-
 // The refusal of a part no 32-bit integer is, which has no counterpart on the server, whose
 // functions take integers. A part of another type is a fault of the caller's types.
 export function partRefusal(

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
@@ -129,7 +130,8 @@ sql:
       }
     ).numeric,
   )
-  instant = (await timestamptzModule()).timestamptz.parse.must
+  const { parseTimestamptz } = await timestamptzModule()
+  instant = (text) => must(parseTimestamptz(text))
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)

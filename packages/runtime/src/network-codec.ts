@@ -6,10 +6,11 @@ import {
   type NetworkValue,
 } from './evaluator/checkruntime/values.js'
 import { encodeInvalid, plainValue } from './codecs.js'
-import { Cidr, cidrOfPayload, cidrPayload, Inet, inetOfPayload, inetPayload } from './network.js'
+import { Cidr, cidrOfPayload, cidrPayload } from './cidr.js'
+import { Inet, inetOfPayload, inetPayload } from './inet.js'
 
-// An inet and a cidr are read into the network module's values and sent as their text. They are
-// apart from the other codecs because the network module loads part of the evaluator.
+// An inet and a cidr are read into the values of their modules and sent as their text. They are
+// apart from the other codecs because those modules load part of the evaluator.
 const decoded = (value: string): NetworkAddress => {
   // The server's text of a cidr writes the whole address and its prefix, which inet input reads.
   const read = networkFromText(makeTextValue(value))

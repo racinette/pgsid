@@ -9,6 +9,7 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { connect, ConnectionSettingsError } from '../../packages/runtime/src/connection.js'
 import { fromPg, fromPglite, type Queryable } from '../../packages/runtime/src/queryable.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import * as settings from '../../packages/runtime/src/settings.js'
 import type { Settings } from '../../packages/runtime/src/settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -34,24 +35,26 @@ type Report =
     }
   | { error: string; contradictions: string[][]; gaps: Gap[] }
 
-const zone = settings.timeZone.must('Pacific/Chatham')
+const zone = must(settings.timeZone('Pacific/Chatham'))
 const given: Settings[] = [
   {},
   { strict: true },
   { timeZone: zone },
   { timeZone: zone, strict: true },
   {
-    mathLibrary: settings.mathLibrary.must('musl'),
-    xpathRecursionLimit: settings.xpathRecursionLimit.must(100),
-    arrayNulls: settings.arrayNulls.must(true),
+    mathLibrary: must(settings.mathLibrary('musl')),
+    xpathRecursionLimit: must(settings.xpathRecursionLimit(100)),
+    arrayNulls: must(settings.arrayNulls(true)),
   },
   // No server the suite connects to reads identifiers so.
   {
-    identifierInput: settings.identifierInput.must({
-      binaryPrefix: true,
-      bareHexPrefix: true,
-      longBits: 32,
-    }),
+    identifierInput: must(
+      settings.identifierInput({
+        binaryPrefix: true,
+        bareHexPrefix: true,
+        longBits: 32,
+      }),
+    ),
   },
 ]
 

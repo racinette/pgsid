@@ -10,8 +10,11 @@ export const typescriptQueryableModule = `${typescriptRuntimePackage}/queryable`
 // The settings' types, and the object that holds those known of a server.
 export const typescriptSettingsModule = `${typescriptRuntimePackage}/settings`
 
+// The types and the constructors of PostgreSQL's values.
+export const typescriptValuesModule = `${typescriptRuntimePackage}/pg`
+
 // The collations a text value carries.
-export const typescriptCollationModule = `${typescriptRuntimePackage}/pg/collation`
+export const typescriptCollationModule = `${typescriptValuesModule}/collation`
 
 // A module of the helpers generated modules call: the codecs, the parameter readers, the CHECK
 // refinements, an expression's conversions. Each is imported by the modules that call it, so a

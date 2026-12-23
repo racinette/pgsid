@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
-import { collation } from '../../packages/runtime/src/pg/collation.js'
+import { collation, collationC, collationPosix } from '../../packages/runtime/src/pg/collation.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import * as runtimeSettings from '../../packages/runtime/src/settings.js'
 import { UnansweredError } from '../../packages/runtime/src/unanswered.js'
 import { goVersionConstant, renderGoVersion } from '../../src/codegen/go/version.js'
@@ -211,7 +212,7 @@ describe("the settings' types", () => {
     const { dateStyle } = runtimeSettings
     for (const format of Object.keys(dateStyleMembers.format))
       for (const order of Object.keys(dateStyleMembers.order))
-        expect(dateStyle.must({ format, order }).value).toEqual({ format, order })
+        expect(must(dateStyle({ format, order })).value).toEqual({ format, order })
   })
 
   it('are made by constructors that refuse a value the setting cannot have', () => {
@@ -225,17 +226,17 @@ describe("the settings' types", () => {
     expect(made.timeZone('')).toMatchObject({ ok: false })
     expect(made.timeZone('a\0')).toMatchObject({ ok: false })
     expect(made.timeZone('z'.repeat(256))).toMatchObject({ ok: false })
-    expect(made.timeZone.must('Europe/Paris').value).toBe('Europe/Paris')
+    expect(must(made.timeZone('Europe/Paris')).value).toBe('Europe/Paris')
     expect(made.dateStyle({ format: 'ISO', order: 'XYZ' })).toMatchObject({ ok: false })
-    expect(made.dateStyle.must({ format: 'German', order: 'DMY' }).value).toEqual({
+    expect(must(made.dateStyle({ format: 'German', order: 'DMY' })).value).toEqual({
       format: 'German',
       order: 'DMY',
     })
     const library = { binaryPrefix: true, bareHexPrefix: false, longBits: 64 }
-    expect(made.identifierInput.must(library).value).toEqual(library)
-    expect(Object.isFrozen(made.identifierInput.must(library).value)).toBe(true)
+    expect(must(made.identifierInput(library)).value).toEqual(library)
+    expect(Object.isFrozen(must(made.identifierInput(library)).value)).toBe(true)
     const profile = { ranges: [0, 64, 0, 65, 0x10ffff, 1], cases: [65, 97, 65] }
-    expect(made.regexCharacterProfile.must(profile).value).toEqual(profile)
+    expect(must(made.regexCharacterProfile(profile)).value).toEqual(profile)
     expect(made.regexCharacterProfile({ ranges: [0, 64, 0], cases: [] })).toMatchObject({
       ok: false,
     })
@@ -243,20 +244,20 @@ describe("the settings' types", () => {
       made.regexCharacterProfile({ ...profile, cases: [65, 97, 65, 65, 97, 65] }),
     ).toMatchObject({ ok: false })
     const words = Array.from({ length: 632 }, (_, index) => BigInt(index + 1))
-    expect(made.xpathPowerOfTenBits.must(words).value).toEqual(words)
+    expect(must(made.xpathPowerOfTenBits(words)).value).toEqual(words)
     expect(made.xpathPowerOfTenBits(words.slice(1))).toMatchObject({ ok: false })
     expect(made.xpathPowerOfTenBits([...words.slice(0, 631), 0x7ff0000000000000n])).toMatchObject({
       ok: false,
     })
-    // The known-valid form throws the refusal, which names the setting and what it can hold.
-    expect(() => made.serverEncoding.must('WIN1252')).toThrow(
+    // A value stated to be valid throws the refusal, which names the setting and what it can hold.
+    expect(() => must(made.serverEncoding('WIN1252'))).toThrow(
       'pgsid: serverEncoding must be "UTF8", "SQL_ASCII" or "LATIN1"',
     )
     // A value is made by its constructor alone, and cannot be changed.
     expect(() => new made.Setting(Symbol('other') as never, 'arrayNulls', true)).toThrow(TypeError)
-    const held = made.arrayNulls.must(true)
+    const held = must(made.arrayNulls(true))
     expect(Object.isFrozen(held)).toBe(true)
-    expect(Object.isFrozen(made.regexCharacterProfile.must(profile).value.ranges)).toBe(true)
+    expect(Object.isFrozen(must(made.regexCharacterProfile(profile)).value.ranges)).toBe(true)
   })
 
   it.each([
@@ -319,8 +320,10 @@ describe("the settings' types", () => {
     ['arrayNulls', true, false],
     ['quoteAllIdentifiers', true, false],
   ] as const)('accept as %s each value it can be', (name, ...values) => {
-    const make = runtimeSettings[name] as unknown as { must(value: unknown): { value: unknown } }
-    for (const value of values) expect(make.must(value).value).toBe(value)
+    const make = runtimeSettings[name] as (
+      value: unknown,
+    ) => runtimeSettings.SettingResult<{ value: unknown }>
+    for (const value of values) expect(must(make(value)).value).toBe(value)
   })
 })
 
@@ -358,7 +361,7 @@ describe('generated code', () => {
   const rustTypes = names((field) => field.type)
   const states: Record<string, RegExp[]> = {
     ts: [
-      new RegExp(`\\.(?:${typescriptNames})(?:\\.must)?\\(`, 'u'),
+      new RegExp(`\\.(?:${typescriptNames})\\(`, 'u'),
       new RegExp(`\\b(?:${typescriptNames}): ?(?:["'\\d[{-]|true\\b|false\\b)`, 'u'),
     ],
     go: [
@@ -455,8 +458,8 @@ describe('generated code', () => {
 describe('collations and unanswered calls in TypeScript', () => {
   it('has C and POSIX whole, and leaves a part not given absent', () => {
     for (const [made, name] of [
-      [collation.c, 'C'],
-      [collation.posix, 'POSIX'],
+      [collationC, 'C'],
+      [collationPosix, 'POSIX'],
     ] as const) {
       expect(made).toMatchObject({
         name,
@@ -585,11 +588,13 @@ describe("the packages' state", () => {
     }
     expect(typescript).toEqual({
       'bits.ts': ['bitPayloadOf', 'bitMade', 'varbitPayloadOf', 'varbitMade'],
+      'cidr.ts': ['payloadOf', 'made'],
       'date.ts': ['payloadOf', 'made'],
       'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'],
+      'inet.ts': ['payloadOf', 'made'],
       'interval.ts': ['payloadOf', 'made'],
-      'macaddr.ts': ['macaddrPayloadOf', 'macaddrMade', 'macaddr8PayloadOf', 'macaddr8Made'],
-      'network.ts': ['inetPayloadOf', 'inetMade', 'cidrPayloadOf', 'cidrMade'],
+      'macaddr.ts': ['payloadOf', 'made'],
+      'macaddr8.ts': ['payloadOf', 'made'],
       'numeric.ts': ['payloadOf', 'received', 'made'],
       'time.ts': ['payloadOf', 'made'],
       'timestamp.ts': ['payloadOf', 'made'],

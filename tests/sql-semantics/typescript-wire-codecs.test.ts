@@ -232,9 +232,9 @@ import { connect } from '@pgsid/runtime/connection'
 import { numeric, type Numeric } from '@pgsid/runtime/pg/numeric'
 import { getWire } from './generated/runtime/wire/GetWire.js'
 import type { InsertWireParams } from './generated/types/wire/InsertWire.js'
-import { pg as pgsidPg } from '@pgsid/runtime'
-// An integer parameter takes its type's value, which its type object makes.
-const id = pgsidPg.int4.must(1)
+import * as pgsidPg from '@pgsid/runtime/pg'
+// An integer parameter takes its type's value, which its constructor makes.
+const id = pgsidPg.must(pgsidPg.int4(1))
 export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
   const connected = await connect(fromPg(pool))
   if (!connected.ok) return connected.error.kind
@@ -256,7 +256,7 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
   const value: PgsidJsonValue | undefined = parsed?.ok ? parsed.value : undefined
   const sent: PgsidJson<PgsidJsonValue> = json({ a: [1, null] })
   const exact: Numeric | null | undefined = row?.exact
-  const product = row?.exact?.mul(numeric.must(2n))
+  const product = row?.exact?.mul(pgsidPg.must(numeric(2n)))
   const doubled: Numeric | undefined = product?.ok ? product.value : undefined
   const parsedExact = numeric('1.50')
   if (!parsedExact.ok) return parsedExact.error.code

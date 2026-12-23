@@ -176,15 +176,15 @@ describe('TypeScript range codecs', () => {
     await writeFile(
       join(root, 'usage.ts'),
       `import type { GetSpanRow } from './generated/types/spans/GetSpan.js'
-import { pg } from '@pgsid/runtime'
+import * as pg from '@pgsid/runtime/pg'
 declare function expectType<T>(value: T): void
 declare const row: GetSpanRow
 type Bound<T> = { readonly value: T; readonly inclusive: boolean } | null
 type Range<T> =
   | { readonly empty: true }
   | { readonly empty: false; readonly lower: Bound<T>; readonly upper: Bound<T> }
-// A bound is its subtype's value, which its type object makes.
-const int4 = (value: number) => pg.int4.must(value).value
+// A bound is its subtype's value, which its constructor makes.
+const int4 = (value: number) => pg.must(pg.int4(value)).value
 expectType<Range<pg.Int4> | null>(row.small)
 expectType<Range<pg.Int8> | null>(row.wide)
 expectType<Range<pg.Int4>[] | null>(row.smalls)

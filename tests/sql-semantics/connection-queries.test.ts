@@ -9,6 +9,7 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { fromPg, type Queryable } from '../../packages/runtime/src/queryable.js'
 import * as int4 from '../../packages/runtime/src/pg/integers.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { timeZone, type Settings } from '../../packages/runtime/src/settings.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -60,7 +61,7 @@ const epochSeconds = (value: Instant): bigint =>
   BigInt(value.epochMicroseconds().toString()) / 1_000_000n
 const { timestamptz } = await publicValueConstructors()
 const seconds = (item: { At: string }): number => Date.parse(item.At) / 1000
-const id = int4.int4.must(1)
+const id = must(int4.int4(1))
 
 let root: string
 let insertStay: Query
@@ -224,7 +225,7 @@ const typescriptSaid = (sessions: Session[]): Promise<Said> =>
       outcomes,
       days: wrapped.map(({ own: { settings } }) => [
         starts(settings),
-        starts({ ...settings, timeZone: timeZone.must('Asia/Kolkata') }),
+        starts({ ...settings, timeZone: must(timeZone('Asia/Kolkata')) }),
         starts({ ...settings, timeZone: undefined }),
       ]),
     }
@@ -332,7 +333,7 @@ describe('generated queries over PGlite', () => {
     await db.exec("INSERT INTO stays VALUES (7, '2024-01-01 10:00Z', 'C')")
     const read = (style: string) =>
       overPg([styled(style)], async ([client]) =>
-        getStay(await connected(fromPg(client!)), { id: int4.int4.must(7) }),
+        getStay(await connected(fromPg(client!)), { id: must(int4.int4(7)) }),
       )
     try {
       const answered = await read('ISO, DMY')
@@ -346,7 +347,7 @@ describe('generated queries over PGlite', () => {
         const direct = fromPg(client!)
         return getStay(
           { settings: {}, queryText: direct.queryText.bind(direct) },
-          { id: int4.int4.must(7) },
+          { id: must(int4.int4(7)) },
         )
       })
       expect(unknown).toMatchObject({ ok: false, error: { kind: 'conversion' } })

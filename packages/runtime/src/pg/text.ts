@@ -1,11 +1,11 @@
 import { nameFromEncodedText } from '../evaluator/checkruntime/text_encoding.js'
 import { makeTextValue } from '../evaluator/checkruntime/values.js'
-import type { SqlError } from '../queryable.js'
+import type { Result, SqlError } from '../queryable.js'
 import type { ServerEncoding, Settings } from '../settings.js'
 import { databaseCollation } from '../text-arguments.js'
 import { convertString, encodingArgument } from '../text-encoding.js'
 import { UnansweredError } from '../unanswered.js'
-import { collation, type Collation } from './collation.js'
+import { collation, collationC, collationDefault, type Collation } from './collation.js'
 import { refusal } from './refusal.js'
 import { Typed, typedToken } from './typed.js'
 
@@ -45,21 +45,7 @@ export type Bpchar = Typed<'bpchar', string> & Carried
 /** A name value for a function: its string, the server's encoding and its collation. */
 export type Name = Typed<'name', string> & Carried
 
-export type TextResult<Value> =
-  { readonly ok: true; readonly value: Value } | { readonly ok: false; readonly error: SqlError }
-
-/**
- * The type object of a text type. It makes a value of a string as the server reads one sent for the
- * type, and refuses what the server's encoding cannot hold with the server's error. The settings'
- * `serverEncoding` must be known: without it the call throws an `UnansweredError`. A value given
- * no collation has the database's default, which takes from the settings the parts they have.
- */
-export interface TextType<Name extends string, Value> {
-  (settings: Settings, value: string, collation?: Collation): TextResult<Value>
-  /** As the call, throwing the error of a refused string. */
-  must(settings: Settings, value: string, collation?: Collation): Value
-  readonly null: Typed<Name, null>
-}
+export type TextResult<Value> = Result<Value, SqlError>
 
 type Read = { readonly value: string } | { readonly error: SqlError }
 
@@ -74,36 +60,25 @@ function read(type: string, encoding: ServerEncoding | undefined, value: string)
   return converted.kind === 'Refused' ? { error: refusal(converted.value) } : { value }
 }
 
-function textType<Name extends string, Value extends Typed<Name, string> & Carried>(
-  type: Name,
-  make: (value: string, carried: Carried) => Typed<Name, string>,
-  none: Typed<Name, null>,
-  own: Collation = collation.default,
-  cut: (settings: Settings, value: string) => string = (_settings, value) => value,
-): TextType<Name, Value> {
-  const call = (settings: Settings, value: string, given: Collation = own): TextResult<Value> => {
-    const held = read(type, settings.serverEncoding, value)
-    if ('error' in held) return { ok: false, error: held.error }
-    const carried = {
-      encoding: settings.serverEncoding!,
-      collation: given.isDefault
-        ? databaseCollation(settings, given)
-        : Object.isFrozen(given)
-          ? given
-          : collation(given),
-    }
-    return { ok: true, value: make(cut(settings, held.value), carried) as Value }
+// A value of a text type made of a string as the server reads one sent for the type.
+function textValue<Value extends Typed<string, string> & Carried>(
+  type: string,
+  settings: Settings,
+  value: string,
+  given: Collation,
+  make: (value: string, carried: Carried) => Typed<string, string>,
+): TextResult<Value> {
+  const held = read(type, settings.serverEncoding, value)
+  if ('error' in held) return { ok: false, error: held.error }
+  const carried = {
+    encoding: settings.serverEncoding!,
+    collation: given.isDefault
+      ? databaseCollation(settings, given)
+      : Object.isFrozen(given)
+        ? given
+        : collation(given),
   }
-  return Object.freeze(
-    Object.assign(call, {
-      must(settings: Settings, value: string, given?: Collation): Value {
-        const result = call(settings, value, given)
-        if (!result.ok) throw result.error
-        return result.value
-      },
-      null: none,
-    }),
-  )
+  return { ok: true, value: make(held.value, carried) as Value }
 }
 
 // The bytes of an identifier the server keeps, of a string it can hold.
@@ -125,33 +100,77 @@ function identifier(settings: Settings, value: string): string {
   )
 }
 
-/** text. */
-export const text: TextType<'text', Text> = /* @__PURE__ */ textType(
-  'text',
-  (value, carried) => new TextValue(value, carried),
-  /* @__PURE__ */ new TextValue(null),
-)
-/** varchar, whose length limit stays with the column. */
-export const varchar: TextType<'varchar', Varchar> = /* @__PURE__ */ textType(
-  'varchar',
-  (value, carried) => new VarcharValue(value, carried),
-  /* @__PURE__ */ new VarcharValue(null),
-)
-/** bpchar, whose length stays with the column. */
-export const bpchar: TextType<'bpchar', Bpchar> = /* @__PURE__ */ textType(
-  'bpchar',
-  (value, carried) => new BpcharValue(value, carried),
-  /* @__PURE__ */ new BpcharValue(null),
-)
 /**
- * name, cut to the server's limit on an identifier's bytes, at the end of a character. Its
- * collation is C unless another is given. A text that may be longer than the limit needs the
- * settings' `maxIdentifierBytes`.
+ * A value of text made of a string as the server reads one sent for the type. What the server's
+ * encoding cannot hold is refused with the server's error. The settings' `serverEncoding` must be
+ * known: without it the call throws an `UnansweredError`. A value given no collation has the
+ * database's default, which takes from the settings the parts they have.
  */
-export const name: TextType<'name', Name> = /* @__PURE__ */ textType(
-  'name',
-  (value, carried) => new NameValue(value, carried),
-  /* @__PURE__ */ new NameValue(null),
-  collation.c,
-  identifier,
-)
+export const text = (
+  settings: Settings,
+  value: string,
+  collation: Collation = collationDefault,
+): TextResult<Text> =>
+  textValue('text', settings, value, collation, (held, carried) => new TextValue(held, carried))
+/** The NULL of text. */
+export const nullText: Typed<'text', null> = /* @__PURE__ */ new TextValue(null)
+
+/**
+ * A value of varchar made of a string as the server reads one sent for the type. What the server's
+ * encoding cannot hold is refused with the server's error. The settings' `serverEncoding` must be
+ * known: without it the call throws an `UnansweredError`. A value given no collation has the
+ * database's default, which takes from the settings the parts they have. Its length limit stays with
+ * the column.
+ */
+export const varchar = (
+  settings: Settings,
+  value: string,
+  collation: Collation = collationDefault,
+): TextResult<Varchar> =>
+  textValue(
+    'varchar',
+    settings,
+    value,
+    collation,
+    (held, carried) => new VarcharValue(held, carried),
+  )
+/** The NULL of varchar. */
+export const nullVarchar: Typed<'varchar', null> = /* @__PURE__ */ new VarcharValue(null)
+
+/**
+ * A value of bpchar made of a string as the server reads one sent for the type. What the server's
+ * encoding cannot hold is refused with the server's error. The settings' `serverEncoding` must be
+ * known: without it the call throws an `UnansweredError`. A value given no collation has the
+ * database's default, which takes from the settings the parts they have. Its length stays with the
+ * column.
+ */
+export const bpchar = (
+  settings: Settings,
+  value: string,
+  collation: Collation = collationDefault,
+): TextResult<Bpchar> =>
+  textValue('bpchar', settings, value, collation, (held, carried) => new BpcharValue(held, carried))
+/** The NULL of bpchar. */
+export const nullBpchar: Typed<'bpchar', null> = /* @__PURE__ */ new BpcharValue(null)
+
+/**
+ * A value of name made of a string as the server reads one sent for the type, cut to the server's
+ * limit on an identifier's bytes, at the end of a character. What the server's encoding cannot hold
+ * is refused with the server's error. The settings' `serverEncoding` must be known, and for a
+ * string that may be longer than the limit their `maxIdentifierBytes`: without them the call throws
+ * an `UnansweredError`. Its collation is C unless another is given.
+ */
+export const name = (
+  settings: Settings,
+  value: string,
+  collation: Collation = collationC,
+): TextResult<Name> =>
+  textValue(
+    'name',
+    settings,
+    value,
+    collation,
+    (held, carried) => new NameValue(identifier(settings, held), carried),
+  )
+/** The NULL of name. */
+export const nullName: Typed<'name', null> = /* @__PURE__ */ new NameValue(null)

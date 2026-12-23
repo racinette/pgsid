@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -420,7 +421,7 @@ type Result = { ok: true; value?: unknown } | { ok: false; error: Failure }
 type Module = Record<string, (...args: unknown[]) => Promise<Result>>
 
 const loaded = async () => {
-  const { interval } = (await import(
+  const intervals = (await import(
     typescriptRuntimeModule('pg/interval')
   )) as typeof import('../../packages/runtime/src/pg/interval.js')
   const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
@@ -429,7 +430,7 @@ const loaded = async () => {
   const query: Module = {}
   for (const name of ['InsertTrip', 'GetTrip', 'Echo', 'GetSpan', 'GetSpans', 'GetLeg'])
     Object.assign(query, await import(join(root, `generated/ts/runtime/trips/${name}.ts`)))
-  return { interval, query, queryable: await connected(fromPglite(db)) }
+  return { ...intervals, query, queryable: await connected(fromPglite(db)) }
 }
 const under = async <T>(style: string, work: () => Promise<T>): Promise<T> => {
   await db.exec(`SET IntervalStyle = '${style}'`)
@@ -454,24 +455,32 @@ const outcome = (result: Result) =>
   result.ok ? 'stored' : `${result.error.code} ${result.error.constraint ?? ''}`
 
 it('writes, reads and checks the values in TypeScript as the server does', async () => {
-  const { interval, query, queryable } = await loaded()
-  const span = interval.of.must(1, 2, 3n)
-  const back = interval.of.must(-14, 40, -91806500000n)
+  const {
+    interval,
+    intervalInfinity,
+    intervalNegInfinity,
+    intervalOf,
+    parseInterval,
+    query,
+    queryable,
+  } = await loaded()
+  const span = must(intervalOf(1, 2, 3n))
+  const back = must(intervalOf(-14, 40, -91806500000n))
   for (const row of [
     {
       n: 1,
       span,
-      rest: interval.infinity,
-      spans: [back, null, interval.negInfinity],
+      rest: intervalInfinity,
+      spans: [back, null, intervalNegInfinity],
       period: {
         empty: false,
         lower: { value: back, inclusive: true },
         upper: { value: span, inclusive: false },
       },
-      kept: interval.must({ days: 30 }),
+      kept: must(interval({ days: 30 })),
       leg: { span, note: 'slow' },
     },
-    { n: 2, ...unset, span: interval.negInfinity },
+    { n: 2, ...unset, span: intervalNegInfinity },
   ]) {
     expect(await query['insertTrip']!(queryable, row)).toEqual({ ok: true, value: undefined })
     for (const style of ['postgres', 'iso_8601']) {
@@ -485,7 +494,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   expect(types).toContain('"spans": (_PgsidPg.Interval | null)[] | null;')
 
   for (const [index, { months, days, microseconds, text, key }] of values.entries()) {
-    const value = interval.of.must(Number(months), Number(days), BigInt(microseconds))
+    const value = must(intervalOf(Number(months), Number(days), BigInt(microseconds)))
     expect([String(value), value.key()]).toEqual([text, key])
     for (const [offset, style] of styles.entries()) {
       const n = 1000 + index * styles.length + offset
@@ -505,9 +514,9 @@ it('writes, reads and checks the values in TypeScript as the server does', async
     })
   }
 
-  const month = interval.must({ months: 1 })
+  const month = must(interval({ months: 1 }))
   for (const [index, [column, text]] of refusals.entries()) {
-    const value = interval.parse.must(text)
+    const value = must(parseInterval(text))
     const stored = await db
       .query(`INSERT INTO trips (n, span, ${column}) VALUES (${50 + index}, '1 mon', '${text}')`)
       .then(
@@ -519,8 +528,8 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   }
   // An array's element and a record's field reach the checks as they are.
   for (const [change, constraint] of [
-    [{ spans: [interval.must({ months: 1, days: 1 })] }, 'trips_first'],
-    [{ leg: { span: interval.must({ microseconds: -1n }), note: null } }, 'trips_leg'],
+    [{ spans: [must(interval({ months: 1, days: 1 }))] }, 'trips_first'],
+    [{ leg: { span: must(interval({ microseconds: -1n })), note: null } }, 'trips_leg'],
   ] as const)
     expect(
       outcome(await query['insertTrip']!(queryable, { n: 70, ...unset, span: month, ...change })),
@@ -535,14 +544,14 @@ it('writes, reads and checks the values in TypeScript as the server does', async
 }, 300_000)
 
 it('fails by its name a style no codec reads, of a column, an array and a record', async () => {
-  const { interval, query, queryable } = await loaded()
-  const span = interval.of.must(14, 3, 4n)
+  const { interval, intervalOf, query, queryable } = await loaded()
+  const span = must(intervalOf(14, 3, 4n))
   expect(
     await query['insertTrip']!(queryable, {
       n: 90,
       ...unset,
       span,
-      spans: [interval.must({ days: 3, hours: 1 })],
+      spans: [must(interval({ days: 3, hours: 1 }))],
       leg: { span, note: null },
     }),
   ).toEqual({ ok: true, value: undefined })
@@ -563,11 +572,11 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
     string,
     (...args: object[]) => unknown
   >
-  const span = interval.must({ months: 1 })
+  const span = must(interval({ months: 1 }))
   const row = {
     n: 1,
     span,
-    rest: interval.must({ days: 29 }),
+    rest: must(interval({ days: 29 })),
     spans: [span],
     leg: { span, note: null },
   }
@@ -613,10 +622,10 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
 it('takes an interval alone where a program is compiled in TypeScript', async () => {
   await writeFile(
     join(root, 'usage.ts'),
-    `import { pg } from '@pgsid/runtime'
+    `import * as pg from '@pgsid/runtime/pg'
 import type { InsertTripParams } from './generated/ts/types/trips/InsertTrip.js'
 declare const trip: InsertTripParams
-export const right: InsertTripParams = { ...trip, span: pg.interval.must({ days: 1 }) }
+export const right: InsertTripParams = { ...trip, span: pg.must(pg.interval({ days: 1 })) }
 // @ts-expect-error an object of counts is no interval
 export const counts: InsertTripParams = { ...trip, span: { months: 1, days: 0, microseconds: 0n } }
 // @ts-expect-error nor is a text

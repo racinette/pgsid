@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -227,6 +228,7 @@ const loaded = async () => {
       source.includes('settings: pgsidSettings.Settings') ? call(settings, params) : call(params)
   }
   const pg = {
+    must,
     ...((await import(
       typescriptRuntimeModule('pg/date')
     )) as typeof import('../../packages/runtime/src/pg/date.js')),
@@ -243,11 +245,11 @@ const loaded = async () => {
 
 it('answers in TypeScript with the values as they are', async () => {
   const { calls, sources, pg } = await loaded()
-  const instant = pg.timestamptz.parse.must
+  const instant = (text: string) => pg.must(pg.parseTimestamptz(text))
   const [near, later, earlier] = [instant(at), instant(far), instant(ancient)]
-  const date = pg.date.parse.must(day)
-  const reading = pg.timestamp.parse.must(local)
-  const lasting = pg.interval.parse.must(span)
+  const date = pg.must(pg.parseDate(day))
+  const reading = pg.must(pg.parseTimestamp(local))
+  const lasting = pg.must(pg.parseInterval(span))
   const bounds = (lower: unknown, upper: unknown) => ({
     empty: false,
     lower: { value: lower, inclusive: true },
@@ -256,22 +258,22 @@ it('answers in TypeScript with the values as they are', async () => {
   for (const settings of [await typescriptSettings(encodings), await typescriptSettings(styled)]) {
     const results = [
       calls['Same']!(settings, { at: near }),
-      calls['Same']!(settings, { at: pg.timestamptz.infinity }),
+      calls['Same']!(settings, { at: pg.timestamptzInfinity }),
       calls['Tomorrow']!(settings, { day: date }),
       calls['Later']!(settings, { local: reading }),
       calls['Due']!(settings, { at: near }),
       calls['Bounded']!(settings, { at: near }),
       calls['Several']!(settings, { a: later, b: earlier }),
-      calls['Days']!(settings, { days: [date, null, pg.date.infinity] }),
+      calls['Days']!(settings, { days: [date, null, pg.dateInfinity] }),
       calls['Period']!(settings, { a: near, b: later }),
       calls['Periods']!(settings, { spans: [bounds(earlier, near)] }),
       calls['Visited']!(settings, { day: date, local: reading, at: near, note: 'noted' }),
       // Nothing here can fail, and the value is answered as it is.
       { ok: true, value: calls['Lasting']!(settings, { span: lasting }) } as const,
-      { ok: true, value: calls['Lasting']!(settings, { span: pg.interval.infinity }) } as const,
+      { ok: true, value: calls['Lasting']!(settings, { span: pg.intervalInfinity }) } as const,
       calls['Longer']!(settings, { span: lasting }),
       calls['Brief']!(settings, { span: lasting }),
-      calls['Lengths']!(settings, { spans: [lasting, null, pg.interval.negInfinity] }),
+      calls['Lengths']!(settings, { spans: [lasting, null, pg.intervalNegInfinity] }),
       calls['Stayed']!(settings, { span: lasting, note: 'noted' }),
       calls['Reread']!(settings, { text: `${span},P1M` }),
     ]
@@ -284,7 +286,7 @@ it('answers in TypeScript with the values as they are', async () => {
       error: { code: '23514' },
     })
     expect(
-      calls['Brief']!(settings, { span: pg.interval.must({ months: 1, microseconds: 1n }) }),
+      calls['Brief']!(settings, { span: pg.must(pg.interval({ months: 1, microseconds: 1n })) }),
     ).toMatchObject({ ok: false, error: { code: '23514' } })
     // The server holds the first moment after the range its input reads, and refuses it.
     const { unwrapTimestamptz } = (await import(

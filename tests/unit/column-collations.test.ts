@@ -108,8 +108,8 @@ describe('the collation exported for a column', () => {
     )
     // A relation without a text column has none, and a reserved word gives way.
     expect(constants).toEqual(['accounts', 'accountsSelectSchema', 'class_', 'everyKind', 'seen'])
-    expect(file('columns')).toContain('["__proto__"]: { collation: _collation.default }')
-    expect(file('columns')).toContain('"a-b": { collation: _collation.c }')
+    expect(file('columns')).toContain('["__proto__"]: { collation: _collationDefault }')
+    expect(file('columns')).toContain('"a-b": { collation: _collationC }')
     // The index exports the zod schema of the name two modules export; the constant stays its
     // module's.
     expect(/^export const accountsSelectSchema = /mu.test(file('zod'))).toBe(true)

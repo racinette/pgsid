@@ -241,8 +241,9 @@ import { addRoom } from './generated/queries/runtime/stays/AddRoom.js'
 import { stays } from './generated/queries/runtime/stays/Stays.js'
 import { validatePublicStaysChecks, validatePublicRoomsChecks } from './generated/schema/public/checks.js'
 import { withRoomsChecks, withStaysChecks, roomsInsertSchema, staysInsertSchema } from './generated/schema/public/zod.js'
-import { pg, settings, type Settings } from '@pgsid/runtime'
-const zone = { timeZone: settings.timeZone.must('UTC') }
+import { settings, type Settings } from '@pgsid/runtime'
+import * as pg from '@pgsid/runtime/pg'
+const zone = { timeZone: pg.must(settings.timeZone('UTC')) }
 const copied: Settings = { ...zone, timeZone: undefined }
 for (const given of [{}, zone, copied]) {
   void day(given, { at: null })
@@ -251,7 +252,7 @@ for (const given of [{}, zone, copied]) {
 }
 // @ts-expect-error an expression that reads a setting takes the settings
 void day({ at: null })
-const n = pg.int4.must(1).value
+const n = pg.must(pg.int4(1)).value
 void next({ n })
 // @ts-expect-error an expression that reads no setting takes none
 void next(zone, { n })

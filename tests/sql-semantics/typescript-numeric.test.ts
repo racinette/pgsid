@@ -3,6 +3,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import {
   typescriptRuntimeDirectory,
   typescriptRuntimeModule,
@@ -40,12 +41,9 @@ type Numeric = {
 }
 type Module = {
   Numeric: new () => Numeric
-  numeric: {
-    (value: string | bigint): NumericResult
-    must(value: string | bigint): Numeric
-    fromFloat8(value: number): Numeric
-    readonly null: { readonly type: string; readonly value: null }
-  }
+  numeric(value: string | bigint): NumericResult
+  numericFromFloat8(value: number): Numeric
+  readonly nullNumeric: { readonly type: string; readonly value: null }
 }
 type Codec = {
   decodeNumeric(text: string | null): Numeric | null
@@ -180,12 +178,12 @@ describe('TypeScript numeric', () => {
     expect(shown(one.numeric(10n ** 131072n))).toBe('22003 value overflows numeric format')
     for (const wrong of [1, null, undefined, {}])
       expect(() => one.numeric(wrong as unknown as string)).toThrow(TypeError)
-    expect(one.numeric.must(5n).toString()).toBe('5')
-    expect(() => one.numeric.must('x')).toThrow('invalid input syntax for type numeric: "x"')
+    expect(must(one.numeric(5n)).toString()).toBe('5')
+    expect(() => must(one.numeric('x'))).toThrow('invalid input syntax for type numeric: "x"')
     expect(shown(one.numeric('1\0'))).toBe('22021 invalid byte sequence for encoding "UTF8": 0x00')
     expect(() => new one.Numeric()).toThrow(TypeError)
-    expect(one.numeric.null).toMatchObject({ type: 'numeric', value: null })
-    expect(Object.isFrozen(one.numeric.null)).toBe(true)
+    expect(one.nullNumeric).toMatchObject({ type: 'numeric', value: null })
+    expect(Object.isFrozen(one.nullNumeric)).toBe(true)
   })
 
   it('refuses what overflows or is malformed with the message of the server', async () => {
@@ -210,13 +208,13 @@ describe('TypeScript numeric', () => {
   it('takes a double as the cast from float8 does', async () => {
     for (const double of [0.1 + 0.2, 123456789012345678, 1.5, -0, 5e-324, 1.7976931348623157e308]) {
       const read = await server('$1::float8::numeric::text', [double])
-      expect({ text: one.numeric.fromFloat8(double).toString() }).toEqual(read)
+      expect({ text: one.numericFromFloat8(double).toString() }).toEqual(read)
     }
-    expect(one.numeric.fromFloat8(0.1 + 0.2).toString()).toBe('0.3')
-    expect(one.numeric.fromFloat8(123456789012345678).toString()).toBe('123456789012346000')
+    expect(one.numericFromFloat8(0.1 + 0.2).toString()).toBe('0.3')
+    expect(one.numericFromFloat8(123456789012345678).toString()).toBe('123456789012346000')
     for (const special of [NaN, Infinity, -Infinity])
-      expect(one.numeric.fromFloat8(special).toString()).toBe(String(special))
-    expect(() => one.numeric.fromFloat8('1' as unknown as number)).toThrow(TypeError)
+      expect(one.numericFromFloat8(special).toString()).toBe(String(special))
+    expect(() => one.numericFromFloat8('1' as unknown as number)).toThrow(TypeError)
   })
 
   it('computes and compares as PostgreSQL does', async () => {
@@ -286,33 +284,33 @@ describe('TypeScript numeric', () => {
   }, 120_000)
 
   it('converts out exactly or refuses', () => {
-    const { must } = one.numeric
+    const known = (text: string) => must(one.numeric(text))
     for (const text of ['1e400', '1e-400'])
-      expect(shown(must(text).toNumber())).toBe(
-        `22003 "${must(text).toString()}" is out of range for type double precision`,
+      expect(shown(known(text).toNumber())).toBe(
+        `22003 "${known(text).toString()}" is out of range for type double precision`,
       )
-    expect(value(must('5.00').toBigInt())).toBe(5n)
-    expect(value(must('-9223372036854775809').toBigInt())).toBe(-9223372036854775809n)
-    expect(value(must('1e131071').toBigInt())).toBe(10n ** 131071n)
-    expect(shown(must('2.5').toBigInt())).toBe(
+    expect(value(known('5.00').toBigInt())).toBe(5n)
+    expect(value(known('-9223372036854775809').toBigInt())).toBe(-9223372036854775809n)
+    expect(value(known('1e131071').toBigInt())).toBe(10n ** 131071n)
+    expect(shown(known('2.5').toBigInt())).toBe(
       '22023 cannot convert a value with a fraction to bigint',
     )
-    expect(shown(must('NaN').toBigInt())).toBe('0A000 cannot convert NaN to bigint')
-    expect(shown(must('-Infinity').toBigInt())).toBe('0A000 cannot convert infinity to bigint')
-    expect(['1.00', '1.50', 'NaN', 'Infinity'].map((text) => must(text).isInteger)).toEqual([
+    expect(shown(known('NaN').toBigInt())).toBe('0A000 cannot convert NaN to bigint')
+    expect(shown(known('-Infinity').toBigInt())).toBe('0A000 cannot convert infinity to bigint')
+    expect(['1.00', '1.50', 'NaN', 'Infinity'].map((text) => known(text).isInteger)).toEqual([
       true,
       false,
       false,
       false,
     ])
-    expect(['1.50', 'NaN', 'Infinity'].map((text) => must(text).scale)).toEqual([2, null, null])
-    expect(['-0.5', '0.00', 'Infinity', 'NaN'].map((text) => must(text).sign())).toEqual([
+    expect(['1.50', 'NaN', 'Infinity'].map((text) => known(text).scale)).toEqual([2, null, null])
+    expect(['-0.5', '0.00', 'Infinity', 'NaN'].map((text) => known(text).sign())).toEqual([
       -1,
       0,
       1,
       null,
     ])
-    expect(['100.000', '0.00', '-0.0010', '1e3', '1.50'].map((text) => must(text).key())).toEqual([
+    expect(['100.000', '0.00', '-0.0010', '1e3', '1.50'].map((text) => known(text).key())).toEqual([
       '100',
       '0',
       '-0.001',
@@ -322,7 +320,7 @@ describe('TypeScript numeric', () => {
   })
 
   it('takes a scale as pg.int4 takes a number', () => {
-    const price = one.numeric.must('1234.5678')
+    const price = must(one.numeric('1234.5678'))
     expect(shown(price.round(2))).toBe('ok 1234.57')
     expect(shown(price.trunc(2))).toBe('ok 1234.56')
     expect(shown(price.round())).toBe('ok 1235')
@@ -335,7 +333,7 @@ describe('TypeScript numeric', () => {
     // A typed value is no number.
     const typed = (typescript.int4(2) as { value: unknown }).value as number
     expect(() => price.round(typed)).toThrow(TypeError)
-    expect(shown(one.numeric.must('9'.repeat(131072)).round(-131071))).toBe(
+    expect(shown(must(one.numeric('9'.repeat(131072))).round(-131071))).toBe(
       '22003 value overflows numeric format',
     )
   })
@@ -351,7 +349,7 @@ describe('TypeScript numeric', () => {
     expect(() => price.add('1' as unknown as Numeric)).toThrow(TypeError)
     expect(Object.isFrozen(price)).toBe(true)
     expect(Object.keys(price)).toEqual([])
-    // Only the type object makes a numeric.
+    // Only the constructors make a numeric.
     const forged = Object.create(one.Numeric.prototype as object) as Numeric
     expect(() => price.add(forged)).toThrow(TypeError)
     expect(() => codec.encodeNumeric({ toString: () => '1' }, 'price')).toThrow(TypeError)
@@ -366,8 +364,8 @@ describe('TypeScript numeric', () => {
     }
     expect(codec.decodeNumeric(null)).toBeNull()
     expect(codec.encodeNumeric(null, 'price')).toBeNull()
-    expect(codec.encodeNumeric(one.numeric.null, 'price')).toBeNull()
-    const one_ = one.numeric.must('1')
+    expect(codec.encodeNumeric(one.nullNumeric, 'price')).toBeNull()
+    const one_ = must(one.numeric('1'))
     const uses: ((malformed: Numeric) => unknown)[] = [
       (malformed) => malformed.scale,
       (malformed) => malformed.equals(one_),

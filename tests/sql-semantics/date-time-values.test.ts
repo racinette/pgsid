@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -467,6 +468,7 @@ type Module = Record<string, (...args: unknown[]) => Promise<Result>>
 
 const loaded = async () => {
   const pg = {
+    must,
     ...((await import(
       typescriptRuntimeModule('pg/date')
     )) as typeof import('../../packages/runtime/src/pg/date.js')),
@@ -517,9 +519,9 @@ const insertedAs = async (n: number, column: string, text: string) =>
 
 it('writes, reads and checks the values in TypeScript as the server does', async () => {
   const { pg, query, queryable } = await loaded()
-  const day = pg.date.must
-  const clock = pg.time.must(9, 30, 0, 1)
-  const zoned = pg.timetz.must(9, 30, 0, 0, 19815)
+  const day = (...parts: Parameters<typeof pg.date>) => pg.must(pg.date(...parts))
+  const clock = pg.must(pg.time(9, 30, 0, 1))
+  const zoned = pg.must(pg.timetz(9, 30, 0, 0, 19815))
   const quarter = {
     empty: false,
     lower: { value: day(2026, 1, 1), inclusive: true },
@@ -529,18 +531,18 @@ it('writes, reads and checks the values in TypeScript as the server does', async
     {
       n: 1,
       day: day(2026, 12, 21),
-      until: pg.date.infinity,
+      until: pg.dateInfinity,
       clock,
       zoned,
-      days: [day(-43, 3, 15), null, pg.date.negInfinity],
-      clocks: [pg.time.must(24), null],
+      days: [day(-43, 3, 15), null, pg.dateNegInfinity],
+      clocks: [pg.must(pg.time(24)), null],
       zones: [zoned, null],
       span: quarter,
       spans: [quarter],
       office: day(2026, 12, 21),
       shift: { day: day(2026, 12, 21), opens: clock, closes: zoned },
     },
-    { n: 2, day: pg.date.negInfinity, ...unset },
+    { n: 2, day: pg.dateNegInfinity, ...unset },
   ]) {
     expect(await query['insertPlan']!(queryable, row)).toEqual({ ok: true, value: undefined })
     const back = await query['getPlan']!(queryable, { n: row.n })
@@ -554,9 +556,9 @@ it('writes, reads and checks the values in TypeScript as the server does', async
 
   for (const row of echoes) {
     const values = {
-      day: pg.date.parse.must(row.date[0]),
-      clock: pg.time.parse.must(row.time[0]),
-      zoned: pg.timetz.parse.must(row.timetz[0]),
+      day: pg.must(pg.parseDate(row.date[0])),
+      clock: pg.must(pg.parseTime(row.time[0])),
+      zoned: pg.must(pg.parseTimetz(row.timetz[0])),
     }
     expect(Object.values(values).map((value) => value.key())).toEqual([
       row.date[0],
@@ -575,10 +577,10 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   for (const [index, [column, text]] of refusals.entries()) {
     const value =
       column === 'clock'
-        ? pg.time.parse.must(text)
+        ? pg.must(pg.parseTime(text))
         : column === 'zoned'
-          ? pg.timetz.parse.must(text)
-          : pg.date.parse.must(text)
+          ? pg.must(pg.parseTimetz(text))
+          : pg.must(pg.parseDate(text))
     const result = await query['insertPlan']!(queryable, {
       n: 30 + index,
       day: day(2026, 12, 20),
@@ -591,7 +593,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   for (const [column, value, constraint] of [
     ['days', [day(3000, 1, 1)], 'plans_first'],
     ['span', { ...quarter, lower: { value: day(1999, 1, 1), inclusive: true } }, 'plans_modern'],
-    ['shift', { day: null, opens: pg.time.must(5), closes: null }, 'plans_opens'],
+    ['shift', { day: null, opens: pg.must(pg.time(5)), closes: null }, 'plans_opens'],
   ] as const)
     expect(
       outcome(
@@ -610,7 +612,7 @@ it('reads a date the server holds and refuses in TypeScript, and names the style
   await db.exec("SET TimeZone = '-167.999'")
   const read = (await query['heldDate']!(queryable).finally(() =>
     db.exec("SET TimeZone = 'UTC'"),
-  )) as { value: { held: ReturnType<typeof pg.date.must> } }
+  )) as { value: { held: typeof pg.dateInfinity } }
   expect(read).toMatchObject({ ok: true })
   const held = read.value.held
   expect(held.ymd()).toEqual({ year: -4713, month: 11, day: 17 })
@@ -633,7 +635,7 @@ it('reads a date the server holds and refuses in TypeScript, and names the style
   ]) {
     const result = await query['insertPlan']!(queryable, {
       n: 80,
-      day: pg.date.must(2026, 12, 20),
+      day: pg.must(pg.date(2026, 12, 20)),
       ...unset,
       ...change,
     })
@@ -661,11 +663,11 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
   >
   const row = {
     n: 1,
-    day: pg.date.must(2026, 12, 20),
-    until: pg.date.must(2026, 12, 19),
-    clock: pg.time.must(9),
-    zoned: pg.timetz.must(9, 0, 0, 0, 0),
-    days: [pg.date.must(2026, 1, 1)],
+    day: pg.must(pg.date(2026, 12, 20)),
+    until: pg.must(pg.date(2026, 12, 19)),
+    clock: pg.must(pg.time(9)),
+    zoned: pg.must(pg.timetz(9, 0, 0, 0, 0)),
+    days: [pg.must(pg.date(2026, 1, 1))],
   }
   const values = [row.day, row.clock, row.zoned]
   const names = ['toString', 'toJSON', 'key', 'ymd', 'fields', Symbol.toPrimitive]

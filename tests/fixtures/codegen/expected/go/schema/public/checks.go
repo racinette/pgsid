@@ -1471,12 +1471,15 @@ type checkMet struct {
 	domain string
 }
 
-func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
+func checkOrder(columns []string, stages []checkStage, every bool) ([]checkMet, error) {
 	results := make([][]checkEvaluation, len(stages))
 	var rejected error
 	for index, stage := range stages {
 		checks, err := stage.evaluate()
 		if _, conversion := err.(*pgsid.ConversionError); conversion {
+			if stage.column != "" {
+				return nil, pgsid.NewConversionError(&pgsid.CheckInputError{Input: stage.column})
+			}
 			return nil, err
 		}
 		if err != nil {
@@ -1497,25 +1500,33 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
 	listed := map[string]bool{}
 	for _, column := range columns {
 		listed[column] = true
-		var reading *checkMet
+		var undecided, failed []checkMet
 		for index, stage := range stages {
 			for _, check := range results[index] {
-				if readOf(stage, check) != column || !checkReadingFirst(reading, check) {
+				if readOf(stage, check) != column {
 					continue
 				}
-				reading = &checkMet{check, stage.domain}
+				if _, sql := check.failure.(*pgsid.SQLError); sql {
+					failed = append(failed, checkMet{check, stage.domain})
+				} else {
+					undecided = append(undecided, checkMet{check, stage.domain})
+				}
 			}
 		}
-		if reading != nil {
-			met = append(met, *reading)
+		readings := append(undecided, failed...)
+		if len(readings) > 0 && !every {
+			met = append(met, readings[0])
 			continue
 		}
+		met = append(met, readings...)
 		for index, stage := range stages {
 			if stage.column != column {
 				continue
 			}
 			for _, check := range results[index] {
-				met = append(met, checkMet{check, stage.domain})
+				if readOf(stage, check) == "" {
+					met = append(met, checkMet{check, stage.domain})
+				}
 			}
 		}
 	}
@@ -1539,6 +1550,17 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
 		}
 	}
 	return met, nil
+}
+func checkRowResults(columns []string, stages ...checkStage) ([]checkEvaluation, error) {
+	met, err := checkOrder(columns, stages, true)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]checkEvaluation, len(met))
+	for index, item := range met {
+		results[index] = item.checkEvaluation
+	}
+	return results, nil
 }
 
 type checkColumns []string
@@ -1573,7 +1595,7 @@ func (columns checkColumns) readFirst(checks []checkEvaluation, err error) ([]ch
 	return met, nil
 }
 func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFailure, bool) {
-	met, err := checkOrder(columns, stages)
+	met, err := checkOrder(columns, stages, false)
 	if err != nil {
 		return err.(pgsid.CheckValidationFailure), true
 	}
@@ -1638,14 +1660,6 @@ func checkDomainOrder(planning, rest []checkEvaluation) []checkEvaluation {
 		}
 	}
 	return met
-}
-func checkReadingFirst(found *checkMet, check checkEvaluation) bool {
-	if found == nil {
-		return true
-	}
-	_, foundSQL := found.failure.(*pgsid.SQLError)
-	_, sql := check.failure.(*pgsid.SQLError)
-	return foundSQL && !sql
 }
 func checkNotNull(nulls map[string]bool, filled []string, owner, constraint, column, message string) checkEvaluation {
 	evaluation := checkEvaluation{owner: owner, constraint: constraint, column: column}
@@ -2051,11 +2065,20 @@ func evaluatePublicEventsConstraintsFrom(settings pgsid.Settings, input PublicEv
 	}
 	return evaluatePublicEventsConstraints(settings, publicEventsCheckInput{Id: checkFrom(input.Id), DefaultId: checkFrom(input.DefaultId), AccountId: checkFrom(input.AccountId), State: checkFrom(input.State), States: field0, Payload: field1, Audit: field2, Metadata: field3, Note: checkFrom(input.Note), CreatedAt: checkPublic(checkFrom(input.CreatedAt), checkPublicTimestamptz), eager: true, messages: map[string]checkReadNote{"states": message0, "payload": message1, "audit": message2, "metadata": message3}, nulls: nulls, filled: checkFilled(input.filled, []string{"state", "created_at"})})
 }
+func evaluatePublicEventsResultsFrom(settings pgsid.Settings, input PublicEventsCheckInput) ([]checkEvaluation, error) {
+	return checkRowResults([]string{"id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"}, checkStage{domain: pgsid.CheckMessageName(settings, "event_id", "\"event_id\""), column: "id", evaluate: func() ([]checkEvaluation, error) {
+		return evaluatePublicEventIdDomainConstraintsFrom(settings, PublicEventIdCheckInput{Value: input.Id})
+	}}, checkStage{domain: pgsid.CheckMessageName(settings, "default_event_id", "\"default_event_id\""), column: "default_id", evaluate: func() ([]checkEvaluation, error) {
+		return evaluatePublicDefaultEventIdDomainConstraintsFrom(settings, PublicDefaultEventIdCheckInput{Value: input.DefaultId})
+	}}, checkStage{evaluate: func() ([]checkEvaluation, error) {
+		return evaluatePublicEventsConstraintsFrom(settings, input)
+	}})
+}
 func evaluatePublicEventsChecksFrom(settings pgsid.Settings, input PublicEventsCheckInput) ([]checkEvaluation, error) {
-	return checkChecksAlone(evaluatePublicEventsConstraintsFrom(settings, input))
+	return checkChecksAlone(evaluatePublicEventsResultsFrom(settings, input))
 }
 func EvaluatePublicEventsConstraints(settings pgsid.Settings, input PublicEventsCheckInput) ([]pgsid.CheckEvaluation, error) {
-	return checkPublicEvaluations(evaluatePublicEventsConstraintsFrom(settings, input))
+	return checkPublicEvaluations(evaluatePublicEventsResultsFrom(settings, input))
 }
 func EvaluatePublicEventsChecks(settings pgsid.Settings, input PublicEventsCheckInput) ([]pgsid.CheckEvaluation, error) {
 	return checkPublicEvaluations(evaluatePublicEventsChecksFrom(settings, input))

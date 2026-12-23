@@ -130,7 +130,7 @@ sql:
   await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
   await writeFile(
     join(root, 'usage.ts'),
-    `import { pg } from '@pgsid/runtime'
+    `import * as pg from '@pgsid/runtime/pg'
 import type { Settings } from '@pgsid/runtime/settings'
 import {
   evaluatePublicClashesChecks,
@@ -166,8 +166,8 @@ export const said = (settings: Settings) => ({
   }),
   collations: Object.fromEntries(
     Object.entries(labels).map(([column, { collation }]) => {
-      const value = pg.text.must(settings, 'x', collation)
-      const plain = pg.text.must(settings, 'x')
+      const value = pg.must(pg.text(settings, 'x', collation))
+      const plain = pg.must(pg.text(settings, 'x'))
       const { name, isDefault, deterministic, order } = value.collation
       return [
         column,

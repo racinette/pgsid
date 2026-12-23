@@ -1,4 +1,4 @@
-import { collation, type Collation } from './pg/collation.js'
+import { collation, collationDefault, type Collation } from './pg/collation.js'
 import type { Bpchar, Name, Text, Varchar } from './pg/text.js'
 import { SqlError } from './queryable.js'
 import type { ServerEncoding, Settings } from './settings.js'
@@ -72,7 +72,7 @@ export function collationPart<Part extends keyof typeof parts>(
 /** The database's default collation takes from the settings the parts it lacks and they have. */
 export const databaseCollation = (
   settings: Settings,
-  given: Collation = collation.default,
+  given: Collation = collationDefault,
 ): Collation =>
   collation({
     ...given,

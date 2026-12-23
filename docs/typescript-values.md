@@ -62,25 +62,29 @@ identifier is not a transaction identifier. A domain over one of these types has
 its brand and the domain's own. Values the server sends carry the brand with no
 check.
 
-A value of a branded type is made by the type's own object, called with the
-plain number. The call reads the number as the type's input reads its decimal
-text and returns a result: the value, or the SQLSTATE and message the server
-gives that text, so an integer outside its type's range fails as out of range
-and a fraction, NaN or an infinity as invalid input. An identifier number
+A value of a branded type is made by the type's constructor, a function called
+with the plain number. The call reads the number as the type's input reads its
+decimal text and returns a result: the value, or the SQLSTATE and message the
+server gives that text, so an integer outside its type's range fails as out of
+range and a fraction, NaN or an infinity as invalid input. An identifier number
 refuses a negative number, which the server's text input would turn into another
 identifier. A real holds the single its number rounds to, and refuses only a
-number that rounds to an infinity or, from a nonzero number, to zero. A form of
-the same call throws instead. A value forced into the type by a cast is sent as
-it is.
+number that rounds to an infinity or, from a nonzero number, to zero. A value
+forced into the type by a cast is sent as it is.
 
 What a call returns is a typed value: a frozen object holding the SQL type's
 name and the plain value, with no public constructor, so it always holds a valid
-value. Every native type has such an object; the double-precision float and the
-boolean tag their value without checking it, and bytea, whose byte array already
-says its type, has no call. Each type's object also holds that type's NULL, a
-typed value holding null. Each native type has a class of its own, and the types
-are grouped into modules, so a program loads the code of the groups it names,
-and the package's root exports them all as one namespace.
+value. Every native type but bytea, whose byte array already says its type, has
+a constructor; those of the double-precision float and the boolean tag their
+value without checking it. Each type also has its NULL, a typed value holding
+null and of a class of its own.
+
+The constructors of all the types, native and opaque, are exported from one
+module, apart from the package's root. Each is a plain function, and every other
+way to make a value, each NULL and each infinity is an export of its own, so a
+bundler keeps the code of those a program names and drops the rest. For an input
+known to be good, one function, shared by every type and the settings, gives the
+value of a result or throws its error.
 
 A query parameter of a native type takes either form, the plain value or the
 typed value of its own type, and a nullable one also null or that type's NULL.
@@ -92,7 +96,7 @@ compile.
 A row's text is a plain string, and what a function of text answers turns on
 more than the string: on the server's encoding, and on the collation. A typed
 value of text, varchar, bpchar or name therefore carries both, and its type's
-object is called with the settings, the string and, where it is not the
+constructor is called with the settings, the string and, where it is not the
 database's default, the collation. The server's encoding must be among the
 settings, and the call throws without it. A string is refused with the server's
 SQLSTATE and message where the server would refuse to read it: one holding
@@ -124,11 +128,10 @@ in decides how the server reads it, whatever encoding the value was made for.
 ## Numerics
 
 A numeric is an opaque frozen object, exact and keeping its display scale, NaN
-and the infinities, with no public constructor and no field to read. The numeric
-type's object makes one from text, read as the server's numeric input reads it,
-or from a bigint. Those and every operation the server can refuse return a
-result, whose error has the server's SQLSTATE and message, and a second form of
-the constructor throws instead. A JavaScript number is taken only by a
+and the infinities, with no public constructor and no field to read. One is made
+from text, read as the server's numeric input reads it, or from a bigint. Those
+and every operation the server can refuse return a result, whose error has the
+server's SQLSTATE and message. A JavaScript number is taken only by a
 constructor named for doubles, which casts it as the server casts a double, to
 fifteen significant digits.
 
@@ -151,13 +154,12 @@ the equal `1.50`, and refuses a value past the precision.
 ## UUIDs
 
 A UUID is an opaque object holding the sixteen bytes the server stores, with no
-public constructor and no field to read. The uuid type's object makes one from
-text, read as the server's uuid input reads it, or from sixteen bytes, which it
-copies. Both return a result with the server's SQLSTATE and message for what is
-refused, and a form of each throws instead. The same object generates a random
-version 4 UUID and a version 7 one, whose leading bits are the Unix time in
-milliseconds followed by the fraction of the millisecond, kept increasing
-within one copy of the runtime, and it holds the uuid type's NULL.
+public constructor and no field to read. One is made from text, read as the
+server's uuid input reads it, or from sixteen bytes, which it copies. Both
+return a result with the server's SQLSTATE and message for what is refused. Two
+more functions generate a random version 4 UUID and a version 7 one, whose
+leading bits are the Unix time in milliseconds followed by the fraction of the
+millisecond, kept increasing within one copy of the runtime.
 
 A UUID gives back its canonical text, which a string conversion, a template
 string and JSON write; a fresh copy of its bytes; and its version, or null when
@@ -170,14 +172,13 @@ shape.
 ## Dates and times of day
 
 A date, a time and a time with time zone are opaque frozen objects holding the
-counts the server stores, with no public constructor. Each type's object makes
-one from its fields, from ISO 8601 text, a date also from the day a JavaScript
-date reads in UTC or in the process's zone, a time from a count of microseconds,
-and a zoned time from a time and an offset. Every one returns a result with the
-server's SQLSTATE and message for what is refused, a field that is no 32-bit
-integer among it, and a form of each throws instead. The text is the one form
-the value prints, since the others the server reads depend on the session. The
-object also holds the type's NULL, and for dates the two infinities.
+counts the server stores, with no public constructor. One is made from its
+fields, from ISO 8601 text, a date also from the day a JavaScript date reads in
+UTC or in the process's zone, a time from a count of microseconds, and a zoned
+time from a time and an offset. Every one returns a result with the server's
+SQLSTATE and message for what is refused, a field that is no 32-bit integer
+among it. The text is the one form the value prints, since the others the server
+reads depend on the session. The two infinite dates are constants.
 
 Years are astronomical everywhere: 1 BC is year 0. A date prints four-digit
 years plainly and others with a sign and six digits or more, a time always has
@@ -190,13 +191,12 @@ throw. A CHECK reads the stored counts with no text between.
 ## Network addresses and bit strings
 
 An inet, a cidr, the two MAC addresses, a bit and a varbit are opaque frozen
-objects with no public constructor. Each type's object makes one from text,
-read as the server's input reads it, or from its parts: an address's bytes and
-prefix length, a MAC address's bytes, a bit string's booleans. Both return a
-result with the server's SQLSTATE and message for what is refused, and a form
-of each throws instead. An inet converts to the network a cidr holds, losing
-the bits right of its prefix, and a cidr to an inet. A bit string carries no
-column length, which the server applies when it is written.
+objects with no public constructor. One is made from text, read as the server's
+input reads it, or from its parts: an address's bytes and prefix length, a MAC
+address's bytes, a bit string's booleans. Both return a result with the server's
+SQLSTATE and message for what is refused. An inet converts to the network a cidr
+holds, losing the bits right of its prefix, and a cidr to an inet. A bit string
+carries no column length, which the server applies when it is written.
 
 Each gives back its parts and its canonical text, which is its JSON and its key
 in a map or a set, where a cidr takes an inet's. Equality and order are the

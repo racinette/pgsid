@@ -5,14 +5,13 @@ import { dateEqD4us } from './evaluator/pg_catalog/date.js'
 import { dateCanonicalText, dateFromIsoText } from './evaluator/pg_catalog/date_iso.js'
 import { dateCmpU18z } from './evaluator/pg_catalog/temporal_support.js'
 import { SqlError, type Result } from './queryable.js'
-import { constructor, must, partRefusal, result, type Constructor } from './pg/results.js'
-import { Typed, typedToken, type NullType } from './pg/typed.js'
+import { partRefusal, result } from './pg/results.js'
 
-// The date's class and type object, with the payload accessors the codec and the checks read: the
-// public module re-exports the class and the type object alone. The evaluator modules named here
+// The date's class and constructors, with the payload accessors the codec and the checks read: the
+// public module re-exports the class and the constructors alone. The evaluator modules named here
 // hold what a date calls, so that reading one loads no other part of the evaluator.
 
-const making = Symbol('pgsid.date')
+const making = /* @__PURE__ */ Symbol('pgsid.date')
 let payloadOf: (value: Date) => number
 let made: (days: number) => Date
 
@@ -28,8 +27,9 @@ const javascriptDays = 100000000
 
 /**
  * A PostgreSQL date: a calendar day from 4714-11-24 BC to 5874897-12-31, or one of the infinities.
- * Its constructor is private: `pg.date` makes one from a year, a month and a day, from ISO 8601
- * text or from a JavaScript Date, and refuses what the server refuses. It is frozen.
+ * Its constructor is private: `pg.date` makes one from a year, a month and a day, `pg.parseDate`
+ * from ISO 8601 text, and `pg.dateFromUtc` and `pg.dateFromLocal` from a JavaScript Date, and each
+ * refuses what the server refuses. It is frozen.
  *
  * Years are numbered astronomically everywhere: 1 BC is year 0, and 44 BC is year -43.
  */
@@ -111,18 +111,22 @@ const operand = (value: unknown): DateValue => {
 }
 const undecided = (): Error => new Error('The evaluator left a date comparison undecided')
 
-class DateNull extends Typed<'date', null> {
-  constructor() {
-    super(typedToken(), 'date', null)
-  }
-}
-
-const fromFields = (year: number, month: number, day: number): DateResult =>
+/**
+ * The day of an astronomical year, a month and a day. One the calendar does not have, or a date
+ * does not reach, is refused with the server's error.
+ */
+export const date = (year: number, month: number, day: number): DateResult =>
   partRefusal({ year, month, day }) ?? result(dateFromFields(year, month, day), made)
-const fromText = (text: string): DateResult => {
+
+/**
+ * Reads ISO 8601 text of the forms a date's `toString` writes, and no other form the server takes,
+ * since those depend on the session.
+ */
+export const parseDate = (text: string): DateResult => {
   if (typeof text !== 'string') throw new TypeError('A date is parsed from a string')
   return result(dateFromIsoText(text), made)
 }
+
 const fromDay = (
   value: globalThis.Date,
   day: (value: globalThis.Date) => [number, number, number],
@@ -135,45 +139,18 @@ const fromDay = (
   return result(makeDateValue(civilDays(year, month + 1, date) - unixDays), made)
 }
 
-export interface DateType
-  extends Constructor<[year: number, month: number, day: number], Date>, NullType<'date'> {
-  /**
-   * The day of an astronomical year, a month and a day. One the calendar does not have, or a date
-   * does not reach, is refused with the server's error.
-   */
-  (year: number, month: number, day: number): DateResult
-  /**
-   * Reads ISO 8601 text of the forms `toString` writes, and no other form the server takes, since
-   * those depend on the session.
-   */
-  readonly parse: Constructor<[text: string], Date>
-  /** The day a JavaScript Date reads in UTC. */
-  readonly fromUtc: Constructor<[value: globalThis.Date], Date>
-  /** The day a JavaScript Date reads in the process's time zone. */
-  readonly fromLocal: Constructor<[value: globalThis.Date], Date>
-  readonly infinity: Date
-  readonly negInfinity: Date
-}
+/** The day a JavaScript Date reads in UTC. */
+export const dateFromUtc = (value: globalThis.Date): DateResult =>
+  fromDay(value, (at) => [at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()])
 
-/** date. */
-export const date: DateType = /* @__PURE__ */ Object.freeze(
-  /* @__PURE__ */ Object.assign(
-    (year: number, month: number, day: number) => fromFields(year, month, day),
-    {
-      must: (year: number, month: number, day: number): Date => must(fromFields(year, month, day)),
-      parse: /* @__PURE__ */ constructor(fromText),
-      fromUtc: /* @__PURE__ */ constructor((value: globalThis.Date) =>
-        fromDay(value, (at) => [at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()]),
-      ),
-      fromLocal: /* @__PURE__ */ constructor((value: globalThis.Date) =>
-        fromDay(value, (at) => [at.getFullYear(), at.getMonth(), at.getDate()]),
-      ),
-      infinity: /* @__PURE__ */ made!(infinite),
-      negInfinity: /* @__PURE__ */ made!(negInfinite),
-      null: /* @__PURE__ */ new DateNull(),
-    },
-  ),
-)
+/** The day a JavaScript Date reads in the process's time zone. */
+export const dateFromLocal = (value: globalThis.Date): DateResult =>
+  fromDay(value, (at) => [at.getFullYear(), at.getMonth(), at.getDate()])
+
+/** The infinity after every day. */
+export const dateInfinity: Date = /* @__PURE__ */ made!(infinite)
+/** The infinity before every day. */
+export const dateNegInfinity: Date = /* @__PURE__ */ made!(negInfinite)
 
 // The evaluator's payload of a date, and the date of one, for the codec and the checks.
 export const datePayload = (value: Date): number => payloadOf(value)

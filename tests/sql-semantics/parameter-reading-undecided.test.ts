@@ -223,7 +223,7 @@ const clientUtf8Cases: Case[] = [
     server: wordNotOne,
     sends: false,
   },
-  // An int4 field is made by its type object, which refuses what the server refuses; one forced
+  // An int4 field is made by its constructor, which refuses what the server refuses; one forced
   // past it is sent unread, so a later definite failure rejects unsent, and else the server refuses.
   {
     query: 'insertWdA',

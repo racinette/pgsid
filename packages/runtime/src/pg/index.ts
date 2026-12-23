@@ -2,7 +2,8 @@
 // only what a program names. Each group of types is also a module of its own, which loads no
 // other group.
 export { Typed } from './typed.js'
-export type { TypedResult, CheckedType, TaggingType, NullType } from './typed.js'
+export type { TypedResult } from './typed.js'
+export { must } from './must.js'
 export * from './boolean.js'
 export * from './integers.js'
 export * from './floats.js'

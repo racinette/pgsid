@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { PGlite } from '@electric-sql/pglite'
+import { must } from '../../packages/runtime/src/pg/must.js'
+import type { Result } from '../../packages/runtime/src/queryable.js'
 import { captureRegexCharacterProfile } from '../../tools/check-rust/regex-profile.js'
 import { typescriptRuntimeModule } from './typescript-runtime.js'
 
@@ -82,15 +84,17 @@ export async function typescriptSettings(
 ): Promise<Record<string, unknown>> {
   const constructors = (await import(typescriptRuntimeModule('settings'))) as Record<
     string,
-    { must(value: unknown): unknown }
+    (value: unknown) => Result<unknown, unknown>
   >
   return Object.fromEntries(
     Object.entries(settings).map(([name, value]) => [
       name,
-      constructors[name]!.must(
-        name === 'xpathPowerOfTenBits'
-          ? (value as readonly string[]).map((word) => BigInt(`0x${word}`))
-          : value,
+      must(
+        constructors[name]!(
+          name === 'xpathPowerOfTenBits'
+            ? (value as readonly string[]).map((word) => BigInt(`0x${word}`))
+            : value,
+        ),
       ),
     ]),
   )

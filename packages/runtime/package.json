@@ -31,6 +31,10 @@
       "types": "./dist/pg/index.d.ts",
       "default": "./dist/pg/index.js"
     },
+    "./pg/must": {
+      "types": "./dist/pg/must.d.ts",
+      "default": "./dist/pg/must.js"
+    },
     "./pg/boolean": {
       "types": "./dist/pg/boolean.d.ts",
       "default": "./dist/pg/boolean.js"
