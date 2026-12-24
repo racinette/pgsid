@@ -51,3 +51,8 @@ func refusal(failure checkruntime.SqlError) *SQLError {
 	code := strings.ToUpper(strconv.FormatInt(int64(failure.State), 36))
 	return NewSQLError(strings.Repeat("0", 5-len(code))+code, checkruntime.SqlErrorMessage(failure).Message)
 }
+
+// beyondASCII is whether a text has a character an encoding may hold in bytes of its own.
+func beyondASCII(value string) bool {
+	return strings.IndexFunc(value, func(character rune) bool { return character >= 0x80 }) >= 0
+}

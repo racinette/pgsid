@@ -11,7 +11,6 @@ import {
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { formatSqlTypeBe } from '../shared/check-rust-evaluator.js'
 import {
-  checkRustJsonpathTextInput,
   checkRustValuePrefix,
   checkRustTextInput,
   type TextInput,
@@ -60,7 +59,12 @@ import {
 } from './type-mapping.js'
 import { arrayElementFamily, arrayElementIdentity } from '../shared/check-array-types.js'
 import { compositeFieldType, compositeProfile } from '../../sql-semantics/composite-profiles.js'
-import { domainElementDefinition, enumType } from '../../sql-semantics/expressions.js'
+import {
+  domainElementDefinition,
+  enumType,
+  isCatalogVectorType,
+  isOidAliasType,
+} from '../../sql-semantics/expressions.js'
 import {
   firstSettingRangeComparison,
   multirangeTypeProfile,
@@ -88,9 +92,13 @@ export interface RustExpressionDiagnostic {
   message: string
 }
 
-// The values module's types a parameter sends as its text rather than in binary, as their ToSql
-// implementations choose, or for xml the client; any other type is sent in binary.
-export const rustTextParameterValues: ReadonlySet<string> = new Set(['Xml', 'Jsonpath', 'Aclitem'])
+// The types whose value a function reads by its text, which every value of them has: aclitem has no
+// binary form, nor has an alias that holds a name or an empty vector, and xml's is read by its
+// declaration. Any other type is read in binary.
+export const rustReadsText = (type: string): boolean =>
+  ['pg_catalog.xml', 'pg_catalog.aclitem'].includes(type) ||
+  isOidAliasType(type) ||
+  isCatalogVectorType(type)
 
 // tokio-postgres opens every session with client_encoding UTF8, and nothing it sends changes it.
 const driverClientUtf8 = true
@@ -345,8 +353,11 @@ export function renderRustExpressionModule(
       const variable = `input_${position + 1}`
       const sent = rust.ref_(rust.field(rust.ident('params'), parameter.field))
       const ty = rust.ref_(
-        described.get(parameter.oid)?.name === 'pg_catalog.xml'
-          ? rust.call(rust.expressionPath(...rustRuntime, 'xml_text_type'))
+        rustReadsText(described.get(parameter.oid)?.name ?? '')
+          ? rust.call(
+              rust.expressionPath(...rustRuntime, 'text_type'),
+              rust.call(rust.ident(typeFunction(parameter.oid))),
+            )
           : rust.call(rust.ident(typeFunction(parameter.oid))),
       )
       // A domain parameter is received as domain_recv receives it, and a container as its
@@ -354,7 +365,8 @@ export function renderRustExpressionModule(
       const declared = described.get(parameter.oid)
       if (
         declared?.kind === 'domain' ||
-        ['composite', 'array', 'range', 'multirange'].includes(received.type.kind)
+        (['composite', 'array', 'range', 'multirange'].includes(received.type.kind) &&
+          !rustReadsText(received.type.name))
       ) {
         const reading = valueReader(declared ?? received.type, input.type, readerContext)
         if (typeof reading === 'string')
@@ -373,14 +385,21 @@ export function renderRustExpressionModule(
         inputs.set(input.name, rust.ident(variable))
         continue
       }
-      const reading = receiving(received.type, parameter.type, settingArgument)
+      const reading = receiving(received.type, settingArgument)
       if (typeof reading === 'string')
         return failure(
           'expression-unsupported',
           `Expression ${JSON.stringify(name)} cannot be evaluated outside the database: ${reading}`,
           queryId,
         )
-      const carried = rust.try(rust.call(rust.ident(reading.carrier), rust.string(name), sent, ty))
+      const carried = rust.try(
+        rust.call(
+          rust.ident(reading.carrier),
+          ...(reading.carrier === 'expression_bytes' ? [rust.string(name)] : []),
+          sent,
+          ty,
+        ),
+      )
       statements.push(
         rust.let(
           variable,
@@ -518,7 +537,9 @@ export function renderRustExpressionModule(
       'pg_catalog.float8:f64',
       'pg_catalog.bytea:Vec<u8>',
       'pg_catalog.oid:::pgsid::Oid',
-      'pg_catalog."char":i8',
+      'pg_catalog."char":::pgsid::Char',
+      'pg_catalog.pg_lsn:::pgsid::PgLsn',
+      'pg_catalog.tid:::pgsid::Tid',
       'pg_catalog.uuid:::pgsid::Uuid',
       'pg_catalog.inet:::pgsid::Inet',
       'pg_catalog.cidr:::pgsid::Cidr',
@@ -845,7 +866,6 @@ export function renderRustExpressionModule(
 // value; or why it cannot.
 function receiving(
   type: DescribedType,
-  rustType: RustType,
   setting: (name: SettingName) => RustExpression,
   modifier = -1,
 ):
@@ -856,15 +876,12 @@ function receiving(
       arguments: RustExpression[]
     }
   | string {
-  const valueName = rustValueName(rustType)
-  if (valueName && rustTextParameterValues.has(valueName)) {
+  if (rustReadsText(type.name)) {
     // An xml value's text is taken as it is: the value was made of it, or read from the server.
     const input: TextInput | null =
-      type.name === 'pg_catalog.jsonpath'
-        ? checkRustJsonpathTextInput()
-        : type.name === 'pg_catalog.xml'
-          ? { module: 'operations', callable: 'xml_from_storage_text', args: [] }
-          : checkRustTextInput(type.name)
+      type.name === 'pg_catalog.xml'
+        ? { module: 'operations', callable: 'xml_from_storage_text', args: [] }
+        : checkRustTextInput(type.name)
     if (!input) return `the evaluator cannot read a ${type.name} parameter's text`
     // The server converts a parameter's text from the client's encoding before the type's input
     // reads it, as it converts a text it receives in binary.
@@ -1311,12 +1328,6 @@ function valueReader(
 const enumTypeName = (type: DescribedType): string => {
   const [schema, name] = qualifiedParts(type.name)
   return enumType({ schema, name })
-}
-
-const rustValueName = (type: RustType): string | null => {
-  let inner = type
-  while (inner.kind === 'path' && isRustStd(inner, 'Option')) inner = inner.generics![0]!
-  return inner.kind === 'path' && inner.path.at(-2) === 'pgsid' ? inner.path.at(-1)! : null
 }
 
 // A described name's schema and name, unquoted.

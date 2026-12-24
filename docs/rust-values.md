@@ -149,9 +149,11 @@ unsigned number, kept in a private field, so one cannot be passed for another
 though they share a width. Each is made from any number of its width and gives
 the number back, prints the decimal digits the server prints, and is sent and
 read in the binary format as its unsigned bytes. A row's physical position, a
-write-ahead log position, a visibility snapshot and the single-byte char type
-are each a small type of their own. A value of an OID alias type, such as a table
-reference, is the object identifier: the binary format carries no name.
+write-ahead log position, a visibility snapshot, the single-byte char, a
+cursor's name, the catalogs' vectors, a jsonpath and an ACL item are each a type
+of their own. A value of an OID alias type, such as a table reference, holds the
+object identifier or a name, and one read holds the identifier, since the binary
+format carries no name.
 
 ## Money
 
@@ -271,9 +273,3 @@ encoding its declaration names but `UTF-8`, `UTF-16`, `ISO-8859-1`, `US-ASCII`
 and `ASCII`: it may lack `LATIN1`. Parsing such a document or asking whether a
 value is one panics as unanswered, and a check is left to the server. Content
 without a DOCTYPE may have either.
-
-## Text-like values
-
-A jsonpath and an ACL item are held as the server's text and sent as text, which
-the server reads with the type's own input. The server has no binary output for
-ACL items, so they can be written but not read.

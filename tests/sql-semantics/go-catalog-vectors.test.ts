@@ -9,9 +9,8 @@ import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
 
-// oidvector and int2vector have no pgx codec. Go holds them as pgsid.Oidvector and
-// pgsid.Int2vector, which pgx sends and reads as their text; CHECK validators read that text through
-// the types' input, as the server reads the parameter.
+// oidvector and int2vector have no pgx codec. Go holds them as pgsid.OIDVector and
+// pgsid.Int2vector, which pgx sends and reads as their text by the runtime package's codec.
 const schema = `CREATE TABLE vectors (
   id integer PRIMARY KEY,
   oids oidvector CONSTRAINT few_oids CHECK (array_length(oids, 1) < 3),
@@ -33,13 +32,11 @@ const rows: { oids: string | null; shorts: string | null; required: string }[] =
   { oids: '', shorts: '', required: '1 2 3 4' },
   { oids: '4294967295', shorts: '-1 5', required: '32767 -32768' },
 ]
-const goVector = (kind: 'Oidvector' | 'Int2vector', text: string): string =>
-  `pgsid.${kind}{${text
-    .split(' ')
-    .filter(Boolean)
-    .map((item) => (kind === 'Int2vector' ? `int16(${item})` : item))
-    .join(', ')}}`
-const goNullable = (kind: 'Oidvector' | 'Int2vector', text: string | null): string =>
+const goVector = (kind: 'OIDVector' | 'Int2vector', text: string): string =>
+  kind === 'Int2vector'
+    ? `pgsid.MustParseInt2vector(${JSON.stringify(text)})`
+    : `pgsid.MustParseOIDVector(pgsid.Settings{}, ${JSON.stringify(text)})`
+const goNullable = (kind: 'OIDVector' | 'Int2vector', text: string | null): string =>
   text === null
     ? `pgsid.Null[pgsid.${kind}]{}`
     : `pgsid.Null[pgsid.${kind}]{V: ${goVector(kind, text)}, Valid: true}`
@@ -51,7 +48,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"reflect"
 	"testing"
 
 	pgsid "github.com/racinette/pgsid/go"
@@ -78,7 +74,7 @@ func TestVectors(t *testing.T) {
 ${rows
   .map(
     (row, index) =>
-      `		{Id: ${index + 1}, Oids: ${goNullable('Oidvector', row.oids)}, Shorts: ${goNullable('Int2vector', row.shorts)}, Required: ${goVector('Int2vector', row.required)}},`,
+      `		{Id: ${index + 1}, Oids: ${goNullable('OIDVector', row.oids)}, Shorts: ${goNullable('Int2vector', row.shorts)}, Required: ${goVector('Int2vector', row.required)}},`,
   )
   .join('\n')}
 	}
@@ -114,12 +110,12 @@ ${rows
 		if err != nil {
 			t.Fatalf("row %d: %v", index, err)
 		}
-		if !reflect.DeepEqual(read.Oids, row.Oids) || !reflect.DeepEqual(read.Shorts, row.Shorts) || !reflect.DeepEqual(read.Required, row.Required) {
+		if read.Oids.Valid != row.Oids.Valid || !read.Oids.V.Equal(row.Oids.V) || read.Shorts.Valid != row.Shorts.Valid || !read.Shorts.V.Equal(row.Shorts.V) || !read.Required.Equal(row.Required) {
 			t.Errorf("row %d read back %+v, wrote %+v", index, read, row)
 		}
 	}
 	// A row the checks reject is not sent: the query returns the violation.
-	failing := InsertVectorsParams{Id: 100, Oids: pgsid.NullFromPtr(ptr(pgsid.Oidvector{1, 2, 3})), Required: pgsid.Int2vector{}}
+	failing := InsertVectorsParams{Id: 100, Oids: pgsid.NullFromPtr(ptr(pgsid.MustParseOIDVector(pgsid.Settings{}, "1 2 3"))), Required: pgsid.Int2vector{}}
 	var violation *pgsid.CheckViolation
 	if err := queries.InsertVectors(ctx, failing); !errors.As(err, &violation) || violation.Constraint() != "few_oids" {
 		t.Fatalf("failing row gave %v", err)
@@ -166,7 +162,7 @@ it('validates oidvector and int2vector rows as the server does, and round-trips 
   const checks = await readFile(join(root, 'generated/schema/public/checks.go'), 'utf8')
   expect(checks).not.toMatch(/CheckValue\[checkruntime\./u)
   expect(/^type PublicVectorsCheckInput struct \{\n([^}]*)\}/mu.exec(checks)![1]).toContain(
-    'Oids     pgsid.CheckValue[pgsid.Oidvector]',
+    'Oids     pgsid.CheckValue[pgsid.OIDVector]',
   )
 
   // What the server says of each row.

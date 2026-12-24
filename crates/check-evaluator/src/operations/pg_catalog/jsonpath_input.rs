@@ -170,3 +170,40 @@ pub fn sql__pg_catalog__jsonpath_recv__kcwy(
     };
     jsonpath_unresolved(flavor)
 }
+
+// A jsonpath's text as a server of the encoding reads one a client sends in UTF8. LATIN1 orders and
+// classifies the characters it has as UTF8 does. SQL_ASCII reads the bytes of a character beyond ASCII
+// one by one, which only a regular expression tells apart. Each has escapes it refuses.
+pub fn jsonpath_from_encoded_text(input: TextValue, c_collation: bool, encoding: i32) -> JsonpathValue {
+    if encoding == TEXT_ENCODING_UTF8 { return jsonpath_from_text(input, c_collation, true); };
+    let ascii = jsonpath_from_text(input.clone(), c_collation, false);
+    if encoding == TEXT_ENCODING_UNKNOWN { return ascii; };
+    let mut undecided = false;
+    if let JsonpathValue::Unknown = ascii { undecided = true; };
+    if undecided {
+        if let TextValue::Value(text) = input {
+            if jsonpath_text_encoded_alike(text.as_str(), encoding) {
+                return jsonpath_from_text(make_text_value(text.as_str()), c_collation, true);
+            };
+        };
+    };
+    ascii
+}
+
+fn jsonpath_text_encoded_alike(text: &str, encoding: i32) -> bool {
+    let characters: Vec<char> = text.chars().collect();
+    let mut index: usize = 0;
+    while index < characters.len() {
+        if characters[index] == '\\' { return false; };
+        index += 1;
+    }
+    if encoding == TEXT_ENCODING_LATIN1 { return true; };
+    let tree = jsonpath_parse(text);
+    index = 0;
+    while index < tree.validation.len() {
+        let node = tree.nodes[tree.validation[index]];
+        if node.kind != JSONPATH_NODE_NUMBER && node.flags < 16 { return false; };
+        index += 1;
+    }
+    true
+}

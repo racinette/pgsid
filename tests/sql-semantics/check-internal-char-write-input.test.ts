@@ -89,8 +89,8 @@ func (db *recordingByteDB) Exec(ctx context.Context, sql string, arguments ...an
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingByteDB{}
  queries:=New(db)
- var position string="A"
- var domainPosition schema.NestedEdge="A"
+ position:=pgsid.NewChar('A')
+ var domainPosition schema.NestedEdge=position
  wire:=[]byte{65}
  params:=InsertPositionParams{Position:pgsid.NullFromPtr(&position),DomainPosition:pgsid.NullFromPtr(&domainPosition),Expected:pgsid.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -100,14 +100,15 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{255}
- var position string="\\\\377"
- var domainPosition schema.NestedEdge="\\\\377"
+ position:=pgsid.NewChar(255)
+ utf8:=pgsid.Settings{ServerEncoding:pgsid.Null[pgsid.ServerEncoding]{V:pgsid.ServerEncodingUTF8,Valid:true}}
+ var domainPosition schema.NestedEdge=pgsid.MustParseChar(utf8,"\\\\377")
  input:=pgsidcheck.PublicSingleByteWritesCheckInput{Position:pgsid.KnownCheckValue(position),DomainPosition:pgsid.KnownCheckValue(domainPosition),Expected:pgsid.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicSingleByteWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicSingleByteWritesChecks(input);err==nil {t.Fatal("public single-byte CHECK did not reject wrong wire bytes")}
- var changed string="~"
+ changed:=pgsid.NewChar('~')
  input.Expected=pgsid.KnownCheckValue(wire)
  input.Position=pgsid.KnownCheckValue(changed)
  if err:=pgsidcheck.ValidatePublicSingleByteWritesChecks(input);err==nil {t.Fatal("changed single-byte value kept the old wire bytes")}

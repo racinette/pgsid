@@ -210,10 +210,14 @@ const expressions: Record<string, string> = {
   Named2: '@t::text::refcursor',
   // A value tokio-postgres writes as its text is written so inside an array or a domain too, all
   // sent in binary, which the type's receive function reads: xml_recv reads XML's text, and
-  // jsonpath_recv refuses a path's, which lacks its version byte.
+  // jsonpath_recv a path's behind its version byte.
   Docs: '@d::xml[]',
   Doc: '@d::xml_doc',
   Paths: '@p::jsonpath[]',
+  Keys: '@v::int2vector',
+  TypeIds: '@v::oidvector',
+  Txids: '@s::txid_snapshot[]',
+  Relations: '@r::regclass[]',
   // domain_recv plans the domain's checks before the base type's receive function reads a byte,
   // so a check whose planning fails fails every value, NULL and bytes textrecv refuses included,
   // and each element of an array, but no array without one.
@@ -241,6 +245,15 @@ type Parameter = string | null | { rust: string }
 // The queries whose values are, or hold, values of no equality: geometric types, tsquery,
 // xml and json.
 const unequal: ReadonlySet<string> = new Set([
+  'Path',
+  'Paths',
+  'Txids',
+  'Relations',
+  'Relation',
+  'Typed',
+  'Snap',
+  'Cursor',
+  'Named2',
   'Document',
   'Markup',
   'Docs',
@@ -318,9 +331,7 @@ const cases: [string, Parameter[]][] = [
   ['Replaced', ['{"a": {"b": 1}}', '2']],
   ['Replaced', ['1', '2']],
   ['Path', ['$.a[*] ? (@ > 1)']],
-  ['Path', [{ rust: 'Some(db::pgsid::Jsonpath("$.a[".to_owned()))' }]],
   ['Matched', ['{"a": [1, 2]}', '$.a[*] ? (@ > 1)']],
-  ['Path', [{ rust: 'Some(db::pgsid::Jsonpath("$.a\\0".to_owned()))' }]],
   ['Markup', ['<a>héllo</a>']],
   ['Markup', ['<?xml version="1.0"?><a>héllo</a>']],
   ['Vector', ['a héllo']],
@@ -331,7 +342,7 @@ const cases: [string, Parameter[]][] = [
   ['QueryList', ['{"a | b","x <-> y"}']],
   ['Hit', ['fat cat', 'cat']],
   ['Hit', ['fat cat', 'dog']],
-  ['Granted', [{ rust: 'Some(db::pgsid::Aclitem("=r/\\0postgres".to_owned()))' }]],
+  ['Granted', [{ rust: 'Some(db::pgsid::Aclitem::from_text(&settings, "=r/\\0postgres"))' }]],
   ['Bytes', ['\\x010203']],
   ['Echoed', ['\\x00ff']],
   ['Identified', ['4294967295']],
@@ -499,8 +510,6 @@ const cases: [string, Parameter[]][] = [
   ['Relation', ['pg_class']],
   ['Typed', ['integer']],
   ['Snap', ['10:20:12,15']],
-  ['Snap', [{ rust: 'Some(db::pgsid::Snapshot { xmin: 20, xmax: 10, running: vec![] })' }]],
-  ['Snap', [{ rust: 'Some(db::pgsid::Snapshot { xmin: 10, xmax: 20, running: vec![15, 12] })' }]],
   ['Span', ['[1,5)']],
   ['Span', ['(1,5]']],
   ['Span', ['empty']],
@@ -595,11 +604,15 @@ const cases: [string, Parameter[]][] = [
     ],
   ],
   ['Cursor', ['portal one']],
-  ['Cursor', [{ rust: 'Some(db::pgsid::Refcursor("a\\0".to_owned()))' }]],
+  ['Cursor', [{ rust: 'Some(db::pgsid::Refcursor::new("a\\0"))' }]],
   ['Named2', ['other']],
   ['Docs', ['{"<a>x</a>",NULL}']],
   ['Doc', ['<a>é</a>']],
   ['Paths', ['{$.a}']],
+  ['Keys', ['1 -2']],
+  ['TypeIds', ['23 4294967295']],
+  ['Txids', ['{10:20:12}']],
+  ['Relations', ['{pg_class,NULL}']],
   ['Unplannable', [{ rust: 'Some(db::public::Unplannable("abc".to_owned()))' }]],
   ['Unplannable', [{ rust: 'Some(db::public::Unplannable("a\\0".to_owned()))' }]],
   ['Unplannable', [{ rust: 'None' }]],
@@ -879,7 +892,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 197 59 1')
+    expect(result.stdout).toContain('outcomes 202 54 1')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

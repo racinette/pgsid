@@ -129,12 +129,15 @@ function mentions(node: unknown, found: (path: readonly string[]) => boolean): b
   return Object.values(record).some((value) => mentions(value, found))
 }
 
-// The checks module's functions that read a setting themselves.
+// The checks module's functions, and the runtime's wraps, that read a setting themselves.
 const readingHelpers: ReadonlySet<string> = new Set([
   'text',
   'text_value',
   'name_text',
   'refcursor_text',
+  'sent_oid_alias',
+  'sent_jsonpath',
+  'sent_aclitem',
   'json',
   'jsonb',
   'undecided_document',

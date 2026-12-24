@@ -65,6 +65,15 @@ sql:
     await writeGoModule(root, 'example.com/pgsid-fixture')
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])
+    // A name of the alias's grammar, that an object may have.
+    const goName = (name: string) =>
+      JSON.stringify(
+        name === 'regoperator'
+          ? '===(integer,integer)'
+          : name === 'regprocedure'
+            ? 'alias_target(integer)'
+            : 'alias_target',
+      )
     const capital = (name: string) => name[0]!.toUpperCase() + name.slice(1)
     await writeFile(
       join(root, 'generated/queries/aliases/check_results_test.go'),
@@ -104,7 +113,7 @@ func (db *recordingAliasDB) Exec(ctx context.Context, sql string, arguments ...a
 }
 func TestRawNamesReachDatabase(t *testing.T) {
  db:=&recordingAliasDB{};queries:=New(db);wire:=[]byte{0,0,0,125}
- ${names.map((name) => `var position${capital(name)} string="alias_target";var domainPosition${capital(name)} schema.NestedEdge${capital(name)}="alias_target"`).join('\n')}
+ ${names.map((name) => `position${capital(name)}:=values.${capital(name)}FromName(${goName(name)});domainPosition${capital(name)}:=schema.NestedEdge${capital(name)}(position${capital(name)})`).join('\n')}
  params:=InsertAliasesParams{
  ${names.map((name) => `Position${capital(name)}:values.NullFromPtr(&position${capital(name)}),DomainPosition${capital(name)}:values.NullFromPtr(&domainPosition${capital(name)}),`).join('\n')}
  Expected:values.NullFromPtr(&wire),
@@ -118,10 +127,10 @@ func TestRawNamesReachDatabase(t *testing.T) {
 }
 func TestPublicAliases(t *testing.T) {
  wire:=[]byte{0,0,0,125}
- numeric:="125"
- ${names.map((name) => `domainPosition${capital(name)}:=schema.NestedEdge${capital(name)}(numeric)`).join('\n')}
+ numeric:=values.NewOID(125)
+ ${names.map((name) => `domainPosition${capital(name)}:=schema.NestedEdge${capital(name)}(values.${capital(name)}FromOID(numeric))`).join('\n')}
  input:=pgsidcheck.PublicAliasWritesCheckInput{
- ${names.map((name) => `Position${capital(name)}:values.KnownCheckValue(numeric),DomainPosition${capital(name)}:values.KnownCheckValue(domainPosition${capital(name)}),`).join('\n')}
+ ${names.map((name) => `Position${capital(name)}:values.KnownCheckValue(values.${capital(name)}FromOID(numeric)),DomainPosition${capital(name)}:values.KnownCheckValue(domainPosition${capital(name)}),`).join('\n')}
  Expected:values.KnownCheckValue(wire),
  }
  if err:=pgsidcheck.ValidatePublicAliasWritesChecks(input);err!=nil {t.Fatal(err)}
@@ -131,12 +140,12 @@ func TestPublicAliases(t *testing.T) {
  ${names
    .map(
      (name) => `
- {named:=${JSON.stringify(name === 'regoperator' ? '===(integer,integer)' : name === 'regprocedure' ? 'alias_target(integer)' : 'alias_target')}
+ {named:=values.${capital(name)}FromName(${goName(name)})
  input.Position${capital(name)}=values.KnownCheckValue(named)
  for _,check:=range checksOf(pgsidcheck.EvaluatePublicAliasWritesChecks(input)) {
  if check.Constraint()=="position_${name}_wire" && resultDecided(check) {t.Fatal("alias name was resolved without the catalog","${name}")}
  }
- input.Position${capital(name)}=values.KnownCheckValue(numeric)}
+ input.Position${capital(name)}=values.KnownCheckValue(values.${capital(name)}FromOID(numeric))}
  `,
    )
    .join('\n')}

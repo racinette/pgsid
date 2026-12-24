@@ -2436,7 +2436,8 @@ const readsStyle = (codec: TypescriptCodec): boolean =>
 
 // Whether a value keeps a part of the settings it was read under, for its operations.
 const carriesSettings = (codec: TypescriptCodec): boolean =>
-  codec.kind === 'scalar' && ['Json', 'Jsonb', 'Tsvector', 'Tsquery', 'Xml'].includes(codec.name)
+  codec.kind === 'scalar' &&
+  ['Json', 'Jsonb', 'Jsonpath', 'Tsvector', 'Tsquery', 'Xml', 'Aclitem'].includes(codec.name)
 
 // A value decoded from its text, which a session with the settings wrote; without them, from text
 // written in the styles the decoders read. A value that keeps a part of its settings takes it from

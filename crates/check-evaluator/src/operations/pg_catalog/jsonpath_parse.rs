@@ -408,7 +408,18 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
                     value = second;
                 };
                 if reduce == JSONPATH_REDUCE_EMPTY_RESULT {
-                    error = OptionalSqlError::Error(make_sql_error(JSONPATH_SCAN_SURROGATE));
+                    // The input holds nothing but whitespace and comments, and is reported whole.
+                    let mut message = "invalid input syntax for type jsonpath: \"".to_owned();
+                    let mut cursor: usize = 0;
+                    while cursor < scan.source.len() {
+                        message.push(scan.source[cursor]);
+                        cursor += 1;
+                    }
+                    message.push('"');
+                    error = OptionalSqlError::Error(make_sql_error_owned(
+                        JSONPATH_SCAN_SURROGATE,
+                        message,
+                    ));
                 };
                 if reduce == JSONPATH_REDUCE_LAX {
                     value = jsonpath_node_slot(0);

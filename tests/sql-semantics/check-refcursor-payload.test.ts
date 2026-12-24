@@ -10,6 +10,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { madeOf, publicSystemConstructors } from './public-value-constructors.js'
 it('validates SQL-coerced cursor names and defers invalid encodings without requiring live portals', async () => {
   const pg = await PGlite.create(),
     directory = await mkdtemp(join(tmpdir(), 'pgsid-refcursor-payload-'))
@@ -45,12 +46,13 @@ it('validates SQL-coerced cursor names and defers invalid encodings without requ
     })
     const module = await import(pathToFileURL(join(directory, 'js/checks.js')).href)
     const generated = evaluating(module)
+    const { refcursor } = await publicSystemConstructors()
     const evaluate = (amount: unknown, reference: unknown = amount, recorded: unknown = amount) =>
       Object.fromEntries(
         generated
           .evaluatePublicCursorPayloadsChecks({
-            amount,
-            reference,
+            amount: madeOf(refcursor)(amount),
+            reference: madeOf(refcursor)(reference),
             recorded,
             expected: typeof amount === 'string' ? Buffer.from(amount, 'utf8') : null,
           })
@@ -89,14 +91,22 @@ it('validates SQL-coerced cursor names and defers invalid encodings without requ
     for (const value of [123, {}])
       expect(() => evaluate(value, 'valid', 'valid')).toThrow(TypeError)
     // UTF-8, which drivers send text in, has no lone surrogate.
-    for (const value of ['\ud800', '\udc00'])
+    for (const value of [refcursor('\ud800'), refcursor('\udc00')])
       expect(
         module.evaluatePublicCursorPayloadsChecks({
           amount: value,
-          reference: 'valid',
+          reference: refcursor('valid'),
           recorded: 'valid',
         }),
       ).toEqual(malformedInput('amount'))
+    // A text is not a value.
+    expect(() =>
+      module.evaluatePublicCursorPayloadsChecks({
+        amount: 'valid',
+        reference: refcursor('valid'),
+        recorded: 'valid',
+      }),
+    ).toThrow(TypeError)
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
     expect(Object.values(evaluate('a\0b', 'valid', 'valid'))).toEqual(
       Array.from({ length: 5 }, () => ({

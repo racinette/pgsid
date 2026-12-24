@@ -123,6 +123,22 @@
       "types": "./dist/pg/xml.d.ts",
       "default": "./dist/pg/xml.js"
     },
+    "./pg/jsonpath": {
+      "types": "./dist/pg/jsonpath.d.ts",
+      "default": "./dist/pg/jsonpath.js"
+    },
+    "./pg/system": {
+      "types": "./dist/pg/system.d.ts",
+      "default": "./dist/pg/system.js"
+    },
+    "./pg/oid-aliases": {
+      "types": "./dist/pg/oid-aliases.d.ts",
+      "default": "./dist/pg/oid-aliases.js"
+    },
+    "./pg/aclitem": {
+      "types": "./dist/pg/aclitem.d.ts",
+      "default": "./dist/pg/aclitem.js"
+    },
     "./pg/collation": {
       "types": "./dist/pg/collation.d.ts",
       "default": "./dist/pg/collation.js"

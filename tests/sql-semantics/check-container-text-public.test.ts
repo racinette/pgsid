@@ -5,7 +5,11 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
-import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
+import {
+  expectRefusedAsServer,
+  publicSystemConstructors,
+  publicValueConstructors,
+} from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Elements and fields whose public value is the server's text (a JSON value as its container's
@@ -59,7 +63,9 @@ const span = (lower: unknown, upper: unknown, lowerInclusive = true, upperInclus
 // elements and fields are values of their types.
 const cases = (
   made: Awaited<ReturnType<typeof publicValueConstructors>>,
+  system: Awaited<ReturnType<typeof publicSystemConstructors>>,
 ): Partial<Record<(typeof columns)[number], unknown>>[] => {
+  const { aclitem, tid, pg_lsn, pg_snapshot, jsonpath } = system
   const { json, jsonb, jsonText, jsonbText, money, tsvector, tsquery, xml } = made
   return [
     { docs: [tsvector('a b'), tsvector('c')] },
@@ -67,9 +73,9 @@ const cases = (
     { docs: [tsvector("'a':1 'b':2A"), null] },
     { queries: [tsquery('a & b')] },
     { queries: [tsquery('a & (b | c)')] },
-    { grants: ['postgres=r/postgres'] },
-    { grants: ['postgres=r/postgres', '=w/postgres'] },
-    { grants: ['postgres=?/postgres'] },
+    { grants: [aclitem('postgres=r/postgres')] },
+    { grants: [aclitem('postgres=r/postgres'), aclitem('=w/postgres')] },
+    { grants: [aclitem('postgres=?/postgres')] },
     { cashes: [money(150n)] },
     { cashes: [money(-100n), money(200n)] },
     { infos: [jsonb({ a: 1 })] },
@@ -83,17 +89,14 @@ const cases = (
     { raws: [json(3.5)] },
     { raws: [json(null)] },
     { raws: [jsonText('\t{"a": 1, "a": 2}  ')] },
-    { places: ['(1,2)'] },
-    { places: ['(0,0)'] },
-    { places: ['(1,'] },
-    { lsns: ['16/B374D848'] },
-    { lsns: ['0/10'] },
-    { lsns: ['x/1'] },
+    { places: [tid('(1,2)')] },
+    { places: [tid('(0,0)')] },
+    { lsns: [pg_lsn('16/B374D848')] },
+    { lsns: [pg_lsn('0/10')] },
     { marks: [xml('<a>1</a>')] },
     { marks: [xml('text <b/>')] },
-    { snaps: ['5:9:6,7'] },
-    { snaps: ['1:1:'] },
-    { snaps: ['9:5:'] },
+    { snaps: [pg_snapshot('5:9:6,7')] },
+    { snaps: [pg_snapshot('1:1:')] },
     { meta: { doc: tsvector('a b'), cash: money(100n) } },
     { meta: { doc: tsvector('a b c'), cash: money(100n) } },
     { meta: { doc: tsvector('a'), cash: money(-100n) } },
@@ -102,21 +105,18 @@ const cases = (
     { metas: [{ info: jsonbText(' { "a" : null } ') }] },
     { meta: { doc: tsvector('a'), cash: money(100n), info: jsonbText('[1,  2]') } },
     { metas: [{ cash: money(100n) }] },
-    { span: span('0/10', '0/20') },
-    { span: span('0/10', '2/0') },
-    { span: span('0/20', '0/10') },
-    { span: span('0/10', 'x') },
-    { paths: ['$'] },
-    { paths: [''] },
-    { paths: ['$', '$', '$'] },
-    // The project declares no collation, which like_regex patterns depend on.
-    { paths: ['$.a ? (@ like_regex "(")'] },
-    { paths: ['strict $.a ? (@ like_regex "^b" flag "i")', null] },
+    { span: span(pg_lsn('0/10'), pg_lsn('0/20')) },
+    { span: span(pg_lsn('0/10'), pg_lsn('2/0')) },
+    { span: span(pg_lsn('0/20'), pg_lsn('0/10')) },
+    { paths: [jsonpath('$')] },
+    { paths: [jsonpath('$'), jsonpath('$'), jsonpath('$')] },
+    { paths: [jsonpath('strict $.a ? (@ like_regex "^b" flag "i")'), null] },
   ]
 }
 
 let root: string
 let made: Awaited<ReturnType<typeof publicValueConstructors>>
+let system: Awaited<ReturnType<typeof publicSystemConstructors>>
 let db: PGlite
 let insertNote: (db: unknown, params: unknown) => Promise<unknown>
 let support: {
@@ -130,6 +130,7 @@ let checks: {
 
 beforeAll(async () => {
   made = await publicValueConstructors()
+  system = await publicSystemConstructors()
   root = await mkdtemp(join(tmpdir(), 'pgsid-container-text-checks-'))
   await mkdir(join(root, 'queries'))
   await writeFile(join(root, 'schema.sql'), schema)
@@ -189,7 +190,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
-    for (const [index, change] of cases(made).entries()) {
+    for (const [index, change] of cases(made, system).entries()) {
       const params = { id: index + 1, ...empty, ...change }
       let calls = 0
       const counted = {
@@ -209,12 +210,16 @@ describe('CHECKs on text-valued elements in public containers', () => {
       if (calls === 0) decided++
       else expect({ shown, calls }).toEqual({ shown, calls: 1 })
     }
-    // CHECK violations and malformed element text are decided before the server; ACL
+    // CHECK violations are decided before the server; ACL
     // input reads roles.
-    expect(decided).toBeGreaterThanOrEqual(19)
+    expect(decided).toBeGreaterThanOrEqual(16)
   })
 
-  it('refuses a text that is no document where its value is made', async () => {
+  it('refuses a text that is no value of a type where its value is made', async () => {
+    await expectRefusedAsServer(db, 'tid', system.tid, ['(1,'])
+    await expectRefusedAsServer(db, 'pg_lsn', system.pg_lsn, ['x/1'])
+    await expectRefusedAsServer(db, 'pg_snapshot', system.pg_snapshot, ['9:5:'])
+    await expectRefusedAsServer(db, 'jsonpath', system.jsonpath, ['', '$.a ? (@ like_regex "(")'])
     await expectRefusedAsServer(db, 'jsonb', made.jsonbText, ['{"a": '])
     await expectRefusedAsServer(db, 'json', made.jsonText, ['{"a" 1}'])
   })
@@ -264,10 +269,9 @@ describe('CHECKs on text-valued elements in public containers', () => {
       ok: true,
       value: false,
     })
-    // The server rejects an empty JSON path before the check is reached.
-    expect(result({ paths: [''] }, 'few_paths')).toMatchObject({
-      ok: false,
-      error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
+    expect(result({ paths: [system.jsonpath('$')] }, 'few_paths')).toEqual({
+      ok: true,
+      value: true,
     })
     for (const [row, constraint] of [
       [{ docs: [1] }, 'short_docs'],
@@ -275,6 +279,8 @@ describe('CHECKs on text-valued elements in public containers', () => {
       [{ marks: ['<a>1</a>'] }, 'document_marks'],
       [{ docs: [{ kind: 'Value', value: { lexemes: [] } }] }, 'short_docs'],
       [{ cashes: [150n] }, 'positive_cashes'],
+      [{ paths: ['$'] }, 'few_paths'],
+      [{ grants: ['=r'] }, 'one_grant'],
       [{ cashes: ['1.50'] }, 'positive_cashes'],
       [{ infos: [{ a: 1n }] }, 'has_a'],
       // A JSON element or field is a value of its type, so a plain value or a look-alike is malformed.

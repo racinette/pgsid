@@ -1,5 +1,6 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
+import { oidAliasTypes } from '../../catalog/oid-alias-constant-storage.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { isRustStd, printRustType, rust, type RustAttribute, type RustType } from './ast.js'
 import { rustFieldName, rustTypeName } from './names.js'
@@ -38,8 +39,6 @@ const builtin: Readonly<Record<string, RustType>> = {
   bpchar: rust.std('String'),
   name: rust.std('String'),
   bytea: rust.vec(rust.path('u8')),
-  int2vector: rust.vec(rust.path('i16')),
-  oidvector: rust.vec(rust.path('u32')),
 }
 const values: Readonly<Record<string, string>> = {
   numeric: 'Numeric',
@@ -61,8 +60,10 @@ const values: Readonly<Record<string, string>> = {
   char: 'Char',
   tid: 'Tid',
   pg_lsn: 'PgLsn',
-  pg_snapshot: 'Snapshot',
-  txid_snapshot: 'Snapshot',
+  pg_snapshot: 'PgSnapshot',
+  txid_snapshot: 'TxidSnapshot',
+  int2vector: 'Int2vector',
+  oidvector: 'Oidvector',
   inet: 'Inet',
   cidr: 'Cidr',
   macaddr: 'Macaddr',
@@ -77,17 +78,17 @@ const values: Readonly<Record<string, string>> = {
   tsquery: 'Tsquery',
   aclitem: 'Aclitem',
   refcursor: 'Refcursor',
-  regproc: 'OidAlias',
-  regprocedure: 'OidAlias',
-  regoper: 'OidAlias',
-  regoperator: 'OidAlias',
-  regclass: 'OidAlias',
-  regtype: 'OidAlias',
-  regconfig: 'OidAlias',
-  regdictionary: 'OidAlias',
-  regnamespace: 'OidAlias',
-  regrole: 'OidAlias',
-  regcollation: 'OidAlias',
+  regproc: 'Regproc',
+  regprocedure: 'Regprocedure',
+  regoper: 'Regoper',
+  regoperator: 'Regoperator',
+  regclass: 'Regclass',
+  regtype: 'Regtype',
+  regconfig: 'Regconfig',
+  regdictionary: 'Regdictionary',
+  regnamespace: 'Regnamespace',
+  regrole: 'Regrole',
+  regcollation: 'Regcollation',
   date: 'Date',
   timestamp: 'Timestamp',
   timestamptz: 'Timestamptz',
@@ -114,7 +115,6 @@ export const rustCopyValues: ReadonlySet<string> = new Set([
   'Char',
   'Tid',
   'PgLsn',
-  'OidAlias',
   'Point',
   'Line',
   'Lseg',
@@ -295,7 +295,8 @@ export const rustCompositeType = (
     : rustRowType(schema, name, context)
 
 // The values without a `PartialEq`: the server has no equality of a geometric type that is the
-// values' own, it calls two queries equal that differ, and has none of xml or json.
+// values' own, it calls two queries equal that differ, and has none of xml, json, a jsonpath, a snapshot
+// or a refcursor. That of an object's alias and of an aclitem compares identifiers the values may lack.
 const unequalValues: ReadonlySet<string> = new Set([
   'point',
   'line',
@@ -307,6 +308,12 @@ const unequalValues: ReadonlySet<string> = new Set([
   'tsquery',
   'xml',
   'json',
+  'jsonpath',
+  'pg_snapshot',
+  'txid_snapshot',
+  'refcursor',
+  'aclitem',
+  ...oidAliasTypes.map((type) => type.slice('pg_catalog.'.length)),
 ])
 
 /** The derive attribute of a generated type, without `PartialEq` where a type it holds has none. */
@@ -443,7 +450,15 @@ export const rustDeclaredMultirangeReached = (
   )
 
 // The values that carry settings of the server, which the client gives as it reads them.
-const carryingValues: ReadonlySet<string> = new Set(['tsvector', 'tsquery', 'xml', 'json', 'jsonb'])
+const carryingValues: ReadonlySet<string> = new Set([
+  'tsvector',
+  'tsquery',
+  'xml',
+  'json',
+  'jsonb',
+  'jsonpath',
+  'aclitem',
+])
 
 /** Whether a value of the type is or holds one that carries settings of the server. */
 export const rustEncodedReached = (

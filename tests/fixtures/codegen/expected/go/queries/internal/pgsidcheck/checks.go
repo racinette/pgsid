@@ -1924,6 +1924,7 @@ const (
 	checkBothEncodings  = "the client and server encodings, which are not known to be UTF8"
 	checkXMLOption      = "the xmloption of the session, which is not known"
 	checkServerStack    = "the stack of the server"
+	checkServerCatalog  = "the catalog of the server and the search_path of the session, which tell the object a name is of"
 	checkXMLLibrary     = "the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark"
 )
 

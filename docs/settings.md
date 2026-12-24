@@ -126,7 +126,7 @@ gives them.
   functions, trigonometry, numeric logarithms near a rounding boundary, and the
   magnitude of byte-comparison results.
 - `identifierInput`: how the server's C library reads the text of an `oid`,
-  `xid`, `cid` or `xid8`, of three parts. `binaryPrefix` is whether `0b` begins a
+  `xid`, `cid`, `xid8`, `tid` or `oidvector`, of three parts. `binaryPrefix` is whether `0b` begins a
   binary number, as with recent releases of glibc. `bareHexPrefix` is whether
   `0x` with no digit after it is zero, as in PGlite, or an error. `longBits` is
   `64` or `32`, the width of the C type `long`, which decides whether text far

@@ -20,7 +20,6 @@ import {
   arrayElementIdentity,
 } from '../../shared/check-array-types.js'
 import {
-  checkRustTextInput,
   checkRustValueType,
   checkRustValueTypeOrNull,
 } from '../../shared/check-rust-value-types.js'
@@ -37,6 +36,7 @@ import {
   enumType,
   isCatalogVectorType,
   isArrayLikeType,
+  isOidAliasType,
   arrayLikeElementType,
 } from '../../../sql-semantics/expressions.js'
 import {
@@ -47,8 +47,6 @@ import {
   type CatalogRoutedChecks,
 } from '../../../sql-semantics/catalog-checks.js'
 import { unknownRouteMessage } from '../../../sql-semantics/partition-routing.js'
-import type { EvalBoolExpression } from '../../../sql-semantics/check-expressions.js'
-import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
 import {
   checkedRelations,
   domainChecked,
@@ -92,41 +90,6 @@ import { checksSettingReaders, withSettingsParameter } from '../setting-paramete
 import { typescriptEvaluatorModule, typescriptRuntimeHelpersModule } from '../runtime-package.js'
 import { typeName } from '../type-mapping.js'
 import { typescriptSqlRuntime } from './runtime.js'
-
-// A jsonpath parameter reaches the server through jsonpath's input, which needs the evaluator's
-// regular expressions, so a CHECK reads such a column as text and parses it in the expression.
-function publicTextInput(type: string, operand: EvalExpression): EvalExpression | null {
-  return type === 'pg_catalog.jsonpath' ? { kind: 'text-to-json', type, operand } : null
-}
-
-function readPublicText(
-  expression: EvalBoolExpression,
-  columns: ReadonlySet<string>,
-  read: Set<string>,
-): EvalBoolExpression {
-  const visit = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(visit)
-    if (!value || typeof value !== 'object') return value
-    const node = value as Record<string, unknown>
-    const name = node['name'],
-      type = node['type']
-    // Only the group's own columns: CASE operands and other lexical inputs keep their types.
-    if (
-      node['kind'] === 'input' &&
-      typeof name === 'string' &&
-      typeof type === 'string' &&
-      columns.has(name)
-    ) {
-      const parsed = publicTextInput(type, { kind: 'input', type: 'pg_catalog.text', name })
-      if (parsed) {
-        read.add(name)
-        return parsed
-      }
-    }
-    return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, visit(item)]))
-  }
-  return visit(expression) as EvalBoolExpression
-}
 
 // How the server applies a type modifier when it reads a parameter of the type, with the
 // runtime's name for a length coercion.
@@ -222,8 +185,6 @@ export function renderTypescriptSchemaCheckArtifacts(
     // and re-exports them from instead of declaring them.
     resultTypesModuleSpecifier?: string
   } = {},
-  // Set on a second pass when a value holds jsonpath parts, whose input needs the regex engine.
-  regexInputs = false,
   // Extra runtime callables requested by input readers on a second pass.
   callables: readonly string[] = [],
 ): {
@@ -288,17 +249,6 @@ export function renderTypescriptSchemaCheckArtifacts(
     ...catalogGroups.filter((group) => group.kind === 'domain'),
   ]
   if (!groups.length) return { checks: '', rust: null, rustFiles: null, undecidedColumns: [] }
-  const publicText = new Map<(typeof groups)[number], Set<string>>()
-  const groupColumns = (group: (typeof groups)[number]): ReadonlySet<string> =>
-    new Set(
-      group.kind === 'table'
-        ? (tables
-            .find(
-              (table) => table.schema === group.source.schema && table.name === group.source.name,
-            )
-            ?.columns.map((column) => column.name) ?? [])
-        : ['value'],
-    )
   // The dimension counts a group's array input has: a table column's declared ones, else one.
   const columnDimensions = (group: (typeof groups)[number], name: string): readonly number[] => {
     const mapping =
@@ -353,13 +303,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     groups.flatMap((group) =>
       groupEntries.get(group)!.map(({ kind, plan, source }) => ({
         expression: portableCheckAtoms(
-          readPublicText(
-            hasRuntimePlanning(plan)
-              ? (plan.verdictExpression ?? plan.expression)
-              : plan.expression,
-            groupColumns(group),
-            publicText.get(group) ?? publicText.set(group, new Set()).get(group)!,
-          ),
+          hasRuntimePlanning(plan) ? (plan.verdictExpression ?? plan.expression) : plan.expression,
         ),
         ...(hasRuntimePlanning(plan)
           ? { planningExpression: portableCheckAtoms(plan.planningExpression!) }
@@ -374,10 +318,9 @@ export function renderTypescriptSchemaCheckArtifacts(
       })),
     ),
     options.executionContext,
-    regexInputs,
+    false,
     callables,
   )
-  let jsonpathReached = false
   const readCallables = new Set<string>()
   let rustIndex = 0
   // The settings a check reads, which it is passed as arguments.
@@ -492,10 +435,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustText',
     'checkRustName',
     'checkRustRefcursor',
-    'checkRustTypeText',
     'checkRustJson',
     'checkRustJsonb',
-    'checkRustInternalChar',
     'checkRustEnum',
     'checkRustTsvector',
     'checkRustTsquery',
@@ -539,6 +480,15 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustTsvector',
     'checkRustTsquery',
     'checkRustXml',
+    'checkRustJsonpath',
+    'checkRustAclitem',
+    'checkRustPgLsn',
+    'checkRustTid',
+    'checkRustPgSnapshot',
+    'checkRustTxidSnapshot',
+    'checkRustInt2vector',
+    'checkRustOidvector',
+    'checkRustOidAlias',
     'checkRustPath',
     'checkRustPolygon',
     'checkRustXid',
@@ -558,7 +508,6 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustName',
     'checkRustRefcursor',
     'checkRustText',
-    'checkRustTypeText',
     'checkRustBytea',
     'checkRustArrayColumn',
     'checkRustCompositeColumn',
@@ -669,71 +618,41 @@ export function renderTypescriptSchemaCheckArtifacts(
     })
     return name
   }
-  // A column, element or field of a type sent as text is read through that type's input
-  // function, with the server settings the caller gives.
-  const textConverter = (type: string): string | null => {
-    // An xml value is one its text was read into already, which only the session's option may refuse.
-    if (type === 'pg_catalog.xml')
-      return defineConverter('xml', 'checkRustXmlInput', 'XmlValue', () =>
-        helperCall('checkRustXml', [
+  // The types whose adapter answers other than the value read alone: with the encodings its text is
+  // converted by, or with settings its input reads.
+  const typeAdapters: Readonly<
+    Record<string, { adapter: string; encodings?: true; settings?: readonly SettingName[] }>
+  > = {
+    'pg_catalog.xml': { adapter: 'Xml', encodings: true, settings: ['xml_option'] },
+    'pg_catalog.jsonpath': { adapter: 'Jsonpath', encodings: true },
+    'pg_catalog.aclitem': { adapter: 'Aclitem', encodings: true, settings: ['identifier_limit'] },
+    'pg_catalog.pg_lsn': { adapter: 'PgLsn' },
+    'pg_catalog.tid': { adapter: 'Tid' },
+    'pg_catalog.pg_snapshot': { adapter: 'PgSnapshot' },
+    'pg_catalog.txid_snapshot': { adapter: 'TxidSnapshot' },
+    'pg_catalog.int2vector': { adapter: 'Int2vector' },
+    'pg_catalog.oidvector': { adapter: 'Oidvector' },
+  }
+  // A column, element or field of such a type, or of an object's alias, is read by its value.
+  const valueConverter = (type: string): string | null => {
+    const alias = isOidAliasType(type)
+    const reader = alias
+      ? { adapter: 'OidAlias', encodings: true, settings: ['identifier_input'] as const }
+      : typeAdapters[type]
+    if (!reader) return null
+    return defineConverter(
+      `value\0${type}`,
+      `checkRust${reader.adapter}Input`,
+      checkRustValueType(type),
+      () =>
+        helperCall(`checkRust${reader.adapter}`, [
           oneFieldRow(),
           identifier('name'),
-          ...textEncoding(),
-          ...settingReferences(['xml_option']),
+          ...(alias ? [factory.createStringLiteral(type.slice('pg_catalog.'.length))] : []),
+          ...(reader.encodings ? textEncoding() : []),
+          ...settingReferences(reader.settings ?? []),
         ]),
-      )
-    const text = checkRustTextInput(type)
-    if (!text) return null
-    inputHelpers.add('checkInputText')
-    return defineConverter(`text\0${type}`, 'checkRustTextInput', checkRustValueType(type), () => {
-      const steps = readSteps()
-      return steps.body(
-        runtimeCall(
-          typescriptRuntimeName(text.callable),
-          [
-            steps.value(
-              helperCall('checkRustTypeText', [
-                oneFieldRow(),
-                identifier('name'),
-                ...textEncoding(),
-              ]),
-            ),
-            ...text.args.map((arg) =>
-              typeof arg === 'object'
-                ? settingReferences([arg.setting])[0]!
-                : typeof arg === 'boolean'
-                  ? arg
-                    ? factory.createTrue()
-                    : factory.createFalse()
-                  : numberLiteral(arg),
-            ),
-          ],
-          text.module === 'runtime' ? '_checkRustRuntime' : '_checkRustOperations',
-        ),
-      )
-    })
-  }
-  const jsonpathConverter = (): string => {
-    inputHelpers.add('checkInputText')
-    return defineConverter('jsonpath', 'checkRustTextInput', 'JsonpathValue', () => {
-      const steps = readSteps()
-      return steps.body(
-        runtimeCall(
-          typescriptRuntimeName('jsonpath_from_text'),
-          [
-            steps.value(
-              helperCall('checkRustTypeText', [
-                oneFieldRow(),
-                identifier('name'),
-                ...textEncoding(),
-              ]),
-            ),
-            ...settingReferences(['default_collation_c', 'server_utf8']),
-          ],
-          '_checkRustOperations',
-        ),
-      )
-    })
+    )
   }
   const undecided = (name: string): boolean => name.startsWith('checkRustUnsupported')
   // A field's type modifier applies as the server applies it reading the field: through the type's
@@ -773,19 +692,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     }
     const element = (prefix: string, adapter: string, extra: ts.Expression[] = []) =>
       wrap(prefix, helperCall(adapter, [oneFieldRow(), identifier('name'), ...extra]))
-    // jsonpath's input compiles like_regex patterns, so it needs the regex engine in the evaluator.
-    if (type === 'pg_catalog.jsonpath') {
-      if (!rustGroup.requiresRegex) {
-        jsonpathReached = true
-        return null
-      }
-      return wrap(
-        'Jsonpath',
-        helperCall(jsonpathConverter(), [identifier('value'), identifier('name')]),
-      )
-    }
-    // A value sent as text goes through its type's input, as array input reads each element.
-    const text = textConverter(type)
+    const text = valueConverter(type)
     if (text)
       return wrap(
         valueType.slice(0, -'Value'.length),
@@ -818,8 +725,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         textEncoding(),
       )
     if (valueType === 'OidValue' && type === 'pg_catalog.oid') return element('Oid', 'checkRustOid')
-    if (valueType === 'InternalCharValue')
-      return element('InternalChar', 'checkRustInternalChar', textEncoding())
+    if (valueType === 'InternalCharValue') return element('InternalChar', 'checkRustInternalChar')
     if (valueType === 'EnumValue') {
       const [schema, enumName] = JSON.parse(type.slice('enum:'.length)) as [string, string]
       const labels = options.enums?.find(
@@ -1157,13 +1063,10 @@ export function renderTypescriptSchemaCheckArtifacts(
         const read = (item: (typeof prepared.inputs)[number]): ts.Expression => {
           if (!checkRustReadTypes.has(item.rustType))
             throw new Error(`Unsupported TypeScript Rust CHECK input: ${item.rustType}`)
-          const textRead = !item.nullness && publicText.get(group)?.has(item.name)
           const textInput =
-            item.nullness ||
-            textRead ||
-            (isArrayLikeType(item.type) && !isCatalogVectorType(item.type))
+            item.nullness || (isArrayLikeType(item.type) && !isCatalogVectorType(item.type))
               ? null
-              : textConverter(item.type)
+              : valueConverter(item.type)
           if (textInput) {
             rustInputAdapters.add(textInput)
             return helperCall(textInput, [
@@ -1172,7 +1075,6 @@ export function renderTypescriptSchemaCheckArtifacts(
             ])
           }
           if (
-            !textRead &&
             [
               'XmlValue',
               'JsonpathValue',
@@ -1182,7 +1084,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               'AclitemValue',
             ].includes(item.rustType)
           )
-            throw new Error(`CHECK input ${item.name} of ${item.type} must read its public text`)
+            throw new Error(`CHECK input ${item.name} of ${item.type} has no adapter of its own`)
           if (
             (isArrayLikeType(item.type) && !isCatalogVectorType(item.type)) ||
             item.rustType === 'CompositeValue'
@@ -1211,9 +1113,8 @@ export function renderTypescriptSchemaCheckArtifacts(
               identifier(columnConverter(item, convert)),
             ])
           }
-          const helper = textRead
-            ? 'checkRustTypeText'
-            : item.rustType === 'MultirangeValue'
+          const helper =
+            item.rustType === 'MultirangeValue'
               ? 'checkRustMultirangeColumn'
               : item.rustType === 'RangeValue'
                 ? 'checkRustRangeColumn'
@@ -2166,18 +2067,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     const typeMod = inputTypeMod(group, column.name)
     const steps = readSteps()
     let rawExpr: ts.Expression | null = null
-    if (type === 'pg_catalog.jsonpath') {
-      if (!rustGroup.requiresRegex) {
-        jsonpathReached = true
-        return unsupported()
-      }
-      const conv = jsonpathConverter()
-      rustInputAdapters.add(conv)
-      rawExpr = helperCall(conv, [
-        runtimeCall('get', [row, factory.createStringLiteral(column.name)], 'Reflect'),
-        factory.createStringLiteral(column.name),
-      ])
-    } else if (isArrayLikeType(type) && !isCatalogVectorType(type)) {
+    if (isArrayLikeType(type) && !isCatalogVectorType(type)) {
       const convert = arrayConverter(type, columnDimensions(group, column.name), typeMod)
       rustInputAdapters.add('checkRustArrayColumn')
       rustInputAdapters.add(convert)
@@ -2207,10 +2097,10 @@ export function renderTypescriptSchemaCheckArtifacts(
         identifier(convert),
       ])
     } else {
-      const textConv = textConverter(type)
-      if (textConv) {
-        rustInputAdapters.add(textConv)
-        rawExpr = helperCall(textConv, [
+      const valueConv = valueConverter(type)
+      if (valueConv) {
+        rustInputAdapters.add(valueConv)
+        rawExpr = helperCall(valueConv, [
           runtimeCall('get', [row, factory.createStringLiteral(column.name)], 'Reflect'),
           factory.createStringLiteral(column.name),
         ])
@@ -2387,6 +2277,14 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustTextSearch',
         '_checkRustXmlCodec',
         '_checkRustJsonCodec',
+        '_checkRustJsonpathCodec',
+        '_checkRustAclitemCodec',
+        '_checkRustPositions',
+        '_checkRustChar',
+        '_checkRustSnapshots',
+        '_checkRustRefcursorCodec',
+        '_checkRustVectors',
+        '_checkRustOidAliases',
       ].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
@@ -2407,13 +2305,12 @@ export function renderTypescriptSchemaCheckArtifacts(
     (name) =>
       name.startsWith('sql__') && available && !available.has(name) && !callables.includes(name),
   )
-  if (reachedDomains.size || (jsonpathReached && !regexInputs) || missingCallables.length)
+  if (reachedDomains.size || missingCallables.length)
     return renderTypescriptSchemaCheckArtifacts(
       tables,
       domains,
       [...selectedDomains, ...reachedDomains],
       options,
-      regexInputs || jsonpathReached,
       [...callables, ...new Set(missingCallables)],
     )
   const rustParts: CheckRustParts | null = rustGroupParts
@@ -2840,6 +2737,14 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustTextSearch', typescriptRuntimeHelpersModule('text-search-codec')],
               ['_checkRustXmlCodec', typescriptRuntimeHelpersModule('xml-codec')],
               ['_checkRustJsonCodec', typescriptRuntimeHelpersModule('json-codec')],
+              ['_checkRustJsonpathCodec', typescriptRuntimeHelpersModule('jsonpath-codec')],
+              ['_checkRustAclitemCodec', typescriptRuntimeHelpersModule('aclitem-codec')],
+              ['_checkRustPositions', typescriptRuntimeHelpersModule('position-codec')],
+              ['_checkRustChar', typescriptRuntimeHelpersModule('char-codec')],
+              ['_checkRustSnapshots', typescriptRuntimeHelpersModule('snapshot-codec')],
+              ['_checkRustRefcursorCodec', typescriptRuntimeHelpersModule('refcursor-codec')],
+              ['_checkRustVectors', typescriptRuntimeHelpersModule('vector-codec')],
+              ['_checkRustOidAliases', typescriptRuntimeHelpersModule('oid-alias-codec')],
             ] as const
           )
             .filter(([module]) => runtimeModules.has(module))
@@ -3039,21 +2944,89 @@ function checkRustCid(row: object, name: string): _checkRust.CidValue | CheckRea
   const read = checkRustUnsigned32(value, name, 'cid')
   return read instanceof CheckReadFault ? read : _checkRust.makeCidValue(read)
 }
-function checkRustInternalChar(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.InternalCharValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+// A byte, a log position, a row's place, a snapshot and a vector are read as a uuid is, by their payloads.
+function checkRustInternalChar(row: object, name: string): _checkRust.InternalCharValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.internalCharUnknown()
   if (value === null) return _checkRust.internalCharNull()
-  if (typeof value !== 'string') return checkRustInvalid(name)
-  if (value.includes(String.fromCharCode(0)) || checkRustLoneSurrogate(value)) return checkRustMalformed(name)
-  // Another server encoding stores a non-ASCII character's first byte differently.
-  const refused = checkRustTextRefusal(value, name, clientUtf8, serverUtf8)
+  if (_checkRustChar.isChar(value)) return _checkRustChar.wrapChar(value)
+  return checkRustInvalid(name)
+}
+function checkRustPgLsn(row: object, name: string): _checkRust.PgLsnValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.pgLsnUnknown()
+  if (value === null) return _checkRust.pgLsnNull()
+  if (_checkRustPositions.isPgLsn(value)) return _checkRustPositions.wrapPgLsn(value)
+  return checkRustInvalid(name)
+}
+function checkRustTid(row: object, name: string): _checkRust.TidValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.tidUnknown()
+  if (value === null) return _checkRust.tidNull()
+  if (_checkRustPositions.isTid(value)) return _checkRustPositions.wrapTid(value)
+  return checkRustInvalid(name)
+}
+function checkRustPgSnapshot(row: object, name: string): _checkRust.SnapshotValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.snapshotUnknown()
+  if (value === null) return _checkRust.snapshotNull()
+  if (_checkRustSnapshots.isPgSnapshot(value)) return _checkRustSnapshots.wrapSnapshot(value)
+  return checkRustInvalid(name)
+}
+function checkRustTxidSnapshot(row: object, name: string): _checkRust.SnapshotValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.snapshotUnknown()
+  if (value === null) return _checkRust.snapshotNull()
+  if (_checkRustSnapshots.isTxidSnapshot(value)) return _checkRustSnapshots.wrapSnapshot(value)
+  return checkRustInvalid(name)
+}
+function checkRustInt2vector(row: object, name: string): _checkRust.ArrayValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.arrayUnknown()
+  if (value === null) return _checkRust.arrayNull()
+  if (_checkRustVectors.isInt2vector(value)) return _checkRustVectors.wrapVector(value)
+  return checkRustInvalid(name)
+}
+function checkRustOidvector(row: object, name: string): _checkRust.ArrayValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.arrayUnknown()
+  if (value === null) return _checkRust.arrayNull()
+  if (_checkRustVectors.isOidvector(value)) return _checkRustVectors.wrapVector(value)
+  return checkRustInvalid(name)
+}
+// An alias that holds an OID is read as it. One that holds a name is refused where no object can have it,
+// and is left to the server otherwise.
+function checkRustOidAlias(row: object, name: string, type: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1', identifierInput: number): _checkRust.OidValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.oidUnknown()
+  if (value === null) return _checkRust.oidNull()
+  if (!_checkRustOidAliases.isOidAliasOf(value, type)) return checkRustInvalid(name)
+  if (checkRustLoneSurrogate(value.toString())) return checkRustMalformed(name)
+  const refused = checkRustTextRefusal(value.toString(), name, clientUtf8, serverEncoding)
   if (refused) return refused
-  const bytes = new TextEncoder().encode(value)
-  // charin: a four-byte \\ooo escape names one byte; otherwise the first byte, or 0 when empty.
-  const octal = (byte: number) => byte >= 48 && byte <= 55
-  if (bytes.length === 4 && bytes[0] === 92 && octal(bytes[1]!) && octal(bytes[2]!) && octal(bytes[3]!))
-    return _checkRust.makeInternalCharValue((((bytes[1]! - 48) << 6) + ((bytes[2]! - 48) << 3) + (bytes[3]! - 48)) & 255)
-  return _checkRust.makeInternalCharValue(bytes[0] ?? 0)
+  const read = _checkRustOidAliases.wrapOidAlias(value, identifierInput)
+  if (read.kind !== 'Unknown') return read
+  return new CheckReadFault({ kind: 'database', waits: [], message: "Which object the value given for " + name + " names is known to the server alone, by its catalog and the session's search_path." }, name)
+}
+// A jsonpath is sent as its text and read by its payload, and beyond ASCII by the encoding as a document
+// is.
+function checkRustJsonpath(row: object, name: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.JsonpathValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.jsonpathUnknown()
+  if (value === null) return _checkRust.jsonpathNull()
+  if (!_checkRustJsonpathCodec.isJsonpath(value)) return checkRustInvalid(name)
+  return checkRustTextRefusal(value.toString(), name, clientUtf8, checkRustCarriedEncoding(serverEncoding, _checkRustJsonpathCodec.jsonpathEncoding(value))) ?? _checkRustJsonpathCodec.wrapJsonpath(value)
+}
+// An aclitem is sent as its text, which the server's input reads, under the settings of the check and,
+// where they have no encoding, the one the value carries.
+function checkRustAclitem(row: object, name: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1', identifierLimit: number): _checkRust.AclitemValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.aclitemUnknown()
+  if (value === null) return _checkRust.aclitemNull()
+  if (!_checkRustAclitemCodec.isAclitem(value)) return checkRustInvalid(name)
+  if (checkRustLoneSurrogate(value.toString())) return checkRustMalformed(name)
+  const encoding = checkRustCarriedEncoding(serverEncoding, _checkRustAclitemCodec.aclitemEncoding(value))
+  return checkRustTextRefusal(value.toString(), name, clientUtf8, encoding) ?? _checkRustAclitemCodec.wrapAclitemUnder(value, identifierLimit, encoding)
 }
 function checkRustRangeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.RangeValue | CheckReadFault): _checkRust.RangeValue | CheckReadFault {
   const value = Reflect.get(row, name)
@@ -3512,12 +3485,12 @@ function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf
   return checkRustTextRefusal(raw, name, clientUtf8, serverUtf8) ?? _checkRust.makeNameTextValue(raw)
 }
 function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
-  if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
-  const raw = Reflect.get(row, name)
-  if (raw === null) return _checkRust.textNull()
-  if (typeof raw !== 'string') return checkRustInvalid(name)
-  if (checkRustLoneSurrogate(raw)) return checkRustMalformed(name)
-  return checkRustTextRefusal(raw, name, clientUtf8, serverUtf8) ?? _checkRust.makeRefcursorTextValue(raw)
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.textUnknown()
+  if (value === null) return _checkRust.textNull()
+  if (!_checkRustRefcursorCodec.isRefcursor(value)) return checkRustInvalid(name)
+  if (checkRustLoneSurrogate(value.name)) return checkRustMalformed(name)
+  return checkRustTextRefusal(value.name, name, clientUtf8, serverUtf8) ?? _checkRust.makeRefcursorTextValue(value.name)
 }
 function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
   const input = checkInputText(row, name)
@@ -3565,14 +3538,6 @@ function checkRustXml(row: object, name: string, clientUtf8: boolean, serverEnco
 }
 function checkRustCarriedEncoding(serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1', carried: { readonly value: 'UTF8' | 'SQL_ASCII' | 'LATIN1' } | undefined): boolean | 'SQL_ASCII' | 'LATIN1' {
   return serverEncoding !== false || carried === undefined ? serverEncoding : carried.value === 'UTF8' ? true : carried.value
-}
-// Text another type's input reads, which holds no lone surrogate, refused as any text sent is.
-function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
-  const input = checkInputText(row, name)
-  if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
-  if (input.value === null) return _checkRust.textNull()
-  if (checkRustLoneSurrogate(input.value)) return checkRustMalformed(name)
-  return checkRustTextRefusal(input.value, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(input.value)
 }
 // A json or jsonb value is sent as its text and read by the document it holds, which is read of a text
 // the server sent once. A document may be nested deeper than the server's stack lets it read.

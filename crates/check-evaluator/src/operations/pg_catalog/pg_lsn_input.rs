@@ -1,3 +1,4 @@
+const PG_LSN_INVALID_PARAMETER: u32 = 3452619;
 
 pub fn pg_lsn_from_text(input: TextValue) -> PgLsnValue {
     let mut unresolved_flavor: i32 = 0;
@@ -31,4 +32,13 @@ pub fn pg_lsn_from_text(input: TextValue) -> PgLsnValue {
         return make_pg_lsn_bits(integer_bits_value(IntegerBits { high: high, low: low }));
     };
     pg_lsn_unresolved(unresolved_flavor)
+}
+
+// The position a number's decimal text gives, refused as pg_lsn(numeric) refuses it.
+pub fn pg_lsn_from_integer_text(text: &str) -> PgLsnValue {
+    let number = read_identifier_number(text);
+    if number.integer == false || number.overflow || number.negative {
+        return PgLsnValue::Error(make_sql_error_message(PG_LSN_INVALID_PARAMETER, "pg_lsn out of range"));
+    };
+    make_pg_lsn_bits(xid8_word_bits(number.high, number.low))
 }

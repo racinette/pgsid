@@ -2,10 +2,10 @@
 //! and cannot fail: the evaluator holds only values of the type.
 
 use crate::evaluator::checkruntime::{
-    BitPayload, BoxPayload, CirclePayload, IntervalPayload, JsonPayload, JsonbPayload, LinePayload, LsegPayload, MacAddress, NetworkAddress, NumericVar, PathPayload,
-    PointPayload, PolygonPayload, TimetzPayload, TsqueryPayload, TsvectorPayload, Uuid as UuidPayload,
+    ArrayPayload, BitPayload, BoxPayload, CirclePayload, IntervalPayload, JsonPayload, JsonbPayload, JsonpathPayload, LinePayload, LsegPayload, MacAddress, NetworkAddress, NumericVar, PathPayload,
+    PointPayload, PolygonPayload, SnapshotPayload, TimetzPayload, TsqueryPayload, TsvectorPayload, Uuid as UuidPayload,
 };
-use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Json, Jsonb, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, Uuid, Varbit, Xid, Xid8, Xml};
+use crate::{Bit, Box as PgBox, Char, Cid, Cidr, Circle, Date, Inet, Int2vector, Interval, Json, Jsonb, Jsonpath, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Oidvector, Path, PgLsn, PgSnapshot, Point, Polygon, Tid, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, TxidSnapshot, Uuid, Varbit, Xid, Xid8, Xml};
 
 pub fn boolean(payload: bool) -> bool {
     payload
@@ -128,4 +128,29 @@ pub fn xml(payload: String) -> Xml {
 }
 pub fn uuid(payload: UuidPayload) -> Uuid {
     Uuid::of_payload(payload)
+}
+pub fn pg_lsn(payload: i64) -> PgLsn {
+    PgLsn::from_u64(payload as u64)
+}
+pub fn tid(payload: i64) -> Tid {
+    Tid::of_payload(payload)
+}
+/// The evaluator holds a byte in a 32-bit integer.
+pub fn internal_char(payload: i32) -> Char {
+    Char::new(payload as u8)
+}
+pub fn pg_snapshot(payload: SnapshotPayload) -> PgSnapshot {
+    PgSnapshot::of_payload(payload)
+}
+pub fn txid_snapshot(payload: SnapshotPayload) -> TxidSnapshot {
+    TxidSnapshot::of_payload(payload)
+}
+pub fn int2vector(payload: ArrayPayload) -> Int2vector {
+    Int2vector::of_payload(payload)
+}
+pub fn oidvector(payload: ArrayPayload) -> Oidvector {
+    Oidvector::of_payload(payload)
+}
+pub fn jsonpath(payload: JsonpathPayload) -> Jsonpath {
+    Jsonpath::of_payload(payload)
 }

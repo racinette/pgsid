@@ -12,7 +12,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
-import { publicValueConstructors } from './public-value-constructors.js'
+import { publicSystemConstructors, publicValueConstructors } from './public-value-constructors.js'
 import {
   goSettings,
   pgliteSettings,
@@ -83,6 +83,13 @@ const expressions: Record<string, string> = {
   Prices: '@amounts::money[]',
   Zoned: "@at::timetz + interval '1 hour'",
   Logged: '@lsn::pg_lsn + 16',
+  Byte: '@b::"char"',
+  Tuple: '@t::tid',
+  Snapped: '@s::pg_snapshot',
+  Txids: '@s::txid_snapshot',
+  Keys: '@v::int2vector',
+  TypeIds: '@v::oidvector',
+  Portal: '@c::refcursor',
   Member: '@n::integer IN (VALUES (1), (2), (@m::integer))',
   Existing: 'EXISTS (SELECT 1 WHERE @n::integer > 0)',
   Single: '(SELECT x * @n::integer FROM (VALUES (1), (2)) v(x) WHERE x > @m::integer)',
@@ -178,6 +185,7 @@ let tsvector: Awaited<ReturnType<typeof publicValueConstructors>>['tsvector']
 let tsquery: Awaited<ReturnType<typeof publicValueConstructors>>['tsquery']
 let xml: Awaited<ReturnType<typeof publicValueConstructors>>['xml']
 let json: (text: string) => unknown
+let system: Awaited<ReturnType<typeof publicSystemConstructors>>
 let queryable: unknown
 let UnansweredError: new (...args: never[]) => Error
 let described: Record<string, unknown>
@@ -276,6 +284,7 @@ sql:
   ;({ date, timestamp, timestamptz, interval, money, tsvector, tsquery, xml } =
     await publicValueConstructors())
   json = (await publicValueConstructors()).jsonbText
+  system = await publicSystemConstructors()
   db = new PGlite()
   await db.exec(schema)
   settings = await pgliteSettings(db)
@@ -415,11 +424,11 @@ describe('expression functions in TypeScript', () => {
     ['Stamp', [{ at: timestamp(0n) }]],
     ['Doubled', [{ span: interval(1, 2, 3000000n) }]],
     ['Bytes', [{ data: new Uint8Array([1, 2, 3]) }]],
-    ['Queried', [{ doc: json('{"a": 1}'), path: '$.a' }]],
-    ['Queried', [{ doc: json('{"a": 1}'), path: '$.a / 0' }]],
-    ['Queried', [{ doc: json('{"a": "x"}'), path: '$.a.datetime()' }]],
-    ['Queried', [{ doc: json('[1, 2]'), path: 'strict $[5]' }]],
-    ['Queried', [{ doc: json('{"a": 1}'), path: '$.a + "x"' }]],
+    ['Queried', [{ doc: json('{"a": 1}'), path: system.jsonpath('$.a') }]],
+    ['Queried', [{ doc: json('{"a": 1}'), path: system.jsonpath('$.a / 0') }]],
+    ['Queried', [{ doc: json('{"a": "x"}'), path: system.jsonpath('$.a.datetime()') }]],
+    ['Queried', [{ doc: json('[1, 2]'), path: system.jsonpath('strict $[5]') }]],
+    ['Queried', [{ doc: json('{"a": 1}'), path: system.jsonpath('$.a + "x"') }]],
     ['Replaced', [{ doc: json('{"a": {"b": 1}}'), v: json('2') }]],
     ['Replaced', [{ doc: json('1'), v: json('2') }]],
     ['Built', [{ n: 1, name: 'one' }]],
@@ -427,13 +436,12 @@ describe('expression functions in TypeScript', () => {
     ['Greeting', [{ name: 'a\u0000b' }]],
     ['Length', [{ name: 'h\u00e9\u0000' }]],
     ['Parsed', [{ text: '4\u00002' }]],
-    ['Path', [{ path: '$.a[*] ? (@ > 1)' }]],
-    ['Path', [{ path: '$.a\u0000' }]],
+    ['Path', [{ path: system.jsonpath('$.a[*] ? (@ > 1)') }]],
     ['Markup', [{ doc: xml('<?xml version="1.0"?><a>h\u00e9llo</a>') }]],
     ['Marked', [{ doc: xml('<?xml version="1.0"?><a/>') }]],
     ['Vector', [{ v: tsvector('h\u00e9llo:2 a:1A') }]],
     ['Searched', [{ q: tsquery('a & h\u00e9llo:*') }]],
-    ['Granted', [{ a: '=r/\u0000postgres' }]],
+    ['Granted', [{ a: system.aclitem('=r/\u0000postgres') }]],
     ['Label', [{ mood: 'calm\u0000' }]],
     ['Unplannable', [{ t: 'abc' }]],
     ['Unplannable', [{ t: 'a\u0000' }]],
@@ -441,7 +449,17 @@ describe('expression functions in TypeScript', () => {
     ['UnplannableSecond', [{ a: 'a\u0000', t: 'ok' }]],
     ['UnplannableSecond', [{ a: 'a', t: 'ok' }]],
     ['Located', [{ x: 1.5, y: -2 }]],
-    ['Logged', [{ lsn: '16/B374D848' }]],
+    ['Logged', [{ lsn: system.pg_lsn('16/B374D848') }]],
+    ['Byte', [{ b: system['"char"']('\\303') }]],
+    ['Byte', [{ b: system['"char"']('') }]],
+    ['Tuple', [{ t: system.tid('(1,7)') }]],
+    ['Snapped', [{ s: system.pg_snapshot('10:20:12,15') }]],
+    ['Txids', [{ s: system.txid_snapshot('10:20:12,15') }]],
+    ['Keys', [{ v: system.int2vector('1 -2') }]],
+    ['Keys', [{ v: system.int2vector('') }]],
+    ['TypeIds', [{ v: system.oidvector('23 4294967295') }]],
+    ['Portal', [{ c: system.refcursor('portal one') }]],
+    ['Portal', [{ c: system.refcursor('a\u0000') }]],
     ['Member', [{ n: 2, m: 5 }]],
     ['Member', [{ n: 5, m: null }]],
     ['Member', [{ n: 3, m: 3 }]],
@@ -540,7 +558,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 118, errors: 40 })
+    expect(outcomes).toEqual({ values: 127, errors: 40 })
   })
   it('types parameters, narrowed outcomes, and per-code SQL errors in TypeScript', async () => {
     await writeFile(
@@ -702,7 +720,7 @@ void numeric
     // The database's roles are none of its settings.
     let thrown: unknown
     try {
-      actual('Granted', [{ a: '=r/postgres' }])
+      actual('Granted', [{ a: system.aclitem('=r/postgres') }])
     } catch (error) {
       thrown = error
     }
@@ -854,7 +872,6 @@ const goCases: [string, (string | null)[]][] = [
   ['Parsed', ['4\u00002']],
   ['Built', ['1', 'o\u0000ne']],
   ['Path', ['$.a[*] ? (@ > 1)']],
-  ['Path', ['$.a\u0000']],
   ['Markup', ['<a>h\u00e9llo</a>']],
   ['Markup', ['<?xml version="1.0"?><a>h\u00e9llo</a>']],
   ['Marked', ['<?xml version="1.0"?><a/>']],
@@ -869,6 +886,16 @@ const goCases: [string, (string | null)[]][] = [
   // Types pgx registers no codec for, which pass through the Go types' text reading and writing.
   ['Zoned', ['10:00:00+02']],
   ['Logged', ['16/B374D848']],
+  ['Byte', ['\\303']],
+  ['Byte', ['']],
+  ['Tuple', ['(1,7)']],
+  ['Snapped', ['10:20:12,15']],
+  ['Txids', ['10:20:12,15']],
+  ['Keys', ['1 -2']],
+  ['Keys', ['']],
+  ['TypeIds', ['23 4294967295']],
+  ['Portal', ['portal one']],
+  ['Portal', ['a\u0000']],
   ['Member', ['2', '5']],
   ['Member', ['5', null]],
   ['Existing', ['1']],
@@ -985,7 +1012,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 119, errors: 39 })
+    expect(outcomes).toEqual({ values: 128, errors: 39 })
     for (const [name, params, code] of goChosen)
       cases.push({
         name,
@@ -1482,8 +1509,6 @@ SELECT now();
 SELECT to_regclass(@name::text)::oid;
 -- name: Padded
 SELECT @code::char(3);
--- name: Letter
-SELECT @letter::"char";
 -- name: Named
 SELECT @name::name;
 -- name: PaddedCode
@@ -1499,7 +1524,6 @@ SELECT twice(@n::integer);
         // them, a domain over one included; a boolean is the one rendered as its output writes it.
         [
           ['Clock', 'it calls a routine that is not immutable'],
-          ['Letter', 'a pg_catalog."char" value\'s cast to text runs'],
           ['Named', "a pg_catalog.name value's cast to text runs"],
           ['Padded', "a pg_catalog.bpchar value's cast to text runs"],
           ['PaddedCode', "a pg_catalog.bpchar value's cast to text runs"],

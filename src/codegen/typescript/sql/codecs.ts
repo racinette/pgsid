@@ -64,6 +64,27 @@ export type TypescriptScalarCodec =
   | 'Tsvector'
   | 'Tsquery'
   | 'Xml'
+  | 'Char'
+  | 'PgLsn'
+  | 'Tid'
+  | 'PgSnapshot'
+  | 'TxidSnapshot'
+  | 'Jsonpath'
+  | 'Refcursor'
+  | 'Int2vector'
+  | 'Oidvector'
+  | 'Aclitem'
+  | 'Regclass'
+  | 'Regcollation'
+  | 'Regconfig'
+  | 'Regdictionary'
+  | 'Regnamespace'
+  | 'Regoper'
+  | 'Regoperator'
+  | 'Regproc'
+  | 'Regprocedure'
+  | 'Regrole'
+  | 'Regtype'
 
 export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, string>> = {
   Bool: 'boolean',
@@ -105,6 +126,27 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Tsvector: '_PgsidPg.Tsvector',
   Tsquery: '_PgsidPg.Tsquery',
   Xml: '_PgsidPg.Xml',
+  Char: '_PgsidPg.Char',
+  PgLsn: '_PgsidPg.PgLsn',
+  Tid: '_PgsidPg.Tid',
+  PgSnapshot: '_PgsidPg.PgSnapshot',
+  TxidSnapshot: '_PgsidPg.TxidSnapshot',
+  Jsonpath: '_PgsidPg.Jsonpath',
+  Refcursor: '_PgsidPg.Refcursor',
+  Int2vector: '_PgsidPg.Int2vector',
+  Oidvector: '_PgsidPg.Oidvector',
+  Aclitem: '_PgsidPg.Aclitem',
+  Regclass: '_PgsidPg.Regclass',
+  Regcollation: '_PgsidPg.Regcollation',
+  Regconfig: '_PgsidPg.Regconfig',
+  Regdictionary: '_PgsidPg.Regdictionary',
+  Regnamespace: '_PgsidPg.Regnamespace',
+  Regoper: '_PgsidPg.Regoper',
+  Regoperator: '_PgsidPg.Regoperator',
+  Regproc: '_PgsidPg.Regproc',
+  Regprocedure: '_PgsidPg.Regprocedure',
+  Regrole: '_PgsidPg.Regrole',
+  Regtype: '_PgsidPg.Regtype',
 }
 
 // The value types generated declarations name are the runtime package's, through the namespace of their
@@ -202,6 +244,27 @@ const builtinCodecs: Readonly<Record<string, TypescriptScalarCodec>> = {
   tsvector: 'Tsvector',
   tsquery: 'Tsquery',
   xml: 'Xml',
+  char: 'Char',
+  pg_lsn: 'PgLsn',
+  tid: 'Tid',
+  pg_snapshot: 'PgSnapshot',
+  txid_snapshot: 'TxidSnapshot',
+  jsonpath: 'Jsonpath',
+  refcursor: 'Refcursor',
+  int2vector: 'Int2vector',
+  oidvector: 'Oidvector',
+  aclitem: 'Aclitem',
+  regclass: 'Regclass',
+  regcollation: 'Regcollation',
+  regconfig: 'Regconfig',
+  regdictionary: 'Regdictionary',
+  regnamespace: 'Regnamespace',
+  regoper: 'Regoper',
+  regoperator: 'Regoperator',
+  regproc: 'Regproc',
+  regprocedure: 'Regprocedure',
+  regrole: 'Regrole',
+  regtype: 'Regtype',
 }
 
 // Long SQL spellings of the temporal types and of varbit name the same built-in types.
@@ -271,9 +334,8 @@ const publicCheckTypes = new Set([
   'xml',
   'json',
   'jsonb',
-  // Types whose public value is the server's text: their CHECK inputs read that text through the
-  // type's own input function.
   'aclitem',
+  'refcursor',
   'pg_lsn',
   'tid',
   'pg_snapshot',
@@ -520,6 +582,15 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   // A document is made by its constructor, or is one the server sent.
   json_in: { kind: 'accepts' },
   jsonb_in: { kind: 'accepts' },
+  // The same of the server's own types but the aliases and aclitem, whose names it alone resolves.
+  charin: { kind: 'accepts' },
+  pg_lsn_in: { kind: 'accepts' },
+  tidin: { kind: 'accepts' },
+  pg_snapshot_in: { kind: 'accepts' },
+  txid_snapshot_in: { kind: 'accepts' },
+  int2vectorin: { kind: 'accepts' },
+  oidvectorin: { kind: 'accepts' },
+  jsonpath_in: { kind: 'accepts' },
 }
 
 export function parameterInputReading(

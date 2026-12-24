@@ -1,5 +1,5 @@
 use pgsid::evaluator::{checkruntime, pg_catalog};
-use pgsid::{Jsonpath, Numeric};
+use pgsid::Numeric;
 
 #[test]
 fn numeric_computes_through_the_evaluator_crate() {
@@ -30,9 +30,4 @@ fn the_evaluator_modules_are_the_evaluator_crates() {
         }
         _ => panic!("numeric addition has no value"),
     }
-}
-
-#[test]
-fn text_values_hold_their_text() {
-    assert_eq!(Jsonpath("$.a".to_owned()).to_string(), "$.a");
 }

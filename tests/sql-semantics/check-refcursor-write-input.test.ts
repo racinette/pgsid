@@ -68,13 +68,13 @@ func (db *recordingCursorDB) Exec(ctx context.Context, sql string, arguments ...
 }
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingCursorDB{};queries:=New(db)
- position:=strings.Repeat("a",256);domainPosition:=schema.NestedCursorEdge(position);wire:=[]byte(position)
+ position:=values.NewRefcursor(strings.Repeat("a",256));domainPosition:=schema.NestedCursorEdge(position);wire:=[]byte(position.Name())
  params:=InsertCursorParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertCursor(context.Background(),params);err!=nil {t.Fatal(err)}
  if db.calls!=1 || len(db.arguments)!=3 || !same(db.arguments[0], params.Position) || !same(db.arguments[1], params.DomainPosition) || !same(db.arguments[2], params.Expected) {t.Fatal("raw cursor parameters changed")}
  wrong:=[]byte("wrong");params.Expected=values.NullFromPtr(&wrong)
  if err:=queries.InsertCursor(context.Background(),params);err==nil || db.calls!=1 {t.Fatal("portable wrong cursor wire reached database",err)}
- params.Expected=values.NullFromPtr(&wire);position=string([]byte{0})
+ params.Expected=values.NullFromPtr(&wire);position=values.NewRefcursor(string([]byte{0}))
  db.failure=errors.New("database cursor encoding rejection")
  if err:=queries.InsertCursor(context.Background(),params);!errors.Is(err,db.failure) || db.calls!=2 {t.Fatal("database rejection lost",err)}
 }
@@ -87,16 +87,16 @@ func resultDecided(check interface{ Result() (values.Null[bool], values.CheckFai
  return failure==nil || sql
 }
 func TestCoercedCursorInputs(t *testing.T) {
- position:="ascii_name";domainPosition:=schema.NestedCursorEdge(position);wire:=[]byte(position)
+ position:=values.NewRefcursor("ascii_name");domainPosition:=schema.NestedCursorEdge(position);wire:=[]byte(position.Name())
  input:=pgsidcheck.PublicCursorWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicCursorWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte("wrong");input.Expected=values.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicCursorWritesChecks(input);err==nil {t.Fatal("wrong cursor bytes accepted")}
  input.Expected=values.KnownCheckValue(wire)
- position="é😀";input.Position=values.KnownCheckValue(position)
+ position=values.NewRefcursor("é😀");input.Position=values.KnownCheckValue(position)
  for _,check:=range checksOf(pgsidcheck.EvaluatePublicCursorWritesChecks(input)) {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("session-dependent cursor wire became definite")}}
  for _,invalid:=range []string{string([]byte{0}),string([]byte{255})} {
-  input.Position=values.KnownCheckValue(invalid)
+  input.Position=values.KnownCheckValue(values.NewRefcursor(invalid))
   for _,check:=range checksOf(pgsidcheck.EvaluatePublicCursorWritesChecks(input)) {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid cursor encoding became definite")}}
  }
  var omitted pgsidcheck.PublicCursorWritesCheckInput;input.Position=omitted.Position

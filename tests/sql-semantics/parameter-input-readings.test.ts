@@ -12,10 +12,11 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
-import { publicValueConstructors } from './public-value-constructors.js'
+import { publicSystemConstructors, publicValueConstructors } from './public-value-constructors.js'
 
 buildTypescriptRuntime()
 const temporal = await publicValueConstructors()
+const lsn = (await publicSystemConstructors()).pg_lsn('0/16')
 const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
   uuid(text: string): Result<object, unknown>
 }
@@ -162,10 +163,9 @@ const both: Case[] = [
     sends: false,
   },
   { column: 'ts', value: null, server: tagShort, sends: false },
-  // A type whose reading the generated code does not port is skipped when a later parameter fails,
-  // and sent when nothing else fails.
-  { column: 'l', value: '0/16', server: tagShort, sends: false },
-  { column: 'l', value: '0/16', a: 'ok', server: 'stored', sends: true },
+  // A WAL location, given a value and NULL.
+  { column: 'l', value: lsn, sent: '0/16', server: tagShort, sends: false },
+  { column: 'l', value: lsn, sent: '0/16', a: 'ok', server: 'stored', sends: true },
   { column: 'l', value: null, server: tagShort, sends: false },
 ]
 // Under declared UTF8 client and server encodings, text beyond ASCII converts.
@@ -295,7 +295,7 @@ const goCase = (
 }
 // pgx sends a Go integer, float and uuid in binary, which their receive functions read whole; an
 // enum's label and text as text; a time as microseconds, which the server checks against its range;
-// a WAL location as text, whose reading the generated code does not port.
+// a WAL location as text.
 const goDeclaredCases = [
   goCase('an integer', 'i4', 'pointer(int32(-5))', false),
   goCase('an identifier', 'o', 'pointer(pgsid.NewOID(4000000000))', false),
@@ -311,9 +311,9 @@ const goDeclaredCases = [
   goCase('a captured label', 'm', 'pointer(public.MoodSad)', false),
   goCase('a time', 'ts', 'pointer(pgsid.MustNewTimestamp(1970, 1, 1, 0, 0, 0, 0))', false),
   goCase('no time', 'ts', '(*pgsid.Timestamp)(nil)', false),
-  goCase('an LSN', 'l', 'pointer("0/16")', false),
-  goCase('an LSN, passing second', 'l', 'pointer("0/16")', true, 'tag("ok")'),
-  goCase('no LSN', 'l', '(*string)(nil)', false),
+  goCase('an LSN', 'l', 'pointer(pgsid.LSNFromUint64(22))', false),
+  goCase('an LSN, passing second', 'l', 'pointer(pgsid.LSNFromUint64(22))', true, 'tag("ok")'),
+  goCase('no LSN', 'l', '(*pgsid.LSN)(nil)', false),
   goCase('text beyond ASCII', 't', 'pointer("é")', false),
   goCase('a domain beyond ASCII', 't', 'pointer("ok")', false, 'tag("éééééééééé")'),
 ].join('\n')

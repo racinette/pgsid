@@ -11,7 +11,8 @@ import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settin
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import { madeOf, publicSystemConstructors } from './public-value-constructors.js'
 // PostgreSQL's own result for each CHECK of a table on one row, the values sent as a query sends
 // them: bytea as bytes, everything else as its text, and null as SQL NULL.
 async function serverResults(
@@ -101,7 +102,8 @@ describe.each(['"char"'] as const)('public %s payloads', (type) => {
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     type Result = CheckResult
-    // A public "char" value is a string read as charin reads it: a four-character backslash
+    const make = (await publicSystemConstructors())[type]
+    // A "char" is made of a text as charin reads it: a four-character backslash
     // escape of three octal digits names one byte, anything else stands for its first byte.
     const text = (byte: number) => '\\' + byte.toString(8).padStart(3, '0')
     const expectedWire = Buffer.from('ff', 'hex')
@@ -112,7 +114,11 @@ describe.each(['"char"'] as const)('public %s payloads', (type) => {
     ): Record<string, Result> =>
       Object.fromEntries(
         generated
-          .evaluatePublicSingleBytePayloadsChecks({ amount, reference, expected })
+          .evaluatePublicSingleBytePayloadsChecks({
+            amount: madeOf(make)(amount),
+            reference: madeOf(make)(reference),
+            expected,
+          })
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     // The same values sent to the server as text decide each check there.
@@ -159,16 +165,17 @@ describe.each(['"char"'] as const)('public %s payloads', (type) => {
           error: expect.objectContaining({ kind: 'database' }),
         })),
       )
-    // Text no driver sends: a NUL, or a lone surrogate, which UTF-8 has no form for.
-    for (const amount of [String.fromCharCode(0), '\uD800'])
+    // A text is not a value.
+    for (const amount of ['a', text(maximum)])
       expect(
-        module.evaluatePublicSingleBytePayloadsChecks({
-          amount,
-          reference: text(maximum),
-          expected: expectedWire,
-        }),
+        () =>
+          module.evaluatePublicSingleBytePayloadsChecks({
+            amount,
+            reference: make(text(maximum)),
+            expected: expectedWire,
+          }),
         JSON.stringify(amount),
-      ).toEqual(malformedInput('amount'))
+      ).toThrow(TypeError)
     for (const amount of [
       1.25,
       maximum,

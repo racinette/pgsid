@@ -13,6 +13,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { madeOf, publicSystemConstructors, type SystemType } from './public-value-constructors.js'
 const failure = (code: string) => ({ kind: 'Error', value: { state: parseInt(code, 36) } })
 describe('public catalog alias payloads', () => {
   let pg: PGlite, directory: string
@@ -99,10 +100,11 @@ describe('public catalog alias payloads', () => {
       }
       return results
     }
+    const constructors = await publicSystemConstructors()
     for (const type of oidAliasTypes) {
       const name = type.slice('pg_catalog.'.length)
       const table = `alias_${name}_payloads`
-      // Catalog aliases are public text, read through the alias's own input function.
+      const make = constructors[name as SystemType]
       const evaluate = (
         amount: unknown,
         reference: unknown = '125',
@@ -111,10 +113,9 @@ describe('public catalog alias payloads', () => {
         Object.fromEntries(
           generated[
             'evaluatePublicAlias' + name[0]!.toUpperCase() + name.slice(1) + 'PayloadsChecks'
-          ]({ amount, reference, expected }).map((c: { constraint: string; result: Result }) => [
-            c.constraint,
-            c.result,
-          ]),
+          ]({ amount: madeOf(make)(amount), reference: madeOf(make)(reference), expected }).map(
+            (c: { constraint: string; result: Result }) => [c.constraint, c.result],
+          ),
         )
       const known = {
         wire: { ok: true, value: true },

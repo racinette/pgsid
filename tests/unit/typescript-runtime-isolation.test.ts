@@ -68,6 +68,23 @@ function loaded(entry: string): { runtime: string[]; other: string[] } {
   return { runtime: runtime.sort(), other }
 }
 
+// In a process of its own: the bundler's messages are not read right in a test's.
+const bundled = (name: string, source: string): string => {
+  writeFileSync(join(project, `${name}.js`), source)
+  const bundler = pathToFileURL(join(repository, 'node_modules/tsup/dist/index.js')).href
+  execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { build } from ${JSON.stringify(bundler)}
+await build({ entry: ['${name}.js'], outDir: 'bundled', format: 'esm', noExternal: [/./], outExtension: () => ({ js: '.mjs' }), config: false, silent: true })`,
+    ],
+    { cwd: project },
+  )
+  return readFileSync(join(project, 'bundled', `${name}.mjs`), 'utf8')
+}
+
 const evaluatorModules = (paths: readonly string[]): string[] =>
   paths.flatMap((path) =>
     path.startsWith('evaluator/') ? [path.slice('evaluator/'.length).replace(/\.js$/u, '.ts')] : [],
@@ -234,7 +251,7 @@ describe('the native values', () => {
     expect(evaluatorModules(runtime).filter((path) => path.startsWith('pg_catalog/'))).toEqual([])
   })
 
-  it('are all one module, which loads every group and the one table a timestamptz text needs, and no part of the root', () => {
+  it('are all one module, which loads every group, the one table a timestamptz text needs and the engine of a path of regular expressions, and no part of the root', () => {
     const { runtime } = loaded(join(built, 'pg/index.js'))
     for (const group of [...groups, 'uuid', 'numeric']) expect(runtime).toContain(`pg/${group}.js`)
     const root = loaded(join(built, 'index.js')).runtime
@@ -248,7 +265,12 @@ describe('the native values', () => {
       tables.filter((table) => loaded(join(built, path)).runtime.includes(table))
     const zones = ['evaluator/pg_catalog/timezone_tables.js']
     expect(tablesOf('index.js')).toEqual([])
-    expect(tablesOf('pg/index.js')).toEqual(zones)
+    // A path made of a text compiles its regular expressions, as the server does.
+    const engine = ['evaluator/regexengine/regex.js']
+    expect(tablesOf('pg/index.js')).toEqual([...zones, ...engine])
+    expect(tablesOf('pg/jsonpath.js')).toEqual(engine)
+    for (const path of ['pg/system.js', 'pg/oid-aliases.js', 'pg/aclitem.js'])
+      expect(tablesOf(path), path).toEqual([])
     expect(tablesOf('pg/timestamptz.js')).toEqual(zones)
     for (const path of ['timestamptz.js', 'timestamptz-codec.js', 'pg/timestamp.js', 'pg/date.js'])
       expect(tablesOf(path), path).toEqual([])
@@ -266,22 +288,6 @@ describe("a schema's constants of its columns", () => {
   })
 
   it('are dropped by a bundler where a program names none, and each apart from the others', () => {
-    // In a process of its own: the bundler's messages are not read right in a test's.
-    const bundled = (name: string, source: string): string => {
-      writeFileSync(join(project, `${name}.js`), source)
-      const bundler = pathToFileURL(join(repository, 'node_modules/tsup/dist/index.js')).href
-      execFileSync(
-        process.execPath,
-        [
-          '--input-type=module',
-          '-e',
-          `import { build } from ${JSON.stringify(bundler)}
-await build({ entry: ['${name}.js'], outDir: 'bundled', format: 'esm', noExternal: [/./], outExtension: () => ({ js: '.mjs' }), config: false, silent: true })`,
-        ],
-        { cwd: project },
-      )
-      return readFileSync(join(project, 'bundled', `${name}.mjs`), 'utf8')
-    }
     const index = JSON.stringify('./types/schema/public/columns.js')
     const unused = bundled('unused', `import * as all from ${index}\nconsole.log('done')\n`)
     expect(unused).toContain('done')
@@ -338,6 +344,28 @@ describe('the uuid', () => {
         'uuid-codec.js',
       ].sort(),
     )
+  })
+})
+
+describe('the values kept as the server sent them', () => {
+  // The evaluator's modules a program that reads a value and sends it on is bundled with.
+  const reading = (name: string, module: string, codecs: readonly string[]): string[] => {
+    const source = `import { ${codecs.flatMap((codec) => [`decode${codec}`, `encode${codec}`]).join(', ')} } from ${JSON.stringify(join(built, module))}
+${codecs.map((codec) => `console.log(encode${codec}(decode${codec}(process.argv[2]), 'value'))`).join('\n')}\n`
+    const bundle = bundled(name, source)
+    for (const codec of codecs) expect(bundle).toContain(`function decode${codec}(`)
+    return [...bundle.matchAll(/^\/\/ .*\/evaluator\/(.*)\.js$/gmu)].map((match) => match[1]!)
+  }
+
+  it.each([
+    ['a path', 'jsonpath-codec.js', ['Jsonpath']],
+    ['snapshots', 'snapshot-codec.js', ['PgSnapshot', 'TxidSnapshot']],
+    ['an access privilege', 'aclitem-codec.js', ['Aclitem']],
+    ["a cursor's name", 'refcursor-codec.js', ['Refcursor']],
+  ])('%s: a program that reads and sends one bundles no parser', (_, module, codecs) => {
+    const modules = reading(`reading-${module.replace('.js', '')}`, module, codecs)
+    expect(modules.filter((path) => path.startsWith('pg_catalog/'))).toEqual([])
+    expect(modules.filter((path) => path.startsWith('regexengine/'))).toEqual([])
   })
 })
 

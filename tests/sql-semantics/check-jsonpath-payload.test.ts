@@ -14,9 +14,14 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import {
+  expectRefusedAsServer,
+  madeOf,
+  publicSystemConstructors,
+} from './public-value-constructors.js'
 
 it('checks public JSONPath graph boundaries and preserves valid coerced values in Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -84,9 +89,13 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
     const build = (source: string) =>
       operations.jsonpathFromCoercedSourceUtf8(runtime.makeTextValue(source))
     type Result = CheckResult
-    // A public jsonpath value is the server's text, read through its input function.
+    const { jsonpath } = await publicSystemConstructors()
     const evaluate = (path: unknown, expected: string | null = '$."a"', bypass = false) =>
-      generated.evaluatePublicPathPayloadsChecks({ path, expected, bypass }) as {
+      generated.evaluatePublicPathPayloadsChecks({
+        path: madeOf(jsonpath)(path),
+        expected,
+        bypass,
+      }) as {
         constraint: string
         result: Result
       }[]
@@ -94,6 +103,15 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       Object.fromEntries(evaluate(path, expected, bypass).map((c) => [c.constraint, c.result]))
     const server = (path: string | null, expected: string | null = '$."a"', bypass = false) =>
       serverCheckResults(pg, 'path_payloads', { path, expected, bypass: String(bypass) })
+    // Of a text the server prints, which its input need not take.
+    const asServer = async (path: string, expected: string) => {
+      const taken = await pg.query('SELECT $1::jsonpath', [path]).then(
+        () => true,
+        () => false,
+      )
+      if (taken) expect(results(path, expected), path).toEqual(await server(path, expected))
+      else await expectRefusedAsServer(pg, 'jsonpath', jsonpath, [path])
+    }
     // The evaluator entries read the path as text, so a failed read is the one state they take
     // that no public value expresses.
     const stored = (path: unknown, expected: string | null = '$."a"', bypass = false) =>
@@ -125,7 +143,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       const storedText = operations.jsonpathFromStoredText(runtime.makeTextValue(expected))
       expect(storedText.kind).toBe('StoredText')
       expect(() => evaluate(storedText, expected)).toThrow(TypeError)
-      expect(results(expected, expected)).toEqual(await server(expected, expected))
+      await asServer(expected, expected)
       await pg.query('INSERT INTO path_payloads VALUES($1::jsonpath,$2,false)', [source, expected])
       await expect(
         pg.query('INSERT INTO path_payloads VALUES($1::jsonpath,$2,false)', [source, 'wrong']),
@@ -140,8 +158,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       ).toThrow(TypeError)
       for (const check of evaluate(source, expected))
         expect(check.result).toEqual({ ok: true, value: true })
-      for (const path of [source, expected])
-        expect(results(path, expected), path).toEqual(await server(path, expected))
+      for (const path of [source, expected]) await asServer(path, expected)
     }
     const invalid: unknown[] = [
       undefined,
@@ -231,8 +248,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
         p.nodes[p.root]!.textStart = 0
         p.nodes[p.root]!.textEnd = p.characters.length
       }, '1')
-    // Only text is a public jsonpath value: a graph, well formed or not, is malformed, as is
-    // text no query can send.
+    // A graph, well formed or not, is no public value, as no text is.
     for (const path of invalid) {
       if (path === undefined) {
         for (const check of evaluate(path))
@@ -241,7 +257,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
             error: expect.objectContaining({ kind: 'database' }),
           })
       } else if (typeof path === 'string') {
-        expect(results(path), path).toEqual(await server(path))
+        await asServer(path, '$."a"')
       } else expect(() => evaluate(path), JSON.stringify(path)).toThrow(TypeError)
     }
     for (const path of [
@@ -251,30 +267,18 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       1,
     ])
       expect(() => evaluate(path), JSON.stringify(path)).toThrow(TypeError)
-    // UTF-8, which drivers send text in, has no lone surrogate.
-    expect(
-      module.evaluatePublicPathPayloadsChecks({ path: '\ud800', expected: '$."a"', bypass: false }),
-    ).toEqual(malformedInput('path'))
-    // The session's UTF8 client encoding refuses a NUL byte before the input reads the text.
-    for (const check of evaluate('\0'))
-      expect(check.result).toEqual({
-        ok: false,
-        error: expect.objectContaining({ kind: 'sql', code: '22021' }),
-      })
-    // Malformed text fails each check reading it with the server's own input error.
-    for (const [path, error] of [
-      ['', '22P02'],
-      ['$.', '42601'],
-      ['$ ? (', '42601'],
-      ['exists ($).type()', '42601'],
-    ]) {
-      for (const check of evaluate(path!))
-        expect(check.result, path).toEqual({
-          ok: false,
-          error: expect.objectContaining({ kind: 'sql', code: error }),
-        })
-      expect(results(path), path).toEqual(await server(path!))
-    }
+    expect(() =>
+      module.evaluatePublicPathPayloadsChecks({ path: '$."a"', expected: '$."a"', bypass: false }),
+    ).toThrow(TypeError)
+    // The constructor refuses malformed text with the error the server's input raises, and a NUL
+    // byte, which no text of the server holds, with the encoding's.
+    await expectRefusedAsServer(pg, 'jsonpath', jsonpath, [
+      '',
+      '$.',
+      '$ ? (',
+      'exists ($).type()',
+      '\0',
+    ])
     for (const outcome of Object.values(
       stored({ kind: 'Error', value: runtime.makeSqlError(parseInt('22012', 36)) }),
     ))

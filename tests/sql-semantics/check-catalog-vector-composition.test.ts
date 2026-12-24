@@ -25,6 +25,11 @@ import { type CheckResult, entryOutcome, resultCode } from '../support/check-ser
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { writeGoModule } from '../support/go-module.js'
 import { evaluating } from './check-evaluations.js'
+import {
+  expectRefusedAsServer,
+  madeOf,
+  publicSystemConstructors,
+} from './public-value-constructors.js'
 
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -390,8 +395,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
         `{input:=publicVectorContextCheckInput{Value:checkKnownValue(${goArray(sample.row.value!)}),Other:checkKnownValue(${goArray(sample.row.other!)}),RecordValue:checkKnownValue(${goRecord(sample.row.record_value!)}),Fallback:checkKnownValue(${goRecord(sample.row.fallback!)}),InputText:checkKnownValue(${scalar('input_text')}),ArrayText:checkKnownValue(${scalar('array_text')}),RecordText:checkKnownValue(${scalar('record_text')}),Mode:checkKnownValue(int32(${scalar('mode')})),ExpectedText:checkKnownValue(${scalar('expected_text')}),ExpectedInt:checkKnownValue(int32(${scalar('expected_int')})),ExpectedBool:checkKnownValue(${scalar('expected_bool')})};before,_:=json.Marshal(input);for _,e:=range func() []checkEvaluation {r, e := evaluatePublicVectorContextChecks(input); if e != nil {return nil}; return r}(){want:="True";if e.Constraint()==${JSON.stringify(sample.name)}{want=${JSON.stringify(state(sample.expected))}};got:="Unknown";if resultDecided(e){if resultCode(e)!=""{got=resultCode(e)}else if !resultValid(e){got="Null"}else if resultTrue(e){got="True"}else{got="False"}};if got!=want{t.Fatal(${JSON.stringify(sample.name)},e.Constraint(),got,want)}};after,_:=json.Marshal(input);if string(before)!=string(after){t.Fatal("mutated public inputs")}}`,
       )
     }
-    // Catalog vectors are public text read through their input functions, and a record of them is
-    // an object of that text. Stored vectors the server cannot print (empty, NULL elements, more
+    // Catalog vectors are values made of their text, and a record of them is an object of those. Stored vectors the server cannot print (empty, NULL elements, more
     // than one dimension) have no public value.
     const vectorText = async (sql: string) =>
       pg.query<{ text: string | null }>(`SELECT (${sql})::text AS text`).then(
@@ -406,10 +410,29 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
     }
     expect(Object.keys(publicVectors).map(Number)).toEqual([0, 1, 2, 3])
     const fallbackPublic = { positions: publicVectors[2]!.value, type_ids: publicVectors[2]!.other }
+    const { int2vector, oidvector } = await publicSystemConstructors()
+    const vectorRecord = (given: unknown): unknown =>
+      typeof given === 'object' && given !== null && 'positions' in given && 'type_ids' in given
+        ? {
+            positions: madeOf(int2vector)(given.positions),
+            type_ids: madeOf(oidvector)(given.type_ids),
+          }
+        : given
+    const vectorRow = (row: Record<string, unknown>) =>
+      Object.fromEntries(
+        Object.entries(row).map(([name, given]) => [
+          name,
+          name === 'value'
+            ? madeOf(int2vector)(given)
+            : name === 'other'
+              ? madeOf(oidvector)(given)
+              : vectorRecord(given),
+        ]),
+      )
     const evaluatePublic = (row: Record<string, unknown>) =>
       Object.fromEntries(
         (
-          generated.evaluatePublicVectorContextChecks(row) as {
+          generated.evaluatePublicVectorContextChecks(vectorRow(row)) as {
             constraint: string
             result: CheckResult
           }[]
@@ -544,20 +567,9 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
         JSON.stringify(payload, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
     }
-    // Text the vector input rejects fails every check that reads it.
-    for (const [value, code] of [
-      ['1 x', '22P02'],
-      ['70000', '22003'],
-    ] as const) {
-      await expect(pg.query('SELECT $1::int2vector', [value])).rejects.toMatchObject({ code })
-      expect(
-        evaluatePublic({
-          value,
-          mode: [...calls.keys()].indexOf('text_alias'),
-          expected_text: '1 2',
-        }).text_alias,
-      ).toBe(code)
-    }
+    // The constructor refuses the text the vector input does, and a text is not a value.
+    await expectRefusedAsServer(pg, 'int2vector', int2vector, ['1 x', '70000'])
+    expect(() => generated.evaluatePublicVectorContextChecks({ value: '1 2' })).toThrow(TypeError)
     for (const mutation of [
       'value.Value.ElementType="other.positions"',
       'value.Value.ElementKind=2',

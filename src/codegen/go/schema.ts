@@ -448,7 +448,6 @@ export function renderGoSchemaArtifacts(
         context,
         // The package's own translated checks sit in an internal directory beneath it.
         `${currentPath}/internal`,
-        false,
         [],
       )
       for (const name of checks.values) values.add(name)

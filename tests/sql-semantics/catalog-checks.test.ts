@@ -1372,7 +1372,6 @@ func TestPartialCheckInputs(t *testing.T) {
         config,
         undefined,
         'example.com/checks/internal/pgsidcheck',
-        false,
         [],
         'example.com/checks/pgsid',
         true,

@@ -286,7 +286,7 @@ func CheckJSONSchema(value any, schema JSONSchema) (refused error, known bool) {
 	return document.checkSchema(schema), true
 }
 
-// DocumentText is the text of a JSON or JSONB as the evaluator reads it: unknown where it is beyond
+// DocumentText is the text of a JSON, a JSONB or a JSONPath as the evaluator reads it: unknown where it is beyond
 // ASCII and the server's encoding is not known to be UTF8. It is for generated code.
 func DocumentText(value fmt.Stringer, serverUTF8 bool) checkruntime.TextValue {
 	text := value.String()

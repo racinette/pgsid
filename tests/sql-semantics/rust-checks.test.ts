@@ -170,7 +170,7 @@ async fn main() {
         couple: Some(pair(1, "abc", 1)),
         couples: Some(vec![Some(pair(1, "a", 2)), None]),
         moods: Some(vec![Some(Mood::Happy)]),
-        vec: Some(vec![1, 2]),
+        vec: Some(::pgsid::Int2vector::new(vec![1, 2])),
         labels: Some(vec![Some("ab".to_owned()), None]),
         ratios: Some(Range::Bounds { lower: Bound::Included(0.5), upper: Bound::Excluded(1.5) }),
     };
@@ -193,7 +193,7 @@ async fn main() {
         ("many records", Boxes { couples: Some(vec![None, None, None]), ..full(16) }),
         ("domain field in an array of records", Boxes { couples: Some(vec![Some(pair(1, "a", -1))]), ..full(17) }),
         ("sad first", Boxes { moods: Some(vec![Some(Mood::Sad), Some(Mood::Ok)]), ..full(18) }),
-        ("vector from zero", Boxes { vec: Some(vec![0, 1]), ..full(19) }),
+        ("vector from zero", Boxes { vec: Some(::pgsid::Int2vector::new(vec![0, 1])), ..full(19) }),
         ("element beyond its length", Boxes { labels: Some(vec![Some("abc".to_owned())]), ..full(20) }),
         ("element padded to its length", Boxes { labels: Some(vec![Some("ab  ".to_owned())]), ..full(21) }),
         ("empty range of a declared type", Boxes { ratios: Some(Range::Bounds { lower: Bound::Included(1.5), upper: Bound::Excluded(1.5) }), ..full(22) }),

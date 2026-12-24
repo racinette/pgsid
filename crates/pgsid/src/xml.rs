@@ -5,12 +5,13 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use bytes::{BufMut, BytesMut};
-use postgres_types::{to_sql_checked, Format, FromSql, IsNull, Kind, ToSql, Type};
+use postgres_types::{to_sql_checked, Format, FromSql, IsNull, ToSql, Type};
 
 use super::evaluator::{checkruntime as runtime, pg_catalog as operations};
 use super::server_encoding::{carry, of_settings, CarriesSettings};
 use super::settings::XmlOption;
 use super::temporal::accepts_base;
+use super::text_form::{accepts_marked, marked};
 use super::wrap::encoding_argument;
 use super::{unanswered, ServerEncoding, Settings, SqlError};
 
@@ -145,21 +146,6 @@ impl fmt::Debug for Xml {
     }
 }
 
-/// The type an xml parameter is written by to be sent as text, which `ToSql` alone cannot be asked for.
-#[doc(hidden)]
-pub fn xml_text_type() -> Type {
-    Type::new("xml".to_owned(), Type::XML.oid(), Kind::Simple, "pgsid".to_owned())
-}
-// The type of a parameter with xml_text_type in place of xml, itself or under domains.
-pub(crate) fn as_text(ty: &Type) -> Option<Type> {
-    match ty.kind() {
-        Kind::Domain(base) => {
-            Some(Type::new(ty.name().to_owned(), ty.oid(), Kind::Domain(as_text(base)?), ty.schema().to_owned()))
-        }
-        _ => (*ty == Type::XML).then(xml_text_type),
-    }
-}
-
 impl CarriesSettings for Xml {
     fn carry_settings(&mut self, settings: &Settings) {
         carry(&mut self.encoding, settings);
@@ -185,7 +171,7 @@ impl<'a> FromSql<'a> for Xml {
 /// declaration.
 impl ToSql for Xml {
     fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> Result<IsNull, BoxError> {
-        if accepts_base(ty, &xml_text_type()) {
+        if marked(ty) {
             out.put_slice(self.text.as_bytes());
             return Ok(IsNull::No);
         }
@@ -204,10 +190,10 @@ impl ToSql for Xml {
         }
     }
     fn accepts(ty: &Type) -> bool {
-        accepts_base(ty, &Type::XML) || accepts_base(ty, &xml_text_type())
+        accepts_marked(ty, &Type::XML)
     }
     fn encode_format(&self, ty: &Type) -> Format {
-        if accepts_base(ty, &xml_text_type()) {
+        if marked(ty) {
             Format::Text
         } else {
             Format::Binary

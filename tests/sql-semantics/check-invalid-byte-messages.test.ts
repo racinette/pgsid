@@ -20,6 +20,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { publicSystemConstructors } from './public-value-constructors.js'
 
 // Each column reads text through textrecv, as a parameter sent in binary is read: on its own, as
 // an array's element and as a record's field.
@@ -172,12 +173,13 @@ it('gives the server message for a refused text in TypeScript', async () => {
   })
   const generated = evaluating(await import(pathToFileURL(join(root, 'js', 'checks.js')).href))
   const results: Record<string, string> = {}
+  const { refcursor } = await publicSystemConstructors()
   for (const [name, buffer] of Object.entries(texts)) {
     const text = buffer.toString('utf8')
     const evaluations = generated.evaluatePublicRefusedChecks({
       t: text,
       n: text,
-      r: text,
+      r: refcursor(text),
       ts: ['ok', text],
       p: { n: 1, t: text },
       j: null,
@@ -242,7 +244,7 @@ func TestMessages(t *testing.T) {
   results := map[string]string{}
   for _, item := range []struct{ name, text string }{${cases({ ...texts, ...bytes })}} {
     text, one := item.text, int32(1)
-    input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(text), Ts: pgsid.KnownCheckValue(elements([]string{"ok", text})), P: pgsid.KnownCheckValue(Pair{N: pgsid.NullFromPtr(&one), T: pgsid.NullFromPtr(&text)})}
+    input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(pgsid.NewRefcursor(text)), Ts: pgsid.KnownCheckValue(elements([]string{"ok", text})), P: pgsid.KnownCheckValue(Pair{N: pgsid.NullFromPtr(&one), T: pgsid.NullFromPtr(&text)})}
     // A JSON string holds no NUL byte.
     if !strings.Contains(text, "\\x00") {
       document, err := pgsid.ParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, "\\"" + text + "\\"")
@@ -316,7 +318,7 @@ fn main() {
         let row = Refused {
             t: Some(text.clone()),
             n: Some(text.clone()),
-            r: Some(Refcursor(text.clone())),
+            r: Some(Refcursor::new(text.clone())),
             ts: Some(vec![Some("ok".to_owned()), Some(text.clone())]),
             p: Some(Pair { n: Some(1), t: Some(text.clone()) }),
             j: None,

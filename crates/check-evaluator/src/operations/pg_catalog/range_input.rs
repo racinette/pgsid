@@ -82,7 +82,7 @@ fn range_input_bound(
         return array_element_from_money(money_from_text(input));
     };
     if kind == 32 {
-        return array_element_from_internal_char(internal_char_from_text(input));
+        return array_element_from_internal_char(internal_char_from_text_context(input, utf8));
     };
     // No setting is given for how the server's library reads an identifier, so a bound that turns
     // on it is not answered.
@@ -104,7 +104,7 @@ fn range_input_bound(
         return array_element_from_pg_lsn(pg_lsn_from_text(input));
     };
     if kind == 39 {
-        return array_element_from_tid(tid_from_text(input));
+        return array_element_from_tid(tid_from_text(input, 0));
     };
     if kind == 48 {
         return array_element_from_tsquery(tsquery_from_text_context(input,utf8));

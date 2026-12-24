@@ -146,7 +146,7 @@ it('captures native values and arrays independently of catalog IDs without repea
             )
           expect(group.checks[0]!.kind, name).toBe('supported')
           expect(group.evaluatorSource).not.toContain('name_from_text_context(')
-          expect(group.evaluatorSource).not.toContain('internal_char_from_text(')
+          expect(group.evaluatorSource).not.toMatch(/internal_char_from_text\w*\(/u)
         }
       }
       const raw = (

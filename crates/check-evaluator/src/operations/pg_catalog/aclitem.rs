@@ -10,7 +10,7 @@ struct AclitemIdentifier {
     state: i32,
 }
 
-fn aclitem_read_identifier(input: &str, start: usize, limit: i32, utf8: bool) -> AclitemIdentifier {
+fn aclitem_read_identifier(input: &str, start: usize, limit: i32, encoding: i32) -> AclitemIdentifier {
     let characters: Vec<char> = input.chars().collect();
     let mut position = start;
     let mut output = String::new();
@@ -37,8 +37,10 @@ fn aclitem_read_identifier(input: &str, start: usize, limit: i32, utf8: bool) ->
                 let point = character as i32;
                 let mut width: i32 = 1;
                 if point >= 128 {
-                    if utf8 == false { return AclitemIdentifier {value: output,next: position,state: -1}; };
-                    if point >= 65536 { width = 4; }
+                    if encoding == TEXT_ENCODING_UNKNOWN { return AclitemIdentifier {value: output,next: position,state: -1}; };
+                    // SQL_ASCII keeps the bytes a client sends in UTF8.
+                    if encoding == TEXT_ENCODING_LATIN1 { width = 1; }
+                    else if point >= 65536 { width = 4; }
                     else if point >= 2048 { width = 3; }
                     else { width = 2; };
                 };
@@ -84,6 +86,14 @@ fn aclitem_mode_character(character: char) -> bool {
 }
 
 pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> AclitemValue {
+    let mut encoding = TEXT_ENCODING_UNKNOWN;
+    if utf8 { encoding = TEXT_ENCODING_UTF8; };
+    aclitem_from_text_encoding(input, limit, encoding)
+}
+
+// An access privilege item's text, given the bytes an identifier may take, -1 where the server's
+// limit is not known, and the server's encoding, in which it counts them.
+pub fn aclitem_from_text_encoding(input: TextValue, limit: i32, encoding: i32) -> AclitemValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -92,7 +102,7 @@ pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> Ac
     if let TextValue::Null = input { return AclitemValue::Null; };
     if let TextValue::Value(text) = input {
         let characters: Vec<char> = text.chars().collect();
-        let mut identifier = aclitem_read_identifier(text.as_str(),0,limit,utf8);
+        let mut identifier = aclitem_read_identifier(text.as_str(),0,limit,encoding);
         // An undeclared encoding, or an undeclared identifier length limit a name may exceed,
         // leaves the role name unread.
         if identifier.state == -1 { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
@@ -107,7 +117,7 @@ pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> Ac
                     "\"",
                 ));
             };
-            identifier = aclitem_read_identifier(text.as_str(),position,limit,utf8);
+            identifier = aclitem_read_identifier(text.as_str(),position,limit,encoding);
             if identifier.state == -1 { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
             if identifier.state == -2 { return AclitemValue::Error(make_sql_error_message(ACLITEM_NAME_TOO_LONG, "identifier too long")); };
             if identifier.value.as_str() == "" { return AclitemValue::Error(make_sql_error_message(ACLITEM_INVALID_TEXT, "missing name")); };
@@ -135,14 +145,14 @@ pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> Ac
                 privileges = integer_bits_combine(privileges, read, 1);
                 position += 1;
             } else {
-                if code >= 128 && utf8 == false { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
+                if code >= 128 && encoding == TEXT_ENCODING_UNKNOWN { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
                 scanning = false;
             };
         }
         // A named grantee or grantor resolves through the deployment's roles.
         if identifier.value.as_str() != "" { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
         if position < characters.len() && characters[position] == '/' {
-            let grantor = aclitem_read_identifier(text.as_str(),position + 1,limit,utf8);
+            let grantor = aclitem_read_identifier(text.as_str(),position + 1,limit,encoding);
             if grantor.state == -1 { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
             if grantor.state == -2 { return AclitemValue::Error(make_sql_error_message(ACLITEM_NAME_TOO_LONG, "identifier too long")); };
             if grantor.value.as_str() == "" { return AclitemValue::Error(make_sql_error_message(ACLITEM_INVALID_TEXT, "a name must follow the \"/\" sign")); };

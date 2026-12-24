@@ -34,11 +34,13 @@ import { arrayInputPlan } from '../../src/codegen/shared/check-array-types.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { publicSystemConstructors } from './public-value-constructors.js'
 
 it('decodes complete profile words before validating caller hints in public range, multirange and nested arrays', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-range-profile-words-')),
-    run = promisify(execFile)
+    run = promisify(execFile),
+    made = await publicSystemConstructors()
   try {
     const profiles = [
       ['name', '[a,z]'],
@@ -116,7 +118,7 @@ it('decodes complete profile words before validating caller hints in public rang
       assertions: string[] = [],
       mismatches: ReturnType<typeof differingChecks> = []
     const quoted = (value: string) => `"${value.replace(/["\\]/gu, (c) => '\\' + c)}"`
-    for (const [i, [, text]] of profiles.entries()) {
+    for (const [i, [type, text]] of profiles.entries()) {
       const p = captured.find((p) => p.name === `word_span_${i}`)!,
         multi = `{${text}}`,
         array = rangeArrayText([text, null], -2),
@@ -137,10 +139,13 @@ it('decodes complete profile words before validating caller hints in public rang
         elements: [{ kind: 'Array', value: structuredClone(items) }, { kind: 'Null' }],
         nullBitmap: { kind: 'Value', value: true },
       }
-      // Public bounds are the subtype's text. Arrays start at 1 and declare one dimension, so an
+      // Public bounds are the subtype's values. Arrays start at 1 and declare one dimension, so an
       // element of a multirange array is a whole multirange and one of the array domain's array a
       // whole history, each a list; each row decides what PostgreSQL decides.
-      const [lowerText, upperText] = text.slice(1, -1).split(',') as [string, string]
+      const [lowerText, upperText] = text
+        .slice(1, -1)
+        .split(',')
+        .map((bound) => (type === 'name' ? bound : made[type](bound)))
       const chosen = {
         empty: false,
         lower: { value: lowerText, inclusive: true },
@@ -155,7 +160,7 @@ it('decodes complete profile words before validating caller hints in public rang
           histories: [[chosen, null], null],
           bypass,
         }
-        const before = structuredClone(row)
+        const before = JSON.stringify(row)
         mismatches.push(
           ...differingChecks(
             `${p.name} ${JSON.stringify(row)}`,
@@ -177,7 +182,7 @@ it('decodes complete profile words before validating caller hints in public rang
             }),
           ),
         )
-        expect(row).toEqual(before)
+        expect(JSON.stringify(row)).toBe(before)
       }
       // The former payloads are not public values.
       for (const [column, value] of [

@@ -39,6 +39,7 @@ import { internalCheckRows, storedOrRejected } from '../support/check-entries.js
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { madeWithin, publicSystemConstructors } from './public-value-constructors.js'
 
 it('preserves ACL arrays, generic equality and hashing, privilege containment, shape errors and obsolete update behavior in every target', async () => {
   const pg = await PGlite.create(),
@@ -457,14 +458,15 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
+    const { aclitem } = await publicSystemConstructors()
     const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)),
       evaluate = (row: unknown): Record<string, unknown> =>
         Object.fromEntries(
           api
-            .evaluatePublicOwnedAclsChecks(row)
+            .evaluatePublicOwnedAclsChecks(madeWithin(aclitem)(row))
             .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
         )
-    // A public aclitem is the server's text, whose role names only the deployment resolves, so
+    // An aclitem holds the server's text, whose role names only the deployment resolves, so
     // checks reading a non-NULL one stay undecided; rows of NULL items decide as the server does.
     for (const [items, itemsText, probe, reference, referenceText] of [
       [null, null, null, [], '{}'],

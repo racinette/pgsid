@@ -979,18 +979,6 @@ pub fn circle(value: &::pgsid::Circle) -> CircleValue {
     }
 }
 
-pub fn pg_lsn(value: &::pgsid::PgLsn) -> PgLsnValue {
-    make_pg_lsn_bits(value.0 as i64)
-}
-pub fn tid(value: &::pgsid::Tid) -> TidValue {
-    make_tid_parts(i64::from(value.block), i32::from(value.offset))
-}
-pub fn oid_alias(value: &::pgsid::OidAlias) -> OidValue {
-    make_oid_value(i64::from(value.0))
-}
-pub fn internal_char(value: &::pgsid::Char) -> InternalCharValue {
-    make_internal_char_value(i32::from(value.0))
-}
 pub fn enumeration(ordinal: i32) -> EnumValue {
     make_enum_value(ordinal)
 }

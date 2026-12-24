@@ -241,26 +241,28 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   const partOf = (
     valueFamily: string,
     converted: RustExpression,
-    type?: string,
-    base?: RustExpression,
+    type: string,
+    base: RustExpression,
   ): RustExpression => {
-    const wrapped = ['composite', 'multirange', 'range', 'array'].includes(valueFamily)
+    // A catalog vector is an array to the evaluator, and is read whole.
+    const container =
+      ['composite', 'multirange', 'range', 'array'].includes(valueFamily) &&
+      !isCatalogVectorType(type)
+    const wrapped = container
       ? rust.method(converted, 'map', rust.ident(`array_element_from_${valueFamily}`))
       : rust.call(rust.stdValue('Ok'), call(`array_element_from_${valueFamily}`, converted))
-    if (type && base) {
-      const rustType = checkRustValueTypeOrNull(type)
-      const documented =
-        rustType && documentTypes.has(rustType)
-          ? call('document_part', rustSettings(), wrapped, rust.borrow(base))
-          : wrapped
-      const text = rustType && latin1TextExpression(type, rustType, base)
-      if (text)
-        return call('latin1_part', rustSettings(), documented, {
-          kind: 'closure',
-          parameters: [],
-          body: call('latin1_fault', text),
-        })
-    }
+    const rustType = checkRustValueTypeOrNull(type)
+    const documented =
+      rustType && documentTypes.has(rustType)
+        ? call('document_part', rustSettings(), wrapped, rust.borrow(base))
+        : wrapped
+    const text = rustType && latin1TextExpression(type, rustType, base)
+    if (text)
+      return call('latin1_part', rustSettings(), documented, {
+        kind: 'closure',
+        parameters: [],
+        body: call('latin1_fault', text),
+      })
     return wrapped
   }
   /**

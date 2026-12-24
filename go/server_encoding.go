@@ -12,30 +12,33 @@ import (
 // it, and from its connection's where a row is read. A value read through a connection that does not
 // know it has the zero encoding, which only an operation that turns on it minds.
 
-// carriedSettings is what a value takes from the settings and keeps: the server's encoding, and the
-// database's default collation, which orders the strings of a jsonb.
+// carriedSettings is what a value takes from the settings and keeps: the server's encoding, the
+// database's default collation, which orders the strings of a jsonb, and the most bytes an identifier
+// has, which bounds a role's name in an aclitem.
 type carriedSettings struct {
-	encoding  ServerEncoding
-	collation Collation
+	encoding        ServerEncoding
+	collation       Collation
+	identifierLimit Null[MaxIdentifierBytes]
 }
 
 func carriedOf(settings Settings) carriedSettings {
-	return carriedSettings{knownSetting(settings.ServerEncoding), CollationDefault().within(settings)}
+	return carriedSettings{knownSetting(settings.ServerEncoding), CollationDefault().within(settings), settings.MaxIdentifierBytes}
 }
 
 // CarriedSettingsKey tells the settings whose carried parts differ from one another, compared with ==.
 // It is for generated code.
 func CarriedSettingsKey(settings Settings) any {
 	type key struct {
-		encoding      ServerEncoding
-		order         Null[DefaultCollation]
-		characterType Null[DefaultCtype]
-		ranges, cases string
+		encoding        ServerEncoding
+		order           Null[DefaultCollation]
+		characterType   Null[DefaultCtype]
+		ranges, cases   string
+		identifierLimit Null[MaxIdentifierBytes]
 	}
 	carried := carriedOf(settings)
 	parts := carried.collation.parts
 	profile := parts.RegexCharacterProfile.V
-	return key{carried.encoding, parts.Order, parts.CharacterType, profile.rangesText, profile.casesText}
+	return key{carried.encoding, parts.Order, parts.CharacterType, profile.rangesText, profile.casesText, carried.identifierLimit}
 }
 
 // undecidedEncoding is the panic of an operation that turns on how the server holds a value's text.
@@ -80,8 +83,7 @@ func ValueSettings(settings Settings, value EncodedValue) Settings {
 	return settings
 }
 
-// encodedCodec exchanges a value that carries the encoding of its server as the server's own form of
-// it, with the settings of its type map's server, and any other Go type as the codec it holds does.
+// encodedCodec exchanges a value of this package as the server's own form of it, with the settings of its type map's server, and any other Go type as the codec it holds does.
 // The types that hold the type keep a pointer to the codec, so the settings given to it later are
 // theirs too.
 type encodedCodec struct {
@@ -109,11 +111,10 @@ func carryingCodecOf(codec pgtype.Codec) (carryingCodec, bool) {
 }
 
 type encodedSource interface {
-	EncodedValue
 	appendEncoded(connection ServerEncoding, format int16, to []byte) ([]byte, error)
 }
 type encodedTarget interface {
-	receiveEncoded(carried carriedSettings, format int16, raw []byte)
+	receiveEncoded(carried carriedSettings, format int16, raw []byte) error
 }
 
 var encodedTargetType = reflect.TypeFor[encodedTarget]()
@@ -165,19 +166,19 @@ func (p encodedPlan) Scan(from []byte, target any) error {
 	if from == nil {
 		return fmt.Errorf("cannot scan NULL into %T", target)
 	}
-	target.(encodedTarget).receiveEncoded(p.codec.carried, p.format, from)
-	return nil
+	return target.(encodedTarget).receiveEncoded(p.codec.carried, p.format, from)
 }
 
 // RegisterCarriedSettings gives the codecs of a type map the settings of its connection's server that
-// the values read through it then carry: its encoding, and its database's default collation. It is for
-// generated code; RegisterSettings gives them with the others.
+// the values read through it then carry: its encoding, its database's default collation and the most
+// bytes an identifier has. It is for generated code; RegisterSettings gives them with the others.
 func RegisterCarriedSettings(m *pgtype.Map, settings Settings) {
 	registerTextSearch(m)
 	registerXML(m)
 	registerJSON(m)
+	registerSystem(m)
 	carried := carriedOf(settings)
-	for _, oid := range []uint32{pgtype.TSVectorOID, tsqueryOID, pgtype.XMLOID, pgtype.JSONOID, pgtype.JSONBOID} {
+	for _, oid := range []uint32{pgtype.TSVectorOID, tsqueryOID, pgtype.XMLOID, pgtype.JSONOID, pgtype.JSONBOID, pgtype.JSONPathOID, pgtype.ACLItemOID} {
 		if known, ok := m.TypeForOID(oid); ok {
 			if codec, ok := carryingCodecOf(known.Codec); ok {
 				codec.carry(carried)
@@ -190,13 +191,11 @@ func RegisterCarriedSettings(m *pgtype.Map, settings Settings) {
 func scanEncoded(target encodedTarget, source any) error {
 	switch source := source.(type) {
 	case string:
-		target.receiveEncoded(carriedSettings{}, pgtype.TextFormatCode, []byte(source))
+		return target.receiveEncoded(carriedSettings{}, pgtype.TextFormatCode, []byte(source))
 	case []byte:
-		target.receiveEncoded(carriedSettings{}, pgtype.TextFormatCode, source)
-	default:
-		return fmt.Errorf("cannot scan %T into %T", source, target)
+		return target.receiveEncoded(carriedSettings{}, pgtype.TextFormatCode, source)
 	}
-	return nil
+	return fmt.Errorf("cannot scan %T into %T", source, target)
 }
 
 func valueEncoded(value encodedSource) (driver.Value, error) {

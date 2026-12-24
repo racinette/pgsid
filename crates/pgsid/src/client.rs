@@ -505,7 +505,9 @@ impl<'a> FromSql<'a> for Raw<'a> {
 
 /// A query parameter sent as the statement's type for it, with the types a client looked up: a
 /// multirange type a schema declares as a multirange of its subtype. An [`Xml`](crate::Xml) is sent as
-/// text, whose declaration the server does not read it by. The value checks the type.
+/// text, whose declaration the server does not read it by, and so is what has no binary form: an OID
+/// alias that holds a name, such as a [`Regclass`](crate::Regclass), and an empty vector. The value
+/// checks the type.
 #[derive(Debug)]
 pub struct Resolved<'a> {
     value: &'a (dyn ToSql + Sync),
@@ -514,7 +516,7 @@ pub struct Resolved<'a> {
 impl Resolved<'_> {
     // The type the value is written by, where it is another than the statement's.
     fn written(&self, ty: &Type) -> Option<Type> {
-        match crate::xml::as_text(ty) {
+        match crate::text_form::as_text(ty) {
             Some(text) if matches!(self.value.encode_format(&text), Format::Text) => Some(text),
             _ => self.types.resolved(ty),
         }

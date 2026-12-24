@@ -39,29 +39,32 @@ fn tid_parse_word(input: &TidInputText, first: usize) -> TidInputWord {
     TidInputWord { high: high, low: low, negative: negative, end: index, digits: digits, overflow: overflow }
 }
 
-fn tid_input_block(word: TidInputWord, raw: &str) -> Int8Value {
-    let unresolved_flavor: i32 = 0;
-    if word.overflow { return Int8Value::Error(sql_error_invalid_input("tid", raw)); };
-    if word.digits == false { return int8_unresolved(unresolved_flavor); };
-    if word.high != 0i64 {
-        if word.high == 4294967295i64 && ((word.negative && word.low != 0i64) || (word.negative == false && word.low >= 2147483648i64)) { return int8_unresolved(unresolved_flavor); };
-        return Int8Value::Error(sql_error_invalid_input("tid", raw));
+// A word as the server's C library reads it into an unsigned long: its two 32-bit words, or none
+// where it is out of the long's range. A minus sign negates modulo the long's width.
+fn tid_input_long(word: TidInputWord, narrow: bool) -> TidInputWord {
+    let mut high = word.high;
+    let mut low = word.low;
+    let overflow = word.overflow || (narrow && word.high != 0i64);
+    if overflow == false && word.negative && (high != 0i64 || low != 0i64) {
+        if low == 0i64 { high = 4294967296i64 - high; } else { high = 4294967295i64 - high; low = 4294967296i64 - low; };
+        if narrow { high = 0i64; };
     };
-    if word.negative && word.low > 2147483648i64 { return int8_unresolved(unresolved_flavor); };
-    if word.negative && word.low != 0i64 { return make_int8_value(4294967296i64 - word.low); };
-    make_int8_value(word.low)
+    TidInputWord { high: high, low: low, negative: false, end: word.end, digits: word.digits, overflow: overflow }
 }
 
-fn tid_input_offset(word: TidInputWord, raw: &str) -> Int4Value {
-    let unresolved_flavor: i32 = 0;
-    if word.overflow { return Int4Value::Error(sql_error_invalid_input("tid", raw)); };
-    if word.digits == false { return int4_unresolved(unresolved_flavor); };
-    if word.negative && word.low >= 4294901761i64 && (word.high == 0i64 || word.high == 4294967295i64) { return int4_unresolved(unresolved_flavor); };
-    if word.high != 0i64 || word.low > 65535i64 || (word.negative && word.low != 0i64) { return Int4Value::Error(sql_error_invalid_input("tid", raw)); };
-    make_int4_value(word.low as i32)
+// The tid of the two words, or -1 where the server refuses them. A long wider than 32 bits is a
+// block where it is one extended by zeros or by its sign.
+fn tid_input_units(block_word: TidInputWord, offset_word: TidInputWord, narrow: bool) -> i64 {
+    let block = tid_input_long(block_word, narrow);
+    let offset = tid_input_long(offset_word, narrow);
+    if block.overflow || offset.overflow { return -1i64; };
+    if block.high != 0i64 && (block.high != 4294967295i64 || block.low < 2147483648i64) { return -1i64; };
+    if offset.high != 0i64 || offset.low > 65535i64 { return -1i64; };
+    block.low * 65536i64 + offset.low
 }
 
-pub fn tid_from_text(input: TextValue) -> TidValue {
+// A tid's text, given how the server's C library reads one, as an oid's text is given it.
+pub fn tid_from_text(input: TextValue, identifier_input: i32) -> TidValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -86,15 +89,33 @@ pub fn tid_from_text(input: TextValue) -> TidValue {
         let block_word = tid_parse_word(&data, first);
         let offset_word = tid_parse_word(&data, second);
         if block_word.end >= data.chars.len() || data.chars[block_word.end] != ',' || offset_word.end >= data.chars.len() || data.chars[offset_word.end] != ')' { return TidValue::Error(sql_error_invalid_input("tid", text.as_str())); };
-        let block = tid_input_block(block_word, text.as_str());
-        let offset = tid_input_offset(offset_word, text.as_str());
-        if let Int8Value::Error(error) = block { return TidValue::Error(error); };
-        if let Int4Value::Error(error) = offset { return TidValue::Error(error); };
-        if let Int8Value::Value(high) = block {
-            if let Int4Value::Value(low) = offset { return make_tid_parts(high, low); };
+        // Some C libraries refuse a word without digits, and others read it as zero.
+        if block_word.digits == false || offset_word.digits == false {
+            return tid_unresolved(resolution_context(unresolved_flavor));
         };
-        // A word that wraps through a negative sign is read by the server C library's strtol.
-        return tid_unresolved(resolution_context(unresolved_flavor));
+        let units = tid_input_units(block_word, offset_word, identifier_input > 4);
+        if identifier_input == 0 && tid_input_units(block_word, offset_word, true) != units {
+            return tid_unresolved(resolution_context(unresolved_flavor));
+        };
+        if units < 0i64 { return TidValue::Error(sql_error_invalid_input("tid", text.as_str())); };
+        return make_tid_value(units);
     };
     tid_unresolved(unresolved_flavor)
+}
+
+// The tid of a block and an offset, each as a number's decimal text. None wraps, as the block of a
+// tid's text does.
+pub fn tid_from_parts(block: &str, offset: &str) -> TidValue {
+    let first = read_identifier_number(block);
+    let second = read_identifier_number(offset);
+    if first.integer == false || identifier32_number_fits(first) == false
+        || second.integer == false || identifier32_number_fits(second) == false || second.low > 65535i64 {
+        let mut text = "(".to_owned();
+        text.push_str(block);
+        text.push(',');
+        text.push_str(offset);
+        text.push(')');
+        return TidValue::Error(sql_error_invalid_input("tid", text.as_str()));
+    };
+    make_tid_value(first.low * 65536i64 + second.low)
 }

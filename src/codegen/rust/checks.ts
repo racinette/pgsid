@@ -6,15 +6,9 @@ import {
 } from '../../sql-semantics/catalog-checks.js'
 import { unknownRouteMessage } from '../../sql-semantics/partition-routing.js'
 import { portableCheckAtoms } from '../shared/check-atom-support.js'
-import {
-  checkRustJsonpathTextInput,
-  checkRustTextInput,
-  checkRustValueType,
-  type TextInput,
-} from '../shared/check-rust-value-types.js'
+import { checkRustValueType } from '../shared/check-rust-value-types.js'
 import { prepareCheckRustGroupParts } from '../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
-import { rustSettingArgument } from '../shared/check-settings.js'
 import { checkDatabaseHintParts } from '../shared/check-diagnostics.js'
 import {
   domainChecked,
@@ -248,9 +242,9 @@ export interface RustCheckSubject {
 
 const path = (...segments: string[]): RustExpression => ({ kind: 'path', path: segments })
 
-// The evaluator's value types whose reading of any value the Rust inputs hold succeeds, as the
+// The evaluator's value types of which reading any value the Rust inputs hold succeeds, as the
 // server's input reads what tokio-postgres sends of it.
-export const rustInfallibleReadings: ReadonlySet<string> = new Set([
+const infallibleValues: ReadonlySet<string> = new Set([
   'BoolValue',
   'Int2Value',
   'Int4Value',
@@ -277,12 +271,18 @@ export const rustInfallibleReadings: ReadonlySet<string> = new Set([
   'Xid8Value',
   'PgLsnValue',
   'TidValue',
-  'OidValue',
+  'SnapshotValue',
   'MoneyValue',
   'InternalCharValue',
   'EnumValue',
   'NumericValue',
 ])
+/** Whether the reading of any value a Rust input of the type holds succeeds. */
+export const rustInfallibleReading = ({ type, rustType }: { type: string; rustType: string }) =>
+  infallibleValues.has(rustType) ||
+  // An alias that holds a name is one the server alone resolves.
+  type === 'pg_catalog.oid' ||
+  isCatalogVectorType(type)
 
 /** The settings under which no xml is refused for the session's `xmloption`. */
 export const rustXmlUnrefused = (settings: RustExpression): RustExpression =>
@@ -326,7 +326,7 @@ export function rustParameterReading(
     if ((layer.baseTypeMod ?? -1) >= 0) typeMod = layer.baseTypeMod!
   }
   if (
-    rustInfallibleReadings.has(resolved.rustType) &&
+    rustInfallibleReading(resolved) &&
     (typeMod < 0 || checkTypeModifierCoercion(resolved.type).kind === 'relabel')
   )
     return { kind: 'infallible' }
@@ -351,7 +351,7 @@ export function latin1TextExpression(
 ): RustExpression | null {
   switch (rustType) {
     case 'TextValue':
-      return type === 'pg_catalog.refcursor' ? rust.ref_(rust.field(base, '0')) : rust.borrow(base)
+      return type === 'pg_catalog.refcursor' ? rust.method(base, 'name') : rust.borrow(base)
     case 'JsonValue':
     case 'JsonbValue':
     case 'JsonpathValue':
@@ -359,7 +359,6 @@ export function latin1TextExpression(
     case 'TsvectorValue':
     case 'TsqueryValue':
     case 'AclitemValue':
-    case 'SnapshotValue':
       return rust.ref_(rust.method(base, 'to_string'))
     default:
       return null
@@ -377,27 +376,11 @@ export function payload(
   subject: Pick<RustCheckSubject, 'values' | 'checks' | 'catalog' | 'enumType'>,
   baseOid: number,
 ): RustExpression | null {
-  const evaluator = (module: string, name: string) =>
-    path(...subject.values, 'evaluator', module, name)
   const checks = (name: string, ...args: RustExpression[]) =>
     rust.call(path(...subject.checks, name), ...args)
   const wrap = (name: string, ...args: RustExpression[]) =>
     rust.call(path(...subject.values, 'wrap', name), ...args)
   const reference = rust.borrow(base)
-  const text = (value: RustExpression) => checks('text', rustSettings(), rust.borrow(value))
-  const shown = rust.method(base, 'to_string')
-  const textInput = (call: TextInput | null, value: RustExpression) =>
-    call
-      ? rust.call(
-          evaluator(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog', call.callable),
-          text(value),
-          ...call.args.map((argument) =>
-            typeof argument === 'object'
-              ? rustSettingRead(argument.setting)
-              : rustSettingArgument(argument),
-          ),
-        )
-      : null
   switch (rustType) {
     case 'BoolValue':
       return wrap('boolean', reference)
@@ -414,7 +397,7 @@ export function payload(
     case 'TextValue':
       if (input.type === 'pg_catalog.name') return checks('name_text', rustSettings(), reference)
       if (input.type === 'pg_catalog.refcursor')
-        return checks('refcursor_text', rustSettings(), rust.ref_(rust.field(base, '0')))
+        return checks('refcursor_text', rustSettings(), rust.method(base, 'name'))
       return checks('text_value', rustSettings(), reference)
     case 'NumericValue':
       return wrap('numeric', reference)
@@ -455,19 +438,19 @@ export function payload(
     case 'Xid8Value':
       return wrap('xid8', reference)
     case 'PgLsnValue':
-      return checks('pg_lsn', reference)
+      return wrap('pg_lsn', reference)
     case 'TidValue':
-      return checks('tid', reference)
+      return wrap('tid', reference)
     case 'MoneyValue':
       return wrap('money', reference)
     case 'InternalCharValue':
-      return checks('internal_char', reference)
+      return wrap('internal_char', reference)
     case 'OidValue':
       // An oid, standalone or as a container's element, is the runtime's own type; an alias's
       // value carries its alias.
       return baseOid === 26 || input.type === 'pg_catalog.oid'
         ? wrap('oid', reference)
-        : checks('oid_alias', reference)
+        : wrap('sent_oid_alias', rustSettings(), reference)
     case 'NetworkValue':
       return wrap(input.type === 'pg_catalog.cidr' ? 'cidr' : 'inet', reference)
     case 'MacaddrValue':
@@ -481,7 +464,7 @@ export function payload(
     case 'JsonbValue':
       return checks('jsonb', rustSettings(), reference)
     case 'JsonpathValue':
-      return textInput(checkRustJsonpathTextInput(), shown)
+      return wrap('sent_jsonpath', rustSettings(), reference)
     case 'XmlValue':
       return wrap('sent_xml', rustSettings(), reference)
     case 'TsvectorValue':
@@ -489,31 +472,14 @@ export function payload(
     case 'TsqueryValue':
       return wrap('sent_tsquery', rustSettings(), reference)
     case 'AclitemValue':
-      return textInput(checkRustTextInput('pg_catalog.aclitem'), shown)
+      return wrap('sent_aclitem', rustSettings(), reference)
     case 'SnapshotValue':
-      return textInput(checkRustTextInput('pg_catalog.pg_snapshot'), shown)
+      return wrap(input.type.slice('pg_catalog.'.length), reference)
     case 'ArrayValue':
-      // int2vector and oidvector are read from their text, the elements separated by spaces.
-      if (isCatalogVectorType(input.type))
-        return textInput(
-          checkRustTextInput(input.type),
-          rust.method(
-            {
-              kind: 'method',
-              receiver: rust.method(rust.method(base, 'iter'), 'map', {
-                kind: 'closure',
-                parameters: [{ pattern: rust.binding('item') }],
-                body: rust.method(rust.ident('item'), 'to_string'),
-              }),
-              name: 'collect',
-              generics: [rust.vec({ kind: 'infer' })],
-              arguments: [],
-            },
-            'join',
-            rust.string(' '),
-          ),
-        )
-      return null
+      // A container goes through its converter.
+      return isCatalogVectorType(input.type)
+        ? wrap(input.type.slice('pg_catalog.'.length), reference)
+        : null
     case 'EnumValue': {
       const definition = input.enum
       const enumeration =
@@ -630,7 +596,7 @@ export function rustInputReadings(
         },
         {
           pattern: { kind: 'path', path: [...runtime(rustType), 'Unknown'] },
-          // A text search or xml value is undecided where the server's encoding decides its text, and
+          // A text search, xml or jsonpath value is undecided where the server's encoding decides its text, and
           // a json or jsonb value there or where the server's stack decides whether it reads it.
           body: rust.call(
             rust.stdValue('Some'),
@@ -650,7 +616,7 @@ export function rustInputReadings(
               : path(
                   ...subject.checks,
                   'Fault',
-                  ['TsvectorValue', 'TsqueryValue', 'XmlValue'].includes(rustType)
+                  ['TsvectorValue', 'TsqueryValue', 'XmlValue', 'JsonpathValue'].includes(rustType)
                     ? 'Encoding'
                     : 'Database',
                 ),
@@ -1504,7 +1470,7 @@ export function rustCheckItems(
     const typeMod = found?.typeMod ?? -1
     if (
       resolved &&
-      rustInfallibleReadings.has(resolved.rustType) &&
+      rustInfallibleReading(resolved) &&
       (typeMod < 0 || checkTypeModifierCoercion(resolved.type).kind === 'relabel')
     )
       continue

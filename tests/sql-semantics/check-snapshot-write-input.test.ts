@@ -75,12 +75,15 @@ type recordingSnapshotDB struct {pgsid.DBTX;arguments []any;calls int;failure er
 func (db *recordingSnapshotDB) Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawParametersReachDatabase(t *testing.T){
  db:=&recordingSnapshotDB{};queries:=New(db)
- var position string="1:9:3,5";var domainPosition schema.NestedSnapshotEdge="1:9:3,5";wire:=[]byte{0}
+ position:=values.MustParse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}("1:9:3,5");domainPosition:=schema.NestedSnapshotEdge(position);wire,err:=hex.DecodeString("000000020000000000000001000000000000000900000000000000030000000000000005");if err!=nil{t.Fatal(err)}
  given:=func() InsertSnapshotParams { return InsertSnapshotParams{Position:position,DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)} }
  if err:=queries.InsertSnapshot(context.Background(),given());err!=nil{t.Fatal(err)}
  if db.calls!=1 || len(db.arguments)!=3 || !same(db.arguments[0], given().Position) || !same(db.arguments[1], given().DomainPosition) || !same(db.arguments[2], given().Expected){t.Fatal("raw snapshot parameters changed")}
- position="invalid";db.failure=errors.New("database snapshot input rejection")
+ db.failure=errors.New("database snapshot input rejection")
  if err:=queries.InsertSnapshot(context.Background(),given());!errors.Is(err,db.failure) || db.calls!=2{t.Fatal("database error not preserved",err)}
+ // A value that a CHECK decides against is not sent.
+ wire=[]byte{0}
+ if err:=queries.InsertSnapshot(context.Background(),given());err==nil || errors.Is(err,db.failure) || db.calls!=2{t.Fatal("wrong bytes reached the database",err)}
 }
 func TestRawTextEncodingDefersToDatabase(t *testing.T){
  db:=&recordingSnapshotDB{};queries:=New(db);source:="1:9:";expected:="1:9:"
@@ -97,19 +100,20 @@ func TestRawTextEncodingDefersToDatabase(t *testing.T){
 }
 func TestPublicSnapshotInputs(t *testing.T){
  wire,err:=hex.DecodeString("000000020000000000000001000000000000000900000000000000030000000000000005");if err!=nil{t.Fatal(err)}
- position:="1:9:3,5";domainPosition:=schema.NestedSnapshotEdge("1:9:3,3,5")
+ position:=values.MustParse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}("1:9:3,5");domainPosition:=schema.NestedSnapshotEdge(values.MustParse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}("1:9:3,3,5"))
  input:=pgsidcheck.PublicSnapshotWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err!=nil{t.Fatal(err)}
  wrong:=[]byte{0};input.Expected=values.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("wrong snapshot bytes accepted")}
  input.Expected=values.KnownCheckValue(wire)
  for _,bad:=range []string{"1:9:5,3","1:9:9","9:1:","invalid"}{
-  input.Position=values.KnownCheckValue(bad)
-  if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("snapshot input rejected by the server was accepted",bad)}
+  if _,err:=values.Parse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}(bad);err==nil{t.Fatal("snapshot input rejected by the server was accepted",bad)}
  }
- input.Position=values.NullCheckValue[string]()
+ input.Position=values.KnownCheckValue(values.${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}{})
+ if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("the zero value, which is no snapshot, was accepted")}
+ input.Position=values.NullCheckValue[values.${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}]()
  if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("NULL snapshot passed required presence")}
- input.Position=values.CheckValueOf[string](nil)
+ input.Position=values.CheckValueOf[values.${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}](nil)
  if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("nil snapshot passed required presence")}
 }
 `,

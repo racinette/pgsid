@@ -637,8 +637,10 @@ import them. Keep schema-only helpers with their callables.
 - Catalog OID aliases retain nominal SQL types over the unsigned OID carrier.
   Catalog-declared binary casts relabel the carrier; named constants, name lookup
   and nonzero name output defer because generated validators have no deployment
-  catalog. Plain alias input accepts numeric OID literals, while the catalog's
-  text-to-regclass cast treats even numeric text as a relation name. Run the
+  catalog. Text input reads a number by its first digit and otherwise a name by
+  the type's own grammar: a name no object can have is the server's error, and any
+  other is unknown. The catalog's text-to-regclass cast treats even numeric text
+  as a relation name. Run the
   catalog alias core, public payload, raw write and catalog export INSERT suites.
 
 - Transaction and command identifiers retain unsigned words; full transaction
@@ -661,8 +663,10 @@ import them. Keep schema-only helpers with their callables.
 - Heap tuple identifiers retain an unsigned block number and offset in a packed
   scalar carrier. Binary output writes the block before the offset; comparison
   orders both unsigned fields. Text input preserves legacy prefix, delimiter and
-  suffix handling. Native unsigned-long boundary forms and libc no-conversion
-  behavior defer; definite syntax and range failures retain invalid-text errors.
+  suffix handling. The identifier-input setting gives the width of the C long,
+  which decides a block past its range; without it such a block defers, and a
+  part without a digit always defers, as C libraries differ. Definite syntax and
+  range failures retain invalid-text errors.
   Hashes retain definite results for zero offsets with matching block halfwords;
   other hash inputs require PostgreSQL native byte order. Heap lookup requires
   relation and snapshot state. Run tuple-pointer parity, public payload, raw write
@@ -679,7 +683,8 @@ import them. Keep schema-only helpers with their callables.
 
 - Internal char values carry unsigned bytes, separately from SQL char(n).
   Comparisons use unsigned order; integer casts use signed eight-bit values.
-  Text input accepts wrapped three-digit octal escapes or the first UTF8 byte;
+  Text input accepts wrapped three-digit octal escapes or the first byte of the
+  server's encoding, and defers beyond ASCII where the encoding is not known;
   text output escapes high-bit bytes and renders zero as empty text. Binary send
   preserves every byte. Public inputs require already SQL-coerced byte wrappers.
   High-bit hashes require native C char signedness; raw zero or high-bit bpchar

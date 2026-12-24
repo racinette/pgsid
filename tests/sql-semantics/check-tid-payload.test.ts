@@ -12,6 +12,11 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import {
+  expectRefusedAsServer,
+  madeOf,
+  publicSystemConstructors,
+} from './public-value-constructors.js'
 // PostgreSQL's own result for each CHECK of a table on one row, the values sent as a query sends
 // them: bytea as bytes, everything else as its text, and null as SQL NULL.
 async function serverResults(
@@ -100,7 +105,8 @@ describe.each(['tid'] as const)('public %s payloads', (type) => {
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     type Result = CheckResult
-    // Public tid values are the server's text, read through its input function.
+    const make = (await publicSystemConstructors())[type]
+    // The text of a place, which its constructor and the server read alike.
     const text = (packed: bigint) => `(${packed / 65536n},${packed % 65536n})`
     const expectedWire = Buffer.from('ffffffffffff', 'hex')
     const evaluate = (
@@ -110,7 +116,11 @@ describe.each(['tid'] as const)('public %s payloads', (type) => {
     ): Record<string, Result> =>
       Object.fromEntries(
         generated
-          .evaluatePublicHeapPointerPayloadsChecks({ amount, reference, expected })
+          .evaluatePublicHeapPointerPayloadsChecks({
+            amount: madeOf(make)(amount),
+            reference: madeOf(make)(reference),
+            expected,
+          })
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     // The same values sent to the server as text decide each check there.
@@ -141,16 +151,11 @@ describe.each(['tid'] as const)('public %s payloads', (type) => {
     const trailing = Buffer.from('000000010002', 'hex')
     expect(evaluate('(1,2)x', '(1,2)', trailing).wire).toEqual({ ok: true, value: true })
     expect(evaluate('(1,2)x', '(1,2)', trailing)).toEqual(await server('(1,2)x', '(1,2)', trailing))
-    // Malformed text fails each check reading it with the server's own input error.
-    for (const amount of ['(1,', '(1,2', '']) {
-      expect(Object.values(evaluate(amount))).toEqual(
-        Array.from({ length: 5 }, () => ({
-          ok: false,
-          error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
-        })),
-      )
-      expect(evaluate(amount)).toEqual(await server(amount))
-    }
+    // Malformed text is no value, and text itself is not one either.
+    await expectRefusedAsServer(pg, type, make, ['(1,', '(1,2', ''])
+    expect(() =>
+      generated.evaluatePublicHeapPointerPayloadsChecks({ amount: text(maximum) }),
+    ).toThrow(TypeError)
     for (const amount of [undefined])
       expect(Object.values(evaluate(amount))).toEqual(
         Array.from({ length: 5 }, () => ({

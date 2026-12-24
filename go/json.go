@@ -123,8 +123,9 @@ func (v JSON[T]) serverEncoding() ServerEncoding { return v.held().carried.encod
 func (v JSON[T]) appendEncoded(_ ServerEncoding, format int16, to []byte) ([]byte, error) {
 	return v.held().append(&jsonOnlyType, format, to), nil
 }
-func (v *JSON[T]) receiveEncoded(carried carriedSettings, format int16, raw []byte) {
+func (v *JSON[T]) receiveEncoded(carried carriedSettings, format int16, raw []byte) error {
 	v.state = receivedJSON(&jsonOnlyType, carried, format, raw)
+	return nil
 }
 func (v JSON[T]) checkSchema(schema JSONSchema) error { return v.held().check(&jsonOnlyType, schema) }
 func (v *JSON[T]) bindSchema(schema JSONSchema, refused func(error) error) {

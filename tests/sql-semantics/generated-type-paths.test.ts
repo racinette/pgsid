@@ -154,6 +154,21 @@ ${input.arrays.map((column) => `          ${column}: { dimensions: [1, 2] }\n`).
     : input.jsons.map((column) => `          ${column}: { jsonSchema: Doc }\n`).join('')
 }${codegen}`
 
+// An expression of a regclass parameter alone, whose text the server reads as a relation's name through
+// its catalog, is refused, and in TypeScript one of a domain over it. The project is left without its file.
+const withoutRegclass = async (directory: string, refused: readonly string[]): Promise<void> => {
+  const checked = await buildProject({ baseDirectory: directory, write: false })
+  const index = types.indexOf('regclass')
+  expect(
+    checked.state.diagnostics.flatMap((item) =>
+      item.source === 'codegen' && item.diagnostic.code === 'expression-unsupported'
+        ? [item.queryId]
+        : [],
+    ),
+  ).toEqual(refused.map((name) => `expressions/e${index}.sql#${name}${index}`))
+  await rm(join(directory, `expressions/e${index}.sql`))
+}
+
 const writeProject = async (directory: string, input: Project, yaml: string): Promise<void> => {
   await mkdir(join(directory, 'queries'), { recursive: true })
   await mkdir(join(directory, 'expressions'), { recursive: true })
@@ -214,6 +229,7 @@ describe.each([{ schema: true }, { schema: false }])(
         ),
       )
       await writeGoModule(directory, 'example.com/pgsid-generated-type-paths')
+      await withoutRegclass(directory, ['Expr'])
       const built = await buildProject({ baseDirectory: directory })
       expect(built.state.diagnostics).toEqual([])
       await run(goBinary, ['vet', '-mod=readonly', './...'], directory, {
@@ -250,6 +266,7 @@ describe.each([
     )
     await writeFile(join(directory, 'package.json'), '{ "type": "module" }\n')
     await symlink(resolve('node_modules'), join(directory, 'node_modules'))
+    await withoutRegclass(directory, ['Expr', 'ExprDomain'])
     const built = await buildProject({ baseDirectory: directory })
     // Each query that exchanges money is noted.
     expect(
@@ -294,7 +311,9 @@ describe('Rust', () => {
     'generates code that builds',
     async () => {
       const directory = join(root, 'rust')
-      const input = project(types)
+      // Rust reads no aclitem and sends none within another value, which the server has no binary form
+      // of.
+      const input = project(types.filter((type) => type !== 'aclitem'))
       await writeRustCrate(directory, 'pgsid-generated-type-paths')
       await writeProject(directory, input, config(input, 'rust', codegen(true)))
       // An expression the evaluator cannot read or write a type for is refused in its own file,

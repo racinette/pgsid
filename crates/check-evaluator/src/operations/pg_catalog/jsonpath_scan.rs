@@ -528,23 +528,19 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
                 }
                 position = decoded.end;
             } else if escape == 'x' {
-                if position + 3 >= source.characters.len() {
-                    return jsonpath_scan_error_read(
-                        position,
-                        make_sql_error_owned(
-                            JSONPATH_SCAN_SYNTAX,
-                            jsonpath_scan_near(
-                                source,
-                                position,
-                                source.characters.len(),
-                                "invalid hexadecimal character sequence",
-                            ),
-                        ),
-                    );
+                let mut first: i32 = -1;
+                let mut second: i32 = -1;
+                if position + 2 < source.characters.len() {
+                    first = jsonpath_scan_hex(source.characters[position + 2]);
                 };
-                let first = jsonpath_scan_hex(source.characters[position + 2]);
-                let second = jsonpath_scan_hex(source.characters[position + 3]);
-                if first < 0 || second < 0 {
+                if first >= 0 && position + 3 < source.characters.len() {
+                    second = jsonpath_scan_hex(source.characters[position + 3]);
+                };
+                if second < 0 {
+                    let mut end = position + 2;
+                    if first >= 0 {
+                        end += 1;
+                    };
                     return jsonpath_scan_error_read(
                         position,
                         make_sql_error_owned(
@@ -552,7 +548,7 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
                             jsonpath_scan_near(
                                 source,
                                 position,
-                                position + 4,
+                                end,
                                 "invalid hexadecimal character sequence",
                             ),
                         ),

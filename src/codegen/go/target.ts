@@ -375,7 +375,6 @@ export function createGoCodegenTarget(
                         config,
                         checkContext,
                         checkImportPath,
-                        false,
                         [],
                         valueImportPath,
                         true,

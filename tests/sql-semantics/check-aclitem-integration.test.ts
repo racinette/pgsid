@@ -39,6 +39,7 @@ import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { madeWithin, publicSystemConstructors } from './public-value-constructors.js'
 
 it('preserves ordered ACL domain casts, array element checks, NULL rules and lazy branches in every target', async () => {
   const pg = await PGlite.create(),
@@ -418,16 +419,17 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
+    const { aclitem } = await publicSystemConstructors()
     const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)),
       runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href),
       internal = internalCheckRows(tsBundle.checks, runtime),
       evaluate = (row: unknown): Record<string, unknown> =>
         Object.fromEntries(
           api
-            .evaluatePublicAclNestedChecks(row)
+            .evaluatePublicAclNestedChecks(madeWithin(aclitem)(row))
             .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
         )
-    // An ACL item's public value is its text, which reads without the role catalog only for a
+    // An ACL item holds its text, which reads without the role catalog only for a
     // PUBLIC grantee under the default grantor; the public rows mirror the samples above with such
     // items.
     const spell = async (sql: string) =>
@@ -739,8 +741,9 @@ func same(sent any, param any) bool {
 }
 type recordingACLDB struct{pgsidpgx.DBTX;arguments []any;calls int;failure error}
 func(db *recordingACLDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
-func TestRawACLInputs(t *testing.T){db:=&recordingACLDB{};queries:=New(db);entry:="acl_writer=r/acl_owner";domain:=schema.NestedAcl(entry);reference:=entry;params:=InsertEntryParams{Entry:values.NullFromPtr(&entry),DomainEntry:values.NullFromPtr(&domain),Reference:values.NullFromPtr(&reference)};if err:=queries.InsertEntry(context.Background(),params);err!=nil{t.Fatal(err)};if db.calls!=1||len(db.arguments)!=3||!same(db.arguments[0], params.Entry)||!same(db.arguments[1], params.DomainEntry)||!same(db.arguments[2], params.Reference){t.Fatal("raw ACL parameters changed",db.arguments)};db.failure=errors.New("database ACL rejection");if err:=queries.InsertEntry(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database rejection lost",err)};if db.calls!=2{t.Fatal("raw ACL was rejected before database validation")}}
-func TestPublicACLInputs(t *testing.T){entry:="acl_writer=r/acl_owner";domain:=schema.NestedAcl(entry);input:=pgsidcheck.PublicAclWritesCheckInput{Entry:values.KnownCheckValue(entry),DomainEntry:values.KnownCheckValue(domain),Reference:values.KnownCheckValue(entry)};if err:=pgsidcheck.ValidatePublicAclWritesChecks(input);err!=nil{t.Fatal(err)};checks,e:=pgsidcheck.EvaluatePublicAclWritesChecks(input);if e!=nil{panic(e)};for _,c:=range checks{_,failure:=c.Result();_,sql:=failure.(interface{SQLState() string});if failure==nil||sql{t.Fatalf("ACL text naming roles was decided without the database: %+v",c)}}}
+func aclEntry()values.ACLItem{return values.ACLItemFromText(values.Settings{ServerEncoding:values.Null[values.ServerEncoding]{V:values.ServerEncodingUTF8,Valid:true},MaxIdentifierBytes:values.Null[values.MaxIdentifierBytes]{V:63,Valid:true}},"acl_writer=r/acl_owner")}
+func TestRawACLInputs(t *testing.T){db:=&recordingACLDB{};queries:=New(db);entry:=aclEntry();domain:=schema.NestedAcl(entry);reference:=entry;params:=InsertEntryParams{Entry:values.NullFromPtr(&entry),DomainEntry:values.NullFromPtr(&domain),Reference:values.NullFromPtr(&reference)};if err:=queries.InsertEntry(context.Background(),params);err!=nil{t.Fatal(err)};if db.calls!=1||len(db.arguments)!=3||!same(db.arguments[0], params.Entry)||!same(db.arguments[1], params.DomainEntry)||!same(db.arguments[2], params.Reference){t.Fatal("raw ACL parameters changed",db.arguments)};db.failure=errors.New("database ACL rejection");if err:=queries.InsertEntry(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database rejection lost",err)};if db.calls!=2{t.Fatal("raw ACL was rejected before database validation")}}
+func TestPublicACLInputs(t *testing.T){entry:=aclEntry();domain:=schema.NestedAcl(entry);input:=pgsidcheck.PublicAclWritesCheckInput{Entry:values.KnownCheckValue(entry),DomainEntry:values.KnownCheckValue(domain),Reference:values.KnownCheckValue(entry)};if err:=pgsidcheck.ValidatePublicAclWritesChecks(input);err!=nil{t.Fatal(err)};checks,e:=pgsidcheck.EvaluatePublicAclWritesChecks(input);if e!=nil{panic(e)};for _,c:=range checks{_,failure:=c.Result();_,sql:=failure.(interface{SQLState() string});if failure==nil||sql{t.Fatalf("ACL text naming roles was decided without the database: %+v",c)}}}
 `,
     )
     await writeFile(
@@ -793,21 +796,22 @@ func TestPortableACLInputs(t *testing.T){v:=checkruntime.MakeAclitemValue(1,2,2,
         return { rows: [] }
       },
     }
-    const raw = {
-      entry: 'acl_writer=r/acl_owner',
-      domain_entry: 'acl_writer=r/acl_owner',
-      reference: 'acl_writer=r/acl_owner',
-    }
+    const text = 'acl_writer=r/acl_owner',
+      entry = (await publicSystemConstructors()).aclitem(text),
+      raw = { entry, domain_entry: entry, reference: entry }
     await generated.insertEntry(db, raw)
-    expect(captured).toEqual([raw.entry, raw.domain_entry, raw.reference])
-    // Generated queries send only text they produced themselves, so a driver object, or the
-    // evaluator's own ACL value, is rejected before the server; the parameter's text is read
+    expect(captured).toEqual([text, text, text])
+    // Generated queries send only values of the type, so a text, a driver object, or the
+    // evaluator's own ACL value, is rejected before the server; the parameter's value is read
     // first, as the server reads every parameter before any check.
     captured = []
-    const opaque = { driver: 'acl', text: raw.entry }
+    const opaque = { driver: 'acl', text }
+    await expect(generated.insertEntry(db, { ...raw, entry: text })).rejects.toThrow(
+      new TypeError('Parameter entry holds a malformed aclitem value'),
+    )
     await expect(
       generated.insertEntry(db, { entry: opaque, domain_entry: raw.entry, reference: raw.entry }),
-    ).rejects.toThrow(new TypeError('Parameter entry holds a malformed text value'))
+    ).rejects.toThrow(new TypeError('Parameter entry holds a malformed aclitem value'))
     await expect(
       generated.insertEntry(db, {
         entry: {
@@ -817,7 +821,7 @@ func TestPortableACLInputs(t *testing.T){v:=checkruntime.MakeAclitemValue(1,2,2,
         domain_entry: raw.entry,
         reference: raw.entry,
       }),
-    ).rejects.toThrow(new TypeError('Parameter entry holds a malformed text value'))
+    ).rejects.toThrow(new TypeError('Parameter entry holds a malformed aclitem value'))
     expect(captured).toEqual([])
     // A driver failure without a SQLSTATE comes back as a failed result that keeps the original.
     const failure = new Error('database ACL rejection')

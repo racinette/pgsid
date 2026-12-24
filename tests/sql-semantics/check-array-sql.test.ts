@@ -25,6 +25,7 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { expectRefusedAsServer, publicSystemConstructors } from './public-value-constructors.js'
 
 it('binds public arrays, metadata and owned composition through Rust, Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -547,7 +548,7 @@ evaluatePublicFamily2Checks(nested)
     goCases.push(
       `{for _,value:=range []checkruntime.ArrayValue{checkruntime.ArrayNull(),checkruntime.ArrayUnknown(),{Kind:checkruntime.ArrayValueError,Error:checkruntime.SqlError{State:3452558}}} {result:=func() []checkEvaluation {r, e := evaluatePublicNullArraysChecks(publicNullArraysCheckInput{Value:checkKnownValue(value)}); if e != nil {panic(e)}; return r}()[0];if value.Kind==checkruntime.ArrayValueNull && (!resultDecided(result) || !resultValid(result) || resultTrue(result)) {t.Fatal("NULL array",result)};if value.Kind==checkruntime.ArrayValueUnknown && resultDecided(result) {t.Fatal("Unknown array",result)};if value.Kind==checkruntime.ArrayValueError && (!resultDecided(result) || resultCode(result)=="") {t.Fatal("array error",result)}}}`,
     )
-    // A stored JSONPath keeps its stored text; the public value is the path's text.
+    // A stored JSONPath keeps its stored text; the public value is the path.
     expect(
       internal('public.family_40', {
         value: stored({
@@ -573,18 +574,14 @@ evaluatePublicFamily2Checks(nested)
         expected_count: 1,
       }),
     ).toThrow(TypeError)
-    for (const value of [['$.a'], ['']])
-      expect
-        .soft(
-          generated.evaluatePublicFamily40Checks({ value, expected_count: 1 })[0].result,
-          JSON.stringify(value),
-        )
-        .toEqual(
-          await serverCheckResults(pg, 'family_40', {
-            value: `{${value.map((item) => JSON.stringify(item)).join(',')}}`,
-            expected_count: '1',
-          }).then((results) => results['count']),
-        )
+    const { jsonpath } = await publicSystemConstructors()
+    await expectRefusedAsServer(pg, 'jsonpath', jsonpath, [''])
+    expect(
+      generated.evaluatePublicFamily40Checks({ value: [jsonpath('$.a')], expected_count: 1 })[0]
+        .result,
+    ).toEqual(
+      (await serverCheckResults(pg, 'family_40', { value: '{$.a}', expected_count: '1' }))['count'],
+    )
     goCases.push(
       `{value:=checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:checkruntime.ArrayPayload{ElementType:"pg_catalog.jsonpath",ElementKind:40,Dimensions:[]checkruntime.ArrayDimension{{Lower:1,Length:1}},Elements:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementJsonpathStoredText,JsonpathStoredText:"$.a"}}}};result:=func() []checkEvaluation {r, e := evaluatePublicFamily40Checks(publicFamily40CheckInput{Value:checkKnownValue(value),ExpectedCount:checkKnownValue(int32(1))}); if e != nil {panic(e)}; return r}()[0];if !resultDecided(result) || !resultValid(result) || !resultTrue(result) {t.Fatal("stored JSONPath array",result)}}`,
     )

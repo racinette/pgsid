@@ -124,12 +124,24 @@ const payloadCodecs: Readonly<Record<string, { name: string; payload: ts.TypeNod
   'pg_catalog.circle': objectPayload('Circle'),
   'pg_catalog.tsvector': objectPayload('Tsvector'),
   'pg_catalog.tsquery': objectPayload('Tsquery'),
+  'pg_catalog."char"': objectPayload('Char'),
+  'pg_catalog.pg_lsn': objectPayload('PgLsn'),
+  'pg_catalog.tid': objectPayload('Tid'),
+  'pg_catalog.pg_snapshot': objectPayload('PgSnapshot'),
+  'pg_catalog.txid_snapshot': objectPayload('TxidSnapshot'),
+  'pg_catalog.int2vector': objectPayload('Int2vector'),
+  'pg_catalog.oidvector': objectPayload('Oidvector'),
+  'pg_catalog.jsonpath': objectPayload('Jsonpath'),
   'pg_catalog.xml': objectPayload('Xml'),
   'pg_catalog."json"': objectPayload('Json'),
   'pg_catalog.jsonb': objectPayload('Jsonb'),
 }
 
-const jsonPayloadTypes: ReadonlySet<string> = new Set(['pg_catalog."json"', 'pg_catalog.jsonb'])
+const documentPayloadTypes: ReadonlySet<string> = new Set([
+  'pg_catalog."json"',
+  'pg_catalog.jsonb',
+  'pg_catalog.jsonpath',
+])
 
 function typescriptParameterInputFact(
   codec: TypescriptCodec,
@@ -216,6 +228,27 @@ const typescriptOutputDecodeCanFail = (codec: TypescriptCodec): boolean =>
       'Xml',
       'Json',
       'Jsonb',
+      'Char',
+      'PgLsn',
+      'Tid',
+      'PgSnapshot',
+      'TxidSnapshot',
+      'Jsonpath',
+      'Refcursor',
+      'Int2vector',
+      'Oidvector',
+      'Aclitem',
+      'Regclass',
+      'Regcollation',
+      'Regconfig',
+      'Regdictionary',
+      'Regnamespace',
+      'Regoper',
+      'Regoperator',
+      'Regproc',
+      'Regprocedure',
+      'Regrole',
+      'Regtype',
     ].includes(codec.name)
   )
 
@@ -501,10 +534,10 @@ export function renderTypescriptExpressionArtifacts(
       analysis.description?.parameterTypeOids?.[Number(input.slice(1)) - 1] ?? 0,
       describedTypes,
     )
-  // A json or jsonb parameter is handed over as its document, whose text beyond ASCII the evaluator
-  // reads as a UTF8 server holds it.
+  // A json, jsonb or jsonpath parameter is handed over as its document or path, whose text beyond ASCII
+  // the evaluator reads as a UTF8 server holds it.
   const documentInput = (input: string): boolean =>
-    jsonPayloadTypes.has(bound.payloadInputs[input] ?? '')
+    documentPayloadTypes.has(bound.payloadInputs[input] ?? '')
   // The settings that reading an entry's parameters takes, before the entry's own.
   const readingSettings = (item: { inputs: readonly { name: string }[] }): SettingName[] => [
     ...(item.inputs.some((input) => convertedInput(input.name)) ? conversion.settings : []),
@@ -617,7 +650,7 @@ export function renderTypescriptExpressionArtifacts(
       [
         read,
         name,
-        ...(jsonPayloadTypes.has(type)
+        ...(documentPayloadTypes.has(type)
           ? [factory.createIdentifier(settingConstant('server_utf8'))]
           : []),
       ],

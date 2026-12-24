@@ -83,6 +83,27 @@ const typedConverters: Readonly<Record<string, { name: string; type?: string; no
     Macaddr8Value: { name: 'checkPublicMacaddr8', type: 'Macaddr8' },
     'pg_catalog."bit"': { name: 'checkPublicBit', type: 'Bit' },
     'pg_catalog.varbit': { name: 'checkPublicVarbit', type: 'Varbit' },
+    PgLsnValue: { name: 'checkPublicLSN', type: 'LSN' },
+    TidValue: { name: 'checkPublicTID', type: 'TID' },
+    InternalCharValue: { name: 'checkPublicChar', type: 'Char' },
+    JsonpathValue: { name: 'checkPublicJSONPath', type: 'JSONPath', noted: true },
+    AclitemValue: { name: 'checkPublicACLItem', type: 'ACLItem', noted: true },
+    'pg_catalog.pg_snapshot': { name: 'checkPublicPgSnapshot', type: 'PgSnapshot' },
+    'pg_catalog.txid_snapshot': { name: 'checkPublicTxidSnapshot', type: 'TxidSnapshot' },
+    'pg_catalog.refcursor': { name: 'checkPublicRefcursor', type: 'Refcursor', noted: true },
+    'pg_catalog.int2vector': { name: 'checkPublicInt2vector', type: 'Int2vector' },
+    'pg_catalog.oidvector': { name: 'checkPublicOIDVector', type: 'OIDVector' },
+    'pg_catalog.regproc': { name: 'checkPublicOIDAlias', type: 'Regproc', noted: true },
+    'pg_catalog.regprocedure': { name: 'checkPublicOIDAlias', type: 'Regprocedure', noted: true },
+    'pg_catalog.regoper': { name: 'checkPublicOIDAlias', type: 'Regoper', noted: true },
+    'pg_catalog.regoperator': { name: 'checkPublicOIDAlias', type: 'Regoperator', noted: true },
+    'pg_catalog.regclass': { name: 'checkPublicOIDAlias', type: 'Regclass', noted: true },
+    'pg_catalog.regtype': { name: 'checkPublicOIDAlias', type: 'Regtype', noted: true },
+    'pg_catalog.regconfig': { name: 'checkPublicOIDAlias', type: 'Regconfig', noted: true },
+    'pg_catalog.regdictionary': { name: 'checkPublicOIDAlias', type: 'Regdictionary', noted: true },
+    'pg_catalog.regnamespace': { name: 'checkPublicOIDAlias', type: 'Regnamespace', noted: true },
+    'pg_catalog.regrole': { name: 'checkPublicOIDAlias', type: 'Regrole', noted: true },
+    'pg_catalog.regcollation': { name: 'checkPublicOIDAlias', type: 'Regcollation', noted: true },
   }
 // Families whose input adapter reads any public value of the family's Go types.
 const adaptedFamilies: Readonly<Record<string, string>> = {
@@ -100,8 +121,6 @@ export interface GoCheckPublicContainerOptions {
   comparisonCode: (code: number) => GoExpression
   domains: readonly DomainInfo[]
   enums: readonly EnumInfo[]
-  // Whether the evaluator carries the regular expression engine jsonpath input needs.
-  regex: boolean
   boundContext: (type: string) => GoExpression
   compositeContext: (type: string) => GoExpression
   // A domain's generated checks, in their group's order, with the domain each is declared on, and
@@ -133,7 +152,6 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
   // Domain checks are called with a domain's public input, whose field type is known only once
   // every group's inputs are; their callers are generated last.
   const domainCalls: { name: string; domain: DomainInfo; entry: string; input: string }[] = []
-  let jsonpathReached = false
   // Whether a converter names a type of the value package.
   let values = false
   const undecided = (name: string): boolean => name.startsWith('checkPublicUnsupported')
@@ -286,22 +304,6 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         ),
       ])
     }
-    // jsonpath's input compiles like_regex patterns, so it needs the regex engine in the evaluator.
-    if (type === 'pg_catalog.jsonpath') {
-      if (!options.regex) {
-        jsonpathReached = true
-        return null
-      }
-      packages.add('operations')
-      helpers.add('checkPublicTextValue')
-      return wrap(
-        go.call(operations('JsonpathFromText'), [
-          steps.text(go.call(go.ident('checkPublicTextValue'), [text(), goSettings()])),
-          goSettingArgument('default_collation_c'),
-          goSettingArgument('server_utf8'),
-        ]),
-      )
-    }
     const typed = typedConverters[goCheckFamily(valueType, type)]
     // How pgx sends a value of a mapped type inside a container depends on the codecs the
     // application registers.
@@ -340,26 +342,10 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         return wrap(identifier('checkPublicCid', 'CID'))
       case 'Xid8Value':
         return wrap(identifier('checkPublicXid8', 'XID8'))
-      case 'InternalCharValue':
-        helpers.add('checkPublicInternalChar')
-        return wrap(
-          steps.checked(
-            go.call(go.ident('checkPublicInternalChar'), [
-              text(),
-              goSettingArgument('server_utf8'),
-            ]),
-          ),
-        )
       case 'OidValue':
-        if (type !== 'pg_catalog.oid') return null
         return wrap(identifier('checkPublicOid', 'OID'))
       case 'TextValue': {
-        const textAdapter =
-          type === 'pg_catalog.name'
-            ? 'checkRustName'
-            : type === 'pg_catalog.refcursor'
-              ? 'checkRustRefcursor'
-              : 'checkRustText'
+        const textAdapter = type === 'pg_catalog.name' ? 'checkRustName' : 'checkRustText'
         adapters.add(textAdapter)
         const read = steps.converted(go.call(go.ident(textAdapter), [known, goSettings()]))
         steps.message = noteOf(read.message)
@@ -744,9 +730,6 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     packages,
     callables,
     reachedDomains,
-    get jsonpathReached() {
-      return jsonpathReached
-    },
     get values() {
       return values
     },

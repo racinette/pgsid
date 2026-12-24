@@ -248,14 +248,22 @@ const payloadNames: Readonly<Record<string, string>> = {
   'pg_catalog.circle': 'Circle',
   'pg_catalog.tsvector': 'Tsvector',
   'pg_catalog.tsquery': 'Tsquery',
+  'pg_catalog."char"': 'Char',
+  'pg_catalog.pg_lsn': 'LSN',
+  'pg_catalog.tid': 'TID',
+  'pg_catalog.pg_snapshot': 'PgSnapshot',
+  'pg_catalog.txid_snapshot': 'TxidSnapshot',
+  'pg_catalog.int2vector': 'Int2vector',
+  'pg_catalog.oidvector': 'OIDVector',
+  'pg_catalog.jsonpath': 'JSONPath',
   'pg_catalog.xml': 'XML',
   'pg_catalog."json"': 'JSON',
   'pg_catalog.jsonb': 'JSONB',
 }
 
-// The payload types that hold a document of any type, whose text beyond ASCII the evaluator reads as a
+// The payload types that hold a document of any type, or a path into one, whose text beyond ASCII the evaluator reads as a
 // UTF8 server holds it. Only a parameter of one is handed over so.
-const documentPayloads: ReadonlySet<string> = new Set(['JSON', 'JSONB'])
+const documentPayloads: ReadonlySet<string> = new Set(['JSON', 'JSONB', 'JSONPath'])
 
 // The evaluator's value of a payload type, where another type's is its too.
 const payloadValueNames: Readonly<Record<string, string>> = {
@@ -265,11 +273,19 @@ const payloadValueNames: Readonly<Record<string, string>> = {
   XML: 'Xml',
   JSON: 'Json',
   JSONB: 'Jsonb',
+  Char: 'InternalChar',
+  LSN: 'PgLsn',
+  TID: 'Tid',
+  PgSnapshot: 'Snapshot',
+  TxidSnapshot: 'Snapshot',
+  Int2vector: 'Array',
+  OIDVector: 'Array',
+  JSONPath: 'Jsonpath',
 }
 
 // The payload types that hold a value their input refuses, with the call that reads one: a date and
 // the timestamps the server holds past their input's range, a circle of a negative radius, and the
-// zero values that are no line, path or polygon.
+// zero values that are no line, path or polygon. A snapshot's own wrap reads its zero value so.
 const refusingInputs: Readonly<Record<string, string>> = {
   Date: 'checkruntime.MakeDateValue(pgsid.WrapDate(value).Value)',
   Timestamp: 'checkruntime.MakeTimestampValue(pgsid.WrapTimestamp(value).Value)',
@@ -280,16 +296,27 @@ const refusingInputs: Readonly<Record<string, string>> = {
   Circle: 'pgsid.InputCircle(value)',
 }
 // The payload types whose zero value is none of the type's, which no other target has.
-const zeroRefusals: ReadonlySet<string> = new Set(['Line', 'Path', 'Polygon'])
+const zeroRefusals: ReadonlySet<string> = new Set([
+  'Line',
+  'Path',
+  'Polygon',
+  'PgSnapshot',
+  'TxidSnapshot',
+])
 
 // A parameter of a payload type as the evaluator's value, for one its input refuses the failure
 // the server reads it with; and the value of the expression named, or its failure, as
 // expressionText gives a text's.
 const payloadSource = (name: string): string => {
   const held = payloadValueNames[name] ?? name
+  // An array's kinds are numbered in another order from its error on.
+  const kind =
+    held === 'Array'
+      ? 'map[checkruntime.ArrayValueKind]checkruntime.TextValueKind{checkruntime.ArrayValueNull: checkruntime.TextValueNull, checkruntime.ArrayValueError: checkruntime.TextValueError, checkruntime.ArrayValueUnimplemented: checkruntime.TextValueUnimplemented}[value.Kind]'
+      : 'checkruntime.TextValueKind(value.Kind)'
   if (documentPayloads.has(name))
     return `
-func expressionInput${name}(value pgsid.Any${name}, valid, serverUTF8 bool) checkruntime.${held}Value {
+func expressionInput${name}(value pgsid.${name === 'JSONPath' ? '' : 'Any'}${name}, valid, serverUTF8 bool) checkruntime.${held}Value {
 	if !valid {
 		return checkruntime.${held}Null()
 	}
@@ -307,7 +334,7 @@ func expression${name}(name string, value checkruntime.${held}Value, requirement
 		payload := pgsid.Unwrap${name}(value.Value)
 		return &payload, nil
 	}
-	_, err := expressionText(name, checkruntime.TextValue{Kind: checkruntime.TextValueKind(value.Kind), Error: value.Error}, requirement, absent)
+	_, err := expressionText(name, checkruntime.TextValue{Kind: ${kind}, Error: value.Error}, requirement, absent)
 	return nil, err
 }`
 }
@@ -317,9 +344,15 @@ const supportValues = ['ExpressionFailure', 'NewConversionError', 'NewSQLError',
 
 const id = go.ident
 
-// The OIDs of money and tsquery and of their arrays, whose codecs the null plans register.
+// The OIDs of the types this package has a codec for and pgx has none, and of their arrays: money,
+// tsquery, and the system types.
 const moneyOid = 790
-const ownOids: ReadonlySet<number> = new Set([moneyOid, 791, 3615, 3645])
+const ownOids: ReadonlySet<number> = new Set([
+  ...[moneyOid, 791, 3615, 3645],
+  ...[3220, 3221, 5038, 5039, 2970, 2949, 1790, 2201, 22, 1006, 30, 1013],
+  ...[24, 1008, 2202, 2207, 2203, 2208, 2204, 2209, 2205, 2210, 2206, 2211],
+  ...[3734, 3735, 3769, 3770, 4089, 4090, 4096, 4097, 4191, 4192],
+])
 const pgxKnows = (oid: number): boolean => PGX_DEFAULT_TYPES.has(oid) || ownOids.has(oid)
 
 // A type map whose codecs are being used is not given other settings, so there is one for each that values carry.

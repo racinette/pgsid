@@ -13,11 +13,9 @@ fn expression_bytes(name: &str, value: &(dyn postgres_types::ToSql + Sync), ty: 
     }
 }
 
-// The bytes of the text a value is sent as, which the server converts before its input reads them.
-fn expression_text(name: &str, value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<::pgsid::evaluator::checkruntime::ByteaValue, ExpressionError> {
-    if !matches!(value.encode_format(ty), postgres_types::Format::Text) {
-        ::pgsid::unanswered(name, "The evaluator reads this parameter only as text.", &[], None);
-    }
+// The bytes of the text a value is written as for a type marked for text, which the server converts before
+// its input reads them.
+fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<::pgsid::evaluator::checkruntime::ByteaValue, ExpressionError> {
     let mut out = bytes::BytesMut::new();
     match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
         postgres_types::IsNull::Yes => Ok(::pgsid::evaluator::checkruntime::ByteaValue::Null),

@@ -6,12 +6,12 @@ the runtime package, which carry that encoding.
 
 ## Text values
 
-Types whose public value is the server's text, such as ACL items and log sequence
-numbers, are strings.
-
-The catalog vectors, oidvector and int2vector, are slice types of their own,
-of OIDs and of smallints, which pgx sends and reads as their text. A nil vector
-is the empty one, never NULL.
+The server's own types, such as log positions, row places, ACL items and the
+catalogs' vectors, are structs with unexported fields. The zero value of each is
+the zero position or place, the empty vector or name, or the object identifier
+0; that of a snapshot is no value, and sending one gives the error the server's
+input raises. `==` compiles on a log position, a row's place and a single-byte
+char alone.
 
 ## Text search values
 

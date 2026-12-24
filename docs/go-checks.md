@@ -12,10 +12,11 @@ out leaves undecided what turns on it.
 
 Generated CHECK validators take the values queries take and read each one as the
 server reads the parameter; the evaluator's own representation of a value is not
-part of the generated API. A value sent as text, such as an OID alias or a log
-sequence number, goes through its type's own input in the evaluator under the
-connection's settings, or those given, and text whose reading depends on the
-database, such as a role or relation name, is left to the server. A JSON
+part of the generated API. A value the evaluator holds in parts is handed
+over in them. An OID alias or an ACL item holds text, which its type's own input
+reads in the evaluator under the connection's settings, or those given, and a
+name only the database resolves, such as a role's or a relation's, is left to
+the server. A JSON
 document is not parsed again; one nested deeper than 500 levels is left to the
 server, whose stack decides whether it reads it. A shape is refused as the
 server's binary input refuses it: a circle with a negative radius, and the zero

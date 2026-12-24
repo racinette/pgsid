@@ -410,7 +410,6 @@ export function renderGoSchemaCheckArtifacts(
   context?: GoTypeContext,
   rustImportPath?: string,
   // Whether the evaluator needs the regular expression engine beyond what the inputs show.
-  regex = false,
   // Runtime callables the inputs' reads call, which the checks themselves may not.
   callables: readonly string[] = [],
   // The value directory the project's own package lies in: the type context's, else one beneath
@@ -677,7 +676,6 @@ export function renderGoSchemaCheckArtifacts(
       config,
       context,
       rustImportPath,
-      regex,
       callables,
       valueImportPath,
       parameterReads,
@@ -701,16 +699,7 @@ export function renderGoSchemaCheckArtifacts(
       })),
     ),
     {},
-    // A jsonpath input is read by jsonpath input, which the regular expression engine serves.
-    regex ||
-      tables.some((table) =>
-        table.columns.some((column) =>
-          catalogJsonpathType(column.typeName, column.typeOid, domains),
-        ),
-      ) ||
-      selectedDomains.some((domain) =>
-        catalogJsonpathType(domain.baseTypeName, domain.baseTypeOid, domains),
-      ),
+    false,
     callables,
   )
   if (rustGroup.source && !rustImportPath)
@@ -826,7 +815,6 @@ export function renderGoSchemaCheckArtifacts(
         comparisonCode,
         domains,
         enums: catalog.enums,
-        regex: rustGroup.requiresRegex,
         boundContext,
         compositeContext,
         mapped: (type, valueType) => {
@@ -1854,8 +1842,7 @@ export function renderGoSchemaCheckArtifacts(
   // Callers' public values are converted to the values the evaluator reads, which the unexported
   // input and entry take.
   const internalName = (name: string) => name.charAt(0).toLowerCase() + name.slice(1)
-  // A domain reached only inside a value gets its checks generated too, and a jsonpath part needs
-  // the regular expression engine: both on a second pass.
+  // A domain reached only inside a value gets its checks generated too, on a second pass.
   // A read may call the runtime where no check does, e.g. to apply a type modifier; the evaluator
   // source then carries that callable too.
   const available = rustGroup.source ? checkRustCallableNames(rustGroup.source) : null
@@ -1893,7 +1880,7 @@ export function renderGoSchemaCheckArtifacts(
     const reached = [...containers.reachedDomains].filter(
       (domain) => !selectedDomains.includes(domain),
     )
-    if (reached.length || (containers.jsonpathReached && !regex) || missing.length)
+    if (reached.length || missing.length)
       return renderGoSchemaCheckArtifacts(
         tables,
         packageName,
@@ -1903,7 +1890,6 @@ export function renderGoSchemaCheckArtifacts(
         config,
         context,
         rustImportPath,
-        regex || containers.jsonpathReached,
         [...callables, ...new Set(missing)],
         valueImportPath,
         parameterReads,
@@ -3037,11 +3023,7 @@ export function renderGoSchemaCheckArtifacts(
       ...(publicPackages.has('operations')
         ? [{ path: `${evaluator}/pg_catalog`, as: 'pg_catalog' }]
         : []),
-      ...(['checkPublicTextValue', 'checkPublicInternalChar'].some((name) =>
-        publicConverters.has(name),
-      )
-        ? [{ path: 'unicode/utf8' }]
-        : []),
+      ...(publicConverters.has('checkPublicTextValue') ? [{ path: 'unicode/utf8' }] : []),
       ...(rustGroup.source ? [{ path: `${rustImportPath}/evaluator`, as: 'evaluator' }] : []),
       ...(rustGroup.source ? [{ path: `${evaluator}/checkruntime`, as: 'checkruntime' }] : []),
     ]),
@@ -3603,6 +3585,7 @@ const goTextEncodingSource = `const (
   checkBothEncodings = "the client and server encodings, which are not known to be UTF8"
   checkXMLOption = "the xmloption of the session, which is not known"
   checkServerStack = "the stack of the server"
+  checkServerCatalog = "the catalog of the server and the search_path of the session, which tell the object a name is of"
   checkXMLLibrary = "the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark"
 )
 func checkEncodingWaits(encodings string) []string {
@@ -5431,6 +5414,11 @@ func checkRustName[T any](field checkOptional[T], settings pgsid.Settings) (chec
 }
 func checkRustRefcursor[T any](field checkOptional[T], settings pgsid.Settings) (checkruntime.TextValue, string, bool) {
   if !field.set { return checkruntime.TextUnknown(), "", true }
+  if cursor, ok := any(field.value).(pgsid.Refcursor); ok && !field.null {
+    text, message := checkPublicTextValue(cursor.Name(), settings)
+    if text.Kind != checkruntime.TextValueValue { return text, message, true }
+    return checkruntime.MakeRefcursorTextValue(text.Value), "", true
+  }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2), "", true }
   if value.Value.Error != "" {

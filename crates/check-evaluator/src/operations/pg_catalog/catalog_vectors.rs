@@ -353,3 +353,19 @@ fn catalog_vector_send(input: ArrayValue, oid: bool, element_oid: i64) -> ByteaV
 }
 pub fn sql__pg_catalog__int2vectorsend__4kiy(input: ArrayValue, element_oid: i64) -> ByteaValue { catalog_vector_send(input, false, element_oid) }
 pub fn sql__pg_catalog__oidvectorsend__l5tl(input: ArrayValue, element_oid: i64) -> ByteaValue { catalog_vector_send(input, true, element_oid) }
+
+// The array form of an int2vector or an oidvector, from the elements it holds, each in its own range.
+pub fn catalog_vector_from_elements(elements: Vec<ArrayElement>, oid: bool) -> ArrayValue {
+    let mut identity = "pg_catalog.int2".to_owned();
+    let mut kind: i32 = 1;
+    if oid { identity = "pg_catalog.oid".to_owned(); kind = 33; };
+    let mut dimensions: Vec<ArrayDimension> = Vec::new();
+    dimensions.push(ArrayDimension { lower: 0, length: elements.len() as i32 });
+    ArrayValue::Value(ArrayPayload {
+        null_bitmap: BoolValue::Value(false),
+        element_type: identity,
+        element_kind: kind,
+        dimensions: dimensions,
+        elements: elements,
+    })
+}

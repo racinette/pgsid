@@ -46,14 +46,23 @@ const payloadTypes: ReadonlySet<string> = new Set([
   'pg_catalog.circle',
   'pg_catalog.tsvector',
   'pg_catalog.tsquery',
+  'pg_catalog."char"',
+  'pg_catalog.pg_lsn',
+  'pg_catalog.tid',
+  'pg_catalog.pg_snapshot',
+  'pg_catalog.txid_snapshot',
+  'pg_catalog.int2vector',
+  'pg_catalog.oidvector',
 ])
 
 // The types whose parameters alone are handed across: an expression of one gives the text the server
-// prints, which for xml is not always the text of the value, and which a json or jsonb value holds.
+// prints, which for xml is not always the text of the value, and which a json, jsonb or jsonpath value
+// holds.
 const payloadParameterTypes: ReadonlySet<string> = new Set([
   'pg_catalog.xml',
   'pg_catalog."json"',
   'pg_catalog.jsonb',
+  'pg_catalog.jsonpath',
 ])
 
 // Whether an expression's parameters or value differ between the text and the payload form.

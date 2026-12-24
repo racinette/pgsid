@@ -35,7 +35,7 @@ import { readRangeFixture } from './check-range-fixtures.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
 import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtures.js'
 import { internalCheckRows } from '../support/check-entries.js'
-import { publicValueConstructors } from './public-value-constructors.js'
+import { publicSystemConstructors, publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
@@ -115,6 +115,12 @@ it('validates public scalar range payloads, compiled support and snapshots indep
     'pg_catalog.macaddr8': constructors.macaddr8,
     'pg_catalog."bit"': constructors.bit,
     'pg_catalog.varbit': constructors.varbit,
+    ...Object.fromEntries(
+      Object.entries(await publicSystemConstructors()).map(([type, make]) => [
+        `pg_catalog.${type}`,
+        make,
+      ]),
+    ),
   }
   try {
     let schema =

@@ -640,24 +640,77 @@ func checkPublicOptional[X any](cell any, null bool) (pgsid.CheckValue[X], bool)
   return pgsid.KnownCheckValue(value), true
 }`,
   },
-  checkPublicInternalChar: {
+  checkPublicLSN: {
+    values: ['LSN'],
     dependencies: [],
-    source: `// charin keeps the first byte, or the byte a four-character \\ooo escape names, or 0 for empty
-// text; another server encoding stores a non-ASCII character's first byte differently.
-func checkPublicInternalChar[S ~string](value S, utf8Server bool) (checkruntime.InternalCharValue, bool) {
-  text := string(value)
-  if !utf8.ValidString(text) || strings.IndexByte(text, 0) >= 0 { return checkruntime.InternalCharValue{}, false }
-  if !utf8Server {
-    for index := 0; index < len(text); index++ {
-      if text[index] > 127 { return checkruntime.InternalCharUnknown(), true }
-    }
-  }
-  octal := func(b byte) bool { return b >= '0' && b <= '7' }
-  if len(text) == 4 && text[0] == '\\\\' && octal(text[1]) && octal(text[2]) && octal(text[3]) {
-    return checkruntime.MakeInternalCharValue((int(text[1]-'0')<<6 + int(text[2]-'0')<<3 + int(text[3]-'0')) & 255), true
-  }
-  if text == "" { return checkruntime.MakeInternalCharValue(0), true }
-  return checkruntime.MakeInternalCharValue(int(text[0])), true
+    source: `func checkPublicLSN(value pgsid.LSN) checkruntime.PgLsnValue { return pgsid.WrapLSN(value) }`,
+  },
+  checkPublicTID: {
+    values: ['TID'],
+    dependencies: [],
+    source: `func checkPublicTID(value pgsid.TID) checkruntime.TidValue { return pgsid.WrapTID(value) }`,
+  },
+  checkPublicChar: {
+    values: ['Char'],
+    dependencies: [],
+    source: `func checkPublicChar(value pgsid.Char) checkruntime.InternalCharValue { return pgsid.WrapChar(value) }`,
+  },
+  checkPublicPgSnapshot: {
+    values: ['PgSnapshot'],
+    dependencies: [],
+    source: `func checkPublicPgSnapshot(value pgsid.PgSnapshot) checkruntime.SnapshotValue { return pgsid.WrapPgSnapshot(value) }`,
+  },
+  checkPublicTxidSnapshot: {
+    values: ['TxidSnapshot'],
+    dependencies: [],
+    source: `func checkPublicTxidSnapshot(value pgsid.TxidSnapshot) checkruntime.SnapshotValue { return pgsid.WrapTxidSnapshot(value) }`,
+  },
+  checkPublicInt2vector: {
+    values: ['Int2vector'],
+    dependencies: [],
+    source: `func checkPublicInt2vector(value pgsid.Int2vector) checkruntime.ArrayValue { return pgsid.WrapInt2vector(value) }`,
+  },
+  checkPublicOIDVector: {
+    values: ['OIDVector'],
+    dependencies: [],
+    source: `func checkPublicOIDVector(value pgsid.OIDVector) checkruntime.ArrayValue { return pgsid.WrapOIDVector(value) }`,
+  },
+  checkPublicRefcursor: {
+    values: ['Refcursor'],
+    dependencies: ['checkPublicTextValue'],
+    source: `func checkPublicRefcursor(value pgsid.Refcursor, settings pgsid.Settings) (checkruntime.TextValue, checkReadNote, bool) {
+  text, message := checkPublicTextValue(value.Name(), settings)
+  if text.Kind == checkruntime.TextValueValue { text = checkruntime.MakeRefcursorTextValue(text.Value) }
+  return text, checkReadNote{message: message}, true
+}`,
+  },
+  checkPublicJSONPath: {
+    values: ['JSONPath', 'InputJSONPath', 'ValueSettings'],
+    dependencies: ['checkPublicTextValue'],
+    source: `// A path is sent as its text, which is converted as a text search value's is and is not parsed again.
+func checkPublicJSONPath(value pgsid.JSONPath, settings pgsid.Settings) (checkruntime.JsonpathValue, checkReadNote, bool) {
+  text, message := checkPublicTextValue(value.String(), pgsid.ValueSettings(settings, value))
+  return pgsid.InputJSONPath(text, value), checkReadNote{message: message}, true
+}`,
+  },
+  checkPublicACLItem: {
+    values: ['ACLItem', 'InputACLItem', 'ValueSettings'],
+    dependencies: ['checkPublicTextValue'],
+    source: `// An aclitem is sent as its text, which the server's input reads.
+func checkPublicACLItem(value pgsid.ACLItem, settings pgsid.Settings) (checkruntime.AclitemValue, checkReadNote, bool) {
+  text, message := checkPublicTextValue(value.String(), pgsid.ValueSettings(settings, value))
+  return pgsid.InputACLItem(settings, text, value), checkReadNote{message: message}, true
+}`,
+  },
+  checkPublicOIDAlias: {
+    values: ['OIDAlias', 'InputOIDAlias'],
+    dependencies: ['checkPublicTextValue'],
+    source: `// An alias that holds a name is one the server alone resolves, but for a name no object can have.
+func checkPublicOIDAlias(value pgsid.OIDAlias, settings pgsid.Settings) (checkruntime.OidValue, checkReadNote, bool) {
+  text, message := checkPublicTextValue(value.String(), settings)
+  read := pgsid.InputOIDAlias(settings, text, value)
+  if read.Kind == checkruntime.OidValueUnknown && message == "" { message = checkServerCatalog }
+  return read, checkReadNote{message: message}, true
 }`,
   },
 }
@@ -705,28 +758,6 @@ export function goCheckBaseOid(
   return oid
 }
 
-// The type a family's text input reads, as the shared evaluator names it; the OID alias types
-// differ only by the name their input resolves.
-const familyTypes: Readonly<Record<string, string>> = {
-  AclitemValue: 'pg_catalog.aclitem',
-  PgLsnValue: 'pg_catalog.pg_lsn',
-  TidValue: 'pg_catalog.tid',
-  SnapshotValue: 'pg_catalog.pg_snapshot',
-}
-const oidAliasTypes: Readonly<Record<number, string>> = {
-  24: 'pg_catalog.regproc',
-  2202: 'pg_catalog.regprocedure',
-  2203: 'pg_catalog.regoper',
-  2204: 'pg_catalog.regoperator',
-  2205: 'pg_catalog.regclass',
-  2206: 'pg_catalog.regtype',
-  3734: 'pg_catalog.regconfig',
-  3769: 'pg_catalog.regdictionary',
-  4089: 'pg_catalog.regnamespace',
-  4096: 'pg_catalog.regrole',
-  4191: 'pg_catalog.regcollation',
-}
-
 // The runtime's names for its callables, as the Go translation spells them: built-in functions
 // lose their schema prefix.
 export const goCallable = (name: string): string =>
@@ -751,6 +782,12 @@ export interface GoCheckPublicConversion {
   packages: readonly GoPublicPackage[]
 }
 
+// A family of this name whose text the type's input reads.
+const ownText = (name: string, type: string) => ({
+  type: { package: 'pgsid' as const, name },
+  input: checkRustTextInput(type),
+})
+
 // The families whose converter is written for the Go type pgsid gives them, by runtime value type:
 // a type of the value package, or a builtin one. With them, the input function reading the text of
 // a value pgx sends as a Go string; none where that input reads session settings or a type
@@ -763,7 +800,7 @@ const ownTypeFamilies: Readonly<
       input: {
         callable: string
         args: TextInput['args']
-        module?: 'runtime'
+        module?: TextInput['module']
       } | null
     }
   >
@@ -865,7 +902,30 @@ const ownTypeFamilies: Readonly<
     type: { package: 'pgsid', name: 'Varbit' },
     input: { callable: 'bit_from_text', args: [], module: 'runtime' },
   },
-  InternalCharValue: { type: { package: null, name: 'string' }, input: null },
+  PgLsnValue: ownText('LSN', 'pg_catalog.pg_lsn'),
+  TidValue: ownText('TID', 'pg_catalog.tid'),
+  InternalCharValue: ownText('Char', 'pg_catalog."char"'),
+  JsonpathValue: {
+    type: { package: 'pgsid', name: 'JSONPath' },
+    input: checkRustJsonpathTextInput(),
+  },
+  AclitemValue: ownText('ACLItem', 'pg_catalog.aclitem'),
+  'pg_catalog.pg_snapshot': ownText('PgSnapshot', 'pg_catalog.pg_snapshot'),
+  'pg_catalog.txid_snapshot': ownText('TxidSnapshot', 'pg_catalog.txid_snapshot'),
+  'pg_catalog.refcursor': { type: { package: 'pgsid', name: 'Refcursor' }, input: null },
+  'pg_catalog.int2vector': ownText('Int2vector', 'pg_catalog.int2vector'),
+  'pg_catalog.oidvector': ownText('OIDVector', 'pg_catalog.oidvector'),
+  'pg_catalog.regproc': ownText('Regproc', 'pg_catalog.regproc'),
+  'pg_catalog.regprocedure': ownText('Regprocedure', 'pg_catalog.regprocedure'),
+  'pg_catalog.regoper': ownText('Regoper', 'pg_catalog.regoper'),
+  'pg_catalog.regoperator': ownText('Regoperator', 'pg_catalog.regoperator'),
+  'pg_catalog.regclass': ownText('Regclass', 'pg_catalog.regclass'),
+  'pg_catalog.regtype': ownText('Regtype', 'pg_catalog.regtype'),
+  'pg_catalog.regconfig': ownText('Regconfig', 'pg_catalog.regconfig'),
+  'pg_catalog.regdictionary': ownText('Regdictionary', 'pg_catalog.regdictionary'),
+  'pg_catalog.regnamespace': ownText('Regnamespace', 'pg_catalog.regnamespace'),
+  'pg_catalog.regrole': ownText('Regrole', 'pg_catalog.regrole'),
+  'pg_catalog.regcollation': ownText('Regcollation', 'pg_catalog.regcollation'),
 }
 
 // A family by the evaluator's value type, or by its own type where two types share a value type.
@@ -877,6 +937,20 @@ const sharedValueTypes: Readonly<Record<number, string>> = {
   869: 'pg_catalog.inet',
   1560: 'pg_catalog."bit"',
   1562: 'pg_catalog.varbit',
+  1790: 'pg_catalog.refcursor',
+  2970: 'pg_catalog.txid_snapshot',
+  5038: 'pg_catalog.pg_snapshot',
+  24: 'pg_catalog.regproc',
+  2202: 'pg_catalog.regprocedure',
+  2203: 'pg_catalog.regoper',
+  2204: 'pg_catalog.regoperator',
+  2205: 'pg_catalog.regclass',
+  2206: 'pg_catalog.regtype',
+  3734: 'pg_catalog.regconfig',
+  3769: 'pg_catalog.regdictionary',
+  4089: 'pg_catalog.regnamespace',
+  4096: 'pg_catalog.regrole',
+  4191: 'pg_catalog.regcollation',
 }
 
 // Whether a Go type is the one named, as pgsid writes it or a type mapping spells it.
@@ -967,23 +1041,38 @@ export const goCheckUnreadConversion = (
   }
 }
 
-// How a catalog vector (oidvector, int2vector) is converted from its public value: through its text,
-// which its input reads, as pgx sends the value pgsid's type gives it, or a Go string, as text.
-// Another type's value is one the evaluator does not read.
+// How a catalog vector (oidvector, int2vector) is converted from its public value: pgsid's own is the
+// evaluator's array, and pgx sends a Go string as text, which the type's input reads. Another type's
+// value is one the evaluator does not read.
 export function goCheckCatalogVectorConversion(
   type: string,
   goBase: GoExpression,
   publicBase: GoExpression,
 ): GoCheckPublicConversion {
+  const own = type === 'pg_catalog.oidvector' ? 'OIDVector' : 'Int2vector'
+  if (isGoType(publicBase, { package: 'pgsid', name: own }))
+    return {
+      convert: {
+        kind: 'function-literal',
+        parameters: [{ names: ['value'], type: goBase }],
+        results: [
+          { type: go.selector(go.ident('checkruntime'), 'ArrayValue') },
+          { type: go.ident('checkReadNote') },
+          { type: go.ident('bool') },
+        ],
+        body: [
+          go.return(
+            go.call(go.ident(`checkPublic${own}`), [go.ident('value')]),
+            go.composite(go.ident('checkReadNote')),
+            go.ident('true'),
+          ),
+        ],
+      },
+      message: true,
+      converters: [`checkPublic${own}`],
+      packages: [],
+    }
   const input = checkRustTextInput(type)
-  const own = type === 'pg_catalog.oidvector' ? 'Oidvector' : 'Int2vector'
-  if (input && isGoType(publicBase, { package: 'pgsid', name: own }))
-    return goCheckTextConversion(
-      'ArrayValue',
-      goBase,
-      (value) => go.call(go.selector(value, 'String'), []),
-      input,
-    )
   if (input && isGoType(publicBase, { package: null, name: 'string' }))
     return goCheckTextConversion(
       'ArrayValue',
@@ -1005,8 +1094,6 @@ export function goCheckPublicConversion(
   goBase: GoExpression,
   publicBase: GoExpression,
 ): GoCheckPublicConversion | null {
-  const baseType =
-    familyTypes[runtimeType] ?? (baseOid === undefined ? undefined : oidAliasTypes[baseOid])
   const named = (
     name: string,
     packages: GoCheckPublicConversion['packages'] = [],
@@ -1015,6 +1102,22 @@ export function goCheckPublicConversion(
     read: (value: GoExpression) => GoExpression,
     call: TextInput,
   ): GoCheckPublicConversion => goCheckTextConversion(runtimeType, goBase, read, call)
+  // A type sent as text, whose converter gives the server's message beside its value.
+  const noted = (converter: string): GoCheckPublicConversion => ({
+    convert: {
+      kind: 'function-literal',
+      parameters: [{ names: ['value'], type: goBase }],
+      results: [
+        { type: go.selector(go.ident('checkruntime'), runtimeType) },
+        { type: go.ident('checkReadNote') },
+        { type: go.ident('bool') },
+      ],
+      body: [go.return(go.call(go.ident(converter), [go.ident('value'), goSettings()]))],
+    },
+    message: true,
+    converters: ['checkPublicTextValue', converter],
+    packages: [],
+  })
   const asString = (value: GoExpression) => go.call(go.ident('string'), [value])
   // A value of a mapped type is sent as pgx encodes that type. pgx sends a Go string as text, which
   // the type's input reads; how it sends any other type depends on the codecs the application
@@ -1024,7 +1127,7 @@ export function goCheckPublicConversion(
     baseOid === undefined ? undefined : sharedValueTypes[baseOid],
   )
   const family = ownTypeFamilies[shared]
-  const oid = runtimeType === 'OidValue' && baseType === undefined
+  const oid = runtimeType === 'OidValue' && !family
   if (
     (family && !isGoType(publicBase, family.type)) ||
     (oid && !isGoType(publicBase, { package: 'pgsid', name: 'OID' }))
@@ -1102,57 +1205,32 @@ export function goCheckPublicConversion(
     case 'TsqueryValue':
     case 'JsonValue':
     case 'JsonbValue':
-    case 'XmlValue': {
+    case 'XmlValue':
+    case 'JsonpathValue':
+    case 'AclitemValue': {
       const converter = {
+        JsonpathValue: 'checkPublicJSONPath',
+        AclitemValue: 'checkPublicACLItem',
         JsonValue: 'checkPublicJson',
         JsonbValue: 'checkPublicJsonb',
         TsvectorValue: 'checkPublicTsvector',
         TsqueryValue: 'checkPublicTsquery',
         XmlValue: 'checkPublicXml',
       }[runtimeType]
-      return {
-        convert: {
-          kind: 'function-literal',
-          parameters: [{ names: ['value'], type: goBase }],
-          results: [
-            { type: go.selector(go.ident('checkruntime'), runtimeType) },
-            { type: go.ident('checkReadNote') },
-            { type: go.ident('bool') },
-          ],
-          body: [go.return(go.call(go.ident(converter), [go.ident('value'), goSettings()]))],
-        },
-        message: true,
-        converters: ['checkPublicTextValue', converter],
-        packages: [],
-      }
+      return noted(converter)
     }
+    case 'OidValue':
+      return oid ? named('checkPublicOid') : noted('checkPublicOIDAlias')
+    case 'PgLsnValue':
+      return named('checkPublicLSN')
+    case 'TidValue':
+      return named('checkPublicTID')
     case 'InternalCharValue':
-      return {
-        convert: {
-          kind: 'function-literal',
-          parameters: [{ names: ['value'], type: goBase }],
-          results: [
-            { type: go.selector(go.ident('checkruntime'), runtimeType) },
-            { type: go.ident('bool') },
-          ],
-          body: [
-            go.return(
-              go.call(go.ident('checkPublicInternalChar'), [
-                go.ident('value'),
-                goSettingArgument('server_utf8'),
-              ]),
-            ),
-          ],
-        },
-        malformable: true,
-        converters: ['checkPublicInternalChar'],
-        packages: [],
-      }
-    case 'JsonpathValue':
-      return text(asString, checkRustJsonpathTextInput())
+      return named('checkPublicChar')
+    case 'SnapshotValue':
+      return named(
+        shared === 'pg_catalog.txid_snapshot' ? 'checkPublicTxidSnapshot' : 'checkPublicPgSnapshot',
+      )
   }
-  const input = baseType ? checkRustTextInput(baseType) : null
-  if (input) return text(asString, input)
-  if (runtimeType === 'OidValue') return named('checkPublicOid')
   return null
 }

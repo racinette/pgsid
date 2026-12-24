@@ -27,6 +27,7 @@ import {
 import { type CheckResult, resultValue } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { madeOf, publicSystemConstructors } from './public-value-constructors.js'
 
 it('validates SQL-coerced ACL payloads, domains and partial inputs through native, Rust and public Go and TypeScript validators', async () => {
   const pg = await PGlite.create(),
@@ -239,10 +240,15 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
     type Result = CheckResult
+    const { aclitem } = await publicSystemConstructors()
     const evaluate = (row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         api
-          .evaluatePublicAclRowsChecks(row)
+          .evaluatePublicAclRowsChecks({
+            ...row,
+            item: madeOf(aclitem)(row['item']),
+            reference: madeOf(aclitem)(row['reference']),
+          })
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     // Each constraint evaluated by the server over the same parameters.
@@ -284,7 +290,7 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
         }
       return results
     }
-    // An ACL item's public value is its text, and only PUBLIC grantees under the default grantor
+    // An ACL item holds its text, and only PUBLIC grantees under the default grantor
     // read without the role catalog; a stored item naming other roles is out of the public API's
     // reach, so the matrix runs over PUBLIC items.
     const publicRows: Record<string, unknown>[] = []

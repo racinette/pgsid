@@ -89,8 +89,8 @@ func (db *recordingHeapPointerDB) Exec(ctx context.Context, sql string, argument
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingHeapPointerDB{}
  queries:=New(db)
- var position string="(4294967295,65535)"
- var domainPosition schema.NestedEdge="(4294967295,65535)"
+ position:=values.NewTID(4294967295,65535)
+ var domainPosition schema.NestedEdge=values.NewTID(4294967295,65535)
  wire:=[]byte{255,255,255,255,255,255}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -108,8 +108,9 @@ func mustChecks[C any](checks []C, err error) []C {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{255,255,255,255,255,255}
- position:="(4294967295,65535)"
- domainPosition:=schema.NestedEdge("( 4294967295, 65535)")
+ library:=values.Settings{IdentifierInput:values.Null[values.IdentifierInput]{V:values.IdentifierInput{LongBits:64},Valid:true}}
+ position:=values.NewTID(4294967295,65535)
+ domainPosition:=schema.NestedEdge(values.MustParseTID(library,"( 4294967295, 65535)"))
  input:=pgsidcheck.PublicHeapPointerWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicHeapPointerWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
@@ -118,7 +119,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
  for _,check:=range checksOf(pgsidcheck.EvaluatePublicHeapPointerWritesChecks(input)) {
   if _,failure:=check.Result(); check.Constraint()=="latest_pointer" {if _,sql:=failure.(interface{ SQLState() string }); failure==nil||sql {t.Fatal("heap lookup became definite without relation state")}}
  }
- changed:="(0,126)"
+ changed:=values.NewTID(0,126)
  input.Expected=values.KnownCheckValue(wire)
  input.Position=values.KnownCheckValue(changed)
  // The heap lookup is undecided and skipped, so the definite wire check violation is reported.
@@ -128,9 +129,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
   if check.Constraint()=="position_wire" {wireChecks++;if value,failure:=check.Result(); failure!=nil||!value.Valid||value.V {t.Fatal("changed tuple pointer kept the old wire bytes")}}
  }
  if wireChecks!=1 {t.Fatal("missing tuple-pointer wire constraint")}
- outOfRange:="(4294967296,1)"
- input.Position=values.KnownCheckValue(outOfRange)
- if err:=pgsidcheck.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("out-of-range tuple pointer was accepted")}
+ if _,err:=values.ParseTID(library,"(4294967296,1)");err==nil {t.Fatal("out-of-range tuple pointer was accepted")}
 }
 `,
       )

@@ -136,7 +136,11 @@ export function checkRustTextInput(type: string): TextInput | null {
   if (type === 'pg_catalog.pg_lsn')
     return { module: 'operations', callable: 'pg_lsn_from_text', args: [] }
   if (type === 'pg_catalog.tid')
-    return { module: 'operations', callable: 'tid_from_text', args: [] }
+    return {
+      module: 'operations',
+      callable: 'tid_from_text',
+      args: [{ setting: 'identifier_input' }],
+    }
   if (isSnapshotType(type))
     return { module: 'operations', callable: 'snapshot_from_text', args: [] }
   if (isCatalogVectorType(type))

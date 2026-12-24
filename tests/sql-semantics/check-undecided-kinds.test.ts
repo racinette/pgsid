@@ -18,6 +18,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { evaluated, evaluating } from './check-evaluations.js'
+import { publicSystemConstructors } from './public-value-constructors.js'
 
 const run = promisify(execFile)
 
@@ -35,7 +36,7 @@ CREATE TABLE kinds (
   CONSTRAINT moods_present CHECK (cardinality(moods) > 0),
   CONSTRAINT n_positive CHECK (n > 0)
 );
-CREATE TABLE notes (x jsonpath, CONSTRAINT x_present CHECK (x IS NOT NULL));
+CREATE TABLE notes (x refcursor, CONSTRAINT x_present CHECK (x IS NOT NULL));
 CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
 CREATE TYPE keyspan AS RANGE (subtype = bytea);
 CREATE TABLE spans (span keyspan, CONSTRAINT span_present CHECK (span IS NOT NULL));
@@ -227,7 +228,8 @@ it('refuses a NUL in text another type reads as the server does in TypeScript', 
   await expect(
     pg.query('INSERT INTO notes (x) VALUES ($1)', ['a' + String.fromCharCode(0) + 'b']),
   ).rejects.toMatchObject({ code: '22021' })
-  const row = { x: 'a' + String.fromCharCode(0) + 'b' }
+  const { refcursor } = await publicSystemConstructors()
+  const row = { x: refcursor('a' + String.fromCharCode(0) + 'b') }
   const declared = evaluating(
     await typescriptChecks({ clientEncoding: 'UTF8', serverEncoding: 'UTF8' }),
   )

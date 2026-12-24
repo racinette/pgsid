@@ -36,7 +36,9 @@ text by the settings the call is given. An interval is a frozen value too, whose
 months, days and microseconds stay apart as the server keeps them. It is made
 from its parts, from those counts, or from an ISO 8601 duration, the text it
 prints. A month equals thirty days and a day 24 hours, so equal intervals can
-differ: they share a key, and a separate test tells them apart. A json or a
+differ: they share a key, and a separate test tells them apart. Each of the
+server's own types, such as a log position, a row's place, a snapshot or a table
+reference, is a frozen value of a class of its own, never a string. A json or a
 jsonb value holds a document as the server's text; the JSON null document is
 such a value, while SQL NULL is `null`.
 

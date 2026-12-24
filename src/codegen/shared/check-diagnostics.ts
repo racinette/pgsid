@@ -3,7 +3,6 @@ import {
   arrayElementBaseType,
   arrayLikeElementType,
   isArrayLikeType,
-  isOidAliasType,
   isOidType,
 } from '../../sql-semantics/expressions.js'
 import { anonymousRecordProfile } from '../../sql-semantics/anonymous-records.js'
@@ -14,7 +13,7 @@ import type { CheckExecutionContext } from './check-rust-evaluator.js'
 import { settingArguments, type SettingArgument, type SettingName } from './check-settings.js'
 import { textCollationWait, type TextCollationWait } from './check-text-collation.js'
 import { isCatalogVectorTypeNames } from './check-callable-shapes.js'
-import { identifierReadAlike } from './check-identifier-input.js'
+import { identifierReadAlike, tidReadAlike } from './check-identifier-input.js'
 import { arrayElementFamily } from './check-array-types.js'
 import {
   floatMathLibrary,
@@ -92,6 +91,16 @@ const oidLookups = new Set(
       (item) =>
         item.kind === 'function' &&
         checkRustRuntimeParameters(item.rustName).includes('identifier_input'),
+    )
+    .map(callableIdentity),
+)
+// The casts of a text to a byte of it, in the server's encoding.
+const firstBytes = new Set(
+  builtinCallables()
+    .filter(
+      (item) =>
+        item.kind === 'function' &&
+        checkRustRuntimeParameters(item.rustName).includes('character_utf8'),
     )
     .map(callableIdentity),
 )
@@ -560,11 +569,13 @@ function needsIntervalContext(value: unknown): boolean {
 // Whether a type's text input reads an identifier's number.
 const readsIdentifier = (type: string): boolean =>
   isOidType(type) ||
-  ['pg_catalog.xid', 'pg_catalog.cid', 'pg_catalog.xid8', 'pg_catalog.oidvector'].includes(type)
-
-// An application gives an object's alias and a vector of them as text.
-const givenAsIdentifierText = (type: string): boolean =>
-  isOidAliasType(type) || type === 'pg_catalog.oidvector'
+  [
+    'pg_catalog.xid',
+    'pg_catalog.cid',
+    'pg_catalog.xid8',
+    'pg_catalog.tid',
+    'pg_catalog.oidvector',
+  ].includes(type)
 
 function needsIdentifierInput(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
@@ -576,17 +587,23 @@ function needsIdentifierInput(value: unknown): boolean {
     operand?: { kind?: string; expression?: { kind?: string; value?: unknown } }
   }
   if (typeof node.type === 'string') {
-    if (node.kind === 'input' && rendersType(node.type, givenAsIdentifierText)) return true
     if (
-      ['text-to-oid', 'text-to-xid', 'text-to-cid', 'text-to-xid8', 'text-to-vector'].includes(
-        node.kind ?? '',
-      ) &&
+      [
+        'text-to-oid',
+        'text-to-xid',
+        'text-to-cid',
+        'text-to-xid8',
+        'text-to-tid',
+        'text-to-vector',
+      ].includes(node.kind ?? '') &&
       readsIdentifier(node.type)
     ) {
       const constant = node.operand?.kind === 'certain' ? node.operand.expression?.value : undefined
       if (
         typeof constant !== 'string' ||
-        !identifierReadAlike(constant, node.kind === 'text-to-vector')
+        !(node.kind === 'text-to-tid'
+          ? tidReadAlike(constant)
+          : identifierReadAlike(constant, node.kind === 'text-to-vector'))
       )
         return true
     }
@@ -753,6 +770,11 @@ export function checkDatabaseHintParts(expression: EvalBoolExpression): readonly
     say(
       'Object and transaction identifier text input can require an explicit identifierInput setting.',
       unknown('identifier_input'),
+    )
+  if (containsSignature(expression, firstBytes))
+    say(
+      'The first byte of a text beyond ASCII can require serverEncoding: UTF8.',
+      unknown('server_utf8'),
     )
   if (needsIntervalContext(expression))
     say(

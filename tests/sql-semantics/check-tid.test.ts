@@ -22,6 +22,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
+import { publicSystemConstructors } from './public-value-constructors.js'
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const error = (state: string): Input & Outcome => ({
@@ -358,11 +359,12 @@ describe('portable heap tuple identifiers', () => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
     const generated = evaluating(await import(pathToFileURL(join(api, 'js/checks.js')).href))
+    const { tid } = await publicSystemConstructors()
     const results = Object.fromEntries(
       generated
         .evaluatePublicPointerContextChecks({
-          pointer: first.pointer,
-          reference: first.pointer,
+          pointer: tid(first.pointer),
+          reference: tid(first.pointer),
           expected: Buffer.from(first.wire, 'hex'),
         })
         .map((row: { constraint: string; result: unknown }) => [row.constraint, row.result]),

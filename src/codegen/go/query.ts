@@ -12,6 +12,7 @@ import { domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
+  catalogBaseScalarType,
   catalogArrayType,
   catalogBoxType,
   catalogCircleType,
@@ -31,6 +32,7 @@ import {
   catalogXmlType,
 } from '../../sql-semantics/catalog-types.js'
 import {
+  oidAliasTypes,
   arrayLikeElementType,
   domainElementDefinition,
   isArrayLikeType,
@@ -199,6 +201,21 @@ export function renderGoQueryArtifacts(
   }
 }
 
+// The server's own small types, whose values the runtime package's types hold.
+const systemTypes: ReadonlySet<string> = new Set([
+  'pg_catalog."char"',
+  'pg_catalog.pg_lsn',
+  'pg_catalog.tid',
+  'pg_catalog.pg_snapshot',
+  'pg_catalog.txid_snapshot',
+  'pg_catalog.refcursor',
+  'pg_catalog.int2vector',
+  'pg_catalog.oidvector',
+  'pg_catalog.jsonpath',
+  'pg_catalog.aclitem',
+  ...oidAliasTypes,
+])
+
 const renderQuery = (
   analysis: QueryAnalysisItem,
   config: Config,
@@ -283,6 +300,7 @@ const renderQuery = (
             'pg_catalog.xml',
             'pg_catalog."json"',
             'pg_catalog.jsonb',
+            ...systemTypes,
           ])
           const typeSupported = (
             type: string,
@@ -345,7 +363,8 @@ const renderQuery = (
             catalogXmlType(column.typeName, column.typeOid, domains) ||
             catalogJsonType(column.typeName, column.typeOid, domains) ||
             catalogJsonbType(column.typeName, column.typeOid, domains) ||
-            catalogVectorType(column.typeName, column.typeOid, domains)
+            catalogVectorType(column.typeName, column.typeOid, domains) ||
+            systemTypes.has(catalogBaseScalarType(column.typeName, column.typeOid, domains) ?? '')
           )
             return 'public'
           const range = catalogRangeType(column.typeName, column.typeOid, domains, rangeTypes)

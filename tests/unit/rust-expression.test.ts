@@ -1,20 +1,17 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { rustTextParameterValues } from '../../src/codegen/rust/expression.js'
+import { rustReadsText } from '../../src/codegen/rust/expression.js'
 
-const values = new URL('../../crates/pgsid/src/', import.meta.url)
+const runtime = (name: string): string =>
+  readFileSync(new URL(`../../crates/pgsid/src/${name}`, import.meta.url), 'utf8')
 
-it('sends as text exactly the values whose ToSql chooses the text format', () => {
-  const sources = readdirSync(values)
-    .filter((name) => name.endsWith('.rs'))
-    .map((name) => readFileSync(new URL(name, values), 'utf8'))
-  // The ToSql choosing text are the macro's, whose every type is sent as text, and xml's own for the
-  // type the client gives a parameter that is one; the client reads which was chosen.
-  expect(sources.join('\n').match(/Format::Text/gu)).toHaveLength(3)
-  for (const name of ['xml.rs', 'client.rs'])
-    expect(readFileSync(new URL(name, values), 'utf8')).toContain('Format::Text')
-  const invoked = sources.flatMap((source) =>
-    [...source.matchAll(/^text_parameter!\((\w+), "\w+"\);$/gmu)].map((match) => match[1]),
-  )
-  expect(new Set([...invoked, 'Xml'])).toEqual(rustTextParameterValues)
+it('reads as text exactly the types the runtime crate writes as text', () => {
+  const [, listed] = /const TEXT_FORMS: &\[&str\] = &\[([^\]]*)\]/u.exec(runtime('text_form.rs'))!
+  const marked = [...listed!.matchAll(/"(\w+)"/gu)].map((match) => match[1]!)
+  expect(marked).toHaveLength(14)
+  // A type marked for text, and aclitem, whose value has no other form.
+  expect(runtime('aclitem.rs')).toContain('Format::Text')
+  for (const name of [...marked, 'aclitem']) expect(rustReadsText(`pg_catalog.${name}`)).toBe(true)
+  for (const name of ['jsonpath', '"json"', 'pg_lsn', 'refcursor', 'oid', 'text'])
+    expect(rustReadsText(`pg_catalog.${name}`)).toBe(false)
 })

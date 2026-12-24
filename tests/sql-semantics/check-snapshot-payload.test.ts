@@ -13,6 +13,11 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import {
+  expectRefusedAsServer,
+  madeOf,
+  publicSystemConstructors,
+} from './public-value-constructors.js'
 
 it.each(['pg_snapshot', 'txid_snapshot'] as const)(
   'validates SQL-coerced %s payloads and their value states through the public TypeScript API',
@@ -60,6 +65,7 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
       const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
       const generated = evaluating(module)
       type Result = CheckResult
+      const make = (await publicSystemConstructors())[type]
       const evaluateText = (source_text: unknown, expected_text: unknown = '1:9:'): Result =>
         generated.evaluatePublicSnapshotTextInputsChecks({ source_text, expected_text })[0].result
       expect(evaluateText('1:9:')).toEqual({ ok: true, value: true })
@@ -95,7 +101,7 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
       const evaluate = (position: unknown, expected: unknown = wire): Record<string, Result> =>
         Object.fromEntries(
           generated
-            .evaluatePublicSnapshotPayloadsChecks({ position, expected })
+            .evaluatePublicSnapshotPayloadsChecks({ position: madeOf(make)(position), expected })
             .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
         )
       // Each constraint evaluated by the server over the same parameters.
@@ -149,29 +155,31 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
       })
       expect(await server(null)).toEqual(evaluate(null))
       expectUndecidedOrRejected(() => evaluate(undefined))
-      // Text the input function rejects fails every check that reads it, and text it accepts is
-      // normalized first, both as the server reads the parameter.
-      for (const text of [
+      // The constructor refuses a text with the error the server's input raises, and normalizes one it
+      // takes, as the server does.
+      await expectRefusedAsServer(pg, type, make, [
         '0:9:3,5',
         '10:9:3,5',
         '9223372036854775808:18446744073709551615:',
         '1:4294967296:3,5',
-        '1:9223372036854775808:3,5',
         '-9223372036854775809:9:3,5',
         '1:9:5,3',
-        '1:9:3,3',
         '1:9:0',
         '1:9:10',
         '1:9:9',
-        '1:9:',
         '',
+      ])
+      for (const text of [
+        '9223372036854775809:18446744073709551615:',
+        '1:9223372036854775809:3,5',
+        '1:9:3,3',
+        '1:9:',
       ])
         expect({ text, results: evaluate(text) }).toEqual({ text, results: await server(text) })
       expect(evaluate('1:9:3,3').wire).toEqual({ ok: true, value: false })
-      expect(evaluate('1:9:5,3').wire).toEqual({
-        ok: false,
-        error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
-      })
+      expect(() => generated.evaluatePublicSnapshotPayloadsChecks({ position: '1:9:3,5' })).toThrow(
+        TypeError,
+      )
       const failure = { kind: 'Error', value: { state: parseInt('22003', 36) } }
       const payload = { xmin: 1n, xmax: 9n, xip: [{ bits: 3n }, { bits: 5n }] },
         value = { kind: 'Value', value: payload }
@@ -285,18 +293,12 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
         })
         expect(stored(binaryValue, row.wire).wire).toEqual({ kind: 'True' })
         expect(stored(binaryValue, row.wire).present).toEqual({ kind: 'True' })
-        expect(evaluate(sample.normalized, row.wire)).toEqual(
-          await server(sample.normalized, row.wire),
-        )
-        if (sample.normalized === '1:9:9') {
-          expect(evaluate(sample.normalized, row.wire).present).toEqual({
-            ok: false,
-            error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
-          })
-          await expect(pg.query(`SELECT $1::${type}`, [sample.normalized])).rejects.toMatchObject({
-            code: '22P02',
-          })
-        } else {
+        if (sample.normalized === '1:9:9')
+          await expectRefusedAsServer(pg, type, make, [sample.normalized])
+        else {
+          expect(evaluate(sample.normalized, row.wire)).toEqual(
+            await server(sample.normalized, row.wire),
+          )
           expect(evaluate(sample.normalized, row.wire).wire).toEqual({ ok: true, value: true })
           expect(evaluate(sample.normalized, row.wire).present).toEqual({ ok: true, value: true })
         }

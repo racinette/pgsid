@@ -1,4 +1,6 @@
-pub fn internal_char_from_text(input: TextValue) -> InternalCharValue {
+// The first byte of a text in the server's encoding, one of those a text converts to, or the byte an
+// escape of three octal digits gives. Where the encoding is not known only ASCII is read.
+pub fn internal_char_from_text(input: TextValue, encoding: i32) -> InternalCharValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -18,11 +20,18 @@ pub fn internal_char_from_text(input: TextValue) -> InternalCharValue {
         };
         let code = chars[0] as i32;
         if code < 128 { return make_internal_char_value(code); };
+        if encoding == TEXT_ENCODING_UNKNOWN { return internal_char_unresolved(resolution_context(unresolved_flavor)); };
+        if encoding == TEXT_ENCODING_LATIN1 { return make_internal_char_value(code); };
         if code < 2048 { return make_internal_char_value(192 + code / 64); };
         if code < 65536 { return make_internal_char_value(224 + code / 4096); };
         return make_internal_char_value(240 + code / 262144);
     };
     internal_char_unresolved(unresolved_flavor)
+}
+pub fn internal_char_from_text_context(input: TextValue, utf8: bool) -> InternalCharValue {
+    let mut encoding = TEXT_ENCODING_UNKNOWN;
+    if utf8 { encoding = TEXT_ENCODING_UTF8; };
+    internal_char_from_text(input, encoding)
 }
 fn internal_char_compare(left: InternalCharValue, right: InternalCharValue) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
@@ -83,7 +92,7 @@ pub fn sql__pg_catalog__char__ame0(input: Int4Value) -> InternalCharValue {
     };
     internal_char_unresolved(unresolved_flavor)
 }
-pub fn sql__pg_catalog__char__oiu0(input: TextValue) -> InternalCharValue { internal_char_from_text(input) }
+pub fn sql__pg_catalog__char__oiu0(input: TextValue, character_utf8: bool) -> InternalCharValue { internal_char_from_text_context(input, character_utf8) }
 pub fn sql__pg_catalog__btcharcmp__gfia(left: InternalCharValue, right: InternalCharValue) -> Int4Value { internal_char_compare(left, right) }
 pub fn sql__pg_catalog__charsend__12ys(input: InternalCharValue) -> ByteaValue {
     let mut unresolved_flavor: i32 = 0;
@@ -149,3 +158,12 @@ pub fn sql__pg_catalog__charlt__fpze(left: InternalCharValue, right: InternalCha
 pub fn sql__pg_catalog__charle__ofg6(left: InternalCharValue, right: InternalCharValue) -> BoolValue { internal_char_relation(left, right, 3) }
 pub fn sql__pg_catalog__chargt__m7sf(left: InternalCharValue, right: InternalCharValue) -> BoolValue { internal_char_relation(left, right, 4) }
 pub fn sql__pg_catalog__charge__m8zc(left: InternalCharValue, right: InternalCharValue) -> BoolValue { internal_char_relation(left, right, 5) }
+
+// The "char" of a byte, given as a number's decimal text.
+pub fn internal_char_from_integer_text(text: &str) -> InternalCharValue {
+    let number = read_identifier_number(text);
+    if number.integer == false || identifier32_number_fits(number) == false || number.low > 255i64 {
+        return InternalCharValue::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "\"char\" out of range"));
+    };
+    make_internal_char_value(number.low as i32)
+}

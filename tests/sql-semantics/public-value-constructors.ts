@@ -39,11 +39,106 @@ export function withValues(
   )
 }
 
+// The types whose values the runtime package makes of a text alone or of it and what a server of
+// UTF8 on Linux reads with: the positions, the snapshots, the catalogs' vectors and names, paths
+// and access privileges.
+const systemConstructors = {
+  '"char"': ['system', 'parseChar', true],
+  pg_lsn: ['system', 'pgLsn', false],
+  tid: ['system', 'parseTid', true],
+  pg_snapshot: ['system', 'pgSnapshot', false],
+  txid_snapshot: ['system', 'txidSnapshot', false],
+  refcursor: ['system', 'refcursor', false],
+  int2vector: ['system', 'parseInt2vector', false],
+  oidvector: ['system', 'parseOidvector', true],
+  jsonpath: ['jsonpath', 'jsonpath', true],
+  aclitem: ['aclitem', 'aclitem', true],
+} as const
+const oidAliases = [
+  'regclass',
+  'regcollation',
+  'regconfig',
+  'regdictionary',
+  'regnamespace',
+  'regoper',
+  'regoperator',
+  'regproc',
+  'regprocedure',
+  'regrole',
+  'regtype',
+] as const
+export type SystemType = keyof typeof systemConstructors | (typeof oidAliases)[number]
+
+// The constructors of those types, by type. A text of digits makes an OID alias of that OID, and any
+// other one of a name.
+export async function publicSystemConstructors(): Promise<
+  Record<SystemType, (text: string) => PublicText>
+> {
+  const setting = (await import(typescriptRuntimeModule('settings'))) as Record<
+    'serverEncoding' | 'defaultCollation' | 'identifierInput' | 'maxIdentifierBytes',
+    (value: unknown) => Result<unknown, unknown>
+  >
+  const { oid } = (await import(typescriptRuntimeModule('pg/identifiers'))) as {
+    oid(value: number): Result<unknown, unknown>
+  }
+  const settings = {
+    serverEncoding: must(setting.serverEncoding('UTF8')),
+    defaultCollation: must(setting.defaultCollation('C')),
+    identifierInput: must(
+      setting.identifierInput({ binaryPrefix: true, bareHexPrefix: false, longBits: 64 }),
+    ),
+    maxIdentifierBytes: must(setting.maxIdentifierBytes(63)),
+  }
+  const made: Partial<Record<SystemType, (text: string) => PublicText>> = {}
+  for (const [type, [file, name, reads]] of Object.entries(systemConstructors)) {
+    const make = (
+      (await import(typescriptRuntimeModule(`pg/${file}`))) as Record<
+        string,
+        (...given: unknown[]) => Result<PublicText, unknown> | PublicText
+      >
+    )[name]!
+    made[type as SystemType] = (text) => {
+      const value = reads ? make(settings, text) : make(text)
+      return 'ok' in value ? must(value as Result<PublicText, unknown>) : value
+    }
+  }
+  const aliases = (await import(typescriptRuntimeModule('pg/oid-aliases'))) as Record<
+    string,
+    (given: unknown) => PublicText
+  >
+  for (const type of oidAliases)
+    made[type] = (text) =>
+      /^[0-9]+$/u.test(text)
+        ? aliases[`${type}FromOid`]!(must(oid(Number(text))))
+        : aliases[`${type}FromName`]!(text)
+  return made as Record<SystemType, (text: string) => PublicText>
+}
+
+// The value a text makes, and anything else as it is.
+export const madeOf =
+  (make: (text: string) => unknown) =>
+  (given: unknown): unknown =>
+    typeof given === 'string' ? make(given) : given
+
+// The same of each text within a list or a record.
+export const madeWithin =
+  (make: (text: string) => unknown) =>
+  (given: unknown): unknown =>
+    Array.isArray(given)
+      ? given.map(madeWithin(make))
+      : typeof given === 'object' &&
+          given !== null &&
+          Object.getPrototypeOf(given) === Object.prototype
+        ? Object.fromEntries(
+            Object.entries(given).map(([name, part]) => [name, madeWithin(make)(part)]),
+          )
+        : madeOf(make)(given)
+
 // No server sends these texts, which are no value of the type at all: its constructor refuses each
 // with the error the server's input raises.
 export async function expectRefusedAsServer(
   pg: { query(sql: string, parameters: unknown[]): Promise<unknown> },
-  type: 'tsvector' | 'tsquery' | 'json' | 'jsonb',
+  type: 'tsvector' | 'tsquery' | 'json' | 'jsonb' | SystemType,
   make: (text: string) => unknown,
   texts: readonly string[],
 ): Promise<void> {

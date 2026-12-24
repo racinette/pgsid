@@ -5,7 +5,11 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
-import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
+import {
+  expectRefusedAsServer,
+  publicSystemConstructors,
+  publicValueConstructors,
+} from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Types whose public TypeScript value is the server's text (JSON values as their container's text,
@@ -60,7 +64,9 @@ INSERT INTO notes (id, ${columns.join(', ')}) VALUES (@id, ${columns.map((column
 // values are made by their constructors, which refuse a text that is no document.
 const cases = (
   made: Awaited<ReturnType<typeof publicValueConstructors>>,
+  system: Awaited<ReturnType<typeof publicSystemConstructors>>,
 ): Partial<Record<(typeof columns)[number], unknown>>[] => {
+  const { '"char"': char, tid, pg_lsn, pg_snapshot, jsonpath, int2vector } = system
   const { json, jsonb, jsonText, jsonbText, money, tsvector, tsquery, xml } = made
   return [
     { body: tsvector('a b') },
@@ -70,12 +76,10 @@ const cases = (
     { query: tsquery('a & (b | c)') },
     { cash: money(150n) },
     { cash: money(-100n) },
-    { place: '(0,0)' },
-    { place: '(1,2)' },
-    { place: '(1,' },
-    { lsn: '0/10' },
-    { lsn: '16/B374D848' },
-    { lsn: 'x/1' },
+    { place: tid('(0,0)') },
+    { place: tid('(1,2)') },
+    { lsn: pg_lsn('0/10') },
+    { lsn: pg_lsn('16/B374D848') },
     { doc: jsonb({ a: 1 }) },
     { doc: jsonb({ b: [1, 'two', null] }) },
     { doc: jsonb(['a']) },
@@ -96,9 +100,8 @@ const cases = (
     { spaced: jsonText('"\\u00e9\\u00e9"') },
     { markup: xml('<a>1</a>') },
     { markup: xml('text <b/>') },
-    { path: '$' },
-    { path: '$.a[*] ? (@ > 1)' },
-    { path: '$.' },
+    { path: jsonpath('$') },
+    { path: jsonpath('$.a[*] ? (@ > 1)') },
     { ident: 10 },
     { ident: 11 },
     { ident: 4294967295 },
@@ -106,24 +109,23 @@ const cases = (
     { tx: 4 },
     { tx8: 5n },
     { tx8: 18446744073709551615n },
-    { flag: 'a' },
-    { flag: 'b' },
-    { flag: '\\141' },
-    { flag: '\\142' },
-    { flag: '' },
-    { snap: '1:1:' },
-    { snap: '5:9:6,7' },
-    { snap: '9:5:' },
+    { flag: char('a') },
+    { flag: char('b') },
+    { flag: char('\\141') },
+    { flag: char('\\142') },
+    { flag: char('') },
+    { snap: pg_snapshot('1:1:') },
+    { snap: pg_snapshot('5:9:6,7') },
     { short: tsvector('a b') },
     { short: tsvector('a b c') },
-    { positions: '1 2' },
-    { positions: '1 2 3' },
-    { positions: '1 x' },
+    { positions: int2vector('1 2') },
+    { positions: int2vector('1 2 3') },
   ]
 }
 
 let root: string
 let made: Awaited<ReturnType<typeof publicValueConstructors>>
+let system: Awaited<ReturnType<typeof publicSystemConstructors>>
 let db: PGlite
 let insertNote: (db: unknown, params: unknown) => Promise<unknown>
 let support: {
@@ -138,6 +140,7 @@ let generated: { evaluatePublicNotesChecks(row: object): unknown }
 
 beforeAll(async () => {
   made = await publicValueConstructors()
+  system = await publicSystemConstructors()
   root = await mkdtemp(join(tmpdir(), 'pgsid-text-checks-'))
   await mkdir(join(root, 'queries'))
   await writeFile(join(root, 'schema.sql'), schema)
@@ -197,7 +200,7 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
-    for (const [index, change] of cases(made).entries()) {
+    for (const [index, change] of cases(made, system).entries()) {
       const params = { id: index + 1, ...empty, ...change }
       let calls = 0
       const counted = {
@@ -222,7 +225,12 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
     expect(decided).toBeGreaterThanOrEqual(12)
   })
 
-  it('refuses a text that is no document where its value is made', async () => {
+  it('refuses a text that is no value of a type where its value is made', async () => {
+    await expectRefusedAsServer(db, 'tid', system.tid, ['(1,'])
+    await expectRefusedAsServer(db, 'pg_lsn', system.pg_lsn, ['x/1'])
+    await expectRefusedAsServer(db, 'int2vector', system.int2vector, ['1 x'])
+    await expectRefusedAsServer(db, 'jsonpath', system.jsonpath, ['$.'])
+    await expectRefusedAsServer(db, 'pg_snapshot', system.pg_snapshot, ['9:5:'])
     await expectRefusedAsServer(db, 'jsonb', made.jsonbText, ['{"a": '])
     await expectRefusedAsServer(db, 'json', made.jsonText, ['{"a" 1}'])
   })
@@ -270,7 +278,7 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
       ok: true,
       value: false,
     })
-    expect(result({ flag: '\\141' }, 'not_a')).toEqual({ ok: true, value: false })
+    expect(result({ flag: system['"char"']('\\141') }, 'not_a')).toEqual({ ok: true, value: false })
     expect(result({}, 'few_lexemes')).toMatchObject({
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
@@ -286,6 +294,8 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
       [{ ident: 1n }, 'large_oid'],
       [{ tx8: 5 }, 'past_five'],
       [{ flag: 97 }, 'not_a'],
+      [{ flag: 'b' }, 'not_a'],
+      [{ path: '$.a' }, 'not_root'],
       [{ doc: { a: 1n } }, 'has_a'],
       // A JSON value is a value of its type, so a plain value or a look-alike object is malformed.
       [{ doc: { a: 1 } }, 'has_a'],

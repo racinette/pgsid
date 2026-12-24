@@ -73,12 +73,15 @@ func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 type recordingPathDB struct { pgsidpgx.DBTX; arguments []any; calls int; failure error }
 func(db *recordingPathDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawPathAssignment(t *testing.T){
- db:=&recordingPathDB{};queries:=New(db);raw:="$.a";expected:="deliberately wrong"
+ db:=&recordingPathDB{};queries:=New(db);settings:=values.Settings{ServerEncoding:values.Null[values.ServerEncoding]{V:values.ServerEncodingUTF8,Valid:true}};raw:=values.MustParseJSONPath(settings,"$.a");expected:="$.\\"a\\""
  given:=func() InsertPathParams { return InsertPathParams{Path:raw,Expected:values.NullFromPtr(&expected)} }
  if err:=queries.InsertPath(context.Background(),given());err!=nil||db.calls!=1{t.Fatal(err)}
  if len(db.arguments)!=2||!same(db.arguments[0], given().Path)||!same(db.arguments[1], given().Expected){t.Fatal("raw path parameters changed")}
- db.failure=&pgconn.PgError{Code:"42601",Message:"invalid path"};raw="("
- if err:=queries.InsertPath(context.Background(),given());!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database conversion error lost",err)}
+ db.failure=&pgconn.PgError{Code:"22P02",Message:"refused by the database"}
+ if err:=queries.InsertPath(context.Background(),given());!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database error lost",err)}
+ // A path that a CHECK decides against is not sent.
+ expected="$.a"
+ if err:=queries.InsertPath(context.Background(),given());err==nil||errors.Is(err,db.failure)||db.calls!=2{t.Fatal("wrong text reached the database",err)}
 }
 func TestExplicitPathTextCast(t *testing.T){
  db:=&recordingPathDB{};queries:=New(db);source:="lax $";expected:="$";bypass:=false

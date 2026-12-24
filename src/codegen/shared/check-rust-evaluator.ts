@@ -47,7 +47,7 @@ import {
   isRecordBinarySend,
   jsonbConversionHelper,
 } from './check-callable-shapes.js'
-import { identifierReadAlike } from './check-identifier-input.js'
+import { identifierReadAlike, tidReadAlike } from './check-identifier-input.js'
 import { isMoneyNumericConversion } from '../../sql-semantics/money-callables.js'
 import {
   isTemporalContextArithmetic,
@@ -1144,7 +1144,10 @@ export function emitCheckRustEvaluator(
     return type === 'pg_catalog.int2vector' ||
       source.stored ||
       written === null ||
-      (written !== undefined && identifierReadAlike(written, isCatalogVectorType(type)))
+      (written !== undefined &&
+        (type === 'pg_catalog.tid'
+          ? tidReadAlike(written)
+          : identifierReadAlike(written, isCatalogVectorType(type))))
       ? int(0)
       : setting('identifier_input')
   }
@@ -2203,8 +2206,10 @@ export function emitCheckRustEvaluator(
       scalar = invoke(`${elementType === 'pg_catalog.cidr' ? 'cidr' : 'network'}_from_text`, event)
     else if (family === 33 && isOidAliasType(elementType)) {
       scalar = oidAliasFromText(event, elementType, identifierReading(elementType, { stored }))
-    } else if (['oid', 'xid', 'cid', 'xid8'].includes(prefix)) {
+    } else if (['oid', 'xid', 'cid', 'xid8', 'tid'].includes(prefix)) {
       scalar = invoke(`${prefix}_from_text`, event, identifierReading(elementType, { stored }))
+    } else if (family === 32) {
+      scalar = invoke('internal_char_from_text_context', event, utf8)
     } else if (family === 31 && stored && moneyLiterals?.length) {
       scalar = invoke(
         'money_from_captured_text',
@@ -7624,7 +7629,8 @@ export function emitCheckRustEvaluator(
         if (parameter === 'memcmp_musl') arguments_.push(setting('musl'))
         else if (parameter === 'sign_only') arguments_.push(bool(!valueCalls.has(call)))
         else if (parameter === 'identifier_limit') arguments_.push(setting('identifier_limit'))
-        else if (parameter === 'identifier_utf8') arguments_.push(setting('server_utf8'))
+        else if (parameter === 'identifier_utf8' || parameter === 'character_utf8')
+          arguments_.push(setting('server_utf8'))
         else if (parameter === 'identifier_input') arguments_.push(setting('identifier_input'))
         else if (parameter === 'element_oid') {
           // The OID the catalog fixes for the built-in element type of the vector sent.
@@ -8813,7 +8819,13 @@ export function emitCheckRustEvaluator(
           'Tid input requires text and its catalog I/O identity',
         )
       return {
-        name: bindValue(invoke('tid_from_text', ownedOperand(operand))),
+        name: bindValue(
+          invoke(
+            'tid_from_text',
+            ownedOperand(operand),
+            identifierReading(node.type, { stored: scope.storedArrayInput, text: node.operand }),
+          ),
+        ),
         type: node.type,
       }
     }
@@ -10126,11 +10138,20 @@ export function emitCheckRustEvaluator(
         }
         if (value.value === null)
           return { name: bindValue(invoke('internal_char_null')), type: value.type }
-        return { name: fromText(value.value, 'internal_char_from_text'), type: value.type }
+        return {
+          name: bindValue(
+            invoke(
+              'internal_char_from_text_context',
+              bindValue(invoke('make_text_value', str(value.value))),
+              setting('server_utf8'),
+            ),
+          ),
+          type: value.type,
+        }
       }
       if (value.kind === 'tid') {
         if (value.value === null) return { name: bindValue(invoke('tid_null')), type: value.type }
-        return { name: fromText(value.value, 'tid_from_text'), type: value.type }
+        return { name: identifierFromText(value.value, value.type), type: value.type }
       }
       if (value.kind === 'xid8') {
         if (value.value === null) return { name: bindValue(invoke('xid8_null')), type: value.type }
