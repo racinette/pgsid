@@ -306,8 +306,7 @@ it('injects compiled array-bound contexts before public range, multirange and re
         Array.isArray(value) ? 'list' : 'payload',
         ['ordered', 'contained', 'position', 'output'],
       )
-    // A bound is null or its value with an inclusivity: the former flat bounds with flags, a null
-    // or missing bound value and a bound without a boolean inclusivity are malformed.
+    // The parts of a range are no range value, wherever they sit.
     for (const value of [
       { empty: false, lower: ['z'], upper: ['mid'], lowerInclusive: true, upperInclusive: true },
       { empty: false, lower: { value: null, inclusive: true }, upper: publicFirst.upper },

@@ -37,6 +37,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { multirangeOf } from '../support/typescript-ranges.js'
 
 it('validates multirange array and domain-cell profiles before copying public inputs, independently of deployment OIDs', async () => {
   const pg = await PGlite.create(),
@@ -176,7 +177,11 @@ it('validates multirange array and domain-cell profiles before copying public in
       }
       const publicHead = [publicRange]
       const publicSpans = [null, null, null]
-      const listed = (value: unknown) => (Array.isArray(value) ? arrayOf(value) : value)
+      // The lists of an array of multiranges, and of an array of such arrays.
+      const listed = (value: unknown) =>
+        Array.isArray(value)
+          ? arrayOf(value.map((item: unknown) => (Array.isArray(item) ? multirangeOf(item) : item)))
+          : value
       const evaluate = (
         value: unknown,
         domain: unknown = publicSpans,
@@ -187,8 +192,8 @@ it('validates multirange array and domain-cell profiles before copying public in
           generated['evaluatePublicMultirangeArrayPayload' + i + 'Checks']({
             spans: listed(value),
             domains: listed(domain),
-            histories: Array.isArray(nested) ? listed(nested.map(listed)) : nested,
-            head: publicHead,
+            histories: Array.isArray(nested) ? arrayOf(nested.map(listed)) : nested,
+            head: multirangeOf(publicHead),
             bypass,
           }).map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
         )
@@ -257,7 +262,6 @@ it('validates multirange array and domain-cell profiles before copying public in
         [{ ...publicRange, lower: { value: null, inclusive: true } }],
         [{ ...publicRange, lower: { value: undefined, inclusive: true } }],
         [{ ...publicRange, lower: undefined }],
-        // The former flat bounds with flags beside them.
         [
           {
             empty: false,
@@ -283,10 +287,10 @@ it('validates multirange array and domain-cell profiles before copying public in
       if (typeof publicRange.lower.value === 'number')
         expect(
           module['evaluatePublicMultirangeArrayPayload' + i + 'Checks']({
-            spans: arrayOf(fractional),
-            domains: arrayOf(publicSpans),
+            spans: listed(fractional),
+            domains: listed(publicSpans),
             histories: null,
-            head: publicHead,
+            head: multirangeOf(publicHead),
             bypass: true,
           }),
           metadata.multirange,

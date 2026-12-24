@@ -36,6 +36,7 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { publicSystemConstructors } from './public-value-constructors.js'
 import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
+import { multirangeOf } from '../support/typescript-ranges.js'
 
 it('decodes complete profile words before validating caller hints in public range, multirange and nested arrays', async () => {
   const pg = await PGlite.create(),
@@ -158,6 +159,11 @@ it('decodes complete profile words before validating caller hints in public rang
           arraysOf(
             {
               ...row,
+              packs: Array.isArray(row['packs'])
+                ? row['packs'].map((item: unknown) =>
+                    Array.isArray(item) ? multirangeOf(item) : item,
+                  )
+                : row['packs'],
               histories: Array.isArray(row['histories'])
                 ? row['histories'].map((item: unknown) =>
                     Array.isArray(item) ? arrayOf(item) : item,
@@ -220,8 +226,7 @@ it('decodes complete profile words before validating caller hints in public rang
             }),
           `${p.name} ${column}`,
         ).toThrow(TypeError)
-      // A bound is null or its value with an inclusivity: the former flat bounds with flags, a
-      // null bound value and a bound without its inclusivity are malformed wherever the range sits.
+      // The parts of a range are no range value, wherever they sit.
       for (const malformed of [
         {
           empty: false,

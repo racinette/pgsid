@@ -378,10 +378,11 @@ fn range_profile_serialize(
         return RangeValue::Error(error);
     };
     if let Int4Value::Value(order) = comparison {
-        if order > 0 {
-            return RangeValue::Error(make_sql_error_message(RANGE_CONSTRUCTOR_DATA_ERROR, "range lower bound must be less than or equal to range upper bound"));
+        let empty = range_bounds_empty(order, lower_inclusive, upper_inclusive);
+        if let BoolValue::Error(error) = empty {
+            return RangeValue::Error(error);
         };
-        if order == 0 && (lower_inclusive == false || upper_inclusive == false) {
+        if empty == BoolValue::Value(true) {
             return range_from_typed_bounds(
                 type_name,
                 element_type,
@@ -442,76 +443,32 @@ fn range_builtin_canonical(input: RangeValue) -> RangeValue {
         let mut upper = value.bounds[1].clone();
         let mut lo_inc = value.lower_inclusive;
         let mut hi_inc = value.upper_inclusive;
-        if value.support.canonical == 2 {
-            if let ArrayElement::Int4(bound) = lower {
-                if lo_inc == false {
-                    if bound == 2147483647 {
-                        return RangeValue::Error(make_sql_error_message(
-                            RANGE_CONSTRUCTOR_INTEGER_OVERFLOW,
-                            "integer out of range",
-                        ));
-                    };
-                    lower = ArrayElement::Int4(bound + 1);
-                    lo_inc = true;
-                };
+        if lo_inc == false {
+            let next = range_next_bound(lower.clone());
+            if let ArrayElement::Error(error) = next {
+                return RangeValue::Error(error);
             };
-            if let ArrayElement::Int4(bound) = upper {
-                if hi_inc {
-                    if bound == 2147483647 {
-                        return RangeValue::Error(make_sql_error_message(
-                            RANGE_CONSTRUCTOR_INTEGER_OVERFLOW,
-                            "integer out of range",
-                        ));
-                    };
-                    upper = ArrayElement::Int4(bound + 1);
-                    hi_inc = false;
-                };
+            let mut last = false;
+            if let ArrayElement::Null = next {
+                last = true;
+            };
+            if last == false {
+                lower = next;
+                lo_inc = true;
             };
         };
-        if value.support.canonical == 3 {
-            if let ArrayElement::Int8(bound) = lower {
-                if lo_inc == false {
-                    if bound == 9223372036854775807i64 {
-                        return RangeValue::Error(make_sql_error_message(
-                            RANGE_CONSTRUCTOR_INTEGER_OVERFLOW,
-                            "bigint out of range",
-                        ));
-                    };
-                    lower = ArrayElement::Int8(bound + 1i64);
-                    lo_inc = true;
-                };
+        if hi_inc {
+            let next = range_next_bound(upper.clone());
+            if let ArrayElement::Error(error) = next {
+                return RangeValue::Error(error);
             };
-            if let ArrayElement::Int8(bound) = upper {
-                if hi_inc {
-                    if bound == 9223372036854775807i64 {
-                        return RangeValue::Error(make_sql_error_message(
-                            RANGE_CONSTRUCTOR_INTEGER_OVERFLOW,
-                            "bigint out of range",
-                        ));
-                    };
-                    upper = ArrayElement::Int8(bound + 1i64);
-                    hi_inc = false;
-                };
+            let mut last = false;
+            if let ArrayElement::Null = next {
+                last = true;
             };
-        };
-        if value.support.canonical == 7 {
-            if let ArrayElement::Date(bound) = lower {
-                if bound != -2147483647 - 1 && bound != 2147483647 && lo_inc == false {
-                    if bound >= 2145031948 {
-                        return RangeValue::Error(make_sql_error_message(RANGE_CONSTRUCTOR_DATE_OVERFLOW, "date out of range"));
-                    };
-                    lower = ArrayElement::Date(bound + 1);
-                    lo_inc = true;
-                };
-            };
-            if let ArrayElement::Date(bound) = upper {
-                if bound != -2147483647 - 1 && bound != 2147483647 && hi_inc {
-                    if bound >= 2145031948 {
-                        return RangeValue::Error(make_sql_error_message(RANGE_CONSTRUCTOR_DATE_OVERFLOW, "date out of range"));
-                    };
-                    upper = ArrayElement::Date(bound + 1);
-                    hi_inc = false;
-                };
+            if last == false {
+                upper = next;
+                hi_inc = false;
             };
         };
         return range_profile_serialize(
@@ -606,12 +563,9 @@ pub fn range_construct_typed(
         return RangeValue::Error(make_sql_error_message(RANGE_CONSTRUCTOR_DATA_ERROR, "range constructor flags argument must not be null"));
     };
     if let TextValue::Value(text) = flags {
-        let valid = text.as_str() == "[]"
-            || text.as_str() == "[)"
-            || text.as_str() == "(]"
-            || text.as_str() == "()";
-        if valid == false {
-            return RangeValue::Error(make_sql_error_message(RANGE_CONSTRUCTOR_FLAGS_ERROR, "invalid range bound flags"));
+        let given = range_bound_flags(text.as_str());
+        if let Int4Value::Error(error) = given {
+            return RangeValue::Error(error);
         };
         let mut condition_flavor_585_8: i32 = unresolved_flavor; if let ArrayElement::Unknown = lower { if condition_flavor_585_8 < 1 { condition_flavor_585_8 = 1; }; }; if let ArrayElement::Unknown = lower {
             return range_unresolved(condition_flavor_585_8);

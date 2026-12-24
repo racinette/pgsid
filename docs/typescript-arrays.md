@@ -48,8 +48,8 @@ A second constructor takes the dimensions, each with its lower bound, and a flat
 list, whose last dimension varies fastest. A third reads PostgreSQL's array
 syntax under the settings, each element by its type's own reader. It needs to
 know whether the session reads an unquoted NULL as a NULL element only where the
-text has one. The elements of a composite, a range or a multirange are not read
-from text, and the call throws as unanswered.
+text has one. The elements of a composite are not read from text, and the call
+throws as unanswered.
 
 The settings come first where an element type reads one. An array of text needs
 them: it holds the server's encoding and one collation for all its elements, the

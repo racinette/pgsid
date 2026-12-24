@@ -49,7 +49,6 @@ it.each([
           index: index * 2 + Number(multi),
           type: multi ? profile.multirange : profile.identity,
           unavailable:
-            !utf8 ||
             profile.name === 'reverse_words' ||
             profile.name === 'copied_words' ||
             (profile.name === 'default_words' && !declared),

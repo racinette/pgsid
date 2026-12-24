@@ -6,7 +6,7 @@ import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
 import type { DescribedType } from '../../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
 import type { ColumnCollation } from '../../shared/column-collations.js'
-import { rangeSubtype } from '../../shared/range-subtype.js'
+import { printedTypeName, rangeSupport } from '../../shared/range-support.js'
 import { splitQualifiedName } from '../../../catalog/qualified-name.js'
 
 // Generated queries exchange every value with the server as text the driver leaves untouched, so
@@ -27,9 +27,20 @@ export type TypescriptCodec =
       dimensions: readonly number[]
       setting: string
     }
-  | { kind: 'range'; element: TypescriptCodec }
-  | { kind: 'multirange'; element: TypescriptCodec }
+  | TypescriptRangeCodec
   | { kind: 'composite'; fields: readonly { name: string; codec: TypescriptCodec }[] }
+
+export interface TypescriptRangeCodec {
+  kind: 'range' | 'multirange'
+  element: TypescriptCodec
+  // The SQL names of the type and of the range type, which a multirange type is of.
+  type: string
+  range: string
+  // Whether only the server orders the bounds.
+  unchecked: boolean
+  // The collation the bounds are ordered under, where the subtype has one.
+  collation: ColumnCollation | null
+}
 
 export type TypescriptScalarCodec =
   | 'Bool'
@@ -307,12 +318,8 @@ export const typescriptBuiltinName = (type: string): string => {
   return aliases[unqualified] ?? unqualified
 }
 
-export const isTypescriptInt8Range = (type: string | undefined): boolean =>
-  type !== undefined && typescriptBuiltinName(type) === 'int8range'
-
 // Types whose CHECK adapters read the public shape, so CHECK inputs and query prevalidation pass it.
 const publicCheckTypes = new Set([
-  'int8range',
   'date',
   'timestamp',
   'timestamptz',
@@ -458,8 +465,16 @@ export function typescriptCodec(
       catalog,
       new Set([...seen, `${domain.schema}.${domain.name}`]),
     )
-  const range = rangeSubtype(schema, plain, catalog)
-  if (range) return { kind: range.kind, element: typescriptCodec(range.subtype, catalog, seen) }
+  const range = rangeSupport(schema, plain, catalog)
+  if (range)
+    return {
+      kind: range.kind,
+      element: typescriptCodec(range.subtype, catalog, seen),
+      type: printedTypeName(range[range.kind]),
+      range: printedTypeName(range.range),
+      unchecked: range.unchecked !== null,
+      collation: range.collation,
+    }
   // A composite type and every relation's row type carry their fields in attribute order.
   const composite = [
     ...(catalog?.compositeTypes ?? []).map((item) => ({
@@ -506,12 +521,18 @@ export function typescriptArrayDimensions(
   }
 }
 
-// An empty range is a value without points, unlike SQL NULL, and a null bound is unbounded.
 const grouped = (type: string): string => (/[|&]/u.test(type) ? `(${type})` : type)
 
 // An array has one class for each declared dimension count, which its `dimensionCount` tells.
 export const typescriptArrayType = (element: string, dimensions: readonly number[]): string =>
   dimensions.map((count) => `_PgsidPg.PgArray<${element}, ${count}>`).join(' | ')
+
+/** The class of a range type's values or of its multirange type's. */
+export const typescriptRangeClass = ({
+  kind,
+  unchecked,
+}: Pick<TypescriptRangeCodec, 'kind' | 'unchecked'>): string =>
+  `${unchecked ? 'Unchecked' : ''}${kind === 'range' ? 'Range' : 'Multirange'}`
 
 export function typescriptCodecType(codec: TypescriptCodec): string {
   if (codec.kind === 'scalar') return typescriptScalarTypes[codec.name]
@@ -524,10 +545,7 @@ export function typescriptCodecType(codec: TypescriptCodec): string {
       .join('; ')} }`
   const element = typescriptCodecType(codec.element)
   if (codec.kind === 'array') return typescriptArrayType(element, codec.dimensions)
-  // A bound is absent when unbounded; only a present bound is inclusive or not.
-  const bound = `{ readonly value: ${element}; readonly inclusive: boolean } | null`
-  const range = `{ readonly empty: true } | { readonly empty: false; readonly lower: ${bound}; readonly upper: ${bound} }`
-  return codec.kind === 'range' ? range : `(${range})[]`
+  return `_PgsidPg.${typescriptRangeClass(codec)}<${element}, ${JSON.stringify(codec.range)}>`
 }
 
 // How the server's input reads the text the generated code sends for a parameter of a described

@@ -30,6 +30,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { arrayOf, listedArraysOf } from '../support/typescript-arrays.js'
+import { rangeOf } from '../support/typescript-ranges.js'
 
 it('validates range array and domain-cell profiles before copying public inputs, independently of deployment OIDs', async () => {
   const pg = await PGlite.create(),
@@ -184,7 +185,7 @@ it('validates range array and domain-cell profiles before copying public inputs,
             spans: listedArraysOf(value),
             domains: listedArraysOf(domain),
             histories: listedArraysOf(nested),
-            head: publicHead,
+            head: rangeOf(publicHead),
             bypass,
           }).map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
         )
@@ -261,7 +262,6 @@ it('validates range array and domain-cell profiles before copying public inputs,
         { ...publicHead, lower: { value: null, inclusive: true } },
         { ...publicHead, lower: { value: undefined, inclusive: true } },
         { ...publicHead, lower: undefined },
-        // The former flat bounds with flags beside them.
         {
           empty: false,
           lower: publicHead.lower.value,
@@ -287,7 +287,7 @@ it('validates range array and domain-cell profiles before copying public inputs,
             spans: arrayOf(fractional),
             domains: arrayOf(publicSpans),
             histories: null,
-            head: publicHead,
+            head: rangeOf(publicHead),
             bypass: true,
           }),
           metadata.identity,

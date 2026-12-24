@@ -220,18 +220,9 @@ export function typescriptParameterParts(
       case 'range': {
         container = true
         if (partCodec?.kind !== 'range') return other()
-        const rangeCompare: Readonly<Record<string, string>> = {
-          'pg_catalog.int4range': 'int4',
-          'pg_catalog.int8range': 'int8',
-          'pg_catalog.numrange': 'numeric',
-          'pg_catalog.daterange': 'date',
-          'pg_catalog.tsrange': 'timestamp',
-          'pg_catalog.tstzrange': 'timestamptz',
-        }
-        const compare = rangeCompare[type.name]
         return kindObject('range', [
           property('subtype', read(type.subtype, partCodec.element, -1, inner)),
-          ...(compare ? [property('compare', factory.createStringLiteral(compare))] : []),
+          property('unchecked', partCodec.unchecked ? factory.createTrue() : factory.createFalse()),
         ])
       }
       case 'multirange': {
@@ -240,7 +231,7 @@ export function typescriptParameterParts(
         return kindObject('multirange', [
           property(
             'range',
-            read(type.range, { kind: 'range', element: partCodec.element }, -1, inner),
+            read(type.range, { ...partCodec, kind: 'range', type: partCodec.range }, -1, inner),
           ),
         ])
       }

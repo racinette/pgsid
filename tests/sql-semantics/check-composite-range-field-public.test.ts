@@ -27,7 +27,7 @@ import { readRangeFixture } from './check-range-fixtures.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
-import { arraysOf } from '../support/typescript-arrays.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('copies custom range fields in public composite bounds through compiled child contexts and independent snapshots', async () => {
   const pg = await PGlite.create(),
@@ -103,7 +103,7 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
     const evaluate = (row: unknown) =>
       Object.fromEntries(
         (
-          generated.evaluatePublicGateChecks(arraysOf(row as object, { m: 0 })) as {
+          generated.evaluatePublicGateChecks(listedArraysOf(row, ['m'])) as {
             constraint: string
             result: Result
           }[]
@@ -184,9 +184,7 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
       )
     }
     expect(mismatches).toEqual([])
-    // A bound is null or its value with an inclusivity, in the outer range and in the range field
-    // of its records alike; the former flat bounds with flags, a missing or null bound value and a
-    // bound without its inclusivity are malformed wherever the range sits.
+    // The parts of a range are no range value, wherever they sit.
     const flat = { lowerInclusive: true, upperInclusive: false }
     // A range field of a shape its type rules out.
     const malformed = (period: unknown) => leaf(2, 'z', period as Period)

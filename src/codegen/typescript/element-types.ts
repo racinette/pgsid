@@ -3,14 +3,15 @@ import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import { domainCollation, type ColumnCollation } from '../shared/column-collations.js'
-import { rangeSubtype } from '../shared/range-subtype.js'
+import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
 import { exportModifier, factory, printFile, propertyName } from './ast.js'
 import { typescriptValuesModule } from './runtime-package.js'
 import { typescriptBuiltinName, typescriptDomainBase } from './sql/codecs.js'
 import { resolveTypescriptPgType, typeName, type TypescriptTypeContext } from './type-mapping.js'
 
 // A schema's module of element types: a constant of each of its enums, domains, composites and ranges,
-// which a program makes an array of that type with.
+// which a program makes an array of that type with, and the alias, the constructor and the parser of
+// each of its range types and multirange types.
 
 // What a container can do with a type's elements, and what its constructor takes for one where it is not
 // the element itself.
@@ -76,12 +77,6 @@ const builtinModules: Readonly<Record<string, Readonly<Record<string, Abilities>
       'regtype',
     ].map((name) => [name, plain]),
   ),
-  ranges: Object.fromEntries(
-    ['int4', 'int8', 'num', 'date', 'ts', 'tstz'].flatMap((name) => [
-      [`${name}range`, plain],
-      [`${name}multirange`, plain],
-    ]),
-  ),
   system: {
     char: ordered,
     pg_lsn: ordered,
@@ -107,8 +102,22 @@ const builtinModules: Readonly<Record<string, Readonly<Record<string, Abilities>
   xml: { xml: plain },
 }
 
+const rangeModule = (names: readonly string[]): Readonly<Record<string, Abilities>> =>
+  Object.fromEntries(
+    names.flatMap((name) => [
+      [`${name}range`, ordered],
+      [`${name}multirange`, ordered],
+    ]),
+  )
 const builtinTypes = new Map(
-  Object.entries(builtinModules).flatMap(([module, types]) =>
+  Object.entries({
+    ...builtinModules,
+    'integer-ranges': rangeModule(['int4', 'int8']),
+    'numeric-ranges': rangeModule(['num']),
+    'date-ranges': rangeModule(['date']),
+    'timestamp-ranges': rangeModule(['ts']),
+    'timestamptz-ranges': rangeModule(['tstz']),
+  }).flatMap(([module, types]) =>
     Object.entries(types).map(([name, abilities]) => [name, { module, abilities }] as const),
   ),
 )
@@ -129,6 +138,31 @@ export const elementTypeName = (type: string): string => {
   return `${name[0]!.toLowerCase()}${name.slice(1)}Type`
 }
 
+// The words a program names no constant by.
+const reserved = new Set(
+  (
+    'arguments await break case catch class const continue debugger default delete do else enum eval export ' +
+    'extends false finally for function if implements import in instanceof interface let new null package ' +
+    'private protected public return static super switch this throw true try typeof undefined var void while ' +
+    'with yield'
+  ).split(' '),
+)
+
+/** The names of a range type's or a multirange type's declarations, by the name of the type. */
+export const rangeTypeNames = (type: string) => {
+  const alias = typeName(type)
+  const make = `${alias[0]!.toLowerCase()}${alias.slice(1)}`
+  return {
+    alias,
+    constant: elementTypeName(type),
+    make: reserved.has(make) ? `${make}_` : make,
+    empty: `${make}Empty`,
+    parse: `parse${alias}`,
+  }
+}
+
+const isMultirange = ({ type }: DeclaredElementType): boolean => type.kind === 'multirange'
+
 const builtinConstant = (name: string): string =>
   `${name.replace(/_([a-z])/gu, (_, letter: string) => letter.toUpperCase())}Type`
 
@@ -147,7 +181,11 @@ type Declared =
       readonly kind: 'composite'
       readonly fields: readonly { readonly name: string; readonly type: string }[]
     }
-  | { readonly kind: 'range' | 'multirange'; readonly subtype: string }
+  | {
+      readonly kind: 'range' | 'multirange'
+      readonly subtype: string
+      readonly support: RangeSupport
+    }
 export interface DeclaredElementType {
   readonly schema: string
   readonly name: string
@@ -185,9 +223,15 @@ export function declaredElementTypes(catalog: CatalogSnapshot): readonly Declare
         { schema: range.schema, name: range.name },
         { schema: range.multirangeSchema, name: range.multirangeName },
       ].flatMap(({ schema, name }) => {
-        const found = rangeSubtype(schema, name, catalog)
-        return found && schema !== 'pg_catalog'
-          ? [{ schema, name, type: { kind: found.kind, subtype: found.subtype } as const }]
+        const support = rangeSupport(schema, name, catalog)
+        return support && schema !== 'pg_catalog'
+          ? [
+              {
+                schema,
+                name,
+                type: { kind: support.kind, subtype: support.subtype, support } as const,
+              },
+            ]
           : []
       }),
     ),
@@ -219,6 +263,29 @@ const partsOf = (type: Declared): readonly string[] =>
         ? []
         : [type.subtype]
 
+// The types whose text the server reads by its settings.
+const parsedUnderSettings = new Set([
+  'aclitem',
+  'oid',
+  'xid',
+  'cid',
+  'xid8',
+  'jsonpath',
+  'json',
+  'jsonb',
+  'money',
+  'char',
+  'tid',
+  'oidvector',
+  'tsvector',
+  'tsquery',
+  'xml',
+  'bpchar',
+  'name',
+  'text',
+  'varchar',
+])
+
 const string = (text: string) => factory.createStringLiteral(text)
 const thunk = (body: ts.Expression): ts.ArrowFunction =>
   factory.createArrowFunction(
@@ -238,8 +305,8 @@ export function renderTypescriptElementTypes(
   context: TypescriptTypeContext,
   // The module of another schema's element types.
   moduleOf: (schema: string) => string,
-  // The domains of the schema whose checks its checks module has, and whether they take settings.
-  checked: ReadonlyMap<string, boolean>,
+  // The domains of a schema whose checks its checks module has, and whether they take settings.
+  checked: (schema: string) => ReadonlyMap<string, boolean>,
 ): string {
   const imports = new Map<string, Set<string>>()
   const schemas = new Map<string, string>()
@@ -264,6 +331,7 @@ export function renderTypescriptElementTypes(
       return builtinTypes.get(spelled[name] ?? name)?.abilities ?? plain
     }
     if (own.type.kind === 'enum') return ordered
+    if ('support' in own.type) return own.type.support.unchecked === null ? ordered : plain
     return own.type.kind === 'domain' && !seen.has(bare)
       ? abilities(own.type.base, new Set([...seen, bare]))
       : plain
@@ -311,6 +379,42 @@ export function renderTypescriptElementTypes(
   }
   const maker = (name: string): ts.Identifier =>
     imported(name, `${typescriptValuesModule}/element-types/project`)
+  const rangeMaker = (name: string): ts.Identifier =>
+    imported(name, `${typescriptValuesModule}/range`)
+  // Whether a type's constructor of a value, or its reader of a text, reads the settings.
+  const readsSettings = (
+    type: string,
+    reading: 'check' | 'parse',
+    seen: ReadonlySet<string> = new Set(),
+  ): boolean => {
+    // An array given as a value was made under its own settings.
+    if (type.endsWith('[]'))
+      return reading === 'parse' && readsSettings(type.slice(0, -2), reading, seen)
+    const bare = unmodified(type)
+    if (seen.has(bare)) return false
+    const inner = new Set([...seen, bare])
+    const item = find(bare)
+    if (!item) {
+      const name = typescriptBuiltinName(bare)
+      return reading === 'parse' && parsedUnderSettings.has(spelled[name] ?? name)
+    }
+    switch (item.type.kind) {
+      case 'enum':
+        return false
+      case 'domain':
+        return (
+          checked(item.schema).get(item.name) === true ||
+          readsSettings(item.type.base, reading, inner)
+        )
+      case 'composite':
+        return item.type.fields.some((field) => readsSettings(field.type, reading, inner))
+      default:
+        return (
+          reading === 'parse' &&
+          (item.type.support.collation !== null || readsSettings(item.type.subtype, reading, inner))
+        )
+    }
+  }
   const collation = (given: ColumnCollation): ts.Expression => {
     const module = `${typescriptValuesModule}/collation`
     if (typeof given === 'string')
@@ -330,7 +434,7 @@ export function renderTypescriptElementTypes(
     ])
   }
   const constraints = (name: string): ts.Expression | undefined => {
-    const settings = checked.get(name)
+    const settings = checked(schema).get(name)
     if (settings === undefined) return undefined
     const evaluator = `evaluate${typeName(`${schema}_${name}`)}DomainConstraints`
     const parameter = (item: string) =>
@@ -391,11 +495,37 @@ export function renderTypescriptElementTypes(
             ),
           ),
         ])
-      default:
-        return factory.createCallExpression(maker(`${type.kind}Type`), undefined, [
-          string(printed),
-          thunk(use(type.subtype).value),
+      default: {
+        const { support } = type
+        const parts = [
+          factory.createPropertyAssignment('type', string(printed)),
+          factory.createPropertyAssignment('identity', string(printed)),
+        ]
+        const base = `${support.unchecked === null ? '' : 'unchecked '}${type.kind} type`.replace(
+          / ([a-z])/gu,
+          (_, letter: string) => letter.toUpperCase(),
+        )
+        return factory.createCallExpression(rangeMaker(base), undefined, [
+          factory.createObjectLiteralExpression(
+            type.kind === 'multirange'
+              ? [
+                  ...parts,
+                  factory.createPropertyAssignment(
+                    'range',
+                    use(printedTypeName(support.range)).value,
+                  ),
+                ]
+              : [
+                  ...parts,
+                  factory.createPropertyAssignment('bound', thunk(use(type.subtype).value)),
+                  ...(support.collation
+                    ? [factory.createPropertyAssignment('collation', collation(support.collation))]
+                    : []),
+                ],
+            true,
+          ),
         ])
+      }
     }
   }
   const own = declared
@@ -403,8 +533,87 @@ export function renderTypescriptElementTypes(
     .sort((left, right) => compareText(left.name, right.name))
   const quoted = (name: string): string =>
     /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
-  const declarations = own.map((item) => {
+  // A multirange type is made of its range type's constant, so it comes after it.
+  own.sort((left, right) => Number(isMultirange(left)) - Number(isMultirange(right)))
+  const pure = (value: ts.Expression): ts.Expression =>
+    ts.addSyntheticLeadingComment(value, ts.SyntaxKind.MultiLineCommentTrivia, ' @__PURE__ ')
+  const exported = (
+    name: string,
+    type: ts.TypeNode | undefined,
+    value: ts.Expression,
+  ): ts.Statement =>
+    factory.createVariableStatement(
+      [exportModifier],
+      factory.createVariableDeclarationList(
+        [factory.createVariableDeclaration(name, undefined, type, pure(value))],
+        ts.NodeFlags.Const,
+      ),
+    )
+  const givenType = (abilities: Abilities): ts.TypeNode[] =>
+    abilities.given
+      ? [
+          factory.createKeywordTypeNode(
+            {
+              number: ts.SyntaxKind.NumberKeyword,
+              bigint: ts.SyntaxKind.BigIntKeyword,
+              string: ts.SyntaxKind.StringKeyword,
+            }[abilities.given] as ts.KeywordTypeSyntaxKind,
+          ),
+        ]
+      : []
+  const pgType = (name: string, args: readonly ts.TypeNode[]): ts.TypeNode =>
+    factory.createTypeReferenceNode(
+      factory.createQualifiedName(factory.createIdentifier('_PgsidPg'), name),
+      args,
+    )
+  // A range type's alias, constant, constructor and parser, and its empty range; or a multirange type's.
+  const rangeDeclarations = (
+    item: DeclaredElementType,
+    { kind, subtype, support }: Extract<Declared, { support: RangeSupport }>,
+    printed: string,
+  ): ts.Statement[] => {
+    const names = rangeTypeNames(item.name)
+    const value = resolveTypescriptPgType(printed, config, catalog, undefined, context).type
+    const bound = resolveTypescriptPgType(subtype, config, catalog, undefined, context).type
+    const unchecked = support.unchecked !== null
+    const [prefix, title] = unchecked ? ['unchecked', 'Unchecked'] : ['', '']
+    const call = (name: string): ts.Expression =>
+      factory.createCallExpression(
+        rangeMaker(prefix ? `${prefix}${name}` : `${name[0]!.toLowerCase()}${name.slice(1)}`),
+        undefined,
+        [factory.createIdentifier(names.constant)],
+      )
+    const word = kind === 'range' ? 'Range' : 'Multirange'
+    const parsing =
+      support.collation !== null || readsSettings(subtype, 'parse') ? 'WithSettings' : ''
+    const making = support.collation !== null || readsSettings(subtype, 'check')
+    return [
+      factory.createTypeAliasDeclaration([exportModifier], names.alias, undefined, value),
+      exported(
+        names.constant,
+        pgType(`${title}${word}Type`, [
+          bound,
+          factory.createLiteralTypeNode(string(printedTypeName(support.range))),
+          ...givenType(abilities(subtype)),
+        ]),
+        made(item, printed),
+      ),
+      ...(kind === 'range'
+        ? [
+            exported(
+              names.make,
+              undefined,
+              call(making ? 'RangeWithSettings' : 'RangeConstructor'),
+            ),
+            exported(names.empty, factory.createTypeReferenceNode(names.alias), call('EmptyRange')),
+          ]
+        : [exported(names.make, undefined, call('MultirangeConstructor'))]),
+      exported(names.parse, undefined, call(`${word}Parser${parsing}`)),
+    ]
+  }
+  const declarations = own.flatMap((item) => {
     const printed = `${quoted(schema)}.${quoted(item.name)}`
+    if ('support' in item.type) return rangeDeclarations(item, item.type, printed)
     const { operators, given } = abilities(printed)
     const value = resolveTypescriptPgType(printed, config, catalog, undefined, context).type
     const interfaceName = {
@@ -413,37 +622,13 @@ export function renderTypescriptElementTypes(
       order: 'OrderedElementType',
       text: 'TextElementType',
     }[operators]
-    return factory.createVariableStatement(
-      [exportModifier],
-      factory.createVariableDeclarationList(
-        [
-          factory.createVariableDeclaration(
-            elementTypeName(item.name),
-            undefined,
-            factory.createTypeReferenceNode(
-              factory.createQualifiedName(factory.createIdentifier('_PgsidPg'), interfaceName),
-              [
-                value,
-                ...(given && operators !== 'text'
-                  ? [
-                      factory.createKeywordTypeNode(
-                        given === 'number'
-                          ? ts.SyntaxKind.NumberKeyword
-                          : ts.SyntaxKind.BigIntKeyword,
-                      ),
-                    ]
-                  : []),
-              ],
-            ),
-            ts.addSyntheticLeadingComment(
-              made(item, printed),
-              ts.SyntaxKind.MultiLineCommentTrivia,
-              ' @__PURE__ ',
-            ),
-          ),
-        ],
-        ts.NodeFlags.Const,
-      ),
+    return exported(
+      elementTypeName(item.name),
+      pgType(interfaceName, [
+        value,
+        ...(operators === 'text' ? [] : givenType(given ? { operators, given } : { operators })),
+      ]),
+      made(item, printed),
     )
   })
   if (!declarations.length) return ''

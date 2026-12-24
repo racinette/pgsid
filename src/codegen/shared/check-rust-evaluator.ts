@@ -122,6 +122,7 @@ import {
   multirangeTypeProfile,
   rangeProfileSupport,
   firstSettingRangeComparison,
+  readsServerEncoding,
   rangeContainerKind,
   rangeNestedProfile,
   rangeTypeOutput,
@@ -1170,7 +1171,7 @@ export function emitCheckRustEvaluator(
           'setting_range_comparison',
           int(code),
           setting('default_collation_c'),
-          setting('server_utf8'),
+          readsServerEncoding(code) ? setting('server_utf8') : bool(false),
         )
   // Lowers with what a branch's condition established.
   const knowing = <T>(facts: KnownSettings, emit: () => T): T => {

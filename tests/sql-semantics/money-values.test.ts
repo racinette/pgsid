@@ -21,6 +21,7 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { rangeOf } from '../support/typescript-ranges.js'
 
 // Money amounts in generated code against two servers: one whose monetary locale is C, whose text
 // the evaluator reads, and one with a locale it does not implement, where the text of an amount is
@@ -521,11 +522,11 @@ describe.each([
       amounts: arrayOf([money(smallest), null, money(largest)]),
       price: { label: 'two', price: money(smallest) },
       cost: money(largest),
-      span: {
+      span: rangeOf({
         empty: false,
         lower: { value: money(smallest), inclusive: true },
         upper: { value: money(largest), inclusive: false },
-      },
+      }),
       described: money(smallest),
     }
     const unset = Object.fromEntries(Object.keys(row).map((name) => [name, null]))

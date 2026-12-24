@@ -124,7 +124,7 @@ it('preserves padded text bounds, name input requirements, stored literals and c
         canonical: 1,
       })
       expect(comparisonUnder(rangeProfileSupport(p).comparison)).toBe(
-        p.elementType === 'pg_catalog.name' ? 200 : 0,
+        p.collationIsC ? comparison : p.elementType === 'pg_catalog.name' ? 200 : 0,
       )
     }
     const pairs: [string | null, string | null][] = [

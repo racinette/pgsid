@@ -6,12 +6,13 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import type * as pgTypes from '../../packages/runtime/src/pg/index.js'
 import { buildProject, settingsOf } from '../support/declared-settings.js'
-import { arrayOf, listsOf } from '../support/typescript-arrays.js'
 import { serverCheckResults } from '../support/check-server-results.js'
 import { succeeding } from './query-results.js'
 import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { publicValueConstructors, type PublicJson } from './public-value-constructors.js'
+import { arrayOf, listsOf } from '../support/typescript-arrays.js'
+import { multirangeOf } from '../support/typescript-ranges.js'
 
 const pg = (await import(
   typescriptRuntimeModule('pg/index')
@@ -49,7 +50,7 @@ const span = (lower: number, upper: number) => ({
 })
 type Json = PublicJson
 let json: (value: unknown) => Json
-// An array's element may itself be an array, of a domain over one, or a list of ranges. A JSON element
+// An array's element may itself be an array, of a domain over one, or a multirange. A JSON element
 // is a container, even of a JSON array.
 const full = () => ({
   id: 1,
@@ -63,7 +64,7 @@ const full = () => ({
   ),
   flexible: arrayOf([[1], [2]], 2),
   nested: arrayOf([arrayOf([1, 2]), null]),
-  spans: arrayOf([[span(1, 3), span(5, 7)], []]),
+  spans: arrayOf([multirangeOf([span(1, 3), span(5, 7)]), multirangeOf([])]),
   // A JSON null element is a container, apart from a NULL element.
   docs: arrayOf([json([1, 2]), json({ a: [3] }), json('text'), json(null), null]),
 })
@@ -407,7 +408,9 @@ void docs
               ? { flexible: arrayOf(row.flexible.elements, row.flexible.dimensions) }
               : {}),
             ...(row.nested ? { nested: arrayOf(row.nested.map((item) => arrayOf(item))) } : {}),
-            ...(row.spans ? { spans: arrayOf(row.spans) } : {}),
+            ...(row.spans
+              ? { spans: arrayOf(row.spans.map((ranges) => multirangeOf(ranges))) }
+              : {}),
           })
           .filter(({ constraint }) => constraint.startsWith(Object.keys(row)[0]!.slice(0, 4)))
           .map(({ constraint, result }) => [constraint, result]),

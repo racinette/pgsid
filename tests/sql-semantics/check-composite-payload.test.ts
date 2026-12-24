@@ -494,8 +494,7 @@ fn native_w_${nativeIndex}()->CompositeValue {${rustWrapper(sample.w?.value ?? n
         ...good.public,
         span: { ...(good.public.span as object), lower: { value: 1n, inclusive: true } },
       },
-      // A bound is null or its value with an inclusivity: the former flat bounds with flags, a
-      // null bound value and a bound without its inclusivity are malformed.
+      // The parts of a range are no range value, wherever they sit.
       {
         ...good.public,
         span: { empty: false, lower: 1, upper: 3, lowerInclusive: true, upperInclusive: false },

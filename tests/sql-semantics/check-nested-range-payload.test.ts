@@ -262,9 +262,7 @@ it('injects compiled nested range contexts before public ownership validation wi
     expect
       .soft(() => map({ ...publicRow, items: { kind: 'Value', value: items } }))
       .toThrow(TypeError)
-    // A bound is null or its value with an inclusivity, in the outer range and in its range
-    // bounds alike: the former flat bounds with flags, a null bound value and a bound without its
-    // inclusivity are malformed.
+    // The parts of a range are no range value, wherever they sit.
     const flat = (lower: unknown, upper: unknown) => ({
       empty: false,
       lower,

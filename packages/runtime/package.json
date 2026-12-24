@@ -39,6 +39,30 @@
       "types": "./dist/pg/array.d.ts",
       "default": "./dist/pg/array.js"
     },
+    "./pg/range": {
+      "types": "./dist/pg/range.d.ts",
+      "default": "./dist/pg/range.js"
+    },
+    "./pg/integer-ranges": {
+      "types": "./dist/pg/integer-ranges.d.ts",
+      "default": "./dist/pg/integer-ranges.js"
+    },
+    "./pg/numeric-ranges": {
+      "types": "./dist/pg/numeric-ranges.d.ts",
+      "default": "./dist/pg/numeric-ranges.js"
+    },
+    "./pg/date-ranges": {
+      "types": "./dist/pg/date-ranges.d.ts",
+      "default": "./dist/pg/date-ranges.js"
+    },
+    "./pg/timestamp-ranges": {
+      "types": "./dist/pg/timestamp-ranges.d.ts",
+      "default": "./dist/pg/timestamp-ranges.js"
+    },
+    "./pg/timestamptz-ranges": {
+      "types": "./dist/pg/timestamptz-ranges.d.ts",
+      "default": "./dist/pg/timestamptz-ranges.js"
+    },
     "./pg/element-types": {
       "types": "./dist/pg/element-types.d.ts",
       "default": "./dist/pg/element-types.js"

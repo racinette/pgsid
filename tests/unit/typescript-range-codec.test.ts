@@ -29,8 +29,8 @@ it('reads the bounds of a range over an array as arrays', () => {
       'array',
     )
   }
-  expect(typescriptCodecType(typescriptCodec('public.int_span', catalog))).toContain(
-    'lower: { readonly value: _PgsidPg.PgArray<_PgsidPg.Int4, 1>; readonly inclusive: boolean } | null',
+  expect(typescriptCodecType(typescriptCodec('public.int_span', catalog))).toBe(
+    '_PgsidPg.Range<_PgsidPg.PgArray<_PgsidPg.Int4, 1>, "public.int_span">',
   )
 })
 

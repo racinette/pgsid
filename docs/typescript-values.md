@@ -22,26 +22,23 @@ number are bigints, numerics are exact decimal values, bytea is a byte array,
 and a real is the single-precision value the server stored, not the nearest
 double of its printed text. The four text types, text, varchar, bpchar and name,
 share the string, and a double-precision float, a boolean and bytea are the
-plain language values. A range is either `{ empty: true }` or has a lower and an
-upper bound, each `{ value, inclusive }` or `null` when unbounded, so an
-unbounded side has no inclusivity to state. An empty range is a value without
-points, distinct from SQL NULL, and a null bound is unbounded, unlike an
-infinite one. A multirange is the list of its ranges. An array is a frozen value
-of a class typed by its elements and its number of dimensions. A composite value, and a
-relation's row, is an object of its fields. A timestamp and a timestamp with
-time zone are frozen values of a class each, holding the server's count of
-microseconds, infinities included. A timestamp gives its fields; an instant
-gives the microseconds since the Unix epoch, as a numeric, and is made from
-them, from a JavaScript date, from ISO 8601 text with an offset, or from any
-text by the settings the call is given. An interval is a frozen value too, whose
-months, days and microseconds stay apart as the server keeps them. It is made
-from its parts, from those counts, or from an ISO 8601 duration, the text it
-prints. A month equals thirty days and a day 24 hours, so equal intervals can
-differ: they share a key, and a separate test tells them apart. Each of the
-server's own types, such as a log position, a row's place, a snapshot or a table
-reference, is a frozen value of a class of its own, never a string. A json or a
-jsonb value holds a document as the server's text; the JSON null document is
-such a value, while SQL NULL is `null`.
+plain language values. A range is a frozen value of a class typed by its bounds
+and its range type, and a multirange one of a class of its own. An array is a
+frozen value of a class typed by its elements and its number of dimensions. A
+composite value, and a relation's row, is an object of its fields. A timestamp
+and a timestamp with time zone are frozen values of a class each, holding the
+server's count of microseconds, infinities included. A timestamp gives its
+fields; an instant gives the microseconds since the Unix epoch, as a numeric,
+and is made from them, from a JavaScript date, from ISO 8601 text with an
+offset, or from any text by the settings the call is given. An interval is a
+frozen value too, whose months, days and microseconds stay apart as the server
+keeps them. It is made from its parts, from those counts, or from an ISO 8601
+duration, the text it prints. A month equals thirty days and a day 24 hours, so
+equal intervals can differ: they share a key, and a separate test tells them
+apart. Each of the server's own types, such as a log position, a row's place, a
+snapshot or a table reference, is a frozen value of a class of its own, never a
+string. A json or a jsonb value holds a document as the server's text; the JSON
+null document is such a value, while SQL NULL is `null`.
 
 ## Native numbers and typed values
 

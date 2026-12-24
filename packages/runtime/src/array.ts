@@ -1,5 +1,6 @@
+import { heldForm, type HeldForms } from './held-form.js'
 import type { Collation } from './pg/collation.js'
-import type { ServerEncoding } from './settings.js'
+import type { ServerEncoding, Settings } from './settings.js'
 
 // The class of arrays, and what makes and reads one within the package. It loads nothing of the
 // evaluator, so that a program that reads and sends arrays bundles none of it.
@@ -58,6 +59,25 @@ export interface ArrayText {
   readonly collation: ArrayCollation | undefined
 }
 
+/**
+ * What text the server sent carries: the encoding of the settings, and the collation given, whose parts
+ * the settings tell where it is the database's default.
+ */
+export const textCarried = (
+  settings: Settings | undefined,
+  collation: ArrayCollation | undefined,
+): ArrayText => ({
+  encoding: settings?.serverEncoding,
+  collation: collation?.isDefault
+    ? {
+        ...collation,
+        order: settings?.defaultCollation ?? null,
+        characterType: settings?.defaultCtype ?? null,
+        regexCharacterProfile: settings?.regexCharacterProfile ?? null,
+      }
+    : collation,
+})
+
 /** A collation, whose parts are left out where it is `C` or one not implemented here. */
 export type ArrayCollation = Pick<Collation, 'name' | 'isDefault' | 'deterministic'> &
   Partial<Collation>
@@ -77,12 +97,12 @@ interface Held {
   readonly sent: string | undefined
   parts: ArrayParts | undefined
   // The evaluator's forms of the value, by what made them.
-  forms: Map<unknown, { readonly under: unknown; readonly form: unknown }> | undefined
+  forms: HeldForms | undefined
 }
 
 // An element as it is given out. Bytes are the one element that can be changed in place, so they are
-// copied: an array never holds a value other than the one a check has read.
-const given = (value: unknown): unknown =>
+// copied: a container never holds a value other than the one a check has read.
+export const given = (value: unknown): unknown =>
   value instanceof Uint8Array ? new Uint8Array(value) : value
 
 const making = /* @__PURE__ */ Symbol('pgsid.array')
@@ -200,7 +220,7 @@ export function identical(left: unknown, right: unknown): boolean {
   // A class whose equal values are the same prints them alike.
   if (left.toString !== Object.prototype.toString && !Array.isArray(left))
     return String(left) === String(right)
-  // A range, a multirange or a composite is a plain object or a list of its parts.
+  // A composite is a plain object of its fields.
   const names = Object.keys(left)
   return (
     Array.isArray(left) === Array.isArray(right) &&
@@ -213,14 +233,17 @@ export function identical(left: unknown, right: unknown): boolean {
 }
 
 /** An element's canonical text. */
-export function elementText({ type, print }: ArrayElementCodec, value: unknown): string {
+export function elementText(
+  { type, print }: Pick<ArrayElementCodec, 'type' | 'print'>,
+  value: unknown,
+): string {
   if (print) return print(value)
   if (typeof value === 'boolean') return value ? 't' : 'f'
   if (value instanceof Uint8Array)
     return '\\x' + Array.from(value, (byte) => byte.toString(16).padStart(2, '0')).join('')
   if (typeof value !== 'object' || value === null || value.toString !== Object.prototype.toString)
     return String(value)
-  throw new TypeError('An array of ' + type + ' holds a value of another type')
+  throw new TypeError('A container of ' + type + ' holds a value of another type')
 }
 
 /** An element's text in quotes, as an array's text has one that needs them. */
@@ -357,20 +380,12 @@ export const arrayCodec = (value: AnyArray): ArrayElementCodec => heldBy(value).
 export const arraySent = (value: AnyArray): string | undefined => heldBy(value).sent
 export const arrayTextCarried = (value: AnyArray): ArrayText | undefined => heldBy(value).text
 
-/**
- * The evaluator's form of an array, made once for each maker and kept with the
- * value it was made under. One the maker does not keep is made again.
- */
+/** The evaluator's form of an array, made once for each maker. */
 export function arrayForm<Form>(
   value: AnyArray,
   maker: unknown,
   under: unknown,
   make: () => { readonly form: Form; readonly kept: boolean },
 ): Form {
-  const held = heldBy(value)
-  const before = held.forms?.get(maker)
-  if (before && before.under === under) return before.form as Form
-  const { form, kept } = make()
-  if (kept) (held.forms ??= new Map()).set(maker, { under, form })
-  return form
+  return heldForm(heldBy(value), maker, under, make)
 }

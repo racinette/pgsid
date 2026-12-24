@@ -7,6 +7,13 @@ import { buildProject } from '../support/declared-settings.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import {
+  multirangeOf,
+  plainRangeText,
+  rangeOf,
+  type PlainRange,
+} from '../support/typescript-ranges.js'
+import { arraysOf } from '../support/typescript-arrays.js'
 
 // Public ranges are built by the evaluator's own range constructor, which orders, canonicalizes
 // and empties ranges as range_in does for the text the query sends.
@@ -48,8 +55,7 @@ const span = (lower: unknown, upper: unknown, lowerInclusive = true, upperInclus
   lower: lower === null ? null : { value: lower, inclusive: lowerInclusive },
   upper: upper === null ? null : { value: upper, inclusive: upperInclusive },
 })
-const day = (date: string) => date
-const { timestamp, timestamptz } = await publicValueConstructors()
+const { date: day, numeric, timestamp, timestamptz } = await publicValueConstructors()
 const micros = (iso: string): bigint => BigInt(Date.parse(iso)) * 1000n
 // Each case sets one column; the others stay NULL, so only that column's CHECK can decide.
 const cases: Partial<Record<(typeof columns)[number], unknown>>[] = [
@@ -60,11 +66,11 @@ const cases: Partial<Record<(typeof columns)[number], unknown>>[] = [
   { seats: span(5, 3) },
   { seats: { empty: true } },
   { seats: span(null, 11) },
-  { amounts: span('0', '1.5') },
-  { amounts: span('-0.1', '1') },
-  { amounts: span('1.0', '1', true, false) },
-  { amounts: span('0', null) },
-  { amounts: span('2', '1') },
+  { amounts: span(numeric('0'), numeric('1.5')) },
+  { amounts: span(numeric('-0.1'), numeric('1')) },
+  { amounts: span(numeric('1.0'), numeric('1'), true, false) },
+  { amounts: span(numeric('0'), null) },
+  { amounts: span(numeric('2'), numeric('1')) },
   { days: span(day('2026-11-01'), day('2026-11-08')) },
   { days: span(day('2026-11-01'), day('2026-11-08'), true, true) },
   { days: span(day('2026-11-01'), day('2026-11-02'), false, false) },
@@ -166,19 +172,17 @@ const outcome = (work: () => Promise<unknown>): Promise<string> =>
     return failed.ok === false ? described(failed.error!) : 'accepted'
   }, described)
 
-// Each bound is null or an object with a present value and a boolean inclusivity: an unbounded
-// side cannot be inclusive, and the former flat shape is not a public value.
-const malformedBounds: unknown[] = [
-  { empty: false, lower: { value: null, inclusive: true }, upper: { value: 11, inclusive: false } },
-  { empty: false, lower: { inclusive: true }, upper: { value: 11, inclusive: false } },
-  { empty: false, lower: { value: 1 }, upper: { value: 11, inclusive: false } },
-  { empty: false, lower: { value: 1, inclusive: 'yes' }, upper: null },
-  { empty: false, lower: null, upper: { value: undefined, inclusive: false } },
-  { empty: false, lower: 1, upper: null },
-  { empty: false, lower: null },
-  { empty: false, lower: 1, upper: 2, lowerInclusive: true, upperInclusive: false },
-  { empty: false, lower: null, upper: 11, lowerInclusive: true, upperInclusive: false },
+// What is no range value, and ranges of a bound that is none of their subtype.
+const malformed: unknown[] = [
+  { empty: true },
+  span(1, 11),
+  '[1,11)',
+  [1, 2],
+  { kind: 'Value', value: { empty: true } },
+  rangeOf(span(1n, 2)),
+  rangeOf(span('1', null)),
 ]
+const values = (row: object): object => arraysOf(row, { slots: 0, weeks: 0, ratios: 0 })
 
 describe('CHECKs on public TypeScript ranges', () => {
   it('decides each CHECK locally exactly as PostgreSQL does', async () => {
@@ -186,7 +190,7 @@ describe('CHECKs on public TypeScript ranges', () => {
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
     for (const [index, change] of cases.entries()) {
-      const params = { id: index + 1, ...empty, ...change }
+      const params = { id: index + 1, ...empty, ...values(change) }
       let calls = 0
       const counted = {
         queryText: (sql: string, values: readonly (string | null)[]) => {
@@ -198,7 +202,10 @@ describe('CHECKs on public TypeScript ranges', () => {
       const local = await outcome(() => insertNote(counted, params))
       await db.exec('ROLLBACK')
       await db.exec('BEGIN')
-      const server = await outcome(() => insertNote(text, params))
+      const [[column, value]] = Object.entries(change) as [[string, PlainRange]]
+      const server = await outcome(() =>
+        db.query(`INSERT INTO notes (id, ${column}) VALUES ($1, $2)`, [1, plainRangeText(value)]),
+      )
       await db.exec('ROLLBACK')
       const shown = JSON.stringify(change, (_, value: unknown) =>
         typeof value === 'bigint' ? `${value}n` : value,
@@ -215,34 +222,27 @@ describe('CHECKs on public TypeScript ranges', () => {
     const result = (row: object, constraint: string) =>
       checks.evaluatePublicNotesChecks(row).find((check) => check.constraint === constraint)!.result
     // [1,10] is stored as [1,11), so its upper bound is 11.
-    expect(result({ seats: span(1, 10, true, true) }, 'ten_seats')).toEqual({
+    expect(result({ seats: rangeOf(span(1, 10, true, true)) }, 'ten_seats')).toEqual({
       ok: true,
       value: false,
     })
-    expect(result({ seats: span(5, 3) }, 'ten_seats')).toMatchObject({
+    expect(result({ seats: rangeOf(span(5, 3)) }, 'ten_seats')).toMatchObject({
       ok: false,
       error: expect.objectContaining({ kind: 'sql', code: '22000' }),
     })
-    for (const seats of [
-      { kind: 'Value', value: { empty: true } },
-      { empty: 'no' },
-      { empty: false, lower: 1 },
-      span(1n, 2),
-      [1, 2],
-      ...malformedBounds,
-    ])
+    for (const seats of [...malformed, multirangeOf([span(1, 2)])])
       expect(
         () => result({ seats }, 'ten_seats'),
         JSON.stringify(seats, (_, v) => String(v)),
       ).toThrow(TypeError)
     // A fractional bound is no number a driver sends as an integer.
-    expect(generated.evaluatePublicNotesChecks({ seats: span(1.5, 2) })).toEqual(
+    expect(generated.evaluatePublicNotesChecks({ seats: rangeOf(span(1.5, 2)) })).toEqual(
       malformedInput('seats'),
     )
-    // The query rejects the same malformed bounds, at its CHECK inputs or its encoder, before
+    // The query rejects the same values, at its CHECK inputs or its encoder, before
     // anything reaches the server.
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
-    for (const seats of malformedBounds) {
+    for (const seats of malformed) {
       let calls = 0
       const counted = {
         queryText: () => {
@@ -261,12 +261,12 @@ describe('CHECKs on public TypeScript ranges', () => {
       )
       expect(calls, shown).toBe(0)
     }
-    for (const slots of malformedBounds.map((range) => [span(1, 2), range]))
-      expect(
-        () => result({ slots }, 'short_slots'),
-        JSON.stringify(slots, (_, v) => String(v)),
-      ).toThrow(TypeError)
-    for (const slots of [span(1, 2), [null], [span(1, 2), undefined], [{ kind: 'Value' }]])
+    for (const slots of [
+      [],
+      [rangeOf(span(1, 2))],
+      rangeOf(span(1, 2)),
+      multirangeOf([span(1, 2), span(1n, 2)]),
+    ])
       expect(
         () => result({ slots }, 'short_slots'),
         JSON.stringify(slots, (_, v) => String(v)),

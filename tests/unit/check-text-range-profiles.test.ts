@@ -19,13 +19,13 @@ it('admits captured text bounds and selects comparison only from captured C coll
     expect(profiles).toHaveLength(3)
     for (const profile of profiles) {
       expect(profile.elementType).toBe('pg_catalog.text')
-      expect(comparisonUnder(rangeProfileSupport(profile).comparison)).toBe(0)
-      expect(
-        comparisonUnder(rangeProfileSupport(profile).comparison, { defaultCollation: 'C' }),
-      ).toBe(0)
-      expect(
-        comparisonUnder(rangeProfileSupport(profile).comparison, { serverEncoding: 'UTF8' }),
-      ).toBe(profile.name === 'default_words' ? 0 : 8)
+      // C orders text by its code points under any encoding, known or not.
+      const { comparison } = rangeProfileSupport(profile)
+      const unknown = profile.name === 'default_words' ? 0 : 8
+      expect(comparisonUnder(comparison)).toBe(unknown)
+      expect(comparisonUnder(comparison, { serverEncoding: 'UTF8' })).toBe(unknown)
+      for (const encoding of [{}, { serverEncoding: 'LATIN1' }, { serverEncoding: 'SQL_ASCII' }])
+        expect(comparisonUnder(comparison, { ...encoding, defaultCollation: 'C' })).toBe(8)
       expect(supportUnder(rangeProfileSupport(profile), utf8C)).toEqual({
         comparison: 8,
         canonical: 1,

@@ -12,7 +12,8 @@ import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { timestamptzModule } from '../support/timestamptz-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
-import { arrayOf, listsOf } from '../support/typescript-arrays.js'
+import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
+import { isPlainRange, rangeOf } from '../support/typescript-ranges.js'
 
 const schema = `CREATE TYPE address AS (street text, number integer, tags text[]);
 CREATE TYPE person AS (name text, home address, balance numeric, seen timestamptz, stay int4range);
@@ -46,15 +47,17 @@ const send = (value: unknown): unknown =>
     : value && typeof value === 'object'
       ? 'numeric' in value && typeof value.numeric === 'string'
         ? numeric(value.numeric)
-        : 'instant' in value && typeof value.instant === 'string'
-          ? instant(value.instant)
-          : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, send(item)]))
+        : isPlainRange(value)
+          ? rangeOf(value)
+          : 'instant' in value && typeof value.instant === 'string'
+            ? instant(value.instant)
+            : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, send(item)]))
       : value
 const read = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.map(read)
     : value && typeof value === 'object'
-      ? value.constructor?.name === 'PgArray'
+      ? isContainer(value)
         ? read(listsOf(value))
         : value.constructor?.name === 'Numeric'
           ? n(String(value))
@@ -201,21 +204,9 @@ describe('TypeScript composite codecs', () => {
       ['everyone', { name: 'x' }],
       // A numeric field takes the numeric module's value, not its text.
       ['who', { ...(send(rows[2]!.who) as object), balance: '0' }],
-      // A range field takes bounds with their inclusivity, not the former flat shape.
-      [
-        'who',
-        {
-          ...(send(rows[2]!.who) as object),
-          stay: { empty: false, lower: 1, upper: 5, lowerInclusive: true, upperInclusive: false },
-        },
-      ],
-      [
-        'who',
-        {
-          ...(send(rows[2]!.who) as object),
-          stay: { empty: false, lower: { value: null, inclusive: true }, upper: null },
-        },
-      ],
+      // A range field takes a range, not its parts.
+      ['who', { ...(send(rows[2]!.who) as object), stay: { empty: true } }],
+      ['who', { ...(send(rows[2]!.who) as object), stay: '[1,5)' }],
     ] as const)
       await expect(
         runtime['insertPerson']!(queryable, {

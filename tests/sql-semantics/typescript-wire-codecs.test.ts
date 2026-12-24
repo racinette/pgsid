@@ -362,6 +362,7 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
         { empty: false, lower: { value: -5n, inclusive: true }, upper: { inclusive: false } },
       ],
       ['seats', { empty: false, lower: { value: -5n }, upper: null }],
+      ['seats', values()[0]!.seats],
       ['document', () => 0],
       // A JSON value is sent only as a container.
       ['document', { text: tricky }],

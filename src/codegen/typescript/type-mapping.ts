@@ -10,7 +10,9 @@ import {
   typescriptCodecType,
   typescriptJsonClass,
   typescriptJsonContainer,
+  typescriptRangeClass,
 } from './sql/codecs.js'
+import { printedTypeName, rangeSupport } from '../shared/range-support.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 
 export interface TypescriptTypeContext {
@@ -89,6 +91,30 @@ export function resolveTypescriptPgType(
     item.schema === schema && item.name === name
   const domain = catalog?.domains.find((item) => (!array && item.oid === typeOid) || named(item))
   const enumeration = catalog?.enums.find(named)
+  const range = domain || enumeration ? null : rangeSupport(schema, name, catalog)
+  if (range) {
+    // The bounds of a type over a domain or an enum are values of that type.
+    const bound = resolveTypescriptPgType(range.subtype, config, catalog, undefined, context)
+    return arrayReference(
+      {
+        ...bound,
+        type: factory.createTypeReferenceNode(
+          factory.createQualifiedName(
+            factory.createIdentifier('_PgsidPg'),
+            typescriptRangeClass({ kind: range.kind, unchecked: range.unchecked !== null }),
+          ),
+          [
+            bound.type,
+            factory.createLiteralTypeNode(
+              factory.createStringLiteral(printedTypeName(range.range)),
+            ),
+          ],
+        ),
+      },
+      array,
+      dimensions ?? 1,
+    )
+  }
   const native = domain
     ? domainReference(domain)
     : enumeration

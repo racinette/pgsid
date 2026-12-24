@@ -44,6 +44,7 @@ import {
   typescriptTypedParameter,
   withTypescriptValueTypes,
   type TypescriptCodec,
+  type TypescriptRangeCodec,
 } from './sql/codecs.js'
 import {
   asyncModifier,
@@ -2384,8 +2385,10 @@ const codecArguments = (
           ),
         ]
       : [
+          ...(direction === 'decode' && codec.kind !== 'array' ? rangeNames(codec) : []),
           codecFunction(codec.element, direction, settings, carried),
           ...(codec.kind === 'array' ? [dimensionCounts(codec.dimensions)] : []),
+          ...(direction === 'decode' && codec.kind !== 'array' ? rangeReading(codec, carried) : []),
         ]
 
 // Whether a parameter or an output of the query holds money, alone or in a type built from it.
@@ -2413,6 +2416,34 @@ const readsStyle = (codec: TypescriptCodec): boolean =>
     : codec.kind === 'composite'
       ? codec.fields.some((field) => readsStyle(field.codec))
       : readsStyle(codec.element)
+
+const rangeNames = ({ kind, type, range }: TypescriptRangeCodec): ts.Expression[] => [
+  factory.createStringLiteral(type),
+  ...(kind === 'multirange' ? [factory.createStringLiteral(range)] : []),
+]
+
+// How the range's bounds are read where it is not as those of a type no setting changes. One over text
+// carries its bounds' encoding and collation.
+const rangeReading = (
+  { element, unchecked, collation }: TypescriptRangeCodec,
+  carried: (() => ts.Expression) | undefined,
+): ts.Expression[] => {
+  const print = elementPrinter(element)
+  const entries: ts.PropertyAssignment[] = [
+    ...(unchecked ? [factory.createPropertyAssignment('unchecked', factory.createTrue())] : []),
+    ...(readsStyle(element)
+      ? [factory.createPropertyAssignment('session', factory.createTrue())]
+      : []),
+    ...(print ? [factory.createPropertyAssignment('print', factory.createIdentifier(print))] : []),
+    ...(collation
+      ? [
+          factory.createPropertyAssignment('collation', collationParts(collation)),
+          ...(carried ? [factory.createPropertyAssignment('settings', carried())] : []),
+        ]
+      : []),
+  ]
+  return entries.length ? [factory.createObjectLiteralExpression(entries)] : []
+}
 
 // Whether a value keeps a part of the settings it was read under, for its operations.
 const carriesSettings = (codec: TypescriptCodec): boolean =>
@@ -2458,9 +2489,7 @@ const elementPrinter = (element: TypescriptCodec): string | undefined => {
     case 'composite':
       return 'printComposite'
     case 'range':
-      return 'printRange'
     case 'multirange':
-      return 'printMultirange'
     case 'array':
       return undefined
   }

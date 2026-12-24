@@ -32,4 +32,28 @@ export * from './oid-aliases.js'
 export * from './aclitem.js'
 export * from './collation.js'
 export * from './array.js'
+export {
+  Multirange,
+  multirangeCompare,
+  multirangeEquals,
+  multirangeKey,
+  Range,
+  rangeCompare,
+  rangeEquals,
+  rangeKey,
+  UncheckedMultirange,
+  UncheckedRange,
+} from './range.js'
+export type {
+  MultirangeResult,
+  RangeBounds,
+  RangeResult,
+  UncheckedMultirangeResult,
+  UncheckedRangeResult,
+} from './range.js'
+export * from './integer-ranges.js'
+export * from './numeric-ranges.js'
+export * from './date-ranges.js'
+export * from './timestamp-ranges.js'
+export * from './timestamptz-ranges.js'
 export * from './element-types.js'

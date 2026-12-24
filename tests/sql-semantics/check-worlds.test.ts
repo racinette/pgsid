@@ -698,8 +698,9 @@ const serverText: Record<string, (value: string) => string> = {}
 // The generated CHECK API takes public values, the shapes generated queries read from the server's
 // output text. The runner reads each input as a query would, through the runtime package's codecs, and
 // writes the value back the way a query sends it, to tell whether the value is exactly the input.
-const publicValueSource = `import { decodeInt8, decodeXid8, decodeBool, decodeBox, decodeBytea, decodeCircle, decodeComposite, decodeDate, decodeFloat, decodeFloat4, decodeInt2, decodeInt4, decodeOid, decodeXid, decodeCid, decodeJson, decodeLine, decodeLseg, decodeMultirange, decodeNumeric, decodePath, decodePoint, decodePolygon, decodeRange, decodeText, decodeTime, decodeTimestamp, decodeTimestamptz, decodeTimetz, encodeInt8, encodeXid8, encodeBool, encodeBox, encodeBytea, encodeCircle, encodeComposite, encodeDate, encodeFloat, encodeFloat4, encodeInt2, encodeInt4, encodeOid, encodeXid, encodeCid, encodeJson, encodeLine, encodeLseg, encodeMultirange, encodeNumeric, encodePath, encodePoint, encodePolygon, encodeRange, encodeText, encodeTime, encodeTimestamp, encodeTimestamptz, encodeTimetz } from '@pgsid/runtime/internal/runtime'
+const publicValueSource = `import { decodeInt8, decodeXid8, decodeBool, decodeBox, decodeBytea, decodeCircle, decodeComposite, decodeDate, decodeFloat, decodeFloat4, decodeInt2, decodeInt4, decodeOid, decodeXid, decodeCid, decodeJson, decodeLine, decodeLseg, decodeNumeric, decodePath, decodePoint, decodePolygon, decodeText, decodeTime, decodeTimestamp, decodeTimestamptz, decodeTimetz, encodeInt8, encodeXid8, encodeBool, encodeBox, encodeBytea, encodeCircle, encodeComposite, encodeDate, encodeFloat, encodeFloat4, encodeInt2, encodeInt4, encodeOid, encodeXid, encodeCid, encodeJson, encodeLine, encodeLseg, encodeNumeric, encodePath, encodePoint, encodePolygon, encodeText, encodeTime, encodeTimestamp, encodeTimestamptz, encodeTimetz } from '@pgsid/runtime/internal/runtime'
 import { decodeArray, encodeArray } from '@pgsid/runtime/internal/array-codec'
+import { decodeMultirange, decodeRange, encodeMultirange, encodeRange, type RangeReading } from '@pgsid/runtime/internal/range-codec'
 import { decodeInterval, encodeInterval } from '@pgsid/runtime/internal/interval-codec'
 import { decodeJsonb, encodeJsonb } from '@pgsid/runtime/internal/json-codec'
 import { decodeMoney, encodeMoney } from '@pgsid/runtime/internal/money-codec'
@@ -724,7 +725,7 @@ const utf8 = { serverEncoding: encoding.value }
 type Codec =
   | { kind: 'scalar'; name: string }
   | { kind: 'array'; element: Codec; delimiter: ',' | ';'; dimensions: readonly number[]; setting: string }
-  | { kind: 'range' | 'multirange'; element: Codec }
+  | { kind: 'range' | 'multirange'; element: Codec; type: string; range: string; unchecked: boolean; collation: RangeReading['collation'] | null }
   | { kind: 'composite'; fields: readonly { name: string; codec: Codec }[] }
 const scalarDecoders: Record<string, (value: string | null) => unknown> = { Bool: decodeBool, Int2: decodeInt2, Int4: decodeInt4, Oid: decodeOid, Xid: decodeXid, Cid: decodeCid, Int8: decodeInt8, Xid8: decodeXid8, Float: decodeFloat, Float4: decodeFloat4, Numeric: decodeNumeric, Text: decodeText, Bytea: decodeBytea, Json: decodeJson, Jsonb: decodeJsonb, Money: decodeMoney, Date: decodeDate, Timestamp: decodeTimestamp, Timestamptz: decodeTimestamptz, Time: decodeTime, Timetz: decodeTimetz, Interval: decodeInterval, Point: decodePoint, Line: decodeLine, Lseg: decodeLseg, Box: decodeBox, Path: decodePath, Polygon: decodePolygon, Circle: decodeCircle, Uuid: decodeUuid, Inet: decodeInet, Cidr: decodeCidr, Macaddr: decodeMacaddr, Macaddr8: decodeMacaddr8, Bit: decodeBit, Varbit: decodeVarbit, Tsvector: (value) => decodeTsvector(value, utf8), Tsquery: (value) => decodeTsquery(value, utf8), Xml: (value) => decodeXml(value, utf8), PgLsn: decodePgLsn, Tid: decodeTid, Char: decodeChar, PgSnapshot: decodePgSnapshot, TxidSnapshot: decodeTxidSnapshot, Jsonpath: (value) => decodeJsonpath(value, utf8), Refcursor: decodeRefcursor, Int2vector: decodeInt2vector, Oidvector: decodeOidvector, Regclass: decodeRegclass, Regcollation: decodeRegcollation, Regconfig: decodeRegconfig, Regdictionary: decodeRegdictionary, Regnamespace: decodeRegnamespace, Regoper: decodeRegoper, Regoperator: decodeRegoperator, Regproc: decodeRegproc, Regprocedure: decodeRegprocedure, Regrole: decodeRegrole, Regtype: decodeRegtype, Aclitem: (value) => decodeAclitem(value, utf8) }
 const scalarEncoders: Record<string, (value: unknown, name: string) => string | null | { readonly refused: string }> = { Bool: encodeBool, Int2: encodeInt2, Int4: encodeInt4, Oid: encodeOid, Xid: encodeXid, Cid: encodeCid, Int8: encodeInt8, Xid8: encodeXid8, Float: encodeFloat, Float4: encodeFloat4, Numeric: encodeNumeric, Text: encodeText, Bytea: encodeBytea, Json: encodeJson, Jsonb: encodeJsonb, Money: encodeMoney, Date: encodeDate, Timestamp: encodeTimestamp, Timestamptz: encodeTimestamptz, Time: encodeTime, Timetz: encodeTimetz, Interval: encodeInterval, Point: encodePoint, Line: encodeLine, Lseg: encodeLseg, Box: encodeBox, Path: encodePath, Polygon: encodePolygon, Circle: encodeCircle, Uuid: encodeUuid, Inet: encodeInet, Cidr: encodeCidr, Macaddr: encodeMacaddr, Macaddr8: encodeMacaddr8, Bit: encodeBit, Varbit: encodeVarbit, Tsvector: encodeTsvector, Tsquery: encodeTsquery, Xml: encodeXml, PgLsn: encodePgLsn, Tid: encodeTid, Char: encodeChar, PgSnapshot: encodePgSnapshot, TxidSnapshot: encodeTxidSnapshot, Jsonpath: encodeJsonpath, Refcursor: encodeRefcursor, Int2vector: encodeInt2vector, Oidvector: encodeOidvector, Regclass: encodeRegclass, Regcollation: encodeRegcollation, Regconfig: encodeRegconfig, Regdictionary: encodeRegdictionary, Regnamespace: encodeRegnamespace, Regoper: encodeRegoper, Regoperator: encodeRegoperator, Regproc: encodeRegproc, Regprocedure: encodeRegprocedure, Regrole: encodeRegrole, Regtype: encodeRegtype, Aclitem: encodeAclitem }
@@ -739,7 +740,10 @@ export function publicDecoder(codec: Codec): (value: string | null) => unknown {
     const { delimiter, dimensions, setting } = codec
     return (value) => decodeArray(value, 'element', element, dimensions, setting, { delimiter, eager: true })
   }
-  return codec.kind === 'range' ? (value) => decodeRange(value, element) : (value) => decodeMultirange(value, element)
+  // A range written anew, not as it arrived, tells whether its parts are exactly the input.
+  const { type, range, unchecked, collation } = codec
+  const reading = { unchecked, session: true, ...(collation ? { collation, settings: utf8 } : {}) }
+  return codec.kind === 'range' ? (value) => decodeRange(value, type, element, reading) : (value) => decodeMultirange(value, type, range, element, reading)
 }
 export function publicEncoder(codec: Codec): (value: unknown, name: string) => string | null | { readonly refused: string } {
   if (codec.kind === 'scalar') return scalarEncoders[codec.name]!
@@ -1038,9 +1042,11 @@ describe('world CHECK INSERT parity', () => {
       const target = targets.find((item) => item.id === id)! as CodegenTarget<GoEvaluatorUse>
       const rendered = target.renderSchema!(input)
       // Triggers of tables without cases are the only thing to warn of.
-      expect(rendered.diagnostics.filter((item) => item.code !== 'check-before-trigger')).toEqual(
-        [],
-      )
+      expect(
+        rendered.diagnostics.filter(
+          (item) => !['check-before-trigger', 'unchecked-range-type'].includes(item.code),
+        ),
+      ).toEqual([])
       return { target, rendered }
     }
     const typescriptDirectory = join(directory, 'typescript')

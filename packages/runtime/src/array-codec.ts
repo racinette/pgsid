@@ -8,6 +8,7 @@ import {
   PgArray,
   quotedElement,
   sentDimensionCount,
+  textCarried,
   type ArrayCollation,
   type ArrayElementCodec,
   type ArrayParts,
@@ -85,17 +86,7 @@ export function decodeTextArray(
     { type, delimiter: ',', session: false, read: readText },
     value,
     dimensionsOf(value, dimensions, setting),
-    {
-      encoding: settings?.serverEncoding,
-      collation: collation?.isDefault
-        ? {
-            ...collation,
-            order: settings?.defaultCollation ?? null,
-            characterType: settings?.defaultCtype ?? null,
-            regexCharacterProfile: settings?.regexCharacterProfile ?? null,
-          }
-        : collation,
-    },
+    textCarried(settings, collation),
   )
 }
 

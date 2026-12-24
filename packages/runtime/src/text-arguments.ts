@@ -1,4 +1,11 @@
-import { collation, collationDefault, type Collation } from './pg/collation.js'
+import type { CarriedText } from './element-type.js'
+import {
+  collation,
+  collationC,
+  collationDefault,
+  collationPosix,
+  type Collation,
+} from './pg/collation.js'
 import type { Bpchar, Name, Text, Varchar } from './pg/text.js'
 import { SqlError } from './queryable.js'
 import type { ServerEncoding, Settings } from './settings.js'
@@ -80,3 +87,27 @@ export const databaseCollation = (
     characterType: given.characterType ?? settings.defaultCtype ?? null,
     regexCharacterProfile: given.regexCharacterProfile ?? settings.regexCharacterProfile ?? null,
   })
+
+/** What the values of a container of text carry: the settings' encoding, and a collation. */
+export function carriedText(type: string, settings: Settings, given: Collation): CarriedText {
+  if (settings.serverEncoding === undefined)
+    throw new UnansweredError(type, "The server's encoding is not known.", {
+      settings: ['serverEncoding'],
+    })
+  return {
+    encoding: settings.serverEncoding,
+    collation: given.isDefault ? databaseCollation(settings, given) : given,
+  }
+}
+
+// A collation a container the server sent came with, with the parts there are of it.
+export const wholeCollation = (
+  given: Pick<Collation, 'name' | 'isDefault' | 'deterministic'> & Partial<Collation>,
+): Collation =>
+  given.isDefault
+    ? collation(given)
+    : given.name === 'C'
+      ? collationC
+      : given.name === 'POSIX'
+        ? collationPosix
+        : collation(given)

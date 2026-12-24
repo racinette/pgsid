@@ -7,7 +7,6 @@ import {
   emptyParts,
   PgArray,
   quotedElement,
-  type ArrayCollation,
   type ArrayDimension,
   type ArrayElementCodec,
   type ArrayText,
@@ -47,14 +46,14 @@ import type { Result, SqlError } from '../queryable.js'
 import { expectSameEncoding } from '../server-encoding.js'
 import { arrayNullsArgument } from '../setting-arguments.js'
 import type { Settings } from '../settings.js'
-import { argumentCollation, databaseCollation, type TextArgument } from '../text-arguments.js'
-import { UnansweredError } from '../unanswered.js'
 import {
-  collation as madeCollation,
-  collationC,
-  collationPosix,
-  type Collation,
-} from './collation.js'
+  argumentCollation,
+  carriedText,
+  wholeCollation,
+  type TextArgument,
+} from '../text-arguments.js'
+import { UnansweredError } from '../unanswered.js'
+import type { Collation } from './collation.js'
 import { refusal } from './refusal.js'
 
 export { PgArray } from '../array.js'
@@ -107,21 +106,8 @@ const codecOf = <T, Given>(type: ElementType<T, Given>): ArrayElementCodec => ({
   },
 })
 
-// What the elements of a type of text carry, with the settings' encoding.
-function carried(
-  type: TextElementType,
-  settings: Settings,
-  given: Collation = type.collation,
-): CarriedText {
-  if (settings.serverEncoding === undefined)
-    throw new UnansweredError(type.type + '[]', "The server's encoding is not known.", {
-      settings: ['serverEncoding'],
-    })
-  return {
-    encoding: settings.serverEncoding,
-    collation: given.isDefault ? databaseCollation(settings, given) : given,
-  }
-}
+const carried = (type: TextElementType, settings: Settings, given = type.collation): CarriedText =>
+  carriedText(type.type + '[]', settings, given)
 
 const refusedParts = (value: {
   readonly kind: string
@@ -170,14 +156,13 @@ function build<T, Given>(
 }
 
 // The lengths of a nested list's dimensions and its elements, or nothing for one whose lists of one
-// depth differ. The elements of a type whose values are lists are not told from nested lists.
+// depth differ.
 function flattened(
   list: readonly unknown[],
-  listed: boolean,
 ): { readonly lengths: readonly number[]; readonly elements: readonly unknown[] } | undefined {
   const lengths = [list.length]
   let elements = list
-  while (!listed && elements.some((item) => Array.isArray(item))) {
+  while (elements.some((item) => Array.isArray(item))) {
     const [first] = elements as readonly (readonly unknown[])[]
     if (elements.some((item) => !Array.isArray(item) || item.length !== first!.length))
       return undefined
@@ -257,7 +242,7 @@ interface ArrayConstructor {
 export const array: ArrayConstructor = (...args: readonly unknown[]): ArrayResult<any, any> => {
   const [settings, type, [list, collation]] = split(args)
   if (!Array.isArray(list)) throw new TypeError('An array is made of a list')
-  const flat = flattened(list, type.listed === true)
+  const flat = flattened(list)
   if (flat === undefined) return refusedParts(arrayNestingRefusal())!
   return build(
     type,
@@ -372,16 +357,6 @@ const expectArrays = (call: string, values: readonly unknown[]): void => {
     throw new TypeError(call + ' takes arrays')
 }
 
-// A collation the server's array came with, with the parts there are.
-const wholeCollation = (given: ArrayCollation): Collation =>
-  given.isDefault
-    ? madeCollation(given)
-    : given.name === 'C'
-      ? collationC
-      : given.name === 'POSIX'
-        ? collationPosix
-        : madeCollation(given)
-
 // The collation two arrays of text are compared under, as the server derives it, where their encodings
 // are one.
 function comparedCollation(
@@ -450,6 +425,16 @@ export const arrayEquals = <T, Given>(
   return compared(type, left, right, true, (a, b) => (type.equals(a, b) ? 0 : 1)) === 0
 }
 
+const compareUnder = <T, Given>(
+  type: OrderedElementType<T, Given>,
+  left: PgArray<T, DimensionCount>,
+  right: PgArray<T, DimensionCount>,
+  collation: Collation | undefined,
+): -1 | 0 | 1 => {
+  const order = compared(type, left, right, false, (a, b) => type.compare(a, b, collation))
+  return order < 0 ? -1 : order > 0 ? 1 : 0
+}
+
 /**
  * The server's order of two arrays, which compares element by element, a NULL one after every other, and
  * then the number of elements, the dimensions and their bounds. It takes the arrays' element type, which
@@ -462,9 +447,7 @@ export const arrayCompare = <T, Given>(
   right: PgArray<T, DimensionCount>,
 ): -1 | 0 | 1 => {
   expectArrays('pg.arrayCompare', [left, right])
-  const collation = comparedCollation('btarraycmp', left, right)
-  const order = compared(type, left, right, false, (a, b) => type.compare(a, b, collation))
-  return order < 0 ? -1 : order > 0 ? 1 : 0
+  return compareUnder(type, left, right, comparedCollation('btarraycmp', left, right))
 }
 
 /** A string two arrays share exactly when they are equal, for a Map or a Set. */
@@ -524,7 +507,9 @@ export const arrayType: ArrayTypeConstructor = (
     wrap: (value) => arrayElementFromArray(wrapped(type, value)),
     equals: (left, right) => arrayEquals(type, left, right),
     key: (value) => arrayKey(type, value),
-    compare: (left, right) => arrayCompare(type, left, right),
+    // A container with a collation of its own compares its arrays under that one.
+    compare: (left, right, collation) =>
+      collation ? compareUnder(type, left, right, collation) : arrayCompare(type, left, right),
   }
   return made
 }

@@ -7,6 +7,8 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { listsOf } from '../support/typescript-arrays.js'
+import { multirangeOf, rangeOf, type PlainRange } from '../support/typescript-ranges.js'
 
 const schema = `CREATE TABLE booking (
   id integer PRIMARY KEY,
@@ -21,14 +23,8 @@ SELECT id, seats FROM booking WHERE id = @id;
 UPDATE booking SET seats = @seats WHERE id = @id;
 `
 
-type Range =
-  | { empty: true }
-  | {
-      empty: false
-      lower: { value: bigint; inclusive: boolean } | null
-      upper: { value: bigint; inclusive: boolean } | null
-    }
-const range = (text: string): Range => {
+// The bounds as given, which the constructor would order and bring to their canonical form.
+const range = (text: string): PlainRange<bigint> => {
   const match = /^([[(])(-?[0-9]*),(-?[0-9]*)([\])])$/u.exec(text)!
   // An unbounded side has no inclusivity: '[,5]' and '(,5]' are the same range.
   return {
@@ -39,7 +35,7 @@ const range = (text: string): Range => {
 }
 const max = '9223372036854775807'
 // Each value is written through the generated query and as text straight to PostgreSQL.
-const values: { value: Range; text: string }[] = [
+const values: { value: PlainRange<bigint>; text: string }[] = [
   '[1,10]',
   '(0,100]',
   '[0,100)',
@@ -58,17 +54,14 @@ const values: { value: Range; text: string }[] = [
   `[0,${max})`,
 ].map((text) => ({ value: range(text), text }))
 values.push({ value: { empty: true }, text: 'empty' })
-// Shapes the public range type rules out, such as an unbounded side with an inclusivity or the
-// former flat bounds with flags beside them.
+// What is no range value: its parts as an object, its text, and one of another type's class.
 const malformed: unknown[] = [
-  { empty: false, lower: { value: null, inclusive: true }, upper: { value: 5n, inclusive: true } },
-  { empty: false, lower: { inclusive: true }, upper: null },
-  { empty: false, lower: { value: 1n }, upper: null },
-  { empty: false, lower: { value: 1n, inclusive: 'true' }, upper: null },
-  { empty: false, lower: null, upper: { value: undefined, inclusive: false } },
-  { empty: false, lower: 1n, upper: 5n, lowerInclusive: true, upperInclusive: false },
-  { empty: false, lower: null },
-  { empty: false },
+  { empty: true },
+  range('[1,5)'),
+  '[1,5)',
+  [1n, 5n],
+  multirangeOf([range('[1,5)')]),
+  rangeOf({ empty: false, lower: { value: 1, inclusive: true }, upper: null }),
 ]
 
 let root: string
@@ -150,30 +143,26 @@ import { evaluatePublicBookingChecks } from './generated/schema/public/checks.js
 import type { Booking } from './generated/schema/public/tables.js'
 import * as pg from '@pgsid/runtime/pg'
 declare const db: Parameters<typeof insertBooking>[0]
-// An integer is its type's value, which its constructor makes, a range's bound included.
 const id = (value: number) => pg.must(pg.int4(value))
-const int8 = (value: bigint) => pg.must(pg.int8(value)).value
 export async function usage(): Promise<bigint | null | undefined> {
-  await insertBooking(db, { id: id(1), seats: { empty: false, lower: { value: int8(1n), inclusive: true }, upper: { value: int8(5n), inclusive: false } } })
-  await insertBooking(db, { id: id(5), seats: { empty: false, lower: null, upper: { value: int8(5n), inclusive: true } } })
-  // @ts-expect-error bounds are { value, inclusive } objects, not bare values with flags
-  await insertBooking(db, { id: id(6), seats: { empty: false, lower: int8(1n), upper: int8(5n), lowerInclusive: true, upperInclusive: false } })
-  // @ts-expect-error a present bound states its inclusivity
-  await insertBooking(db, { id: id(7), seats: { empty: false, lower: { value: int8(1n) }, upper: null } })
-  // @ts-expect-error a bound is an int8, not a bare bigint
-  await insertBooking(db, { id: id(8), seats: { empty: false, lower: { value: 1n, inclusive: true }, upper: null } })
-  await insertBooking(db, { id: id(2), seats: { empty: true } })
+  await insertBooking(db, { id: id(1), seats: pg.must(pg.int8range(1n, 5n)) })
+  await insertBooking(db, { id: id(5), seats: pg.must(pg.int8range(null, 5n, '(]')) })
+  await insertBooking(db, { id: id(2), seats: pg.int8rangeEmpty })
+  // @ts-expect-error a bound is a bigint
+  await insertBooking(db, { id: id(6), seats: pg.must(pg.int8range(1, 5)) })
+  // @ts-expect-error an int4range is another type
+  await insertBooking(db, { id: id(7), seats: pg.must(pg.int4range(1, 5)) })
   // @ts-expect-error range text is not the public value
   await insertBooking(db, { id: id(3), seats: '[1,5)' })
-  // @ts-expect-error a non-empty range needs its bounds
-  await insertBooking(db, { id: id(4), seats: { empty: false } })
-  evaluatePublicBookingChecks({ seats: { empty: true } })
-  const stored: Booking['select']['seats'] = { empty: true }
+  // @ts-expect-error nor are its parts
+  await insertBooking(db, { id: id(4), seats: { empty: true } })
+  evaluatePublicBookingChecks({ seats: pg.int8rangeEmpty })
+  const stored: Booking['select']['seats'] = pg.int8rangeEmpty
   void stored
   const read = await getBooking(db, { id: id(1) })
   if (!read.ok) return undefined
   const row = read.value
-  return row && !row.seats.empty ? (row.seats.lower?.value ?? null) : undefined
+  return row && !row.seats.isEmpty ? row.seats.lower : undefined
 }
 `,
     )
@@ -188,7 +177,7 @@ export async function usage(): Promise<bigint | null | undefined> {
     const { insertBooking } = await load('InsertBooking')
     const calls = { count: 0 }
     const local = await rolledBack(() =>
-      outcome(async () => insertBooking!(await queryable(calls), { id: 1, seats: value })),
+      outcome(async () => insertBooking!(await queryable(calls), { id: 1, seats: rangeOf(value) })),
     )
     expect({ local, calls: calls.count }).toEqual({
       local: server,
@@ -197,7 +186,7 @@ export async function usage(): Promise<bigint | null | undefined> {
     const { moveBooking } = await load('MoveBooking')
     const moved = { count: 0 }
     await expect(
-      outcome(async () => moveBooking!(await queryable(moved), { id: 99, seats: value })),
+      outcome(async () => moveBooking!(await queryable(moved), { id: 99, seats: rangeOf(value) })),
     ).resolves.toBe(server)
   })
 
@@ -232,7 +221,7 @@ export async function usage(): Promise<bigint | null | undefined> {
       [8, { empty: true }],
       [9, range('[,5]')],
     ] as const)
-      expect(await insertBooking!(await queryable(calls), { id, seats })).toEqual({
+      expect(await insertBooking!(await queryable(calls), { id, seats: rangeOf(seats) })).toEqual({
         ok: true,
         value: undefined,
       })
@@ -241,7 +230,7 @@ export async function usage(): Promise<bigint | null | undefined> {
       [8, { empty: true }],
       [9, range('(,6)')],
     ] as const)
-      expect(await getBooking!(await queryable(calls), { id })).toEqual({
+      expect(listsOf(await getBooking!(await queryable(calls), { id }))).toEqual({
         ok: true,
         value: { id, seats },
       })
@@ -251,10 +240,10 @@ export async function usage(): Promise<bigint | null | undefined> {
     const checks = evaluating(await import(join(root, 'generated/schema/public/checks.ts'))) as {
       evaluatePublicBookingChecks: (row: object) => { constraint: string; result: unknown }[]
     }
-    expect(checks.evaluatePublicBookingChecks({ seats: range('(0,100]') })).toMatchObject([
+    expect(checks.evaluatePublicBookingChecks({ seats: rangeOf(range('(0,100]')) })).toMatchObject([
       { constraint: 'bounded_seats', result: { ok: true, value: false } },
     ])
-    expect(checks.evaluatePublicBookingChecks({ seats: range('[0,100)') })).toMatchObject([
+    expect(checks.evaluatePublicBookingChecks({ seats: rangeOf(range('[0,100)')) })).toMatchObject([
       { constraint: 'bounded_seats', result: { ok: true, value: true } },
     ])
     expect(checks.evaluatePublicBookingChecks({})).toMatchObject([
@@ -264,12 +253,8 @@ export async function usage(): Promise<bigint | null | undefined> {
       },
     ])
     expect(() => checks.evaluatePublicBookingChecks({ seats: '[0,100)' })).toThrow(TypeError)
-    // A bound is null when unbounded or a value with its inclusivity; anything else is malformed.
     for (const seats of malformed)
-      expect(
-        () => checks.evaluatePublicBookingChecks({ seats }),
-        JSON.stringify(seats, (_, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item)),
-      ).toThrow(TypeError)
+      expect(() => checks.evaluatePublicBookingChecks({ seats }), String(seats)).toThrow(TypeError)
     expect(
       await readFile(join(root, 'generated/types/booking/InsertBooking.ts'), 'utf8'),
     ).not.toContain('unknown')

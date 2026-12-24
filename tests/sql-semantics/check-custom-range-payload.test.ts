@@ -32,6 +32,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
+import { multirangeOf } from '../support/typescript-ranges.js'
 
 it('uses portable captured profiles in public custom range and multirange adapters across independent catalogs', async () => {
   const pg = await PGlite.create(),
@@ -228,8 +229,24 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
           { expected_pack: 0 },
         ),
       )
-    const multiArrayChecks = (row: object) =>
-      generated.evaluatePublicCustomMultiArrayPayloadsChecks(arraysOf(row, { head: 0 }))
+    const multiArrayChecks = (row: { readonly windows?: readonly unknown[] }) =>
+      generated.evaluatePublicCustomMultiArrayPayloadsChecks(
+        arraysOf(
+          {
+            ...row,
+            windows: row.windows!.map((item) => (Array.isArray(item) ? multirangeOf(item) : item)),
+          },
+          { head: 0 },
+        ),
+      )
+    const importsChecks = (row: object) =>
+      generated.evaluatePublicCustomImportsChecks(arraysOf(row))
+    const multiImportsChecks = (row: object) =>
+      generated.evaluatePublicCustomMultiImportsChecks(arraysOf(row, { expected: 0 }))
+    const payloadChecks = (row: object) =>
+      generated.evaluatePublicCustomPayloadsChecks(arraysOf(row, { m: 0, n: 0 }))
+    const callbackChecks = (row: object) =>
+      generated.evaluatePublicCustomCallbacksChecks(arraysOf(row))
     const span = (lower: unknown, upper: unknown) => ({
       empty: false,
       lower: lower === null ? null : { value: lower, inclusive: true },
@@ -445,7 +462,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
 
     // Arrays of custom multiranges: the column declares one dimension, so each element is a whole
     // multirange, itself a list of ranges, read by the server as quoted multirange text.
-    const multiRow = { windows: [null, null, null] as unknown, head: [v], bypass: false }
+    const multiRow = { windows: [null, null, null] as readonly unknown[], head: [v], bypass: false }
     for (const [windows, text] of [
       [[null, null, null], '{NULL,NULL,NULL}'],
       [[], '{}'],
@@ -514,13 +531,13 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     ] as const)
       await compare(
         'custom_imports',
-        generated.evaluatePublicCustomImportsChecks,
+        importsChecks,
         { payload: text, expected: v, bypass },
         { payload: text, expected: '[1,2]', bypass: String(bypass) },
       )
     expect(
       resultMap(
-        generated.evaluatePublicCustomImportsChecks({
+        importsChecks({
           payload: '[1,2]',
           expected: v,
           bypass: false,
@@ -539,7 +556,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     ] as const) {
       expect(
         resultMap(
-          generated.evaluatePublicCustomMultiImportsChecks({
+          multiImportsChecks({
             payload: text,
             expected: [v],
             bypass,
@@ -548,7 +565,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
       ).toMatchObject(expected)
       await compare(
         'custom_multi_imports',
-        generated.evaluatePublicCustomMultiImportsChecks,
+        multiImportsChecks,
         { payload: text, expected: [v], bypass },
         { payload: text, expected: '{[1,2]}', bypass: String(bypass) },
       )
@@ -557,14 +574,10 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     // Captured support decides constructors, defaults, output and JSON of custom ranges.
     const row = { v, w, m: [v], n: [w], p: v, e: 1 }
     const rowText = { v: '[1,2]', w: '[3,4]', m: '{[1,2]}', n: '{[3,4]}', p: '[1,2]', e: '1' }
-    for (const result of Object.values(
-      resultMap(generated.evaluatePublicCustomPayloadsChecks(row)),
-    ))
+    for (const result of Object.values(resultMap(payloadChecks(row))))
       expect(result).toEqual({ ok: true, value: true })
-    await compare('custom_payloads', generated.evaluatePublicCustomPayloadsChecks, row, rowText)
-    expect(resultMap(generated.evaluatePublicCustomPayloadsChecks({ ...row, e: 2 })).bound).toEqual(
-      { ok: true, value: false },
-    )
+    await compare('custom_payloads', payloadChecks, row, rowText)
+    expect(resultMap(payloadChecks({ ...row, e: 2 })).bound).toEqual({ ok: true, value: false })
     for (const change of [
       [{ e: 2 }, { e: '2' }],
       [{ v: span(2, 1) }, { v: '[2,1]' }],
@@ -575,12 +588,12 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     ] as const)
       await compare(
         'custom_payloads',
-        generated.evaluatePublicCustomPayloadsChecks,
+        payloadChecks,
         { ...row, ...change[0] },
         { ...rowText, ...change[1] },
       )
-    // A bound is null or its value with an inclusivity: the former flat bounds with flags, a null
-    // or missing bound value and a bound without a boolean inclusivity are malformed.
+    // A bound of another type, and what is no range.
+    expect(() => payloadChecks({ ...row, m: [span(1n, 2)] })).toThrow(TypeError)
     for (const value of [
       { kind: 'Value', value: payload('integer_span', 1, 2) },
       span(1n, 2),
@@ -599,10 +612,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
       },
     ])
       for (const change of [{ v: value }, { m: [value] }])
-        expect(
-          () => generated.evaluatePublicCustomPayloadsChecks({ ...row, ...change }),
-          show(change),
-        ).toThrow(TypeError)
+        expect(() => payloadChecks({ ...row, ...change }), show(change)).toThrow(TypeError)
     // Stored values with forged support, another nominal type or an unknown bound go to the
     // evaluator entries directly.
     const storedRow = (support?: { comparison: number; canonical: number }) => {
@@ -647,7 +657,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     // comparator, so even reading such a range waits for it, bypassed or not, since the server may
     // reject it as it reads the row; a stored range is already ordered.
     const callbacksRow = { v: span(4, 1), w: span(3, 1), e: 4, bypass: true }
-    const callbacks = resultMap(generated.evaluatePublicCustomCallbacksChecks(callbacksRow))
+    const callbacks = resultMap(callbackChecks(callbacksRow))
     expect(callbacks.bound).toMatchObject({
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
@@ -666,7 +676,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     })
     await compare(
       'custom_callbacks',
-      generated.evaluatePublicCustomCallbacksChecks,
+      callbackChecks,
       callbacksRow,
       { v: '[4,1]', w: '[3,1]', e: '4', bypass: 'true' },
       ['bound', 'ordered', 'guarded', 'rendered'],
@@ -682,7 +692,9 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     expect(storedCallbacks['guarded']).toEqual(True)
     expect(storedCallbacks['rendered']).toEqual(True)
     expect(
-      resultMap(generated.evaluatePublicCustomHullsChecks({ m: [span(1, 2), span(5, 6)] })).hull,
+      resultMap(
+        generated.evaluatePublicCustomHullsChecks({ m: multirangeOf([span(1, 2), span(5, 6)]) }),
+      ).hull,
     ).toMatchObject({ ok: false, error: expect.objectContaining({ kind: 'database' }) })
     await pg.exec(
       `INSERT INTO custom_payloads VALUES('[1,2]','[3,4]','{[1,2]}','{[3,4]}','[1,2]',1)`,

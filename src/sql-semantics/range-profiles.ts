@@ -723,9 +723,12 @@ export function rangeTypeInput(type: string): string | null {
 }
 
 // Comparison codes from here on name what the catalog fixes of a comparison that also turns on
-// the server's encoding or on the database's default collation; the evaluator gives the comparison
-// each comes to under the settings it is given.
+// the database's default collation or, for jsonb and tsquery, on the server's encoding; the evaluator
+// gives the comparison each comes to under the settings it is given.
 export const firstSettingRangeComparison = 1000
+
+/** Whether a comparison's code turns on the server's encoding, as jsonb's and tsquery's do. */
+export const readsServerEncoding = (code: number): boolean => [1012, 1048, 1112].includes(code)
 
 export function rangeProfileSupport(profile: RangeProfile): {
   comparison: number
@@ -804,13 +807,13 @@ export function rangeProfileSupport(profile: RangeProfile): {
                 ? 113
                 : 100
               : profile.elementType === 'pg_catalog.bpchar'
-                ? [0, 1108, 1109][collated]!
+                ? [0, 108, 1109][collated]!
                 : profile.elementType === 'pg_catalog.name'
-                  ? [200, 1208, 1209][collated]!
+                  ? [200, 208, 1209][collated]!
                   : oidVector
                     ? 441
                     : kind === 8
-                      ? [0, 1008, 1009][collated]!
+                      ? [0, 8, 1009][collated]!
                       : comparison,
     canonical,
   }

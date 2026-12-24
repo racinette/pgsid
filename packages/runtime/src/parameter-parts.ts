@@ -1,4 +1,5 @@
 import { arrayParts, PgArray } from './array.js'
+import { isMultirange, isRange, rangeParts, type RangeParts } from './range.js'
 
 export type ParameterPartFailure =
   | {
@@ -39,14 +40,10 @@ export type ParameterPart =
   | {
       readonly kind: 'range'
       readonly subtype: ParameterPart
-      readonly compare?: 'int4' | 'int8' | 'numeric' | 'date' | 'timestamp' | 'timestamptz'
+      // Whether the server alone orders the bounds.
+      readonly unchecked: boolean
     }
   | { readonly kind: 'multirange'; readonly range: ParameterPart }
-type Day = { readonly year: number; readonly month: number; readonly day: number }
-// The day of a bound of a date range; none for an infinity.
-const dateDay = (value: unknown): Day | null => (value as { ymd(): Day | null }).ymd()
-const lastDay = ({ year, month, day }: Day): boolean =>
-  year === 5874897 && month === 12 && day === 31
 // How the server's text input reads a container parameter part by part, in order, once its text
 // has converted from the client's encoding: checking array shape (ArrayCount), composite fields,
 // range bounds and each constrained domain through its generated checks.
@@ -117,88 +114,30 @@ export function checkParameterParts(value: unknown, part: ParameterPart): Parame
     }
     case 'range': {
       if (value === null || value === undefined) return undefined
-      if (typeof value !== 'object' || !('empty' in value) || typeof value.empty !== 'boolean')
-        return 'undecided'
-      if (value.empty) return undefined
-      if (!('lower' in value) || !('upper' in value)) return 'undecided'
-      if (value.lower !== null) {
-        if (
-          !value.lower ||
-          typeof value.lower !== 'object' ||
-          !('value' in value.lower) ||
-          !('inclusive' in value.lower)
-        )
-          return 'undecided'
-        const outcome = checkParameterParts(value.lower.value, part.subtype)
-        if (outcome !== undefined) return outcome
-      }
-      if (value.upper !== null) {
-        if (
-          !value.upper ||
-          typeof value.upper !== 'object' ||
-          !('value' in value.upper) ||
-          !('inclusive' in value.upper)
-        )
-          return 'undecided'
-        const outcome = checkParameterParts(value.upper.value, part.subtype)
-        if (outcome !== undefined) return outcome
-      }
-      if (part.compare === undefined) return 'undecided'
-      const lo = value.lower as { readonly value: unknown; readonly inclusive: boolean } | null
-      const hi = value.upper as { readonly value: unknown; readonly inclusive: boolean } | null
-      // Discrete ranges canonicalize exclusive lower / inclusive upper by +1, which overflows at max.
-      if (
-        part.compare === 'int4' &&
-        ((lo && !lo.inclusive && lo.value === 2147483647) ||
-          (hi && hi.inclusive && hi.value === 2147483647))
-      )
-        return 'undecided'
-      if (
-        part.compare === 'int8' &&
-        ((lo && !lo.inclusive && lo.value === 9223372036854775807n) ||
-          (hi && hi.inclusive && hi.value === 9223372036854775807n))
-      )
-        return 'undecided'
-      if (part.compare === 'date') {
-        const [low, high] = [lo && dateDay(lo.value), hi && dateDay(hi.value)]
-        if (
-          (lo && !lo.inclusive && low && lastDay(low)) ||
-          (hi && hi.inclusive && high && lastDay(high))
-        )
-          return 'undecided'
-      }
-      if (lo === null || hi === null) return undefined
-      let gt = false
-      switch (part.compare) {
-        case 'int4':
-          gt = (lo.value as number) > (hi.value as number)
-          break
-        case 'int8':
-          gt = (lo.value as bigint) > (hi.value as bigint)
-          break
-        case 'numeric':
-        case 'date':
-        case 'timestamp':
-        case 'timestamptz':
-          gt = (lo.value as { compare(other: unknown): number }).compare(hi.value) > 0
-          break
-      }
-      return gt
-        ? {
-            kind: 'sql',
-            code: '22000',
-            message: 'range lower bound must be less than or equal to range upper bound',
-          }
-        : undefined
+      if (!isRange(value)) return 'undecided'
+      return checkRangeParts(rangeParts(value), part)
     }
     case 'multirange': {
       if (value === null || value === undefined) return undefined
-      if (!Array.isArray(value)) return 'undecided'
-      for (const range of value) {
+      if (!isMultirange(value)) return 'undecided'
+      for (const range of value.ranges) {
         const outcome = checkParameterParts(range, part.range)
-        if (outcome !== undefined && outcome !== 'undecided') return outcome
+        if (outcome !== undefined) return outcome
       }
       return undefined
     }
   }
+}
+// The constructors gave a range the server's order and canonical form already.
+const checkRangeParts = (
+  range: RangeParts,
+  part: Extract<ParameterPart, { kind: 'range' }>,
+): ParameterPartOutcome => {
+  if (range.empty) return undefined
+  for (const bound of [range.lower, range.upper]) {
+    if (bound === null) continue
+    const outcome = checkParameterParts(bound, part.subtype)
+    if (outcome !== undefined) return outcome
+  }
+  return part.unchecked ? 'undecided' : undefined
 }

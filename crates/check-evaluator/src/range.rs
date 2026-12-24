@@ -145,30 +145,18 @@ pub fn range_comparison_unavailable(comparison: i32) -> bool {
     comparison == 0 || comparison == 100 || comparison == 120 || comparison == 200 || (comparison > 300 && comparison < 330)
 }
 
-// How a range's bounds are compared, where that waits on the server's encoding or on the
-// database's default collation: 1000 and up name what the catalog fixes, and any other code is
-// the comparison itself.
+// How a range's bounds are compared, where that waits on the database's default collation or, for
+// jsonb and tsquery, on the server's encoding. As a code, 1000 and up name what the catalog fixes,
+// and any other is the comparison itself.
 pub fn setting_range_comparison(code: i32, c_collation: bool, utf8: bool) -> i32 {
-    if code == 1008 && utf8 {
+    if code == 1009 && c_collation {
         return 8;
     };
-    if code == 1009 && utf8 && c_collation {
-        return 8;
-    };
-    if code == 1108 && utf8 {
+    if code == 1109 && c_collation {
         return 108;
-    };
-    if code == 1109 && utf8 && c_collation {
-        return 108;
-    };
-    if code == 1208 {
-        if utf8 {
-            return 208;
-        };
-        return 200;
     };
     if code == 1209 {
-        if utf8 && c_collation {
+        if c_collation {
             return 208;
         };
         return 200;

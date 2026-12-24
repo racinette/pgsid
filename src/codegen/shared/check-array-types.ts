@@ -337,7 +337,7 @@ export function arrayMultirangeProfile(type: string) {
 // A comparison that turns on a setting, as one no setting is known for: only the database orders
 // those bounds, except that tsquery's order holds under any encoding for all but its text.
 const unsettledComparison = (code: number): number =>
-  code < firstSettingRangeComparison ? code : ({ 1048: 48, 1208: 200, 1209: 200 }[code] ?? 0)
+  code < firstSettingRangeComparison ? code : ({ 1048: 48, 1209: 200 }[code] ?? 0)
 
 export function arrayInputPlan(type: string): string[] {
   const plan = arrayIdentityPlan(type)

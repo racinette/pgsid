@@ -12,6 +12,7 @@ import { publicValueConstructors } from './public-value-constructors.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf, arraysOf, listsOf } from '../support/typescript-arrays.js'
+import { multirangeOf, rangeOf } from '../support/typescript-ranges.js'
 
 const schema = `CREATE TYPE textrange AS RANGE (subtype = text, collation = "C");
 CREATE TYPE floatrange AS RANGE (subtype = float8);
@@ -182,27 +183,31 @@ describe('TypeScript range codecs', () => {
 import * as pg from '@pgsid/runtime/pg'
 declare function expectType<T>(value: T): void
 declare const row: GetSpanRow
-type Bound<T> = { readonly value: T; readonly inclusive: boolean } | null
-type Range<T> =
-  | { readonly empty: true }
-  | { readonly empty: false; readonly lower: Bound<T>; readonly upper: Bound<T> }
-// A bound is its subtype's value, which its constructor makes.
-const int4 = (value: number) => pg.must(pg.int4(value)).value
-expectType<Range<pg.Int4> | null>(row.small)
-expectType<Range<pg.Int8> | null>(row.wide)
-expectType<Range<pg.Int4>[] | null>(row.smalls)
-expectType<pg.PgArray<Range<pg.Int4>, 1> | null>(row.list)
-const small: GetSpanRow['small'] = {} as Range<pg.Int4> | null
-const open: GetSpanRow['small'] = { empty: false, lower: null, upper: { value: int4(2), inclusive: false } }
-// @ts-expect-error A bound of an int4 range is an int4, not a bare number.
-const bareNumber: GetSpanRow['small'] = { empty: false, lower: null, upper: { value: 2, inclusive: false } }
-// @ts-expect-error An unbounded side has no inclusivity.
-const inclusive: GetSpanRow['small'] = { empty: false, lower: { value: null, inclusive: true }, upper: null }
-// @ts-expect-error A present bound states its inclusivity.
-const bare: GetSpanRow['small'] = { empty: false, lower: { value: int4(1) }, upper: null }
-// @ts-expect-error The former flat shape is not a range.
-const flat: GetSpanRow['small'] = { empty: false, lower: int4(1), upper: int4(2), lowerInclusive: true, upperInclusive: false }
-void [small, open, bareNumber, inclusive, bare, flat]
+expectType<pg.Range<pg.Int4, 'int4range'> | null>(row.small)
+expectType<pg.Int4Range | null>(row.small)
+expectType<pg.Int8Range | null>(row.wide)
+expectType<pg.Range<string, 'public.textrange'> | null>(row.words)
+expectType<pg.Int4Multirange | null>(row.smalls)
+expectType<pg.Multirange<string, 'public.textrange'> | null>(row.wordsets)
+expectType<pg.PgArray<pg.Int4Range, 1> | null>(row.list)
+expectType<pg.Int4 | null | undefined>(row.small?.lower)
+const small: GetSpanRow['small'] = pg.must(pg.int4range(1, null, '[]'))
+const smalls: GetSpanRow['smalls'] = pg.int4multirange([pg.must(pg.int4range(1, 2))])
+// @ts-expect-error a range over another subtype
+const wide: GetSpanRow['small'] = pg.must(pg.int8range(1n, 2n))
+// @ts-expect-error a range type of another name
+const other: pg.Range<pg.Int4, 'public.span'> = pg.must(pg.int4range(1, 2))
+// @ts-expect-error a range is made by its constructor
+const plain: GetSpanRow['small'] = { empty: true }
+// @ts-expect-error a multirange is no list
+const listed: GetSpanRow['smalls'] = [pg.int4rangeEmpty]
+// @ts-expect-error the flags are one of four
+pg.int4range(1, 2, '[')
+// @ts-expect-error a bound is absent as null
+pg.int4range(1)
+// @ts-expect-error the class has no public constructor
+new pg.Range()
+void [small, smalls, wide, other, plain, listed]
 `,
     )
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
@@ -242,7 +247,7 @@ void [small, open, bareNumber, inclusive, bare, flat]
 
   it('reads the server canonical form of discrete ranges and multiranges', async () => {
     const read = await runtime['canonical']!(await connected(helpers.fromPglite(db)))
-    expect(comparable(read)).toEqual(
+    expect(comparable(listsOf(read))).toEqual(
       comparable({
         small: span(1, 6),
         days: span(date('2026-01-01'), date('2026-02-01')),
@@ -253,11 +258,16 @@ void [small, open, bareNumber, inclusive, bare, flat]
 
   it('rejects malformed range parameters', async () => {
     const queryable = await connected(helpers.fromPglite(db))
-    for (const [column, value] of [
+    const plain = [
       ['small', '[1,2)'],
+      ['small', span(1, 2)],
+      ['small', empty],
+      ['smalls', [span(1, 2)]],
+      ['smalls', []],
+      ['smalls', rangeOf(span(1, 2))],
+      ['small', multirangeOf([span(1, 2)])],
       ['small', { empty: false, lower: 1, upper: 2 }],
       ['small', { lower: 1, upper: 2, lowerInclusive: true, upperInclusive: false }],
-      // The former flat shape, and bounds that are not a present value with its inclusivity.
       ['small', { empty: false, lower: 1, upper: 2, lowerInclusive: true, upperInclusive: false }],
       [
         'small',
@@ -269,15 +279,16 @@ void [small, open, bareNumber, inclusive, bare, flat]
       ['small', { empty: false, lower: null, upper: { inclusive: false } }],
       ['small', { empty: false, lower: { value: 1 }, upper: null }],
       ['small', { empty: false, lower: { value: 1, inclusive: 'true' }, upper: null }],
-      ['smalls', [span(1, 2), { empty: false, lower: { value: 3, inclusive: true }, upper: 4 }]],
-      ['list', arrayOf([span(1, 2), { empty: false, lower: 1, upper: null }])],
-      ['small', span(1.5, 2)],
-      ['wide', span(1, 2)],
       ['smalls', span(1, 2)],
-      ['smalls', [null]],
+      // A bound no value of its type, in a range that is one.
+      ['small', rangeOf(span(1.5, 2))],
+      ['wide', rangeOf(span(1, 2))],
+      ['smalls', multirangeOf([span(1, 2), span('3', null)])],
+      ['list', arrayOf([span(1, 2), span('1', null)])],
       // A numeric bound is a numeric value, not its text.
-      ['exact', span('1.5', '2.50')],
-    ] as const)
+      ['exact', rangeOf(span('1.5', '2.50'))],
+    ] as const
+    for (const [column, value] of plain)
       await expect(
         runtime['insertSpan']!(queryable, { ...rows()[2], id: 9, [column]: value }),
       ).rejects.toThrow(new RegExp(`Parameter ${column} holds a malformed`, 'u'))

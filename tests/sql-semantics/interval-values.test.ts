@@ -15,7 +15,8 @@ import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
-import { arrayOf, listsOf } from '../support/typescript-arrays.js'
+import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
+import { rangeOf } from '../support/typescript-ranges.js'
 
 // The interval of each target in generated code against the server: columns, nullable columns,
 // arrays with a NULL element, a range, a domain and a record of it are written and read back with
@@ -450,7 +451,7 @@ const shown = (value: unknown): unknown =>
     ? value
     : Array.isArray(value)
       ? value.map(shown)
-      : value.constructor.name === 'PgArray'
+      : isContainer(value)
         ? shown(listsOf(value))
         : value.constructor === Object
           ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shown(item)]))
@@ -477,11 +478,11 @@ it('writes, reads and checks the values in TypeScript as the server does', async
       span,
       rest: intervalInfinity,
       spans: arrayOf([back, null, intervalNegInfinity]),
-      period: {
+      period: rangeOf({
         empty: false,
         lower: { value: back, inclusive: true },
         upper: { value: span, inclusive: false },
-      },
+      }),
       kept: must(interval({ days: 30 })),
       leg: { span, note: 'slow' },
     },

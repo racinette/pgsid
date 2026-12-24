@@ -19,6 +19,7 @@ import {
   type ServerSettings,
 } from '../support/expression-settings.js'
 import { arrayOf, listsOf } from '../support/typescript-arrays.js'
+import { multirangeOf } from '../support/typescript-ranges.js'
 
 // An expression function's dates, timestamps, instants and intervals are handed across as the values they are:
 // each target answers what the server computes with no setting given, where none decides the
@@ -267,7 +268,7 @@ it('answers in TypeScript with the values as they are', async () => {
       calls['Several']!(settings, { a: later, b: earlier }),
       calls['Days']!(settings, { days: arrayOf([date, null, pg.dateInfinity]) }),
       calls['Period']!(settings, { a: near, b: later }),
-      calls['Periods']!(settings, { spans: [bounds(earlier, near)] }),
+      calls['Periods']!(settings, { spans: multirangeOf([bounds(earlier, near)]) }),
       calls['Visited']!(settings, { day: date, local: reading, at: near, note: 'noted' }),
       // Nothing here can fail, and the value is answered as it is.
       { ok: true, value: calls['Lasting']!(settings, { span: lasting }) } as const,

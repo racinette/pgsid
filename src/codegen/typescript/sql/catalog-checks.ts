@@ -934,9 +934,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           numberLiteral(arrayElementFamily(element)!),
           identifier(reader),
           factory.createArrayLiteralExpression(dimensions.map(numberLiteral)),
-          ...(domainReaders.has(reader)
-            ? []
-            : [factory.createStringLiteral(reader), identifier(heldSettings)]),
+          ...heldForm(reader),
         ])
         // Composite elements are checked against their type plan, as stored composites are.
         return compositeProfile(element)
@@ -982,6 +980,10 @@ export function renderTypescriptSchemaCheckArtifacts(
         ]),
       )
     })
+  // What a container's form is kept by: the reader of its parts, unless a domain's check may answer
+  // otherwise the next time.
+  const heldForm = (reader: string): ts.Expression[] =>
+    domainReaders.has(reader) ? [] : [factory.createStringLiteral(reader), identifier(heldSettings)]
   const multirangeConverter = (type: string): string =>
     defineConverter(`multirange\0${type}`, 'checkRustMultirange', 'MultirangeValue', () => {
       const profile = multirangeTypeProfile(type)!
@@ -995,6 +997,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         numberLiteral(arrayElementFamily(profile.elementType)!),
         rangeSupport(profile),
         identifier(rangeConverter(profile.rangeType)),
+        ...heldForm(rangeConverter(profile.rangeType)),
       ])
     })
   const rangeConverter = (type: string): string =>
@@ -1023,7 +1026,8 @@ export function renderTypescriptSchemaCheckArtifacts(
         identifier(bound),
         ...(nodes.length
           ? [literal({ nodes: nodes.map((node) => ({ ...node, fields: node.fields ?? [] })) })]
-          : []),
+          : [factory.createNull()]),
+        ...heldForm(bound),
       ])
     })
   const literal = (value: unknown): ts.Expression => {
@@ -2304,6 +2308,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustRefcursorCodec',
         '_checkRustVectors',
         '_checkRustArrays',
+        '_checkRustRanges',
         '_checkRustOidAliases',
       ].includes(node.expression.text)
     )
@@ -2764,6 +2769,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustSnapshots', typescriptRuntimeHelpersModule('snapshot-codec')],
               ['_checkRustRefcursorCodec', typescriptRuntimeHelpersModule('refcursor-codec')],
               ['_checkRustArrays', typescriptRuntimeHelpersModule('array-codec')],
+              ['_checkRustRanges', typescriptRuntimeHelpersModule('range-codec')],
               ['_checkRustVectors', typescriptRuntimeHelpersModule('vector-codec')],
               ['_checkRustOidAliases', typescriptRuntimeHelpersModule('oid-alias-codec')],
             ] as const
@@ -3055,32 +3061,31 @@ function checkRustRangeColumn(row: object, name: string, convert: (value: unknow
   if (value === null) return _checkRust.rangeNull()
   return convert(value, name)
 }
-// The evaluator's range constructor orders and canonicalizes the bounds as range_in does.
-function checkRustPublicRange(value: unknown, name: string, typeName: string, elementType: string, kind: number, support: _checkRust.RangeSupport, labels: string, count: number, bound: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, profile?: _checkRust.RangeBoundContext): _checkRust.RangeValue | CheckReadFault {
-  if (!value || typeof value !== 'object' || !('empty' in value) || typeof value.empty !== 'boolean') return checkRustInvalid(name)
-  if (value.empty) {
+// The evaluator's form of a range is made by its constructor, which orders and canonicalizes the bounds of
+// one not checked before as range_in does. It is made once for each reader of the bounds, under the settings
+// they were read under.
+function checkRustPublicRange(value: unknown, name: string, typeName: string, elementType: string, kind: number, support: _checkRust.RangeSupport, labels: string, count: number, bound: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, profile: _checkRust.RangeBoundContext | null, held?: string, settings?: unknown): _checkRust.RangeValue | CheckReadFault {
+  if (!_checkRustRanges.isRange(value)) return checkRustInvalid(name)
+  const make = (): { form: _checkRust.RangeValue | CheckReadFault; kept: boolean } => {
+    const range = _checkRustRanges.rangeParts(value)
     const none: _checkRust.ArrayElement = { kind: 'Null' }
-    if (profile) return _checkRust.rangeFromTypedBounds(typeName, elementType, kind, true, false, false, none, none, support, '', -1, profile)
-    return labels ? _checkRust.rangeFromDefinedBounds(typeName, elementType, kind, true, false, false, none, none, support, labels, count) : _checkRust.rangeFromProfiledBounds(typeName, elementType, kind, true, false, false, none, none, support)
+    if (range.empty) {
+      const form = profile ? _checkRust.rangeFromTypedBounds(typeName, elementType, kind, true, false, false, none, none, support, '', -1, profile)
+        : labels ? _checkRust.rangeFromDefinedBounds(typeName, elementType, kind, true, false, false, none, none, support, labels, count) : _checkRust.rangeFromProfiledBounds(typeName, elementType, kind, true, false, false, none, none, support)
+      return { form, kept: true }
+    }
+    const parts = checkRustParts(name)
+    const cell = (item: unknown): _checkRust.ArrayElement => (item === null ? none : parts.read(bound(item, name)))
+    const lower = cell(range.lower)
+    const upper = cell(range.upper)
+    const failure = parts.done()
+    if (failure) return { form: failure, kept: false }
+    const flags = _checkRust.makeTextValue((range.lowerInclusive ? '[' : '(') + (range.upperInclusive ? ']' : ')'))
+    const form = profile ? _checkRustOperations.rangeConstructTyped(typeName, elementType, kind, lower, upper, flags, support, '', -1, profile)
+      : labels ? _checkRustOperations.rangeConstructDefined(typeName, elementType, kind, lower, upper, flags, support, labels, count) : _checkRustOperations.rangeConstructWithSupport(typeName, elementType, kind, lower, upper, flags, support)
+    return { form, kept: true }
   }
-  if (!('lower' in value) || !('upper' in value)) return checkRustInvalid(name)
-  // A bound is null when unbounded, else its value and whether it is inclusive.
-  const side = (item: unknown): { value: unknown; inclusive: boolean } | null => {
-    if (item === null) return null
-    if (!item || typeof item !== 'object' || !('value' in item) || !('inclusive' in item) || typeof item.inclusive !== 'boolean' || item.value === null || item.value === undefined) return checkRustInvalid(name)
-    return { value: item.value, inclusive: item.inclusive }
-  }
-  const lowerSide = side(value.lower)
-  const upperSide = side(value.upper)
-  const parts = checkRustParts(name)
-  const cell = (item: { value: unknown } | null): _checkRust.ArrayElement => (item === null ? { kind: 'Null' } : parts.read(bound(item.value, name)))
-  const lower = cell(lowerSide)
-  const upper = cell(upperSide)
-  const failure = parts.done()
-  if (failure) return failure
-  const flags = _checkRust.makeTextValue((lowerSide?.inclusive ? '[' : '(') + (upperSide?.inclusive ? ']' : ')'))
-  if (profile) return _checkRustOperations.rangeConstructTyped(typeName, elementType, kind, lower, upper, flags, support, '', -1, profile)
-  return labels ? _checkRustOperations.rangeConstructDefined(typeName, elementType, kind, lower, upper, flags, support, labels, count) : _checkRustOperations.rangeConstructWithSupport(typeName, elementType, kind, lower, upper, flags, support)
+  return held === undefined ? make().form : _checkRustRanges.rangeForm(value, held, settings, make)
 }
 function checkRustMultirangeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.MultirangeValue | CheckReadFault): _checkRust.MultirangeValue | CheckReadFault {
   const value = Reflect.get(row, name)
@@ -3089,18 +3094,20 @@ function checkRustMultirangeColumn(row: object, name: string, convert: (value: u
   return convert(value, name)
 }
 // The evaluator's multirange constructor sorts, drops empty ranges and merges as multirange_in does.
-function checkRustPublicMultirange(value: unknown, name: string, typeName: string, rangeType: string, elementType: string, kind: number, support: _checkRust.RangeSupport, range: (value: unknown, name: string) => _checkRust.RangeValue | CheckReadFault): _checkRust.MultirangeValue | CheckReadFault {
-  if (!Array.isArray(value)) return checkRustInvalid(name)
-  let members = _checkRust.makeArrayArguments(rangeType, 42)
-  const parts = checkRustParts(name)
-  for (const item of value) {
-    if (item === null || item === undefined) return checkRustInvalid(name)
-    const span = range(item, name)
-    members = _checkRust.appendArrayArgument(members, parts.read(span instanceof CheckReadFault ? span : _checkRust.arrayElementFromRange(span)))
+function checkRustPublicMultirange(value: unknown, name: string, typeName: string, rangeType: string, elementType: string, kind: number, support: _checkRust.RangeSupport, range: (value: unknown, name: string) => _checkRust.RangeValue | CheckReadFault, held?: string, settings?: unknown): _checkRust.MultirangeValue | CheckReadFault {
+  if (!_checkRustRanges.isMultirange(value)) return checkRustInvalid(name)
+  const make = (): { form: _checkRust.MultirangeValue | CheckReadFault; kept: boolean } => {
+    let members = _checkRust.makeArrayArguments(rangeType, 42)
+    const parts = checkRustParts(name)
+    for (const item of value.ranges) {
+      const span = range(item, name)
+      members = _checkRust.appendArrayArgument(members, parts.read(span instanceof CheckReadFault ? span : _checkRust.arrayElementFromRange(span)))
+    }
+    const failure = parts.done()
+    if (failure) return { form: failure, kept: false }
+    return { form: _checkRustOperations.multirangeConstructArrayWithSupport(_checkRust.finishArrayConstructor(members), typeName, rangeType, elementType, kind, support), kept: true }
   }
-  const failure = parts.done()
-  if (failure) return failure
-  return _checkRustOperations.multirangeConstructArrayWithSupport(_checkRust.finishArrayConstructor(members), typeName, rangeType, elementType, kind, support)
+  return held === undefined ? make().form : _checkRustRanges.rangeForm(value, held, settings, make)
 }
 // The server reads a supplied value before any check runs: a value its input rejects fails every
 // check that reads it, and one whose reading is undecided leaves each of them undecided.
@@ -3190,10 +3197,10 @@ function checkRustUnsupportedArray(value: unknown, name: string): _checkRust.Arr
   return _checkRustArrays.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
 function checkRustUnsupportedRange(value: unknown, name: string): _checkRust.RangeValue {
-  return value !== null && typeof value === 'object' ? { kind: 'Unimplemented' } : checkRustInvalid(name)
+  return _checkRustRanges.isRange(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
 function checkRustUnsupportedMultirange(value: unknown, name: string): _checkRust.MultirangeValue {
-  return Array.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
+  return _checkRustRanges.isMultirange(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
 function checkRustUnsupportedComposite(value: unknown, name: string): _checkRust.CompositeValue {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)

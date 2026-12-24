@@ -14,7 +14,8 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
-import { arrayOf, listsOf } from '../support/typescript-arrays.js'
+import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
+import { multirangeOf, rangeOf } from '../support/typescript-ranges.js'
 
 // The date, time and timetz of each target in generated code against the server: columns, nullable
 // columns, arrays with a NULL element, a range, a multirange, a domain and a record of them are
@@ -497,7 +498,7 @@ const shown = (value: unknown): unknown =>
     ? value
     : Array.isArray(value)
       ? value.map(shown)
-      : value.constructor.name === 'PgArray'
+      : isContainer(value)
         ? shown(listsOf(value))
         : value.constructor === Object
           ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shown(item)]))
@@ -527,11 +528,13 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   const day = (...parts: Parameters<typeof pg.date>) => pg.must(pg.date(...parts))
   const clock = pg.must(pg.time(9, 30, 0, 1))
   const zoned = pg.must(pg.timetz(9, 30, 0, 0, 19815))
-  const quarter = {
-    empty: false,
-    lower: { value: day(2026, 1, 1), inclusive: true },
-    upper: { value: day(2026, 4, 1), inclusive: false },
-  }
+  const until = (from: unknown) =>
+    rangeOf({
+      empty: false,
+      lower: { value: from, inclusive: true },
+      upper: { value: day(2026, 4, 1), inclusive: false },
+    })
+  const quarter = until(day(2026, 1, 1))
   for (const row of [
     {
       n: 1,
@@ -543,7 +546,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
       clocks: arrayOf([pg.must(pg.time(24)), null]),
       zones: arrayOf([zoned, null]),
       span: quarter,
-      spans: [quarter],
+      spans: multirangeOf([quarter]),
       office: day(2026, 12, 21),
       shift: { day: day(2026, 12, 21), opens: clock, closes: zoned },
     },
@@ -597,7 +600,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   // An array's element, a range's bound and a record's field reach the checks as they are.
   for (const [column, value, constraint] of [
     ['days', arrayOf([day(3000, 1, 1)]), 'plans_first'],
-    ['span', { ...quarter, lower: { value: day(1999, 1, 1), inclusive: true } }, 'plans_modern'],
+    ['span', until(day(1999, 1, 1)), 'plans_modern'],
     ['shift', { day: null, opens: pg.must(pg.time(5)), closes: null }, 'plans_opens'],
   ] as const)
     expect(
@@ -625,16 +628,12 @@ it('reads a date the server holds and refuses in TypeScript, and names the style
     () => undefined,
     (error: Failure) => error,
   ))!
-  const quarter = {
-    empty: false,
-    lower: { value: held, inclusive: true },
-    upper: null,
-  }
+  const quarter = rangeOf({ empty: false, lower: { value: held, inclusive: true }, upper: null })
   for (const change of [
     { day: held },
     { days: arrayOf([null, held]) },
     { span: quarter },
-    { spans: [quarter] },
+    { spans: multirangeOf([quarter]) },
     { office: held },
     { shift: { day: held, opens: null, closes: null } },
   ]) {

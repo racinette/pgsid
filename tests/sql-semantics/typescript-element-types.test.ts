@@ -106,11 +106,10 @@ const array = (type: ElementType, list: readonly unknown[]) =>
 const day = () => pg.must(pg.date(2024, 2, 29))
 const number = (text: string) => pg.must(pg.numeric(text))
 const box = (x: number) => pg.box(pg.point(x, x), pg.point(0, 0))
-const bounds = (lower: string, upper: string) => ({
-  empty: false,
-  lower: { value: number(lower), inclusive: true },
-  upper: { value: number(upper), inclusive: false },
-})
+const span = (lower: string, upper: string): unknown =>
+  pg.must((app['span'] as unknown as typeof pg.numrange)(number(lower), number(upper)))
+const spans = (...ranges: readonly unknown[]): unknown =>
+  (app['spanMultirange'] as unknown as typeof pg.nummultirange)(ranges as never)
 const rows = () => ({
   levels: array(app['levelType']!, ['high', null, 'a "b"']),
   digits: array(app['digitType']!, [1, 9]),
@@ -122,8 +121,8 @@ const rows = () => ({
     { n: 4, 'a word': null, at: null },
     null,
   ]),
-  spans: array(app['spanType']!, [bounds('1.5', '3'), { empty: true }, null]),
-  multi: array(app['spanMultirangeType']!, [[bounds('1', '2'), bounds('5', '6')], []]),
+  spans: array(app['spanType']!, [span('1.5', '3'), app['spanEmpty']!, null]),
+  multi: array(app['spanMultirangeType']!, [spans(span('5', '6'), span('1', '2')), spans()]),
   odd: array(app['oddNameType']!, ['x']),
 })
 
@@ -223,13 +222,17 @@ type Thing = app.Things['select']
 const levels: Thing['levels'] = pg.must(pg.array(settings, app.levelType, ['low', null]))
 const digits: Thing['digits'] = pg.must(pg.array(settings, app.digitType, [1]))
 const pairs: Thing['pairs'] = pg.must(pg.array(settings, app.pairType, []))
-const spans: Thing['spans'] = pg.must(pg.array(settings, app.spanType, [{ empty: true }]))
-const multi: Thing['multi'] = pg.must(pg.array(settings, app.spanMultirangeType, [[]]))
+const spans: Thing['spans'] = pg.must(pg.array(settings, app.spanType, [app.spanEmpty]))
+const multi: Thing['multi'] = pg.must(pg.array(settings, app.spanMultirangeType, [app.spanMultirange([])]))
+const made: app.Span = pg.must(app.span(null, pg.must(pg.numeric('1.5')), '(]'))
+const read: app.SpanMultirange = pg.must(app.parseSpanMultirange('{[1,2)}'))
 // @ts-expect-error a label of another enum
 pg.array(settings, app.levelType, ['x'])
 // @ts-expect-error an array of integers is none of a domain over them
 const wrong: Thing['digits'] = pg.must(pg.array(pg.int4Type, [1]))
-void [levels, digits, pairs, spans, multi, wrong]
+// @ts-expect-error a range type over the same subtype is another
+const other: app.Span = pg.numrangeEmpty
+void [levels, digits, pairs, spans, multi, made, read, wrong, other]
 `,
     )
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')

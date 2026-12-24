@@ -31,8 +31,10 @@ import { renderTypescriptColumns } from './columns.js'
 import {
   declaredElementTypes,
   elementTypeName,
+  rangeTypeNames,
   renderTypescriptElementTypes,
 } from './element-types.js'
+import { uncheckedRangeMessage, uncheckedRangeTypes } from '../shared/range-support.js'
 import { renderTypescriptZodSchemas } from './zod.js'
 import { shareSchemaCheckHelpers } from './schema-check-helpers.js'
 import {
@@ -56,8 +58,12 @@ export interface TypescriptSchemaArtifact {
 }
 
 export interface TypescriptSchemaDiagnostic {
-  code: 'generated-name-collision' | 'invalid-type-mapping' | 'check-before-trigger'
-  severity: 'error' | 'warning'
+  code:
+    | 'generated-name-collision'
+    | 'invalid-type-mapping'
+    | 'check-before-trigger'
+    | 'unchecked-range-type'
+  severity: 'error' | 'warning' | 'info'
   message: string
 }
 
@@ -135,6 +141,12 @@ export function renderTypescriptSchemaArtifacts(
     const message = checkTriggerWarning(table)
     if (message) diagnostics.push({ code: 'check-before-trigger', severity: 'warning', message })
   }
+  for (const range of uncheckedRangeTypes(catalog))
+    diagnostics.push({
+      code: 'unchecked-range-type',
+      severity: 'info',
+      message: uncheckedRangeMessage(range),
+    })
   const helpers = join(outDir, 'helpers.ts')
   const artifacts: TypescriptSchemaArtifact[] = [
     { path: helpers, content: printFile(helperDeclarations()) },
@@ -205,6 +217,31 @@ export function renderTypescriptSchemaArtifacts(
   const resultTypesModule = join(support, 'check-runtime.ts')
   const checkModules: { path: string; content: string }[] = []
   const checkParts: CheckRustParts[] = []
+  const checksModuleOf = (schema: string): string =>
+    join(outDir, schemaDirectory(schema), 'checks.ts')
+  const schemaChecks = new Map<string, ReturnType<typeof renderTypescriptSchemaChecks>>()
+  const checksOf = (schema: string): ReturnType<typeof renderTypescriptSchemaChecks> => {
+    const checks =
+      schemaChecks.get(schema) ??
+      renderTypescriptSchemaChecks(
+        schema,
+        catalog,
+        config,
+        typescriptModuleSpecifier(checksModuleOf(schema), evaluatorEntry),
+        typescriptModuleSpecifier(checksModuleOf(schema), resultTypesModule),
+      )
+    schemaChecks.set(schema, checks)
+    return checks
+  }
+  // The checked domains of a schema, by whether their checks take settings.
+  const checkedDomains = (schema: string): ReadonlyMap<string, boolean> =>
+    new Map(
+      (checksOf(schema).evaluated ?? []).flatMap((item) =>
+        item.kind === 'domain' && item.schema === schema
+          ? [[item.name, item.settings.length > 0] as const]
+          : [],
+      ),
+    )
   for (const schema of [...schemaNames].sort(compareText)) {
     try {
       const tables = catalog.tables.filter((item) => item.schema === schema && item.relkind !== 'S')
@@ -271,14 +308,8 @@ export function renderTypescriptSchemaArtifacts(
         ...importDeclarations(domainImports),
         ...domainDeclarations,
       ])
-      const checksModule = join(outDir, schemaDirectory(schema), 'checks.ts')
-      const checks = renderTypescriptSchemaChecks(
-        schema,
-        catalog,
-        config,
-        typescriptModuleSpecifier(checksModule, evaluatorEntry),
-        typescriptModuleSpecifier(checksModule, resultTypesModule),
-      )
+      const checksModule = checksModuleOf(schema)
+      const checks = checksOf(schema)
       if (checks.checks) checkModules.push({ path: checksModule, content: checks.checks })
       if (checks.rustParts) checkParts.push(checks.rustParts)
       const zodFile = config.sql.codegen?.typescript?.schema?.zod
@@ -308,13 +339,7 @@ export function renderTypescriptSchemaArtifacts(
         config,
         native,
         (other) => `../${schemaDirectory(other)}/types.js`,
-        new Map(
-          (checks.evaluated ?? []).flatMap((item) =>
-            item.kind === 'domain' && item.schema === schema
-              ? [[item.name, item.settings.length > 0] as const]
-              : [],
-          ),
-        ),
+        checkedDomains,
       )
       const files: [string, string][] = [
         ['tables.ts', withTypescriptValueTypes(tableFile)],
@@ -341,10 +366,12 @@ export function renderTypescriptSchemaArtifacts(
           ...enums.map((item) => ({ source: `enum ${schema}.${item.name}`, item })),
           ...domains.map((item) => ({ source: `domain ${schema}.${item.name}`, item })),
         ].map(({ source, item }) => ({ source, generated: typeName(item.name) })),
-        ownElementTypes.map((item) => ({
-          source: `type ${schema}.${item.name}`,
-          generated: elementTypeName(item.name),
-        })),
+        ownElementTypes.flatMap((item) =>
+          ('support' in item.type
+            ? Object.values(rangeTypeNames(item.name))
+            : [elementTypeName(item.name)]
+          ).map((generated) => ({ source: `type ${schema}.${item.name}`, generated })),
+        ),
         checks.generated ?? [],
       )
       for (const [name, content] of exported) {

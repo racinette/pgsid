@@ -7,6 +7,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { isPlainRange, rangeOf } from '../support/typescript-ranges.js'
 
 // Public composites are objects of their fields in attribute order; queries send a missing field
 // as NULL. Each field converts as its own type does, ranges and arrays inside included.
@@ -36,7 +37,9 @@ const send = (value: unknown): unknown =>
     : value && typeof value === 'object'
       ? 'numeric' in value && typeof value.numeric === 'string'
         ? numeric(value.numeric)
-        : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, send(item)]))
+        : isPlainRange(value)
+          ? rangeOf(value, send)
+          : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, send(item)]))
       : value
 const columns = [
   'home',

@@ -16,6 +16,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { isPlainRange, multirangeOf, rangeOf } from '../support/typescript-ranges.js'
 
 it('validates public int8range values in TypeScript, range payloads in Go, and lazy behavior in both', async () => {
   const pg = await PGlite.create(),
@@ -75,7 +76,11 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
     ): Record<string, Result> =>
       Object.fromEntries(
         generated
-          .evaluatePublicRangePayloadsChecks({ span, expected, bypass })
+          .evaluatePublicRangePayloadsChecks({
+            span: isPlainRange(span) ? rangeOf(span) : span,
+            expected,
+            bypass,
+          })
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     const value = {
@@ -117,16 +122,15 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
         lower: { value: 1n, inclusive: true },
         upper: { value: 9n, inclusive: false },
       },
-      // A bound is an object with a value and its inclusivity, never a bare value or a null one.
       { ...value, lower: 9007199254740993n },
       { ...value, lower: { value: null, inclusive: true } },
       { ...value, lower: { inclusive: true } },
       { ...value, lower: undefined },
       { empty: false, upper: { value: 9n, inclusive: false } },
-      // The former flat shape is not a public value.
       { empty: false, lower: 1n, upper: 9n, lowerInclusive: true, upperInclusive: false },
       { empty: false, lower: null, upper: 9n, lowerInclusive: true, upperInclusive: false },
       'empty',
+      multirangeOf([value]),
     ]
     for (const input of invalid)
       expectUndecidedOrRejected(

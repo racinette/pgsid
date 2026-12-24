@@ -12,8 +12,9 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
-import { arrayOf } from '../support/typescript-arrays.js'
 import { goArrays } from '../support/go-arrays.js'
+import { arrayOf } from '../support/typescript-arrays.js'
+import { isPlainRange, multirangeOf, rangeOf } from '../support/typescript-ranges.js'
 
 // Every parameter no check reads is still read by the server before any check runs. Valid unread
 // parameters must not leave a later check undecided (the failing row is rejected unsent); invalid
@@ -758,18 +759,6 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       key: 'ir',
     },
     {
-      name: 'int4range reversed',
-      fn: 'insertIr',
-      sql: 'INSERT INTO items (ir, x) VALUES ($1, $2)',
-      arg: {
-        empty: false,
-        lower: { value: 5, inclusive: true },
-        upper: { value: 1, inclusive: true },
-      },
-      wire: '["5","1"]',
-      key: 'ir',
-    },
-    {
       name: 'daterange valid',
       fn: 'insertDr',
       sql: 'INSERT INTO items (dr, x) VALUES ($1, $2)',
@@ -782,18 +771,6 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       key: 'dr',
     },
     {
-      name: 'daterange reversed',
-      fn: 'insertDr',
-      sql: 'INSERT INTO items (dr, x) VALUES ($1, $2)',
-      arg: {
-        empty: false,
-        lower: { value: temporal.date('2024-06-15'), inclusive: true },
-        upper: { value: temporal.date('2024-01-01'), inclusive: true },
-      },
-      wire: '["2024-06-15","2024-01-01"]',
-      key: 'dr',
-    },
-    {
       name: 'numrange valid',
       fn: 'insertNr',
       sql: 'INSERT INTO items (nr, x) VALUES ($1, $2)',
@@ -803,18 +780,6 @@ it('decides unread numeric, temporal, geometric, json, network and container par
         upper: { value: numOf('2.5'), inclusive: true },
       },
       wire: '["1.5","2.5"]',
-      key: 'nr',
-    },
-    {
-      name: 'numrange reversed',
-      fn: 'insertNr',
-      sql: 'INSERT INTO items (nr, x) VALUES ($1, $2)',
-      arg: {
-        empty: false,
-        lower: { value: numOf('2.5'), inclusive: true },
-        upper: { value: numOf('1.5'), inclusive: true },
-      },
-      wire: '["2.5","1.5"]',
       key: 'nr',
     },
     {
@@ -841,20 +806,6 @@ it('decides unread numeric, temporal, geometric, json, network and container par
         },
       ],
       wire: '{["1","5")}',
-      key: 'imr',
-    },
-    {
-      name: 'int4multirange reversed',
-      fn: 'insertImr',
-      sql: 'INSERT INTO items (imr, x) VALUES ($1, $2)',
-      arg: [
-        {
-          empty: false,
-          lower: { value: 5, inclusive: true },
-          upper: { value: 1, inclusive: true },
-        },
-      ],
-      wire: '{["5","1"]}',
       key: 'imr',
     },
   ]
@@ -885,12 +836,45 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       },
     }
     const result = await mod[c.fn]!(countingDb, {
-      [c.key]: Array.isArray(c.arg) && c.key !== 'imr' ? arrayOf(c.arg) : c.arg,
+      [c.key]: isPlainRange(c.arg)
+        ? rangeOf(c.arg)
+        : !Array.isArray(c.arg)
+          ? c.arg
+          : c.key === 'imr'
+            ? multirangeOf(c.arg)
+            : arrayOf(c.arg),
       x: -1,
     })
     expect(result.ok, `TS ${c.name}`).toBe(false)
     expect(describeTs(result.error), `TS ${c.name}`).toBe(describeTs(serverErr))
     expect(sent, `TS ${c.name} sent`).toBe(0)
+  }
+  // Bounds in the wrong order are refused before they are a range, as the server refuses them.
+  const ranges = (await import(
+    typescriptRuntimeModule('pg/index')
+  )) as typeof import('../../packages/runtime/src/pg/index.js')
+  const day = (text: string) => must(ranges.parseDate(text))
+  const decimal = (text: string) => must(ranges.numeric(text))
+  for (const [type, text, range] of [
+    ['int4range', '[5,1]', ranges.int4range(5, 1, '[]')],
+    ['int4range', '[5,1]', ranges.parseInt4range('[5,1]')],
+    ['int4multirange', '{[5,1]}', ranges.parseInt4multirange('{[5,1]}')],
+    [
+      'daterange',
+      '[2024-06-15,2024-01-01]',
+      ranges.daterange(day('2024-06-15'), day('2024-01-01'), '[]'),
+    ],
+    ['numrange', '[2.5,1.5]', ranges.numrange(decimal('2.5'), decimal('1.5'), '[]')],
+  ] as const) {
+    let refusal: unknown
+    try {
+      await baseQueryable.queryText(`SELECT $1::${type}`, [text])
+    } catch (error) {
+      refusal = error
+    }
+    expect(describeTs(range.ok ? undefined : range.error), `${type} ${text}`).toBe(
+      describeTs(refusal),
+    )
   }
   // An integer past numeric's range is refused before it is a numeric, as the server refuses it.
   const past = 10n ** 131073n

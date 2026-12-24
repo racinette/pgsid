@@ -1,5 +1,5 @@
 import type { ElementType, OrderedElementType, TextElementType } from '../../element-type.js'
-import { printComposite, printMultirange, printRange } from '../../container-text.js'
+import { printComposite } from '../../container-text.js'
 import { arrayElementFromEnum, makeEnumValue } from '../../evaluator/checkruntime/values.js'
 import { SqlError, type Result } from '../../queryable.js'
 import type { Settings } from '../../settings.js'
@@ -112,10 +112,9 @@ export const domainType = <Type extends AnyElementType>({
     return error ? { ok: false, error } : read
   }
   const of = base as () => TextElementType
-  const own: Omit<TextElementType, 'print' | 'collated' | 'check' | 'parse' | 'listed'> & {
+  const own: Omit<TextElementType, 'print' | 'collated' | 'check' | 'parse'> & {
     readonly print: TextElementType['print']
     readonly collated: true | undefined
-    readonly listed: true | undefined
     readonly check: (value: string, settings: Settings) => Result<unknown, SqlError>
     readonly parse: (text: string, settings: Settings) => Result<unknown, SqlError>
   } = {
@@ -132,9 +131,6 @@ export const domainType = <Type extends AnyElementType>({
     },
     get print() {
       return of().print
-    },
-    get listed() {
-      return of().listed
     },
     get collated() {
       return of().collated
@@ -190,84 +186,6 @@ export const compositeType = <T extends object>(
   },
   parse: () => unread(name),
 })
-
-export interface Bound<T> {
-  readonly value: T
-  readonly inclusive: boolean
-}
-/** A range: an empty one, or its bounds, of which an absent one is unbounded. */
-export type RangeOf<T> =
-  | { readonly empty: true }
-  | {
-      readonly empty: false
-      readonly lower: Bound<T> | null
-      readonly upper: Bound<T> | null
-    }
-
-/** The element type of a range over a subtype. */
-export const rangeType = <T, Given = T>(
-  name: string,
-  subtype: () => ElementType<T, Given>,
-): ElementType<RangeOf<T>, RangeOf<Given>> => ({
-  type: name,
-  identity: name,
-  family: 42,
-  delimiter: ',',
-  get session() {
-    return subtype().session
-  },
-  print: printRange,
-  check: (value, settings) => {
-    if (typeof value !== 'object' || value === null || typeof value.empty !== 'boolean')
-      throw new TypeError('An element of ' + name + '[] is a range')
-    if (value.empty) return { ok: true, value: Object.freeze({ empty: true }) }
-    const held: (Bound<T> | null)[] = []
-    for (const bound of [value.lower, value.upper]) {
-      if (bound === null) held.push(null)
-      else {
-        if (typeof bound !== 'object' || typeof bound.inclusive !== 'boolean')
-          throw new TypeError('A bound of a range is null or has a value and is inclusive or not')
-        const read = subtype().check(bound.value, settings)
-        if (!read.ok) return read
-        held.push(Object.freeze({ value: read.value, inclusive: bound.inclusive }))
-      }
-    }
-    return { ok: true, value: Object.freeze({ empty: false, lower: held[0]!, upper: held[1]! }) }
-  },
-  parse: () => unread(name),
-})
-
-/** The element type of a multirange, whose elements are lists of its ranges. */
-export const multirangeType = <T, Given = T>(
-  name: string,
-  subtype: () => ElementType<T, Given>,
-): ElementType<RangeOf<T>[], readonly RangeOf<Given>[]> => {
-  const range = rangeType(name, subtype)
-  return {
-    type: name,
-    identity: name,
-    family: 43,
-    delimiter: ',',
-    get session() {
-      return subtype().session
-    },
-    print: printMultirange,
-    listed: true,
-    check: (value, settings) => {
-      if (!Array.isArray(value))
-        throw new TypeError('An element of ' + name + '[] is a list of ranges')
-      const held: RangeOf<T>[] = []
-      for (const item of value as readonly RangeOf<Given>[]) {
-        const read = range.check(item, settings)
-        if (!read.ok) return read
-        held.push(read.value)
-      }
-      Object.freeze(held)
-      return { ok: true, value: held }
-    },
-    parse: () => unread(name),
-  }
-}
 
 /**
  * The element type of a type pgsid has none of, such as an extension's, by its name: `pg.externalType(

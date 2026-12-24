@@ -16,7 +16,8 @@ import { timestamptzModule } from '../support/timestamptz-module.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
-import { arrayOf, listsOf } from '../support/typescript-arrays.js'
+import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
+import { multirangeOf, rangeOf } from '../support/typescript-ranges.js'
 
 // The timestamp and timestamptz of each target in generated code against the server: columns,
 // nullable columns, arrays with a NULL element, ranges, a multirange, a domain and a record of them
@@ -506,7 +507,7 @@ const shown = (value: unknown): unknown =>
     ? value
     : Array.isArray(value)
       ? value.map(shown)
-      : value.constructor.name === 'PgArray'
+      : isContainer(value)
         ? shown(listsOf(value))
         : value.constructor === Object
           ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shown(item)]))
@@ -533,11 +534,8 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   } = await loaded()
   const seen = must(parseTimestamptz('2026-12-20T10:11:12.5+05:30'))
   const planned = must(timestamp(-43, 3, 15, 1, 2, 3, 4))
-  const span = {
-    empty: false,
-    lower: { value: seen, inclusive: true },
-    upper: { value: timestamptzInfinity, inclusive: false },
-  }
+  const upper = { value: timestamptzInfinity, inclusive: false }
+  const span = rangeOf({ empty: false, lower: { value: seen, inclusive: true }, upper })
   for (const row of [
     {
       n: 1,
@@ -547,8 +545,8 @@ it('writes, reads and checks the values in TypeScript as the server does', async
       instants: arrayOf([seen, null, timestamptzNegInfinity]),
       locals: arrayOf([planned, null, timestampInfinity]),
       span,
-      spans: [span],
-      plan: { empty: false, lower: { value: planned, inclusive: false }, upper: null },
+      spans: multirangeOf([span]),
+      plan: rangeOf({ empty: false, lower: { value: planned, inclusive: false }, upper: null }),
       first: seen,
       visit: { seen, planned: must(timestamp(2026, 12, 20, 9, 30, 0, 1)) },
     },
@@ -598,7 +596,10 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   const early = must(parseTimestamptz('1999-01-01T00:00:00Z'))
   for (const [change, constraint] of [
     [{ instants: arrayOf([must(parseTimestamptz('3000-01-01T00:00:00Z'))]) }, 'stays_first'],
-    [{ span: { ...span, lower: { value: early, inclusive: true } } }, 'stays_span'],
+    [
+      { span: rangeOf({ empty: false, lower: { value: early, inclusive: true }, upper }) },
+      'stays_span',
+    ],
     [{ visit: { seen: null, planned: must(timestamp(1999, 1, 1)) } }, 'stays_visit'],
   ] as const)
     expect(await inserted(70, change)).toBe(`23514 ${constraint}`)
@@ -624,15 +625,17 @@ it('reads a moment the server holds and refuses in TypeScript, and names the sty
     )
   const message = (await refusal('timestamptz', '294277-01-01 00:00:00+00'))!
   expect(await refusal('timestamp', '294277-01-01 00:00:00')).toBe(message)
-  const span = { empty: false, lower: { value: seen, inclusive: true }, upper: null }
+  const from = (value: unknown) =>
+    rangeOf({ empty: false, lower: { value, inclusive: true }, upper: null })
+  const span = from(seen)
   for (const change of [
     { opened: seen },
     { planned },
     { instants: arrayOf([null, seen]) },
     { locals: arrayOf([planned]) },
     { span },
-    { spans: [span] },
-    { plan: { ...span, lower: { value: planned, inclusive: true } } },
+    { spans: multirangeOf([span]) },
+    { plan: from(planned) },
     { first: seen },
     { visit: { seen, planned: null } },
   ])
@@ -667,7 +670,7 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
   >
   const instant = must(parseTimestamptz(opened))
   const reading = must(timestamp(2026, 12, 20))
-  const span = { empty: false, lower: { value: instant, inclusive: true }, upper: null }
+  const span = rangeOf({ empty: false, lower: { value: instant, inclusive: true }, upper: null })
   const row = {
     n: 1,
     opened: instant,

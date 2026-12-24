@@ -31,270 +31,99 @@ fn multirange_order_failure(input: Int4Value) -> MultirangeValue {
     multirange_unresolved(unresolved_flavor)
 }
 
-fn multirange_construct_median(
-    input: &MultirangePayload,
-    a: usize,
-    b: usize,
-    c: usize,
-) -> Int4Value {
-    let ab = multirange_construct_order(input, a, b);
-    if multirange_order_known(ab.clone()) == false {
-        return ab;
-    };
-    let bc = multirange_construct_order(input, b, c);
-    if multirange_order_known(bc.clone()) == false {
-        return bc;
-    };
-    if multirange_order_number(ab.clone()) < 0 && multirange_order_number(bc.clone()) < 0 {
-        return make_int4_value(b as i32);
-    };
-    if multirange_order_number(ab.clone()) >= 0 && multirange_order_number(bc) > 0 {
-        return make_int4_value(b as i32);
-    };
-    let ac = multirange_construct_order(input, a, c);
-    if multirange_order_known(ac.clone()) == false {
-        return ac;
-    };
-    if multirange_order_number(ac) < 0 {
-        if multirange_order_number(ab) < 0 {
-            return make_int4_value(c as i32);
+struct MultirangeRanked {
+    ends: RangeEndsList,
+    // The first comparison that gave no order.
+    failure: Int4Value,
+}
+
+// The rank of each range among those given, of which equal ones share one, by a merge sort of runs that
+// double in length.
+fn multirange_construct_ranks(input: &MultirangePayload) -> MultirangeRanked {
+    let mut ranges: Vec<RangeEnds> = Vec::new();
+    let mut sorted: Vec<usize> = Vec::new();
+    let mut index: usize = 0;
+    let mut ascending = true;
+    while index < input.ranges.len() {
+        sorted.push(index);
+        ranges.push(RangeEnds { lower: 0, upper: 0 });
+        if index > 0 && ascending {
+            let compared = multirange_construct_order(input, index - 1, index);
+            if multirange_order_known(compared.clone()) == false {
+                return MultirangeRanked { ends: RangeEndsList { ranges }, failure: compared };
+            };
+            ascending = multirange_order_number(compared) <= 0;
         };
-        return make_int4_value(a as i32);
-    };
-    if multirange_order_number(ab) < 0 {
-        return make_int4_value(a as i32);
-    };
-    make_int4_value(c as i32)
+        index += 1;
+    }
+    let mut run: usize = 1;
+    while ascending == false && run < sorted.len() {
+        let mut merged: Vec<usize> = Vec::new();
+        let mut start: usize = 0;
+        while start < sorted.len() {
+            let mut middle = start + run;
+            if middle > sorted.len() {
+                middle = sorted.len();
+            };
+            let mut end = middle + run;
+            if end > sorted.len() {
+                end = sorted.len();
+            };
+            let mut left = start;
+            let mut right = middle;
+            while left < middle || right < end {
+                let mut second = left >= middle;
+                if left < middle && right < end {
+                    let compared = multirange_construct_order(input, sorted[left], sorted[right]);
+                    if multirange_order_known(compared.clone()) == false {
+                        return MultirangeRanked { ends: RangeEndsList { ranges }, failure: compared };
+                    };
+                    second = multirange_order_number(compared) > 0;
+                };
+                if second {
+                    merged.push(sorted[right]);
+                    right += 1;
+                } else {
+                    merged.push(sorted[left]);
+                    left += 1;
+                };
+            }
+            start = end;
+        }
+        index = 0;
+        while index < merged.len() {
+            sorted[index] = merged[index];
+            index += 1;
+        }
+        run = run + run;
+    }
+    let mut rank: i32 = 0;
+    index = 1;
+    while index < sorted.len() {
+        let compared = multirange_construct_order(input, sorted[index - 1], sorted[index]);
+        if multirange_order_known(compared.clone()) == false {
+            return MultirangeRanked { ends: RangeEndsList { ranges }, failure: compared };
+        };
+        if multirange_order_number(compared) != 0 {
+            rank = rank + 1;
+        };
+        let place = sorted[index];
+        ranges[place] = RangeEnds { lower: rank, upper: rank };
+        index += 1;
+    }
+    MultirangeRanked { ends: RangeEndsList { ranges }, failure: make_int4_value(0) }
 }
 
 fn multirange_construct_normalize(input: MultirangePayload) -> MultirangeValue {
     let unresolved_flavor: i32 = 0;
-    let mut order: Vec<usize> = Vec::new();
-    let mut index: usize = 0;
-    while index < input.ranges.len() {
-        order.push(index);
-        index += 1;
-    }
-    let mut starts: Vec<usize> = Vec::new();
-    let mut lengths: Vec<usize> = Vec::new();
-    starts.push(0);
-    lengths.push(order.len());
-    let mut tasks: usize = 1;
-    while tasks > 0 {
-        tasks = tasks - 1;
-        let start = starts[tasks];
-        let count = lengths[tasks];
-        let end = start + count;
-        let mut partition = count >= 7;
-        if count < 7 {
-            let mut next = start + 1;
-            while next < end {
-                let mut position = next;
-                let mut shifting = true;
-                while position > start && shifting {
-                    let compared =
-                        multirange_construct_order(&input, order[position - 1], order[position]);
-                    if multirange_order_known(compared.clone()) == false {
-                        return multirange_order_failure(compared);
-                    };
-                    if multirange_order_number(compared) > 0 {
-                        let saved = order[position];
-                        order[position] = order[position - 1];
-                        order[position - 1] = saved;
-                        position = position - 1;
-                    } else {
-                        shifting = false;
-                    };
-                }
-                next += 1;
-            }
-        };
-        if partition {
-            let mut next = start + 1;
-            let mut presorted = true;
-            while next < end && presorted {
-                let compared = multirange_construct_order(&input, order[next - 1], order[next]);
-                if multirange_order_known(compared.clone()) == false {
-                    return multirange_order_failure(compared);
-                };
-                if multirange_order_number(compared) > 0 {
-                    presorted = false;
-                };
-                next += 1;
-            }
-            partition = presorted == false;
-        };
-        if partition {
-            let half = (count as i32) / 2;
-            let middle = start + usize::try_from(half).unwrap_or(0);
-            let mut pivot = order[middle];
-            if count > 7 {
-                let mut low = order[start];
-                let mut mid = pivot;
-                let mut high = order[end - 1];
-                if count > 40 {
-                    let eighth = (count as i32) / 8;
-                    let distance = usize::try_from(eighth).unwrap_or(0);
-                    let lo_choice = multirange_construct_median(
-                        &input,
-                        low,
-                        order[start + distance],
-                        order[start + distance + distance],
-                    );
-                    if multirange_order_known(lo_choice.clone()) == false {
-                        return multirange_order_failure(lo_choice);
-                    };
-                    low = usize::try_from(multirange_order_number(lo_choice)).unwrap_or(0);
-                    let mid_choice = multirange_construct_median(
-                        &input,
-                        order[middle - distance],
-                        mid,
-                        order[middle + distance],
-                    );
-                    if multirange_order_known(mid_choice.clone()) == false {
-                        return multirange_order_failure(mid_choice);
-                    };
-                    mid = usize::try_from(multirange_order_number(mid_choice)).unwrap_or(0);
-                    let hi_choice = multirange_construct_median(
-                        &input,
-                        order[end - 1 - (distance + distance)],
-                        order[end - 1 - distance],
-                        high,
-                    );
-                    if multirange_order_known(hi_choice.clone()) == false {
-                        return multirange_order_failure(hi_choice);
-                    };
-                    high = usize::try_from(multirange_order_number(hi_choice)).unwrap_or(0);
-                };
-                let choice = multirange_construct_median(&input, low, mid, high);
-                if multirange_order_known(choice.clone()) == false {
-                    return multirange_order_failure(choice);
-                };
-                pivot = usize::try_from(multirange_order_number(choice)).unwrap_or(0);
-            };
-            let mut pivot_position = start;
-            while order[pivot_position] != pivot {
-                pivot_position += 1;
-            }
-            let saved = order[start];
-            order[start] = pivot;
-            order[pivot_position] = saved;
-            let mut equal_low = start + 1;
-            let mut scan_low = equal_low;
-            let mut scan_high = end - 1;
-            let mut equal_high = scan_high;
-            let mut searching = true;
-            while searching {
-                let mut advance = true;
-                while scan_low <= scan_high && advance {
-                    let compared = multirange_construct_order(&input, order[scan_low], pivot);
-                    if multirange_order_known(compared.clone()) == false {
-                        return multirange_order_failure(compared);
-                    };
-                    let comparison = multirange_order_number(compared);
-                    if comparison <= 0 {
-                        if comparison == 0 {
-                            let saved = order[equal_low];
-                            order[equal_low] = order[scan_low];
-                            order[scan_low] = saved;
-                            equal_low += 1;
-                        };
-                        scan_low += 1;
-                    } else {
-                        advance = false;
-                    };
-                }
-                advance = true;
-                while scan_low <= scan_high && advance {
-                    let compared = multirange_construct_order(&input, order[scan_high], pivot);
-                    if multirange_order_known(compared.clone()) == false {
-                        return multirange_order_failure(compared);
-                    };
-                    let comparison = multirange_order_number(compared);
-                    if comparison >= 0 {
-                        if comparison == 0 {
-                            let saved = order[equal_high];
-                            order[equal_high] = order[scan_high];
-                            order[scan_high] = saved;
-                            equal_high = equal_high - 1;
-                        };
-                        scan_high = scan_high - 1;
-                    } else {
-                        advance = false;
-                    };
-                }
-                if scan_low > scan_high {
-                    searching = false;
-                } else {
-                    let saved = order[scan_low];
-                    order[scan_low] = order[scan_high];
-                    order[scan_high] = saved;
-                    scan_low += 1;
-                    scan_high = scan_high - 1;
-                };
-            }
-            let mut swap_count = equal_low - start;
-            if swap_count > scan_low - equal_low {
-                swap_count = scan_low - equal_low;
-            };
-            let mut swapped: usize = 0;
-            while swapped < swap_count {
-                let left = start + swapped;
-                let right = scan_low - swap_count + swapped;
-                let saved = order[left];
-                order[left] = order[right];
-                order[right] = saved;
-                swapped += 1;
-            }
-            swap_count = equal_high - scan_high;
-            if swap_count > end - equal_high - 1 {
-                swap_count = end - equal_high - 1;
-            };
-            swapped = 0;
-            while swapped < swap_count {
-                let left = scan_low + swapped;
-                let right = end - swap_count + swapped;
-                let saved = order[left];
-                order[left] = order[right];
-                order[right] = saved;
-                swapped += 1;
-            }
-            let left_count = scan_low - equal_low;
-            let right_count = equal_high - scan_high;
-            let mut large_start = start;
-            let mut large_count = left_count;
-            let mut small_start = end - right_count;
-            let mut small_count = right_count;
-            if left_count <= right_count {
-                large_start = small_start;
-                large_count = right_count;
-                small_start = start;
-                small_count = left_count;
-            };
-            if large_count > 1 {
-                if tasks < starts.len() {
-                    starts[tasks] = large_start;
-                    lengths[tasks] = large_count;
-                } else {
-                    starts.push(large_start);
-                    lengths.push(large_count);
-                };
-                tasks += 1;
-            };
-            if small_count > 1 {
-                if tasks < starts.len() {
-                    starts[tasks] = small_start;
-                    lengths[tasks] = small_count;
-                } else {
-                    starts.push(small_start);
-                    lengths.push(small_count);
-                };
-                tasks += 1;
-            };
-        };
-    }
+    let ranked = multirange_construct_ranks(&input);
+    if multirange_order_known(ranked.failure.clone()) == false {
+        return multirange_order_failure(ranked.failure);
+    };
+    let ends = ranked.ends;
+    let order = multirange_rank_sorted(&ends);
     let mut ranges: Vec<RangeValue> = Vec::new();
-    index = 0;
+    let mut index: usize = 0;
     while index < order.len() {
         let current = input.ranges[order[index]].clone();
         if let RangeValue::Value(payload) = current {

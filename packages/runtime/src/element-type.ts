@@ -2,6 +2,7 @@ import type { ArrayElementCodec } from './array.js'
 import type { ArrayElement } from './evaluator/checkruntime/values.js'
 import type { Collation } from './pg/collation.js'
 import type { Result, SqlError } from './queryable.js'
+import type { Multirange, Range, UncheckedMultirange, UncheckedRange } from './range.js'
 import type { ServerEncoding, Settings } from './settings.js'
 
 // What a container is told of the type of its elements: one constant for each type, which holds what a
@@ -21,8 +22,6 @@ export interface ElementType<T, Given = T> extends Omit<ArrayElementCodec, 'read
   readonly parse: (text: string, settings: Settings) => Result<T, SqlError>
   /** The server's error refusing a NULL element, where the type is a domain that has one. */
   readonly checkNull?: (settings: Settings) => SqlError | undefined
-  /** Whether a constructor takes the element's own value as a list, which then nests nothing. */
-  readonly listed?: true
   // The element's type, which tells the types of two elements apart at compile time.
   readonly element?: T
 }
@@ -45,6 +44,50 @@ export interface TextElementType<T extends string = string> extends OrderedEleme
   readonly collated: true
   /** The collation the type's values have where none is given. */
   readonly collation: Collation
+}
+
+/** What the type of a range is told of its subtype. */
+interface RangeSubtype<Subtype> {
+  /** The type of the bounds. */
+  readonly bound: Subtype
+  /** The collation the bounds are ordered under, where the subtype has one: the range type's own. */
+  readonly collation?: Collation | undefined
+}
+
+/**
+ * The type of a range whose bounds are ordered here. A constructor takes `Given` for a bound, such as a plain
+ * number for an int4, and the range holds a `B`. `N` is the range type's name.
+ */
+export interface RangeType<B, N extends string, Given = B>
+  extends OrderedElementType<Range<B, N>>, RangeSubtype<OrderedElementType<B, Given>> {
+  readonly type: N
+  /**
+   * The value after a bound's, by which a type with a canonical function writes an exclusive lower bound and
+   * an inclusive upper one the other way; null after one that has none.
+   */
+  readonly next?: ((value: B) => Result<B | null, SqlError>) | undefined
+}
+
+/** The type of the multirange of such a range type. */
+export interface MultirangeType<B, N extends string, Given = B> extends OrderedElementType<
+  Multirange<B, N>
+> {
+  readonly range: RangeType<B, N, Given>
+  readonly bound: OrderedElementType<B, Given>
+}
+
+/** The type of a range whose bounds only the server orders, which has no operators. */
+export interface UncheckedRangeType<B, N extends string, Given = B>
+  extends ElementType<UncheckedRange<B, N>>, RangeSubtype<ElementType<B, Given>> {
+  readonly type: N
+}
+
+/** The type of the multirange of such a range type. */
+export interface UncheckedMultirangeType<B, N extends string, Given = B> extends ElementType<
+  UncheckedMultirange<B, N>
+> {
+  readonly range: UncheckedRangeType<B, N, Given>
+  readonly bound: ElementType<B, Given>
 }
 
 /** What a container of text carries. */

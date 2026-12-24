@@ -21,6 +21,8 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { arrayOf } from '../support/typescript-arrays.js'
+import { multirangeOf } from '../support/typescript-ranges.js'
 
 it('validates public multirange payloads, nominal subtype guards, partial finite bounds and lazy behavior in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -99,7 +101,11 @@ it('validates public multirange payloads, nominal subtype guards, partial finite
     ): Record<string, Result> =>
       Object.fromEntries(
         generated
-          .evaluatePublicMultirangePayloadsChecks({ span, expected, bypass })
+          .evaluatePublicMultirangePayloadsChecks({
+            span: Array.isArray(span) ? multirangeOf(span) : span,
+            expected,
+            bypass,
+          })
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     const range = (
@@ -202,12 +208,12 @@ it('validates public multirange payloads, nominal subtype guards, partial finite
       [null],
       [undefined],
       [[range(1n, 9n)]],
+      // A list of ranges is no multirange.
+      arrayOf([range(1n, 9n)]),
       [{ empty: 'false' }],
       [{ empty: false }],
       [{ ...range(1n, 9n), lower: { value: 1n, inclusive: 'true' } }],
       [{ ...range(1n, 9n), lower: undefined }],
-      // A bound is null or its value with an inclusivity: a null or missing bound value, a bound
-      // without its inclusivity and the former flat bounds with flags are malformed.
       [{ ...range(1n, 9n), lower: { value: null, inclusive: true } }],
       [{ ...range(1n, 9n), lower: { value: undefined, inclusive: true } }],
       [{ ...range(1n, 9n), lower: { inclusive: true } }],

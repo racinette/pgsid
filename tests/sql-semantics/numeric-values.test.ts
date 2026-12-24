@@ -14,7 +14,8 @@ import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
-import { arrayOf, listsOf } from '../support/typescript-arrays.js'
+import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
+import { multirangeOf, rangeOf } from '../support/typescript-ranges.js'
 
 // The numeric of each target in generated code against the server: numeric columns with a type
 // modifier and without one, a nullable one, an array of numerics with a NULL element, a domain over
@@ -377,7 +378,7 @@ const texts = (value: unknown): unknown =>
     ? value
     : Array.isArray(value)
       ? value.map(texts)
-      : value.constructor.name === 'PgArray'
+      : isContainer(value)
         ? texts(listsOf(value))
         : value.constructor === Object
           ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, texts(item)]))
@@ -395,11 +396,12 @@ it('writes, reads and checks numerics in TypeScript as the server does', async (
     join(root, 'generated/ts/runtime/sales/InsertSale.ts')
   )) as Module
   const number = (text: string) => must(numeric(text))
-  const span = (lower: string, upper: string) => ({
-    empty: false,
-    lower: { value: number(lower), inclusive: true },
-    upper: { value: number(upper), inclusive: false },
-  })
+  const span = (lower: string, upper: string) =>
+    rangeOf({
+      empty: false,
+      lower: { value: number(lower), inclusive: true },
+      upper: { value: number(upper), inclusive: false },
+    })
   const empty = {
     exact: number('1'),
     maybe: null,
@@ -419,7 +421,7 @@ it('writes, reads and checks numerics in TypeScript as the server does', async (
     cost: number('3'),
     entry: { amount: number('1.50'), label: 'x' },
     span: span('-1.50', '2.0'),
-    spans: [span('1.0', '2'), span('3.00', 'Infinity')],
+    spans: multirangeOf([span('1.0', '2'), span('3.00', 'Infinity')]),
   }
   const back = await insertSale!(queryable, row)
   expect(back.ok).toBe(true)
