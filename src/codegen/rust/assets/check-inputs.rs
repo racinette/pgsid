@@ -1030,31 +1030,32 @@ pub fn container_fault<V>(read: &Result<V, Fault>, value: impl FnOnce(&V) -> Opt
     }
 }
 
-/// An array of nested vectors, read as array input reads it: sub-arrays must match, and an array
-/// without elements has no dimensions.
-pub fn array<T, N: ::pgsid::dims::Nested<Option<T>>>(
-    value: &N,
+/// An array, its elements read as the element type's input reads them, and `made` applied to the whole.
+/// The array keeps what the converter `name` made of it, where `kept` says that a value alone decides
+/// how its elements read, and gives it again under the same settings.
+pub fn array<A: ::pgsid::array::AnyArray>(
+    settings: &::pgsid::Settings,
+    value: &A,
+    name: &'static str,
+    kept: bool,
     element_type: &str,
     kind: i32,
-    convert: impl Fn(Option<&T>) -> Result<ArrayElement, Fault>,
+    convert: impl Fn(Option<&A::Item>) -> Result<ArrayElement, Fault>,
+    made: impl FnOnce(ArrayValue) -> ArrayValue,
 ) -> Result<ArrayValue, Fault> {
+    let array = value.held();
     let mut parts = parts();
-    let mut lengths = Vec::new();
-    if value.lengths(&mut lengths, 0).is_err() {
-        fail(&mut parts, Fault::Error(make_sql_error(INVALID_TEXT_REPRESENTATION)));
-    }
-    let mut cells = Vec::new();
-    value.values(&mut cells);
-    let mut arguments = make_array_arguments(element_type, kind);
-    if !cells.is_empty() {
-        for length in &lengths {
-            arguments = append_array_dimension(arguments, 1, *length as i32);
+    let read = array.form((module_path!(), name), Some(settings), || {
+        let mut arguments = make_array_arguments(element_type, kind);
+        for dimension in array.dimensions() {
+            arguments = append_array_dimension(arguments, dimension.lower(), dimension.length());
         }
-    }
-    for item in cells {
-        arguments = append_array_argument(arguments, part(&mut parts, convert(item.as_ref())));
-    }
-    parts_read(&parts, || finish_array_arguments(arguments))
+        for item in array.elements() {
+            arguments = append_array_argument(arguments, part(&mut parts, convert(item.as_ref())));
+        }
+        (made(finish_array_arguments(arguments)), kept && parts.fault.is_none())
+    });
+    parts_read(&parts, || read)
 }
 
 /// A range's bounds go through the subtype's input, then the evaluator's range constructor orders

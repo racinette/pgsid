@@ -255,7 +255,7 @@ async fn main() {
     let mut full = bare(501);
     full.amount = Some(most);
     full.floor_amount = Some(least);
-    full.amounts = Some(vec![Some(least), None, Some(most)].into());
+    full.amounts = Some(::pgsid::PgArray::new(vec![Some(least), None, Some(most)]).unwrap());
     full.price = Some(Priced { label: Some("two".to_owned()), price: Some(least) });
     full.cost = Some(Cost(most));
     full.described = Some(least);

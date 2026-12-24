@@ -338,7 +338,7 @@ fn said(settings: &Settings) -> serde_json::Value {
             let value = || text.to_owned();
             let row = LabelsCheckInput {
                 c: Value(value()), p: Value(value()), d: Value(value()), e: Value(value()), n: Value(value()),
-                dc: Value(Code(value())), dd: Value(Code(value())), a: Value(vec![Some(value())]),
+                dc: Value(Code(value())), dd: Value(Code(value())), a: Value(::pgsid::PgArray::text(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some(value())]).unwrap()),
                 f: Value(Fields { c: Some(value()), p: Some(value()), e: Some(value()) }),
             };
             row.evaluate(settings)

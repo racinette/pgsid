@@ -15,7 +15,7 @@ use tokio_postgres::{GenericClient, Row, Statement, Transaction};
 
 use super::connection::{known, ConnectError, Known, SettingGap, COLUMNS, QUERY};
 use super::error::QueryError;
-use super::server_encoding::{carried, CarriesSettings};
+use super::server_encoding::{carried, carried_under, CarriesSettings};
 use super::{Collation, Settings};
 
 type BoxError = Box<dyn Error + Sync + Send>;
@@ -375,6 +375,10 @@ impl<C: AsClient> Client<C> {
     /// panics.
     pub fn carried<T: CarriesSettings>(&self, value: T) -> T {
         carried(self.settings(), value)
+    }
+    /// The same of a value read from a column of text arrays, which have the column's collation.
+    pub fn carried_under<T: CarriesSettings>(&self, value: T, collation: Collation) -> T {
+        carried_under(self.settings(), collation, value)
     }
 
     /// Reads a column of a row, by position or name, looking its type up first where the client's

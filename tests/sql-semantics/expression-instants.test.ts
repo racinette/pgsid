@@ -634,8 +634,8 @@ fn main() {
         println!("{}", shown(later(&LaterParams { local: Some(local) }).unwrap()));
         println!("{}", shown(due(&settings, &DueParams { at: Some(at) }).unwrap()));
         println!("{}", shown(bounded(&settings, &BoundedParams { at: Some(Moment(at)) }).unwrap()));
-        println!("{}", several(&SeveralParams { a: Some(far), b: Some(ancient) }).unwrap().into_iter().map(shown).collect::<Vec<_>>().join(" "));
-        println!("{}", days(&DaysParams { days: Some(vec![Some(day), None, Some(Date::INFINITY)]) }).unwrap().unwrap().into_iter().map(shown).collect::<Vec<_>>().join(" "));
+        println!("{}", several(&SeveralParams { a: Some(far), b: Some(ancient) }).unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
+        println!("{}", days(&DaysParams { days: Some(::pgsid::PgArray::new(vec![Some(day), None, Some(Date::INFINITY)]).unwrap()) }).unwrap().unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
         println!("{}", period(self::period_of(at, far)));
         let spans = Multirange(vec![Range::Bounds { lower: Bound::Included(ancient), upper: Bound::Excluded(at) }]);
         println!("{}", periods(&PeriodsParams { spans: Some(spans) }).unwrap().unwrap().0.into_iter().map(period).collect::<Vec<_>>().join(" "));
@@ -645,10 +645,10 @@ fn main() {
         println!("{}", shown(self::lasting(&LastingParams { span: Some(Interval::INFINITY) }).unwrap()));
         println!("{}", shown(longer(&LongerParams { span: Some(lasting) }).unwrap()));
         println!("{}", shown(brief(&settings, &BriefParams { span: Some(Brief(lasting)) }).unwrap()));
-        println!("{}", lengths(&LengthsParams { spans: Some(vec![Some(lasting), None, Some(Interval::NEG_INFINITY)]) }).unwrap().unwrap().into_iter().map(shown).collect::<Vec<_>>().join(" "));
+        println!("{}", lengths(&LengthsParams { spans: Some(::pgsid::PgArray::new(vec![Some(lasting), None, Some(Interval::NEG_INFINITY)]).unwrap()) }).unwrap().unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
         let stay = stayed(&settings, &StayedParams { span: Some(lasting), note: Some("noted".to_owned()) }).unwrap();
         println!("{} {}", shown(stay.span), shown(stay.note));
-        println!("{}", reread(&settings, &RereadParams { text: Some("${span},P1M".to_owned()) }).unwrap().unwrap().into_iter().map(shown).collect::<Vec<_>>().join(" "));
+        println!("{}", reread(&settings, &RereadParams { text: Some("${span},P1M".to_owned()) }).unwrap().unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
         assert!(brief(&settings, &BriefParams { span: Some(Brief(Interval::of(1, 0, 1))) }).is_err());
         assert_eq!(same(&SameParams { at: None }).unwrap(), None);
         assert!(bounded(&settings, &BoundedParams { at: Some(Moment(instant("${beyond}"))) }).is_err());

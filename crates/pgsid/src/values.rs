@@ -1,4 +1,6 @@
 mod aclitem;
+#[doc(hidden)]
+pub mod array;
 mod bits;
 mod check;
 mod client;
@@ -6,9 +8,8 @@ mod clock;
 mod collation;
 mod connection;
 mod date;
-/// Arrays of a declared dimension count, for generated code.
 #[doc(hidden)]
-pub mod dims;
+pub mod element;
 mod error;
 mod expression;
 mod geometry;
@@ -46,6 +47,7 @@ pub mod wrap;
 mod xml;
 
 pub use aclitem::Aclitem;
+pub use array::{ArrayDimension, DimensionError, PgArray};
 pub use bits::{Bit, Varbit};
 pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, DomainRejection, SqlError};
 pub use client::{AsClient, Client, Resolved, ToStatement, Transact, TypeCache};
@@ -53,7 +55,7 @@ pub use clock::{Time, TimeFields, Timetz, TimetzFields};
 pub use collation::Collation;
 pub use connection::{ConnectError, SettingContradiction, SettingGap};
 pub use date::Date;
-pub use dims::{DimensionError, D2, D3, D4, D5, D6};
+pub use element::{Element, EqualElement, OrderedElement, ParsedElement, PlainElement, TextElement};
 pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_domain_null, ParameterReading, QueryError};
 pub use expression::ExpressionError;
 pub use geometry::{Box, Circle, Line, Lseg, Path, Point, Polygon};

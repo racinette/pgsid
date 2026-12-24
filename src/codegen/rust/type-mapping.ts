@@ -209,6 +209,18 @@ const relative = (context: RustTypeContext, ...path: string[]): RustType =>
 // The runtime crate, by its global path, which no module of the project's own shadows.
 export const rustRuntime: readonly string[] = ['', 'pgsid']
 
+/** What an array type of any dimension counts over an element type is, as a function takes it. */
+export const rustArrayBound = (element: RustType): RustType => ({
+  kind: 'impl',
+  bounds: [
+    {
+      kind: 'path',
+      path: [...rustRuntime, 'array', 'AnyArray'],
+      generics: [{ kind: 'binding', name: 'Item', type: element }],
+    },
+  ],
+})
+
 // The dimension counts a union of arrays is named by, `Array1Or2` for one or two; none for a name
 // of another type.
 export const rustDimensionCounts = (name: string): number[] | null => {
@@ -337,8 +349,7 @@ export function resolveRustType(
   typeOid?: number,
 ): RustType {
   if (pgType.endsWith('[]')) {
-    const element = resolveRustType(pgType.slice(0, -2), catalog, context)
-    return rust.vec(rust.option(element))
+    return rustArray(pgType.slice(0, -2), 1, catalog, context)
   }
   const {
     schema,
@@ -381,6 +392,80 @@ export function resolveRustType(
 
 export class UnsupportedRustTypeError extends Error {}
 
+/** An array type of a dimension count, or of the enum's of several, over an element type. */
+function rustArray(
+  element: string,
+  dimensions: number | readonly number[],
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+): RustType {
+  const item = resolveRustType(element, catalog, context)
+  const type =
+    typeof dimensions === 'number'
+      ? rustValues(context, 'PgArray', item, { kind: 'number', value: dimensions })
+      : rustValues(context, `Array${dimensions.join('Or')}`, item)
+  return type.kind === 'path' && unequalElement(element, catalog)
+    ? { ...type, unequal: true }
+    : type
+}
+
+// Whether an array of a type has no equality: where the type has none, and of a composite or a range,
+// whose elements the values do not compare.
+function unequalElement(
+  pgType: string,
+  catalog: CatalogSnapshot,
+  seen: ReadonlySet<DomainInfo> = new Set(),
+): boolean {
+  if (pgType.endsWith('[]')) return unequalElement(pgType.slice(0, -2), catalog, seen)
+  const { schema, name, domain, composite, relation, builtin } = namedType(pgType, catalog)
+  if (domain)
+    return (
+      !seen.has(domain) && unequalElement(domain.baseTypeName, catalog, new Set([...seen, domain]))
+    )
+  return (
+    composite !== undefined ||
+    relation !== undefined ||
+    Boolean(rangeSubtype(schema, name, catalog)) ||
+    (builtin && unequalValues.has(builtinName(name)))
+  )
+}
+
+const textTypes: ReadonlySet<string> = new Set(['text', 'varchar', 'bpchar', 'name'])
+
+/** The text type a type is, or is a domain over; null for any other. */
+export function rustTextType(
+  pgType: string,
+  catalog: CatalogSnapshot,
+  typeOid?: number,
+): string | null {
+  const seen = new Set<DomainInfo>()
+  for (;;) {
+    if (pgType.endsWith('[]')) return null
+    const { name, domain, builtin } = namedType(pgType, catalog, typeOid)
+    if (!domain) {
+      const spelled = builtinName(name)
+      return builtin && textTypes.has(spelled) ? spelled : null
+    }
+    if (seen.has(domain)) return null
+    seen.add(domain)
+    pgType = domain.baseTypeName
+    typeOid = domain.baseTypeOid
+  }
+}
+
+/** Whether a type is an array of text, or a domain over one, whose values have one collation. */
+export function rustTextArray(pgType: string, catalog: CatalogSnapshot, typeOid?: number): boolean {
+  const seen = new Set<DomainInfo>()
+  for (;;) {
+    if (pgType.endsWith('[]')) return rustTextType(pgType.slice(0, -2), catalog) !== null
+    const { domain } = namedType(pgType, catalog, typeOid)
+    if (!domain || seen.has(domain)) return false
+    seen.add(domain)
+    pgType = domain.baseTypeName
+    typeOid = domain.baseTypeOid
+  }
+}
+
 // The type a name not of an array names: a domain, an enum, a composite type or a relation's row
 // type the catalog holds, its schema if the name gives one, and its name. A name is read as the
 // snapshot prints it: a type of the deployment qualified by its schema, an unqualified one
@@ -410,14 +495,20 @@ function typeReached(
   catalog: CatalogSnapshot,
   found: (named: ReturnType<typeof namedType>) => boolean,
   typeOid?: number,
+  // Whether an array of an element type is one the caller asks for.
+  array: (element: string) => boolean = () => false,
   seen: Set<string> = new Set(),
 ): boolean {
   if (pgType.endsWith('[]'))
-    return typeReached(pgType.slice(0, -2), catalog, found, undefined, seen)
+    return (
+      array(pgType.slice(0, -2)) ||
+      typeReached(pgType.slice(0, -2), catalog, found, undefined, array, seen)
+    )
   const key = `${typeOid ?? ''} ${pgType}`
   if (seen.has(key)) return false
   seen.add(key)
-  const reached = (type: string, oid?: number) => typeReached(type, catalog, found, oid, seen)
+  const reached = (type: string, oid?: number) =>
+    typeReached(type, catalog, found, oid, array, seen)
   const named = namedType(pgType, catalog, typeOid)
   const { schema, name, domain, enumeration, composite, relation } = named
   if (domain) return reached(domain.baseTypeName, domain.baseTypeOid)
@@ -449,7 +540,8 @@ export const rustDeclaredMultirangeReached = (
     typeOid,
   )
 
-// The values that carry settings of the server, which the client gives as it reads them.
+// The values that carry settings of the server, which the client gives as it reads them; an array of
+// text does too.
 const carryingValues: ReadonlySet<string> = new Set([
   'tsvector',
   'tsquery',
@@ -471,6 +563,7 @@ export const rustEncodedReached = (
     catalog,
     ({ name, builtin }) => builtin && carryingValues.has(builtinName(name)),
     typeOid,
+    (element) => rustTextType(element, catalog) !== null,
   )
 
 /** Whether a value of the type is or holds xml. */
@@ -492,6 +585,7 @@ const unequalReached = (pgType: string, catalog: CatalogSnapshot, typeOid?: numb
     catalog,
     ({ name, builtin }) => builtin && unequalValues.has(builtinName(name)),
     typeOid,
+    (element) => unequalElement(element, catalog),
   )
 
 // A domain's base type, as the domain's newtype holds it.
@@ -506,8 +600,7 @@ export const nullableRustType = (type: RustType, notNull: boolean): RustType =>
 
 /**
  * A column's Rust type, not counting nullability: an array has the dimension counts its
- * mapping declares, one unless it declares others. One count is nested vectors of that depth,
- * several the dimension enum of those counts.
+ * mapping declares, one unless it declares others, several of them as the enum of those counts.
  */
 export function resolveRustColumnType(
   column: { typeName: string; typeOid: number },
@@ -520,8 +613,10 @@ export function resolveRustColumnType(
   const counts = [...new Set(typeof dimensions === 'number' ? [dimensions] : dimensions)].sort(
     (left, right) => left - right,
   )
-  const element = rust.option(resolveRustType(column.typeName.slice(0, -2), catalog, context))
-  if (counts.length > 1) return rustValues(context, `Array${counts.join('Or')}`, element)
-  if (counts[0] === 1) return rust.vec(element)
-  return rustValues(context, `D${counts[0]}`, element)
+  return rustArray(
+    column.typeName.slice(0, -2),
+    counts.length > 1 ? counts : counts[0]!,
+    catalog,
+    context,
+  )
 }

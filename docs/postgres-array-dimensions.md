@@ -46,6 +46,13 @@ them back. A depth the column does not declare fails to read, with an error
 naming the setting to change, and an array of such a depth is refused as a
 parameter and by a CHECK's validator.
 
+In Rust an array is a value of one type, generic over its elements and its
+number of dimensions, and several allowed depths make an enum with a variant for
+each. The elements of a domain over an array are arrays, which are no further
+dimension. Lower bounds are kept from reading to sending. A depth the column does
+not declare fails to read, with an error naming the setting to change; one it
+does not declare cannot be written, since the depth is part of the type.
+
 In Go a fixed depth produces nested slices. A depth is never inferred from how a
 value nests: below its declared levels a slice is one element.
 
@@ -62,6 +69,6 @@ Unknown transformations fall back to the described PostgreSQL type with the
 default depth.
 
 SQL NULL remains distinct from an empty array. An empty array has no
-dimensions, in TypeScript whatever its column declares. Go accepts empty arrays with zero dimensions for every
-allowed depth. Element nullability applies to
+dimensions, in TypeScript and Rust whatever its column declares. Go accepts empty
+arrays with zero dimensions for every allowed depth. Element nullability applies to
 scalar members rather than intermediate slices.

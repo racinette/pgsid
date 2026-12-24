@@ -4,8 +4,8 @@ import type { JsonSchemaAlternative, JsonSchemaLineage } from '../shared/json-sc
 import { createTypescriptJsonSchemaGraphs } from './jsonschemas.js'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
-import { interpretValueLineage, type ValueLineage } from '../../query/value-lineage.js'
-import { columnCollation, type ColumnCollation } from '../shared/column-collations.js'
+import { interpretValueLineage } from '../../query/value-lineage.js'
+import { outputCollation, type ColumnCollation } from '../shared/column-collations.js'
 import {
   planArrayDimensionInputs,
   assertDeclaredDimensionTargets,
@@ -78,11 +78,7 @@ import {
   typeName,
   type TypescriptTypeContext,
 } from './type-mapping.js'
-import {
-  directColumn,
-  resolveTypescriptValueType,
-  type ResolvedTypescriptValueType,
-} from './value-type.js'
+import { resolveTypescriptValueType, type ResolvedTypescriptValueType } from './value-type.js'
 
 export type TypescriptQueryDiagnosticCode =
   | 'duplicate-output-name'
@@ -639,7 +635,7 @@ const renderQuery = (
           dimensionMappings,
         ),
       ),
-      columnCollationOf(outputLineage?.[index], options.catalog),
+      outputCollation(outputLineage?.[index], options.catalog),
     ),
   }))
   if (options.emitRuntime !== false)
@@ -2355,19 +2351,6 @@ const codecFunction = (
       ? decodeExpression(codec, item, settings, carried)
       : encodeExpression(codec, item, name, settings),
   )
-}
-
-// The collation of an output that is a column, and nothing for any other.
-const columnCollationOf = (
-  value: ValueLineage | undefined,
-  catalog: CatalogSnapshot | undefined,
-): ColumnCollation | null => {
-  const column = value && directColumn(value)
-  if (!column || !catalog) return null
-  const info = [...catalog.tables, ...catalog.views, ...catalog.materializedViews]
-    .find((item) => item.schema === column.schema && item.name === column.relation)
-    ?.columns.find((item) => item.name === column.column)
-  return info ? columnCollation(info, catalog) : null
 }
 
 const collatedArray = (

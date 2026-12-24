@@ -530,7 +530,7 @@ async fn main() {
         row.words.clone().unwrap(),
         row.doc.clone().unwrap().0,
         both.v.clone().unwrap(),
-        row.many.clone().unwrap()[1].clone().unwrap(),
+        row.many.clone().unwrap().to_list()[1].clone().unwrap(),
     ];
     for value in &vectors {
         let got = (value.to_string(), answered(|| parts(value)));
@@ -538,7 +538,7 @@ async fn main() {
             failures.push(format!("a vector reads as {got:?}"));
         }
     }
-    for value in [row.search.clone().unwrap(), both.q.clone().unwrap(), row.queries.clone().unwrap()[0].clone().unwrap()] {
+    for value in [row.search.clone().unwrap(), both.q.clone().unwrap(), row.queries.clone().unwrap().to_list()[0].clone().unwrap()] {
         let got = (value.to_string(), answered(|| tree_of(&value)));
         if got != ("'é' & 'b'".to_owned(), query.clone()) {
             failures.push(format!("a query reads as {got:?}"));
@@ -565,7 +565,7 @@ async fn main() {
         (q::InsertHeldParams { words: Some(words.clone()), ..none.clone() }, "local few_words"),
         (q::InsertHeldParams { search: Some(long.clone()), ..none.clone() }, "local small_search"),
         (q::InsertHeldParams { doc: Some(Doc(words)), ..none.clone() }, "local short_doc"),
-        (q::InsertHeldParams { queries: Some(vec![Some(long), None]), ..none.clone() }, "stored"),
+        (q::InsertHeldParams { queries: Some(::pgsid::PgArray::new(vec![Some(long), None]).unwrap()), ..none.clone() }, "stored"),
         (
             q::InsertHeldParams { words: Some(Tsvector::parse(&utf8, "é b c").unwrap()), ..none.clone() },
             if encoding == "UTF8" { "local few_words" } else { "server few_words" },
@@ -581,7 +581,7 @@ async fn main() {
     let trees = given["trees"].as_array().unwrap();
     for (index, tree) in trees.iter().map(text).chain(["a & (b & c)".to_owned()]).enumerate() {
         let search = Some(Tsquery::parse(&made, &tree).unwrap());
-        let params = q::InsertTreeParams { n: 300_000 + index as i32, search: search.clone(), queries: Some(vec![search]) };
+        let params = q::InsertTreeParams { n: 300_000 + index as i32, search: search.clone(), queries: Some(::pgsid::PgArray::new(vec![search]).unwrap()) };
         let got = outcome(q::insert_tree(&client, &params).await.map(|_| 0));
         let want = if index == trees.len() { "local other_tree" } else { "stored" };
         if got != want {

@@ -13,8 +13,8 @@ binary format, which the driver always reads results in.
 ## Nullability
 
 A value that can be NULL is an option around its type, and one that cannot is
-the type itself. Array elements can always be NULL, so their vectors hold
-options.
+the type itself. Array elements can always be NULL, so an array gives its
+elements as options.
 
 ## Dates and times of day
 

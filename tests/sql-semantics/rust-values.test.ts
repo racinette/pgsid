@@ -97,8 +97,8 @@ async fn main() {
                 ])),
                 doc: Some(Jsonb::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "{\\"b\\": [1, 2.50], \\"a\\": null}").unwrap()),
                 plain: Some(Json::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "{\\"b\\":1,  \\"b\\":2}").unwrap()),
-                items: Some(vec![Some(1), None, Some(3)]),
-                words: Some(vec![Some("with space".to_owned()), Some("".to_owned()), None]),
+                items: Some(::pgsid::PgArray::new(vec![Some(1), None, Some(3)]).unwrap()),
+                words: Some(::pgsid::PgArray::text(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some("with space".to_owned()), Some("".to_owned()), None]).unwrap()),
                 flag: true,
             },
             vec![
@@ -115,7 +115,7 @@ async fn main() {
                 feeling: None, couple: Some(Pair { left_side: None, label: None }), amount: None, nested: None,
                 instant: Some(Timestamptz::INFINITY), local: Some(Timestamp::NEG_INFINITY), day: Some(Date::INFINITY),
                 gap: Some(Interval::NEG_INFINITY), span: Some(Range::Empty), stamps: None, many: Some(Multirange(vec![])),
-                doc: Some(Jsonb::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "null").unwrap()), plain: None, items: Some(vec![]), words: None, flag: false,
+                doc: Some(Jsonb::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "null").unwrap()), plain: None, items: Some(::pgsid::PgArray::new(vec![]).unwrap()), words: None, flag: false,
             },
             vec![
                 None, Some("(,)"), None, None, Some("infinity"), Some("-infinity"), Some("infinity"), Some("-infinity"),
@@ -175,7 +175,7 @@ async fn main() {
     let holder = TaskHolders {
         id: 1,
         held: Some(row_types::Tasks { id: Some(2), status: None, level: Some(-1), urgency: Some(Priority::Low) }),
-        many: Some(vec![None, Some(row_types::Tasks { id: None, status: Some("done".to_owned()), level: None, urgency: None })]),
+        many: Some(::pgsid::PgArray::new(vec![None, Some(row_types::Tasks { id: None, status: Some("done".to_owned()), level: None, urgency: None })]).unwrap()),
     };
     client
         .execute("INSERT INTO task_holders (id, held, many) VALUES ($1, $2, $3)", &[&holder.id, &holder.held, &holder.many])
@@ -187,7 +187,7 @@ async fn main() {
         failures += 1;
     }
     let back = TaskHolders::from_row(&client.query_one("SELECT id, held, many FROM task_holders WHERE id = 1", &[]).await.unwrap()).unwrap();
-    if back != holder {
+    if back.held != holder.held || !back.many.as_ref().unwrap().is_identical(holder.many.as_ref().unwrap()) {
         eprintln!("holder read back as {back:?}");
         failures += 1;
     }

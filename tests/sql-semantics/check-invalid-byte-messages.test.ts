@@ -313,18 +313,28 @@ use db::pgsid::*;
 use db::public::*;
 
 fn main() {
+    let settings = Settings { server_encoding: Some(ServerEncoding::Utf8), ..Default::default() };
     for (name, text) in [${Object.entries(texts)
       .map(([name, buffer]) => `(${JSON.stringify(name)}, ${rustBytes(buffer)})`)
       .join(', ')}] {
+        // An array holds no text the server refuses, whose message its constructor gives.
+        let list = PgArray::text(&settings, vec![Some("ok".to_owned()), Some(text.clone())]);
+        if let Err(error) = &list {
+            println!("{name}\\tts\\t{} {}", error.code(), error.message());
+        }
+        let refused = list.is_err();
         let row = Refused {
             t: Some(text.clone()),
             n: Some(text.clone()),
             r: Some(Refcursor::new(text.clone())),
-            ts: Some(vec![Some("ok".to_owned()), Some(text.clone())]),
+            ts: list.ok(),
             p: Some(Pair { n: Some(1), t: Some(text.clone()) }),
             j: None,
         };
         for evaluation in RefusedCheckInput::from(&row).evaluate() {
+            if refused && evaluation.constraint == "ts_check" {
+                continue;
+            }
             let result = match &evaluation.result {
                 Ok(Some(true)) => "stored".to_owned(),
                 Err(CheckFailure::Sql(error)) => format!("{} {}", error.code(), error.message()),

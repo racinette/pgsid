@@ -547,9 +547,9 @@ async fn main() {
             body: CheckValue::Value(value.clone()),
             page: CheckValue::Value(page.clone()),
             r#box: CheckValue::Value(boxed.clone()),
-            many: CheckValue::Value(vec![None, Some(value)]),
-            boxes: CheckValue::Value(vec![Some(boxed)]),
-            pages: CheckValue::Value(vec![Some(page)]),
+            many: CheckValue::Value(::pgsid::PgArray::new(vec![None, Some(value)]).unwrap()),
+            boxes: CheckValue::Value(::pgsid::PgArray::new(vec![Some(boxed)]).unwrap()),
+            pages: CheckValue::Value(::pgsid::PgArray::new(vec![Some(page)]).unwrap()),
         };
         let lines: Vec<String> = input
             .evaluate(&settings)
@@ -582,7 +582,7 @@ async fn main() {
         row.body.clone().unwrap(),
         row.page.clone().unwrap().0,
         row.r#box.clone().unwrap().x.unwrap(),
-        row.many.clone().unwrap()[1].clone().unwrap(),
+        row.many.clone().unwrap().to_list()[1].clone().unwrap(),
     ] {
         if shown(&value) != "true|<a>é</a>" || !value.is_identical(&Xml::content(&under("UTF8"), "<a>é</a>").unwrap()) {
             failures.push(format!("read as {}", shown(&value)));
@@ -601,10 +601,10 @@ async fn main() {
     for (index, text) in [${rounds}].into_iter().enumerate() {
         many.push(Some(content(text)));
         let n = 210 + index as i32;
-        let params = q::InsertHeldParams { n, body: Some(content(text)), many: Some(many.clone()), ..none.clone() };
+        let params = q::InsertHeldParams { n, body: Some(content(text)), many: Some(::pgsid::PgArray::new(many.clone()).unwrap()), ..none.clone() };
         q::insert_held(&client, &params).await.unwrap();
         let back = q::get_held(&client, &q::GetHeldParams { n: Some(n) }).await.unwrap().unwrap();
-        let [body, held] = [back.body.unwrap(), back.many.unwrap()[index].clone().unwrap()];
+        let [body, held] = [back.body.unwrap(), back.many.unwrap().to_list()[index].clone().unwrap()];
         let printed = content(text).to_string();
         if body.to_string() != printed || held.to_string() != printed {
             failures.push(format!("{text:?} comes back as {body} and {held}"));
@@ -621,9 +621,9 @@ async fn main() {
             body: body.clone(),
             page: page.clone(),
             r#box: r#box.clone(),
-            many: Some(vec![None, body]),
-            boxes: Some(vec![r#box]),
-            pages: Some(vec![page]),
+            many: Some(::pgsid::PgArray::new(vec![None, body]).unwrap()),
+            boxes: Some(::pgsid::PgArray::new(vec![r#box]).unwrap()),
+            pages: Some(::pgsid::PgArray::new(vec![page]).unwrap()),
         }
     };
     let (mut binary_texts, mut text_only) = (vec![${goTexts(binaryTexts)}], vec![${goTexts(textOnlyTexts)}]);
@@ -723,7 +723,7 @@ async fn main() {
         (q::InsertHeldParams { page: Some(Page(library.clone())), ..none.clone() }, taken("server 2200M").to_owned()),
         (q::InsertHeldParams { page: Some(Page(marked.clone())), ..none.clone() }, takes_mark("server 2200M").to_owned()),
         (
-            q::InsertHeldParams { many: Some(vec![None, Some(whole.clone()), Some(parts.clone())]), ..none.clone() },
+            q::InsertHeldParams { many: Some(::pgsid::PgArray::new(vec![None, Some(whole.clone()), Some(parts.clone())]).unwrap()), ..none.clone() },
             server(),
         ),
         (
@@ -731,7 +731,7 @@ async fn main() {
                 body: Some(whole.clone()),
                 page: Some(Page(whole.clone())),
                 r#box: Some(Boxed { x: Some(whole.clone()) }),
-                many: Some(vec![None, Some(whole.clone())]),
+                many: Some(::pgsid::PgArray::new(vec![None, Some(whole.clone())]).unwrap()),
                 ..none.clone()
             },
             "stored".to_owned(),
@@ -746,7 +746,7 @@ async fn main() {
             failures.push(format!("a session of documents, row {index}: {got}, want {want}"));
         }
     }
-    let count = q::CountHeldParams { n: Some(1), body: Some(whole), many: Some(vec![Some(parts)]) };
+    let count = q::CountHeldParams { n: Some(1), body: Some(whole), many: Some(::pgsid::PgArray::new(vec![Some(parts)]).unwrap()) };
     let got = outcome(q::count_held(&client, &count).await);
     if got != server() {
         failures.push(format!("a query without checks: {got}"));

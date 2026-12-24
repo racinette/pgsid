@@ -559,7 +559,7 @@ fn main() {
         a: CheckValue::Null,
         c: CheckValue::Null,
         d: CheckValue::Null,
-        codes: CheckValue::Value(vec![Some(public::Code("long".into()))]),
+        codes: CheckValue::Value(PgArray::varchar(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some(public::Code("long".into()))]).unwrap()),
     })
     .validate()
     .unwrap_err()

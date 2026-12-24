@@ -222,8 +222,8 @@ async fn main() {
     let ones = Uuid::parse("${ones}").unwrap();
     let sample = Uuid::parse("${sample}").unwrap();
     let rows = vec![
-        Things { n: 401, id: zero, maybe: None, ids: Some(vec![Some(ones), None]), owner: Some(Ident(sample)), pair: Some(Tagged { id: Some(made), label: Some("x".to_owned()) }) },
-        Things { n: 402, id: ones, maybe: Some(sample), ids: Some(vec![]), owner: None, pair: Some(Tagged { id: None, label: None }) },
+        Things { n: 401, id: zero, maybe: None, ids: Some(::pgsid::PgArray::new(vec![Some(ones), None]).unwrap()), owner: Some(Ident(sample)), pair: Some(Tagged { id: Some(made), label: Some("x".to_owned()) }) },
+        Things { n: 402, id: ones, maybe: Some(sample), ids: Some(::pgsid::PgArray::new(vec![]).unwrap()), owner: None, pair: Some(Tagged { id: None, label: None }) },
         Things { n: 403, id: made, maybe: Some(zero), ids: None, owner: Some(Ident(Uuid::v7())), pair: None },
     ];
     for row in rows {

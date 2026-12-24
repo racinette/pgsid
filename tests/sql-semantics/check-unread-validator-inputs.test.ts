@@ -594,8 +594,8 @@ fn main() {
     assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("a\\0b".to_owned()), d: CheckValue::Value(Dpos(-1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(nulByte)});
     assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("ok".to_owned()), d: CheckValue::Value(Dpos(-1)), t: CheckValue::Value("a\\0b".to_owned()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainPos)});
     assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("ok".to_owned()), d: CheckValue::Value(Dpos(5)), t: CheckValue::Value("a\\0b".to_owned()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(nulByte)});
-    assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(vec![Some(Dpos(1)), Some(Dpos(-1))]), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainPos)});
-    assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(vec![Some(Dpos(1)), Some(Dpos(2))]), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(kPos('unread_container'))});
+    assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(PgArray::new(vec![Some(Dpos(1)), Some(Dpos(-1))]).unwrap()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainPos)});
+    assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(PgArray::new(vec![Some(Dpos(1)), Some(Dpos(2))]).unwrap()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(kPos('unread_container'))});
     assert_eq!(fmt(UnreadNnDomCheckInput { x: CheckValue::Null, y: CheckValue::Value(NnDef(1)), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainNull)});
     assert_eq!(fmt(UnreadNnDomCheckInput { y: CheckValue::Value(NnDef(1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('unread_nn_dom'))});
     assert_eq!(fmt(UnreadNnDomCheckInput { x: CheckValue::Value(NnInt(1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('unread_nn_dom'))});

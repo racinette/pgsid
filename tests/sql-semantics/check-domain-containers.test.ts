@@ -102,7 +102,7 @@ const cases: Case[] = [
     text: { arr: '{-1}' },
     row: { arr: [-1] },
     go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue(elements([]OuterD{-1}))})',
-    rust: 'PlannedArraysCheckInput { arr: CheckValue::Value(vec![Some(OuterD(BaseD(-1)))]) }.validate()',
+    rust: 'PlannedArraysCheckInput { arr: CheckValue::Value(PgArray::new(vec![Some(OuterD(BaseD(-1)))]).unwrap()) }.validate()',
   },
   {
     label: 'empty array',
@@ -110,7 +110,7 @@ const cases: Case[] = [
     text: { arr: '{}' },
     row: { arr: [] },
     go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue(elements([]OuterD{}))})',
-    rust: 'PlannedArraysCheckInput { arr: CheckValue::Value(vec![]) }.validate()',
+    rust: 'PlannedArraysCheckInput { arr: CheckValue::Value(PgArray::new(vec![]).unwrap()) }.validate()',
   },
   {
     label: 'record',
@@ -134,7 +134,7 @@ const cases: Case[] = [
     table: 'planned_strict',
     text: { arr: '{NULL}' },
     row: { arr: [null] },
-    rust: 'PlannedStrictCheckInput { arr: CheckValue::Value(vec![None]) }.validate()',
+    rust: 'refused(PgArray::<StrictD, 1>::new(vec![None]))',
   },
   {
     label: 'array of a NOT NULL domain',
@@ -142,7 +142,7 @@ const cases: Case[] = [
     text: { arr: '{1}' },
     row: { arr: [1] },
     go: 'ValidatePublicPlannedStrictChecks(PublicPlannedStrictCheckInput{Arr: pgsid.KnownCheckValue(elements([]StrictD{1}))})',
-    rust: 'PlannedStrictCheckInput { arr: CheckValue::Value(vec![Some(StrictD(1))]) }.validate()',
+    rust: 'PlannedStrictCheckInput { arr: CheckValue::Value(PgArray::new(vec![Some(StrictD(1))]).unwrap()) }.validate()',
   },
   {
     label: 'array read from text',
@@ -208,7 +208,7 @@ const cases: Case[] = [
     text: { id: '1', odd: '1', odds: '{0}' },
     row: { id: 1, odd: 1, odds: [0] },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Odds: pgsid.KnownCheckValue(elements([]OddDom{0}))})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), odds: CheckValue::Value(vec![Some(OddDom(0))]), ..Default::default() }.validate()',
+    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), odds: CheckValue::Value(PgArray::new(vec![Some(OddDom(0))]).unwrap()), ..Default::default() }.validate()',
   },
   {
     label: 'domain field',
@@ -223,7 +223,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', picks: '{NULL}' },
     row: { id: 1, odd: 1, picks: [null] },
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), picks: CheckValue::Value(vec![None]), ..Default::default() }.validate()',
+    rust: 'refused(PgArray::<Select, 1>::new(vec![None]))',
   },
   {
     label: 'NULL in a record field of a NOT NULL keyword domain',
@@ -559,6 +559,11 @@ fn show(label: &str, table: &str, result: Result<(), CheckError>) {
         }
         Err(error) => panic!("{error}"),
     }
+}
+
+// An array that is not made, whose element its domain refuses.
+fn refused<T: Element>(made: Result<PgArray<T, 1>, SqlError>) -> Result<(), CheckError> {
+    made.map(|_| ()).map_err(|error| CheckError::Evaluation { owner: "", constraint: "", error })
 }
 
 fn main() {

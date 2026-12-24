@@ -29,9 +29,16 @@ pub fn encoding(function: &str, values: &[&dyn TextArgument]) -> Option<ServerEn
 /// names what the function reads the collation for, such as `string comparison`.
 #[track_caller]
 pub fn collation<'a>(function: &str, purpose: &str, values: &[&'a dyn TextArgument]) -> Option<&'a Collation> {
+    derived_collation(function, purpose, values.iter().map(|value| value.collation()))
+}
+#[track_caller]
+pub(crate) fn derived_collation<'a>(
+    function: &str,
+    purpose: &str,
+    collations: impl IntoIterator<Item = &'a Collation>,
+) -> Option<&'a Collation> {
     let mut derived: Option<&'a Collation> = None;
-    for value in values {
-        let given = value.collation();
+    for given in collations {
         match derived {
             None => derived = Some(given),
             Some(of) if of.is_default && !given.is_default => derived = Some(given),

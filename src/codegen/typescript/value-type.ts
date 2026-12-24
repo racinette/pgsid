@@ -1,6 +1,7 @@
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { DatabaseColumn, ValueLineage } from '../../query/value-lineage.js'
+import { directColumn } from '../shared/column-collations.js'
 import {
   resolveJsonSchemaLineage,
   type JsonSchemaBindings,
@@ -99,13 +100,6 @@ export function resolveTypescriptValueType(
   }
   return null
 }
-
-export const directColumn = (value: ValueLineage): DatabaseColumn | null =>
-  value.kind === 'column'
-    ? value.column
-    : value.kind === 'row-absence'
-      ? directColumn(value.origin)
-      : null
 
 const columnKey = (column: DatabaseColumn): string =>
   `${column.schema}.${column.relation}.${column.column}`

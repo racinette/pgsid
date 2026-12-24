@@ -101,14 +101,14 @@ async fn main() {
         client
             .execute(
                 "INSERT INTO amounts (id, exact, scaled, list) VALUES ($1, $2, $3, $4)",
-                &[&id, &value, &Numeric::parse("1.2").unwrap(), &vec![Some(value.clone()), None, Some(Numeric::parse("2.50").unwrap())]],
+                &[&id, &value, &Numeric::parse("1.2").unwrap(), &::pgsid::PgArray::<_, 1>::new(vec![Some(value.clone()), None, Some(Numeric::parse("2.50").unwrap())]).unwrap()],
             )
             .await
             .unwrap();
         let stored = server(&client, &format!("SELECT exact FROM amounts WHERE id = {id}")).await;
         let row = Amounts::from_row(&client.query_one("SELECT id, exact, scaled, list FROM amounts WHERE id = $1", &[&id]).await.unwrap()).unwrap();
         let exact = row.exact.unwrap().to_string();
-        let list = row.list.unwrap();
+        let list = row.list.unwrap().to_list();
         if exact != stored || row.scaled.unwrap().to_string() != "1.200" || list[0].as_ref().unwrap().to_string() != stored || list[1].is_some() || list[2].as_ref().unwrap().to_string() != "2.50" {
             eprintln!("{text} read back as {exact}, stored {stored}");
             failures += 1;

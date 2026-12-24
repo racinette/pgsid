@@ -15,6 +15,10 @@ export type RustType =
   | { kind: 'dyn'; bounds: RustType[] }
   | { kind: 'function'; parameters: RustType[]; result?: RustType }
   | { kind: 'infer' }
+  // What an associated type of a trait is, among the trait's parameters.
+  | { kind: 'binding'; name: string; type: RustType }
+  // The value of a const generic parameter.
+  | { kind: 'number'; value: number }
   | { kind: 'lifetime'; name: string }
 
 export type RustPattern =
@@ -194,6 +198,8 @@ export type RustItem =
       value: RustExpression
       doc?: string
     }
+  // A macro of the runtime crate that writes items.
+  | { kind: 'macro'; path: string[]; arguments: RustExpression[] }
   | {
       kind: 'mod'
       name: string
@@ -449,6 +455,10 @@ export function printRustType(type: RustType): string {
       return `fn(${type.parameters.map(printRustType).join(', ')})${type.result ? ` -> ${printRustType(type.result)}` : ''}`
     case 'infer':
       return '_'
+    case 'binding':
+      return `${type.name} = ${printRustType(type.type)}`
+    case 'number':
+      return String(type.value)
     case 'lifetime':
       return `'${type.name}`
   }
@@ -698,6 +708,8 @@ export function printItem(item: RustItem, depth = 0): string {
       return `${printDoc(item.doc, depth)}${pad}${visibility(item.visibility)}type ${rustIdentifier(item.name)}${printGenerics(item.generics)} = ${printRustType(item.type)};`
     case 'const':
       return `${printDoc(item.doc, depth)}${pad}${visibility(item.visibility)}const ${item.name}: ${printRustType(item.type)} = ${printExpression(item.value, depth)};`
+    case 'macro':
+      return `${pad}${pathText(item.path)}!(${item.arguments.map((argument) => printExpression(argument, depth)).join(', ')});`
     case 'mod':
       return item.items
         ? `${printAttributes(item.attributes, depth)}${pad}${visibility(item.visibility)}mod ${rustIdentifier(item.name)} {\n${item.items.map((member) => printItem(member, depth + 1)).join('\n\n')}\n${pad}}`
@@ -889,6 +901,9 @@ export function rustBareExpressionNames(items: readonly RustItem[]): Set<string>
       case 'const':
         expression(node.value)
         return
+      case 'macro':
+        node.arguments.forEach(expression)
+        return
       case 'mod':
         node.items?.forEach(item)
         return
@@ -924,6 +939,7 @@ export function rustItemPaths(root: RustItem): string[][] {
         return
       case 'reference':
       case 'slice':
+      case 'binding':
         type(node.type)
         return
       case 'tuple':
@@ -938,6 +954,7 @@ export function rustItemPaths(root: RustItem): string[][] {
         if (node.result) type(node.result)
         return
       case 'infer':
+      case 'number':
       case 'lifetime':
         return
       default:
@@ -1175,6 +1192,10 @@ export function rustItemPaths(root: RustItem): string[][] {
       case 'const':
         type(node.type)
         expression(node.value)
+        return
+      case 'macro':
+        path(node.path)
+        node.arguments.forEach(expression)
         return
       case 'mod':
         node.items?.forEach(item)

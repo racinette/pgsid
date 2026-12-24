@@ -332,19 +332,18 @@ ${Object.entries(typedNulls)
   }).catch((error: { stdout?: string; stderr?: string }) => {
     throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
   })
-  const rustPair = 'Pair { left_side: Some(1), right_side: None }'
   expect(rust.stdout.trim().split('\n')).toEqual([
-    'Ok([Some(1), None])',
-    `Ok([Some(${rustPair})])`,
-    `Ok([Some(${rustPair}), None])`,
-    `Ok(Holder { pairs: Some([Some(${rustPair}), None]), moods: Some([Some(Calm), None]) })`,
-    'Ok([Some(Loud), None, Some(Calm)])',
+    'Ok(PgArray({1,NULL}))',
+    'Ok(PgArray({"(1,)"}))',
+    'Ok(PgArray({"(1,)",NULL}))',
+    'Ok(Holder { pairs: Some(PgArray({"(1,)",NULL})), moods: Some(PgArray({calm,NULL})) })',
+    'Ok(PgArray({loud,NULL,calm}))',
     'Ok(Some(Loud))',
     'Ok(Some(Pair { left_side: Some(1), right_side: Some("x") }))',
     'Ok(Some(Bounds { lower: Included(1.0), upper: Excluded(2.0) }))',
-    'Ok(Some([Some(Calm), None]))',
-    'Ok(Some([Some(Pair { left_side: Some(1), right_side: Some("x") }), None]))',
-    'Ok(Some([Some(Bounds { lower: Included(1.0), upper: Excluded(2.0) }), None]))',
+    'Ok(Some(PgArray({calm,NULL})))',
+    'Ok(Some(PgArray({"(1,x)",NULL})))',
+    'Ok(Some(PgArray({"[1,2)",NULL})))',
     ...Object.keys(typedNulls).map(() => 'Ok(None)'),
   ])
 }, 1_000_000)

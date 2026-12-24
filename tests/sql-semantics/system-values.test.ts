@@ -265,8 +265,8 @@ async fn main() {
     assert!(kept);
     let lists = read[1].lists.clone().unwrap();
     for (name, lists) in [
-        ("regclass", Lists { a_regclass: Some(vec![Some(Regclass::from_name("pg_class"))]), ..lists.clone() }),
-        ("int2vector", Lists { a_int2vector: Some(vec![Some(Int2vector::new(vec![]))]), ..lists.clone() }),
+        ("regclass", Lists { a_regclass: Some(::pgsid::PgArray::new(vec![Some(Regclass::from_name("pg_class"))]).unwrap()), ..lists.clone() }),
+        ("int2vector", Lists { a_int2vector: Some(::pgsid::PgArray::new(vec![Some(Int2vector::new(vec![]))]).unwrap()), ..lists.clone() }),
     ] {
         let error = insert(&client, 52, &Held { lists: Some(lists), ..read[2].clone() }).await.unwrap_err();
         let error = format!("{error:?}");

@@ -36,6 +36,25 @@ impl postgres_types::ToSql for EventState {
     }
 }
 
+impl ::pgsid::element::Declared for EventState {
+    type Base = ::pgsid::element::EnumLabel;
+
+    fn base(&self) -> ::std::borrow::Cow<'_, ::pgsid::element::EnumLabel> {
+        ::std::borrow::Cow::Owned(match *self {
+            Self::Pending => ::pgsid::element::EnumLabel::new(0, "pending"),
+            Self::Paid => ::pgsid::element::EnumLabel::new(1, "paid"),
+        })
+    }
+
+    fn from_base(_settings: &::pgsid::Settings, base: ::pgsid::element::EnumLabel, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        match base.label() {
+            "pending" => ::core::result::Result::Ok(Self::Pending),
+            "paid" => ::core::result::Result::Ok(Self::Paid),
+            _ => ::core::result::Result::Err(base.refused("event_state")),
+        }
+    }
+}
+
 /// The composite type billing.event_metadata.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventMetadata {
@@ -109,6 +128,20 @@ impl postgres_types::ToSql for EventMetadata {
     }
 }
 
+impl ::pgsid::PlainElement for EventMetadata {
+
+}
+
+impl ::pgsid::Element for EventMetadata {
+    fn element_text(&self) -> ::std::string::String {
+        ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.event)])
+    }
+
+    fn is_identical_element(&self, other: &Self) -> bool {
+        ::pgsid::element::identical_fields(&self.event, &other.event)
+    }
+}
+
 /// The domain billing.event_id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventId(pub i64);
@@ -141,6 +174,22 @@ impl postgres_types::ToSql for EventId {
             return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
         };
         postgres_types::ToSql::to_sql(self, ty, out)
+    }
+}
+
+impl ::pgsid::element::Declared for EventId {
+    type Base = i64;
+
+    fn base(&self) -> ::std::borrow::Cow<'_, i64> {
+        ::std::borrow::Cow::Borrowed(&self.0)
+    }
+
+    fn from_base(_settings: &::pgsid::Settings, base: i64, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        ::core::result::Result::Ok(Self(base))
+    }
+
+    fn domain_name(settings: &::pgsid::Settings) -> &'static str {
+        ::pgsid::setting_arguments::message_name(settings, "billing.event_id", "\"billing\".\"event_id\"")
     }
 }
 
@@ -311,6 +360,20 @@ pub mod row_types {
                 return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
             };
             postgres_types::ToSql::to_sql(self, ty, out)
+        }
+    }
+
+    impl ::pgsid::PlainElement for Events {
+
+    }
+
+    impl ::pgsid::Element for Events {
+        fn element_text(&self) -> ::std::string::String {
+            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.id), ::pgsid::element::field_text(&self.source_id), ::pgsid::element::field_text(&self.state), ::pgsid::element::field_text(&self.metadata)])
+        }
+
+        fn is_identical_element(&self, other: &Self) -> bool {
+            ::pgsid::element::identical_fields(&self.id, &other.id) && ::pgsid::element::identical_fields(&self.source_id, &other.source_id) && ::pgsid::element::identical_fields(&self.state, &other.state) && ::pgsid::element::identical_fields(&self.metadata, &other.metadata)
         }
     }
 }

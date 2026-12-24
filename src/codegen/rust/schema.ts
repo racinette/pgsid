@@ -24,6 +24,9 @@ import {
 } from './names.js'
 import {
   nullableRustType,
+  rustArrayBound,
+  rustTextArray,
+  rustTextType,
   resolveRustColumnType,
   resolveRustType,
   rustDeclaredCopy,
@@ -43,10 +46,16 @@ import {
   rustValueDerive,
   rustEncodedReached,
 } from './type-mapping.js'
-import { rustSettingsParameter } from './setting-parameter.js'
+import { rustMessageName, rustSettings, rustSettingsParameter } from './setting-parameter.js'
 import { rustValueArtifacts } from './values.js'
 import { rustVersionAssertion } from './version.js'
-import { columnCollation, type ColumnCollation } from '../shared/column-collations.js'
+import {
+  columnCollation,
+  compositeFieldCollation,
+  domainCollation,
+  type ColumnCollation,
+} from '../shared/column-collations.js'
+import { domainMessageName } from '../shared/check-inputs.js'
 import { generatorVersion } from '../shared/generator-version.js'
 import {
   planRustChecks,
@@ -235,8 +244,392 @@ function enumItems(schema: string, name: string, labels: readonly string[]): Rus
         toSqlChecked(),
       ],
     },
+    declaredImpl(rust.path(typeName), {
+      base: runtimeType('element', 'EnumLabel'),
+      value: owned({
+        kind: 'match',
+        value: { kind: 'unary', operator: '*', operand: rust.ident('self') },
+        arms: labels.map((label, index) => ({
+          pattern: { kind: 'path' as const, path: ['Self', variants[index]!] },
+          body: rust.call(
+            rust.expressionPath(...rustRuntime, 'element', 'EnumLabel', 'new'),
+            rust.number(index),
+            rust.string(label),
+          ),
+        })),
+      }),
+      from: [
+        rust.return({
+          kind: 'match',
+          value: rust.method(rust.ident('base'), 'label'),
+          arms: [
+            ...labels.map((label, index) => ({
+              pattern: { kind: 'literal' as const, value: rust.string(label) },
+              body: rust.call(rust.stdValue('Ok'), rust.expressionPath('Self', variants[index]!)),
+            })),
+            {
+              pattern: { kind: 'wild' as const },
+              body: rust.call(
+                rust.stdValue('Err'),
+                rust.method(rust.ident('base'), 'refused', rust.string(quotedName(name))),
+              ),
+            },
+          ],
+        }),
+      ],
+    }),
   ]
 }
+
+const runtimeType = (...names: string[]): RustType => rust.path(...rustRuntime, ...names)
+const staticText = rust.ref(rust.path('str'), 'static')
+const cow = (variant: string): RustExpression =>
+  rust.expressionPath('', 'std', 'borrow', 'Cow', variant)
+const owned = (value: RustExpression): RustExpression => rust.call(cow('Owned'), value)
+
+// What makes a type an element of an array through another: a domain through its base type, and an
+// enum through its label.
+function declaredImpl(
+  type: RustType,
+  declared: {
+    base: RustType
+    // The base type's value, from `self`.
+    value: RustExpression
+    // The value of `base`, which text was read as.
+    from: RustStatement[]
+    // What `from` names the domain the text is read as by, where it does.
+    domain?: string
+    // Further functions of the trait.
+    functions?: readonly RustFunction[]
+  },
+): RustItem {
+  const { base, value, from, domain, functions = [] } = declared
+  return {
+    kind: 'impl',
+    trait: runtimeType('element', 'Declared'),
+    type,
+    items: [
+      { kind: 'type', name: 'Base', type: base },
+      {
+        kind: 'fn',
+        name: 'base',
+        receiver: '&self',
+        parameters: [],
+        result: rust.generic(['', 'std', 'borrow', 'Cow'], { kind: 'lifetime', name: '_' }, base),
+        body: [rust.return(value)],
+      },
+      {
+        kind: 'fn',
+        name: 'from_base',
+        parameters: [
+          rustSettingsParameter(from),
+          { pattern: rust.binding('base'), type: base },
+          { pattern: rust.binding(domain ?? '_domain'), type: staticText },
+        ],
+        result: rust.result(rust.path('Self'), runtimeType('SqlError')),
+        body: from,
+      },
+      ...functions,
+    ],
+  }
+}
+
+// A domain as an array's element: read of text through its base type and its constraints, and a NULL
+// refused as they refuse it.
+function domainElement(
+  domain: DomainInfo,
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+  literals: { base: string; literals: OutputLiterals; variants: readonly string[] } | null,
+  checked: boolean,
+): RustItem {
+  const base = rustDomainBase(domain, catalog, context)
+  const chain: DomainInfo[] = []
+  for (
+    let layer: DomainInfo | undefined = domain;
+    layer && !chain.includes(layer);
+    layer = catalog.domains.find((item) => item.oid === layer!.baseTypeOid)
+  )
+    chain.push(layer)
+  const message = (text: (name: string) => string) =>
+    rustMessageName(text(domainMessageName(domain)), text(domainMessageName(domain, true)))
+  const refusal = (value: RustExpression): RustExpression =>
+    rust.call(
+      rust.expressionPath(...rustRuntime, 'element', 'domain_refusal'),
+      message((name) => name),
+      rust.call(rust.expressionPath('Self', 'check_constraints'), rustSettings(), value),
+    )
+  const checkValue = (name: string) => rust.expressionPath(...rustRuntime, 'CheckValue', name)
+  const sqlError = (code: string, text: RustExpression): RustExpression =>
+    rust.call(
+      rust.expressionPath(...rustRuntime, 'SqlError', 'new'),
+      rust.method(rust.string(code), 'to_owned'),
+      rust.method(text, 'to_owned'),
+    )
+  const checks = chain.flatMap((layer) => layer.checks)
+  const made: RustStatement[] = literals
+    ? [
+        rust.return({
+          kind: 'match',
+          value:
+            literals.base === 'String'
+              ? rust.method(rust.ident('base'), 'as_str')
+              : rust.ident('base'),
+          arms: [
+            ...literals.literals.values.map((value, index) => ({
+              pattern: {
+                kind: 'literal' as const,
+                value: literals.base === 'String' ? rust.string(value) : rust.number(value),
+              },
+              body: rust.call(
+                rust.stdValue('Ok'),
+                rust.expressionPath('Self', literals.variants[index]!),
+              ),
+            })),
+            {
+              pattern: { kind: 'wild' as const },
+              // Which of several constraints refuses a value the enum has not is not known here.
+              body:
+                checks.length === 1
+                  ? rust.call(
+                      rust.stdValue('Err'),
+                      rust.call(
+                        rust.expressionPath(...rustRuntime, 'SqlError', 'new'),
+                        rust.method(rust.string('23514'), 'to_owned'),
+                        rust.macro(
+                          'format',
+                          rust.string(
+                            `value for domain {domain} violates check constraint "${checks[0]!.name.replaceAll('{', '{{').replaceAll('}', '}}')}"`,
+                          ),
+                        ),
+                      ),
+                    )
+                  : rust.call(
+                      rust.expressionPath(...rustRuntime, 'unanswered'),
+                      rust.string(`${domain.schema}.${domain.name}`),
+                      rust.string('Which constraint refuses the value is not known.'),
+                      rust.ref_({ kind: 'array', items: [] }),
+                      rust.stdValue('None'),
+                    ),
+            },
+          ],
+        }),
+      ]
+    : [
+        rust.return(
+          rust.call(rust.stdValue('Ok'), rust.call(rust.ident('Self'), rust.ident('base'))),
+        ),
+      ]
+  const nullRefused = checked
+    ? refusal(checkValue('Null'))
+    : chain.some((layer) => layer.notNull)
+      ? rust.call(
+          rust.stdValue('Some'),
+          sqlError(
+            '23502',
+            message((name) => `domain ${name} does not allow null values`),
+          ),
+        )
+      : null
+  const textType = rustTextType(domain.baseTypeName, catalog, domain.baseTypeOid)
+  const functions: RustFunction[] = []
+  const ownName = message((name) => name)
+  functions.push({
+    kind: 'fn',
+    name: 'domain_name',
+    parameters: [rustSettingsParameter(ownName)],
+    result: staticText,
+    body: [rust.return(ownName)],
+  })
+  if (checked) {
+    const refused = refusal(rust.call(checkValue('Value'), rust.ident('self')))
+    functions.push({
+      kind: 'fn',
+      name: 'refused',
+      receiver: '&self',
+      parameters: [rustSettingsParameter(refused)],
+      result: rust.option(runtimeType('SqlError')),
+      body: [rust.return(refused)],
+    })
+  }
+  if (nullRefused)
+    functions.push({
+      kind: 'fn',
+      name: 'null_refused',
+      parameters: [rustSettingsParameter(nullRefused)],
+      result: rust.option(runtimeType('SqlError')),
+      body: [rust.return(nullRefused)],
+    })
+  if (rustEncodedReached(domain.baseTypeName, catalog, domain.baseTypeOid))
+    functions.push({
+      kind: 'fn',
+      name: 'carry_declared',
+      receiver: '&mut self',
+      parameters: [{ pattern: rust.binding('settings'), type: rust.ref(runtimeType('Settings')) }],
+      body: [
+        rust.expression(
+          rust.call(
+            rust.expressionPath(...rustRuntime, 'CarriesSettings', 'carry_settings'),
+            rust.ident('self'),
+            rust.ident('settings'),
+          ),
+        ),
+      ],
+    })
+  if (textType) {
+    if (!literals)
+      functions.push({
+        kind: 'fn',
+        name: 'cut_declared',
+        receiver: '&mut self',
+        parameters: [{ pattern: rust.binding('string'), type: rust.std('String') }],
+        body: [
+          rust.expression(
+            rust.call(
+              rust.expressionPath(...rustRuntime, 'TextElement', 'cut'),
+              { kind: 'unary', operator: '&mut ', operand: rust.field(rust.ident('self'), '0') },
+              rust.ident('string'),
+            ),
+          ),
+        ],
+      })
+    functions.push({
+      kind: 'fn',
+      name: 'text',
+      parameters: [],
+      result: rust.option({
+        kind: 'tuple',
+        items: [runtimeType('element', 'TextKind'), runtimeType('Collation')],
+      }),
+      body: [
+        rust.return(
+          rust.call(rust.stdValue('Some'), {
+            kind: 'tuple',
+            items: [
+              rust.expressionPath(
+                ...rustRuntime,
+                'element',
+                'TextKind',
+                `${textType[0]!.toUpperCase()}${textType.slice(1)}`,
+              ),
+              collationValue(domainCollation(domain, catalog) ?? 'default', context),
+            ],
+          }),
+        ),
+      ],
+    })
+  }
+  return declaredImpl(rust.path(rustTypeName(domain.name)), {
+    base,
+    value: literals
+      ? owned(
+          literals.base === 'String'
+            ? rust.method(rust.method(rust.ident('self'), 'value'), 'to_owned')
+            : rust.method(rust.ident('self'), 'value'),
+        )
+      : rust.call(cow('Borrowed'), rust.ref_(rust.field(rust.ident('self'), '0'))),
+    from: made,
+    ...(literals && checks.length === 1 ? { domain: 'domain' } : {}),
+    functions,
+  })
+}
+
+// A composite as an array's element, whose text is made of its fields'.
+function compositeElement(type: RustType, fields: readonly string[], carries: boolean): RustItem[] {
+  const element = (name: string) => rust.expressionPath(...rustRuntime, 'element', name)
+  const own = (field: string) => rust.ref_(rust.field(rust.ident('self'), field))
+  return [
+    { kind: 'impl', trait: runtimeType('PlainElement'), type, items: [] },
+    {
+      kind: 'impl',
+      trait: runtimeType('Element'),
+      type,
+      items: [
+        ...(carries
+          ? [
+              {
+                kind: 'const' as const,
+                name: 'CARRIES',
+                type: rust.path('bool'),
+                value: rust.bool(true),
+              },
+            ]
+          : []),
+        {
+          kind: 'fn',
+          name: 'element_text',
+          receiver: '&self',
+          parameters: [],
+          result: rust.std('String'),
+          body: [
+            rust.return(
+              rust.call(
+                element('composite_text'),
+                rust.ref_({
+                  kind: 'array',
+                  items: fields.map((field) => rust.call(element('field_text'), own(field))),
+                }),
+              ),
+            ),
+          ],
+        },
+        {
+          kind: 'fn',
+          name: 'is_identical_element',
+          receiver: '&self',
+          parameters: [
+            {
+              pattern: rust.binding(fields.length ? 'other' : '_other'),
+              type: rust.ref(rust.path('Self')),
+            },
+          ],
+          result: rust.path('bool'),
+          body: [
+            rust.return(
+              fields
+                .map((field) =>
+                  rust.call(
+                    element('identical_fields'),
+                    own(field),
+                    rust.ref_(rust.field(rust.ident('other'), field)),
+                  ),
+                )
+                .reduce<RustExpression | null>(
+                  (left, right) => (left ? { kind: 'binary', operator: '&&', left, right } : right),
+                  null,
+                ) ?? rust.bool(true),
+            ),
+          ],
+        },
+        ...(carries
+          ? [
+              {
+                kind: 'fn' as const,
+                name: 'carry',
+                receiver: '&mut self' as const,
+                parameters: [
+                  { pattern: rust.binding('settings'), type: rust.ref(runtimeType('Settings')) },
+                ],
+                body: [
+                  rust.expression(
+                    rust.call(
+                      rust.expressionPath(...rustRuntime, 'CarriesSettings', 'carry_settings'),
+                      rust.ident('self'),
+                      rust.ident('settings'),
+                    ),
+                  ),
+                ],
+              },
+            ]
+          : []),
+      ],
+    },
+  ]
+}
+
+// A type's name as the text of its refusals has it.
+const quotedName = (name: string): string =>
+  /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
 
 function compositeItems(
   schema: string,
@@ -611,24 +1004,56 @@ function compositeItems(
     },
     ...carryingItems(
       self,
-      attributes.map((attribute) => ({ ...attribute, name: rustFieldName(attribute.name) })),
+      attributes.map((attribute) => ({
+        ...attribute,
+        name: rustFieldName(attribute.name),
+        collation: compositeFieldCollation({ schema, name }, attribute, catalog),
+      })),
       catalog,
       context,
+    ),
+    ...compositeElement(
+      self,
+      fields.map((field) => field.rustName),
+      attributes.some((attribute) =>
+        rustEncodedReached(attribute.typeName, catalog, attribute.typeOid),
+      ),
     ),
   ]
 }
 
-// What the settings have given to each part that carries it or holds values that do; no
-// implementation where none does.
+// What the settings have given to each part that carries it or holds values that do, an array of text
+// with its collation; no implementation where none does. A domain over an array of text has the
+// collation of the column it is read from first, `forwards`.
 function carryingItems(
   type: RustType,
-  parts: readonly { name: string; typeName: string; typeOid: number }[],
+  parts: readonly {
+    name: string
+    typeName: string
+    typeOid: number
+    collation: ColumnCollation | null
+  }[],
   catalog: CatalogSnapshot,
   context: RustTypeContext,
+  forwards = false,
 ): RustItem[] {
   const trait = rustValues(context, 'CarriesSettings')
   const carrying = parts.filter((part) => rustEncodedReached(part.typeName, catalog, part.typeOid))
   if (!carrying.length) return []
+  const textArray = (part: (typeof parts)[number]) =>
+    rustTextArray(part.typeName, catalog, part.typeOid)
+  const give = (method: string, part: { name: string }, given: RustExpression) =>
+    rust.expression(
+      rust.call(
+        rust.expressionPath(...(trait as { path: string[] }).path, method),
+        {
+          kind: 'unary',
+          operator: '&mut ',
+          operand: rust.field(rust.ident('self'), part.name),
+        },
+        given,
+      ),
+    )
   return [
     {
       kind: 'impl',
@@ -645,20 +1070,31 @@ function carryingItems(
               type: rust.ref(rustValues(context, 'Settings')),
             },
           ],
-          body: carrying.map((part) =>
-            rust.expression(
-              rust.call(
-                rust.expressionPath(...(trait as { path: string[] }).path, 'carry_settings'),
-                {
-                  kind: 'unary',
-                  operator: '&mut ',
-                  operand: rust.field(rust.ident('self'), part.name),
-                },
-                rust.ident('settings'),
-              ),
-            ),
-          ),
+          body: carrying.flatMap((part) => [
+            ...(part.collation && textArray(part)
+              ? [give('carry_collation', part, collationValue(part.collation, context))]
+              : []),
+            give('carry_settings', part, rust.ident('settings')),
+          ]),
         },
+        ...(forwards && carrying.some(textArray)
+          ? [
+              {
+                kind: 'fn' as const,
+                name: 'carry_collation',
+                receiver: '&mut self' as const,
+                parameters: [
+                  {
+                    pattern: rust.binding('collation'),
+                    type: rustValues(context, 'Collation'),
+                  },
+                ],
+                body: carrying.map((part) =>
+                  give('carry_collation', part, rust.ident('collation')),
+                ),
+              },
+            ]
+          : []),
       ],
     },
   ]
@@ -813,9 +1249,17 @@ function domainItems(
     },
     ...carryingItems(
       self,
-      [{ name: '0', typeName: domain.baseTypeName, typeOid: domain.baseTypeOid }],
+      [
+        {
+          name: '0',
+          typeName: domain.baseTypeName,
+          typeOid: domain.baseTypeOid,
+          collation: domainCollation(domain, catalog),
+        },
+      ],
       catalog,
       context,
+      true,
     ),
   ]
 }
@@ -842,6 +1286,9 @@ export const literalVariant = (value: string, kind: OutputLiterals['kind']): str
     : `Value${name === 'Unnamed' ? '' : name}`
 }
 
+const literalVariants = (literals: OutputLiterals): string[] =>
+  uniqueNames(literals.values.map((value) => literalVariant(value, literals.kind)))
+
 /**
  * An enum of the values a column's or domain's CHECKs admit, read and written as its base type:
  * a value outside the set is an error, since the stored rows cannot hold it.
@@ -853,7 +1300,7 @@ export function literalItems(
   owner: string,
   domain?: DomainInfo,
 ): RustItem[] {
-  const variants = uniqueNames(literals.values.map((value) => literalVariant(value, literals.kind)))
+  const variants = literalVariants(literals)
   const text = base === 'String'
   const valueType: RustType = text ? rust.ref(rust.path('str'), 'static') : rust.path(base)
   const storedType: RustType = text ? rust.std('String') : rust.path(base)
@@ -1048,7 +1495,6 @@ function tableItems(
     group: RustCheckPlan['groups'][number] | undefined
     literalDomain: (domain: DomainInfo) => boolean
     domainChecked: (domain: DomainInfo) => boolean
-    dimensions: (column: string) => number | readonly number[] | undefined
   },
 ): RustItem[] {
   const name = rustTypeName(table.name)
@@ -1123,14 +1569,7 @@ function tableItems(
                   catalog,
                   checks.literalDomain,
                 )
-            const declared = checks.dimensions(`${table.schema}.${table.name}.${item.column.name}`)
-            return {
-              type: item.set,
-              ...base,
-              ...(declared === undefined
-                ? {}
-                : { counts: typeof declared === 'number' ? [declared] : declared }),
-            }
+            return { type: item.set, ...base }
           },
         },
         checks.plan.reads,
@@ -1261,7 +1700,13 @@ function tableItems(
                   return {
                     name: field,
                     value: encoded[index]
-                      ? rust.method(rust.ident('client'), 'carried', value)
+                      ? carriedValue(
+                          value,
+                          column,
+                          columnCollation(column, catalog),
+                          catalog,
+                          context,
+                        )
                       : value,
                   }
                 }),
@@ -1289,6 +1734,18 @@ function tableItems(
     ...checkItems,
   ]
 }
+
+/** A value read through a client, with what it carries: an array of text its column's collation too. */
+export const carriedValue = (
+  value: RustExpression,
+  type: { typeName: string; typeOid?: number | undefined },
+  collation: ColumnCollation | null,
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+): RustExpression =>
+  collation && rustTextArray(type.typeName, catalog, type.typeOid)
+    ? rust.method(rust.ident('client'), 'carried_under', value, collationValue(collation, context))
+    : rust.method(rust.ident('client'), 'carried', value)
 
 const collationValue = (collation: ColumnCollation, context: RustTypeContext): RustExpression => {
   const type = [...rustValuesPath(context), 'Collation']
@@ -1360,11 +1817,6 @@ function parameterReaders(
     kind: 'path',
     path: rustProjectPath(context, 'checks', ...segments),
   })
-  const deref = (value: RustExpression): RustExpression => ({
-    kind: 'unary',
-    operator: '*',
-    operand: value,
-  })
   return types.flatMap((type): RustItem[] => {
     const reading = rustParameterReading(type, catalog)
     if (reading.kind !== 'reader') return []
@@ -1380,10 +1832,11 @@ function parameterReaders(
       if (error instanceof UnsupportedRustTypeError) return []
       throw error
     }
-    // An array is taken as nested vectors of any depth, each element optional.
+    // An array is taken with whichever dimension counts the parameter declares.
     const element =
-      reading.nested && parameterType.kind === 'path' ? parameterType.generics?.[0] : undefined
-    if (reading.nested && !element) return []
+      type.typeName.endsWith('[]') && parameterType.kind === 'path'
+        ? parameterType.generics?.[0]
+        : undefined
     const base = rustBaseAccess(type.typeOid, -1, catalog, literalDomain)
     const input: Input = {
       name: 'value',
@@ -1402,16 +1855,14 @@ function parameterReaders(
         input: () => ({
           type: parameterType,
           ...base,
-          ...(element
-            ? { access: (value: RustExpression) => deref(deref(value)), nested: true }
-            : {}),
+          ...(element ? { access: rust.reference } : {}),
         }),
       },
       () => rust.ref_(rust.ident('value')),
       true,
     )
     const value = read(input, input.rustType)
-    const taken = element ? rust.path('N') : parameterType
+    const taken = element ? rustArrayBound(element) : parameterType
     const decided = value ? fault(input, input.rustType, rust.ident('reading')) : null
     return [
       {
@@ -1419,13 +1870,6 @@ function parameterReaders(
         name: `read_${type.typeOid}`,
         visibility: 'pub',
         doc: `Reads a parameter of ${type.typeName} as the server's input reads it.`,
-        ...(element
-          ? {
-              generics: [
-                { name: 'N', bounds: [rust.generic([...values, 'dims', 'Nested'], element)] },
-              ],
-            }
-          : {}),
         parameters: [
           rustSettingsParameter([value, decided]),
           {
@@ -1585,6 +2029,13 @@ export function renderRustSchemaArtifacts(
                   item,
                 )
               : domainItems(item, catalog, context)),
+            domainElement(
+              item,
+              catalog,
+              context,
+              literals && base ? { base, literals, variants: literalVariants(literals) } : null,
+              group !== undefined,
+            ),
             ...(group
               ? rustCheckItems(
                   group,
@@ -1619,7 +2070,6 @@ export function renderRustSchemaArtifacts(
               literalDomain,
               domainChecked: (domain) =>
                 checkGroup('domain', domain.schema, domain.name) !== undefined,
-              dimensions,
             },
           ),
         })),

@@ -2,7 +2,7 @@ import ts from 'typescript'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
-import { columnCollation, type ColumnCollation } from '../shared/column-collations.js'
+import { domainCollation, type ColumnCollation } from '../shared/column-collations.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
 import { exportModifier, factory, printFile, propertyName } from './ast.js'
 import { typescriptValuesModule } from './runtime-package.js'
@@ -169,14 +169,7 @@ export function declaredElementTypes(catalog: CatalogSnapshot): readonly Declare
       type: {
         kind: 'domain',
         base: domain.baseTypeName,
-        collation: columnCollation(
-          {
-            typeName: domain.baseTypeName,
-            collation: domain.collation,
-            collationDeterministic: domain.collationDeterministic ?? null,
-          } as Parameters<typeof columnCollation>[0],
-          catalog,
-        ),
+        collation: domainCollation(domain, catalog),
       } as const,
     })),
     ...catalog.compositeTypes.map(({ schema, name, attributes }) => ({

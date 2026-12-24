@@ -80,7 +80,7 @@ async fn main() {
     let echo = q::EchoParams {
         f: Some(f.clone()),
         m: Some(m.clone()),
-        fs: Some(vec![Some(f.clone()), None, Some(Multirange(vec![]))]),
+        fs: Some(::pgsid::PgArray::new(vec![Some(f.clone()), None, Some(Multirange(vec![]))]).unwrap()),
         s: Some(Spanned { f: Some(f.clone()), label: Some("x".to_owned()) }),
         d: Some(CalmSpans(f.clone())),
     };
@@ -88,7 +88,7 @@ async fn main() {
         assert_eq!(row.f, Some(sorted.clone()));
         assert_eq!(row.ft.as_deref(), Some("{(,1],[5.5,9]}"));
         assert_eq!(row.m, Some(m.clone()));
-        assert_eq!(row.fs, Some(vec![Some(sorted.clone()), None, Some(Multirange(vec![]))]));
+        assert_eq!(row.fs.map(|fs| fs.to_list()), Some(vec![Some(sorted.clone()), None, Some(Multirange(vec![]))]));
         assert_eq!(row.s, Some(Spanned { f: Some(sorted.clone()), label: Some("x".to_owned()) }));
         assert_eq!(row.d, Some(sorted.clone()));
         assert_eq!(row.dt.as_deref(), Some("{(,1],[5.5,9]}"));
@@ -156,9 +156,9 @@ async fn main() {
     assert_eq!(back, m.clone());
     phase(&first, "query again").await;
     let statement = direct.prepare("SELECT $1::floatmultirange[] AS fs").await.unwrap();
-    let row = direct.query_one(&statement, &[&vec![Some(f.clone()), None]]).await.unwrap();
-    let back: Vec<Option<Multirange<f64>>> = direct.read_column(&row, 0).await.unwrap();
-    assert_eq!(back, vec![Some(sorted.clone()), None]);
+    let row = direct.query_one(&statement, &[&::pgsid::PgArray::<_, 1>::new(vec![Some(f.clone()), None]).unwrap()]).await.unwrap();
+    let back: ::pgsid::PgArray<Multirange<f64>, 1> = direct.read_column(&row, 0).await.unwrap();
+    assert_eq!(back.to_list(), vec![Some(sorted.clone()), None]);
     assert_eq!(direct.execute("UPDATE spans SET f = $1 WHERE id = 2", &[&f]).await.unwrap(), 1);
     let row = direct.query_opt("SELECT f FROM spans WHERE id = 2", &[]).await.unwrap().unwrap();
     let back: Multirange<f64> = direct.read_column(&row, 0).await.unwrap();

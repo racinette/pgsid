@@ -388,7 +388,13 @@ fn main() {
     println!("d_nul_first {}", desc(&d_nul_val.evaluate_checks()).split(',').next().unwrap());
     println!("d_nul_valid {}", d_nul_val.validate_checks().is_ok());
 
-    let t_arr = TArrCheckInput { items: CheckValue::Value(vec![None]) };
+    // An array with a NULL the server decides on is not made here, and one it sent is read.
+    let settings = ::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() };
+    let made = std::panic::catch_unwind(|| PgArray::<DPlan, 1>::text(&settings, vec![None]).is_ok());
+    println!("arr_null_made {}", made.is_ok());
+    let sent: Vec<u8> = [1, 1, 25, 1, 1, -1].into_iter().flat_map(i32::to_be_bytes).collect();
+    let items = postgres_types::FromSql::from_sql(&postgres_types::Type::TEXT_ARRAY, &sent).unwrap();
+    let t_arr = TArrCheckInput { items: CheckValue::Value(items) };
     println!("arr_null_valid {}", t_arr.validate().is_ok());
 
     let p_one = PRootCheckInput { k: CheckValue::Value(1), n: CheckValue::Value(-1) };
@@ -418,6 +424,7 @@ fn main() {
         'd_null_first z_plan:database',
         'd_nul_first z_plan:database',
         'd_nul_valid false',
+        'arr_null_made false',
         'arr_null_valid true',
         'p_one z_plan:database,a_pos:ok',
         'p_one_valid false',

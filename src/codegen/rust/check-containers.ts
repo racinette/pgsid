@@ -48,6 +48,7 @@ import {
   resolveRustType,
   rustCompositeType,
   UnsupportedRustTypeError,
+  rustArrayBound,
   rustDeclaredType,
   rustRuntime,
   rustValues,
@@ -130,7 +131,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   const publicType = (type: string): RustType | null => {
     if (type.startsWith('array:')) {
       const element = publicType(arrayLikeElementType(type)!)
-      return element && rust.vec(rust.option(element))
+      return element && rustValues(context, 'PgArray', element, { kind: 'number', value: 1 })
     }
     const domain = domainElementDefinition(type)
     if (domain) return rustDeclaredType(domain.schema, domain.name, typeContext)
@@ -164,17 +165,10 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       ? `domain:${JSON.stringify([domain.schema, domain.name, profile.elementType])}`
       : null
   }
-  // An array's public type for its declared dimension counts.
-  const arrayType = (type: string, counts: readonly number[]): RustType | null => {
+  // An array's parameter: an array type of whichever dimension counts, over its element's type.
+  const arrayType = (type: string): RustType | null => {
     const elementType = publicType(arrayLikeElementType(type)!)
-    if (!elementType) return null
-    const option = rust.option(elementType)
-    const sorted = [...new Set(counts)].sort((left, right) => left - right)
-    return sorted.length > 1
-      ? rustValues(context, `Array${sorted.join('Or')}`, option)
-      : sorted[0] === 1
-        ? rust.vec(option)
-        : rustValues(context, `D${sorted[0]}`, option)
+    return elementType && rustArrayBound(elementType)
   }
   const typeModified = (
     type: string,
@@ -198,12 +192,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
    * where it is not read. A container goes through its converter, which gives the value or how a
    * part failed it.
    */
-  const value = (
-    type: string,
-    typeMod: number,
-    base: RustExpression,
-    counts: readonly number[] = [1],
-  ): RustExpression | null => {
+  const value = (type: string, typeMod: number, base: RustExpression): RustExpression | null => {
     const reference = rust.ref_(base)
     const container = (name: string | null) => (name ? call(name, rustSettings(), reference) : null)
     if (compositeProfile(type)) return typeMod >= 0 ? null : container(composite(type))
@@ -214,7 +203,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     // The server reads an array parameter of a modified type as an assignment, each element through
     // the modifier's implicit coercion, which refuses what an explicit cast would cut.
     if (arrayLikeElementType(type) && !isCatalogVectorType(type))
-      return container(array(type, counts, typeMod))
+      return container(array(type, typeMod))
     const rustType = checkRustValueTypeOrNull(type)
     if (rustType === null) return null
     const scalar = options.scalar(type, rustType, base, values)
@@ -357,73 +346,53 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         body: [rust.return(body)],
       }
     })
-  /**
-   * A converter of an array with the dimension counts its column declares: nested vectors of one
-   * count, or the enum of several.
-   */
-  // An array's value from nested vectors `nested` refers to, its elements read through `convert`.
-  const arrayRead = (item: string, convert: string, nested: RustExpression): RustExpression => {
-    const array = call(
-      'array',
-      nested,
-      rust.string(arrayElementIdentity(item)),
-      rust.number(arrayElementFamily(item)!),
-      converter(convert),
+  // Whether an element's value alone decides how it reads under given settings: a domain's checks may
+  // read more, so an array of values that hold a domain's keeps nothing it was read as.
+  const readAlike = (type: string): boolean =>
+    !type.includes('domain:') &&
+    !compositeProfile(type) &&
+    [rangeTypeProfile(type), multirangeTypeProfile(type)].every(
+      (profile) => !profile || !subtypeDomain(profile),
     )
-    if (!compositeProfile(item)) return array
-    const plan = compositePlan(item)
-    return plan
-      ? rust.method(array, 'map', {
-          kind: 'closure',
-          parameters: [{ pattern: rust.binding('array') }],
-          body: call(
-            'array_from_coerced_composite_plan',
-            rust.ident('array'),
-            rust.string(arrayElementIdentity(item)),
-            plan,
-          ),
-        })
-      : array
-  }
-  const array = (type: string, counts: readonly number[], typeMod = -1): string | null =>
-    define(`array\0${typeMod}\0${counts.join(',')}\0${type}`, (name) => {
+  /** A converter of an array of whichever dimension counts its type declares. */
+  const array = (type: string, typeMod = -1): string | null =>
+    define(`array\0${typeMod}\0${type}`, (name) => {
       const item = arrayLikeElementType(type)!
-      const elementType = publicType(item)
       const convert = element(item, typeMod)
-      if (!elementType || !convert) return null
-      const read = (nested: RustExpression): RustExpression => arrayRead(item, convert, nested)
-      if (compositeProfile(item) && !compositePlan(item)) return null
-      const sorted = [...counts].sort((left, right) => left - right)
-      const parameter = arrayType(type, counts)!
-      const body: RustExpression =
-        sorted.length > 1
-          ? {
-              kind: 'match',
-              value: rust.ident('value'),
-              arms: sorted.map((count) => ({
-                pattern: {
-                  kind: 'tuple-struct',
-                  path: [
-                    ...(rustValues(context, `Array${sorted.join('Or')}`) as { path: string[] })
-                      .path,
-                    `D${count}`,
-                  ],
-                  items: [rust.binding('value')],
-                },
-                body: read(rust.ident('value')),
-              })),
-            }
-          : read(
-              sorted[0] === 1
-                ? rust.ident('value')
-                : rust.ref_(rust.field(rust.ident('value'), '0')),
-            )
+      const parameter = arrayType(type)
+      const plan = compositeProfile(item) ? compositePlan(item) : null
+      if (!parameter || !convert || (compositeProfile(item) && !plan)) return null
       return {
         kind: 'fn',
         name,
         parameters: [{ pattern: rust.binding('value'), type: rust.ref(parameter) }],
         result: result(rust.path('ArrayValue')),
-        body: [rust.return(body)],
+        body: [
+          rust.return(
+            call(
+              'array',
+              rustSettings(),
+              rust.ident('value'),
+              rust.string(name),
+              rust.bool(readAlike(item)),
+              rust.string(arrayElementIdentity(item)),
+              rust.number(arrayElementFamily(item)!),
+              converter(convert),
+              {
+                kind: 'closure',
+                parameters: [{ pattern: rust.binding('array') }],
+                body: plan
+                  ? call(
+                      'array_from_coerced_composite_plan',
+                      rust.ident('array'),
+                      rust.string(arrayElementIdentity(item)),
+                      plan,
+                    )
+                  : rust.ident('array'),
+              },
+            ),
+          ),
+        ],
       }
     })
   const evaluator = (name: string): RustExpression => rust.ident(name)
@@ -613,17 +582,12 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     })
   /**
    * A converter of a set input of the spelled type, a container, through the input's type
-   * modifier: `fn(&T) -> Result<V, Fault>`. `parameter` is the input's public type.
+   * modifier: `fn(&T) -> Result<V, Fault>`.
    */
-  const input = (
-    type: string,
-    typeMod: number,
-    counts: readonly number[],
-    rustType: string,
-  ): string | null =>
-    define(`input\0${typeMod}\0${counts.join(',')}\0${type}`, (name) => {
-      const converted = value(type, typeMod, rust.ident('value'), counts)
-      const parameter = arrayLikeElementType(type) ? arrayType(type, counts) : publicType(type)
+  const input = (type: string, typeMod: number, rustType: string): string | null =>
+    define(`input\0${typeMod}\0${type}`, (name) => {
+      const converted = value(type, typeMod, rust.ident('value'))
+      const parameter = arrayLikeElementType(type) ? arrayType(type) : publicType(type)
       return converted && parameter
         ? {
             kind: 'fn',
@@ -635,33 +599,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           }
         : null
     })
-  /**
-   * A converter of an array of the spelled type, with no type modifier, from nested vectors of
-   * any depth: `fn<N: Nested<Option<T>>>(&N) -> Result<ArrayValue, Fault>`.
-   */
-  const nested = (type: string): string | null =>
-    define(`nested\0${type}`, (name) => {
-      const item = arrayLikeElementType(type)
-      const elementType = item && publicType(item)
-      const convert = item && element(item)
-      if (!item || !elementType || !convert) return null
-      if (compositeProfile(item) && !compositePlan(item)) return null
-      return {
-        kind: 'fn',
-        name,
-        visibility: 'pub',
-        generics: [
-          {
-            name: 'N',
-            bounds: [rust.generic([...values, 'dims', 'Nested'], rust.option(elementType))],
-          },
-        ],
-        parameters: [{ pattern: rust.binding('value'), type: rust.ref(rust.path('N')) }],
-        result: result(rust.path('ArrayValue')),
-        body: [rust.return(arrayRead(item, convert, rust.ident('value')))],
-      }
-    })
-  return { input, nested, items }
+  return { input, items }
 }
 
 export type RustCheckContainers = ReturnType<typeof createRustCheckContainers>

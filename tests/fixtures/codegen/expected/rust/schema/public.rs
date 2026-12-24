@@ -39,6 +39,27 @@ impl postgres_types::ToSql for EventState {
     }
 }
 
+impl ::pgsid::element::Declared for EventState {
+    type Base = ::pgsid::element::EnumLabel;
+
+    fn base(&self) -> ::std::borrow::Cow<'_, ::pgsid::element::EnumLabel> {
+        ::std::borrow::Cow::Owned(match *self {
+            Self::Ready => ::pgsid::element::EnumLabel::new(0, "ready"),
+            Self::InProgress => ::pgsid::element::EnumLabel::new(1, "in-progress"),
+            Self::Done => ::pgsid::element::EnumLabel::new(2, "done"),
+        })
+    }
+
+    fn from_base(_settings: &::pgsid::Settings, base: ::pgsid::element::EnumLabel, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        match base.label() {
+            "ready" => ::core::result::Result::Ok(Self::Ready),
+            "in-progress" => ::core::result::Result::Ok(Self::InProgress),
+            "done" => ::core::result::Result::Ok(Self::Done),
+            _ => ::core::result::Result::Err(base.refused("event_state")),
+        }
+    }
+}
+
 /// The composite type public.event_metadata.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventMetadata {
@@ -119,6 +140,20 @@ impl postgres_types::ToSql for EventMetadata {
     }
 }
 
+impl ::pgsid::PlainElement for EventMetadata {
+
+}
+
+impl ::pgsid::Element for EventMetadata {
+    fn element_text(&self) -> ::std::string::String {
+        ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.source), ::pgsid::element::field_text(&self.confidence)])
+    }
+
+    fn is_identical_element(&self, other: &Self) -> bool {
+        ::pgsid::element::identical_fields(&self.source, &other.source) && ::pgsid::element::identical_fields(&self.confidence, &other.confidence)
+    }
+}
+
 /// The domain public.default_event_id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DefaultEventId(pub EventId);
@@ -151,6 +186,30 @@ impl postgres_types::ToSql for DefaultEventId {
             return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
         };
         postgres_types::ToSql::to_sql(self, ty, out)
+    }
+}
+
+impl ::pgsid::element::Declared for DefaultEventId {
+    type Base = EventId;
+
+    fn base(&self) -> ::std::borrow::Cow<'_, EventId> {
+        ::std::borrow::Cow::Borrowed(&self.0)
+    }
+
+    fn from_base(_settings: &::pgsid::Settings, base: EventId, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        ::core::result::Result::Ok(Self(base))
+    }
+
+    fn domain_name(settings: &::pgsid::Settings) -> &'static str {
+        ::pgsid::setting_arguments::message_name(settings, "default_event_id", "\"default_event_id\"")
+    }
+
+    fn refused(&self, settings: &::pgsid::Settings) -> ::core::option::Option<::pgsid::SqlError> {
+        ::pgsid::element::domain_refusal(::pgsid::setting_arguments::message_name(settings, "default_event_id", "\"default_event_id\""), Self::check_constraints(settings, ::pgsid::CheckValue::Value(self)))
+    }
+
+    fn null_refused(settings: &::pgsid::Settings) -> ::core::option::Option<::pgsid::SqlError> {
+        ::pgsid::element::domain_refusal(::pgsid::setting_arguments::message_name(settings, "default_event_id", "\"default_event_id\""), Self::check_constraints(settings, ::pgsid::CheckValue::Null))
     }
 }
 
@@ -223,6 +282,30 @@ impl postgres_types::ToSql for EventId {
     }
 }
 
+impl ::pgsid::element::Declared for EventId {
+    type Base = i64;
+
+    fn base(&self) -> ::std::borrow::Cow<'_, i64> {
+        ::std::borrow::Cow::Borrowed(&self.0)
+    }
+
+    fn from_base(_settings: &::pgsid::Settings, base: i64, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        ::core::result::Result::Ok(Self(base))
+    }
+
+    fn domain_name(settings: &::pgsid::Settings) -> &'static str {
+        ::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\"")
+    }
+
+    fn refused(&self, settings: &::pgsid::Settings) -> ::core::option::Option<::pgsid::SqlError> {
+        ::pgsid::element::domain_refusal(::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), Self::check_constraints(settings, ::pgsid::CheckValue::Value(self)))
+    }
+
+    fn null_refused(settings: &::pgsid::Settings) -> ::core::option::Option<::pgsid::SqlError> {
+        ::pgsid::element::domain_refusal(::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), Self::check_constraints(settings, ::pgsid::CheckValue::Null))
+    }
+}
+
 impl EventId {
     pub(crate) fn decide_checks(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
         super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.event_id", "NOT NULL", "value", ::pgsid::setting_arguments::message_name(settings, "domain event_id does not allow null values", "domain \"event_id\" does not allow null values"), &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
@@ -286,7 +369,7 @@ pub struct Events {
     pub default_id: ::core::option::Option<DefaultEventId>,
     pub account_id: ::core::option::Option<i64>,
     pub state: EventState,
-    pub states: ::core::option::Option<::std::vec::Vec<::core::option::Option<EventState>>>,
+    pub states: ::core::option::Option<::pgsid::PgArray<EventState, 1>>,
     pub payload: ::pgsid::Jsonb,
     pub audit: ::core::option::Option<::pgsid::Jsonb>,
     pub metadata: ::core::option::Option<EventMetadata>,
@@ -324,7 +407,7 @@ pub struct EventsCheckInput {
     pub default_id: ::pgsid::CheckValue<DefaultEventId>,
     pub account_id: ::pgsid::CheckValue<i64>,
     pub state: ::pgsid::CheckValue<EventState>,
-    pub states: ::pgsid::CheckValue<::std::vec::Vec<::core::option::Option<EventState>>>,
+    pub states: ::pgsid::CheckValue<::pgsid::PgArray<EventState, 1>>,
     pub payload: ::pgsid::CheckValue<::pgsid::Jsonb>,
     pub audit: ::pgsid::CheckValue<::pgsid::Jsonb>,
     pub metadata: ::pgsid::CheckValue<EventMetadata>,
@@ -425,18 +508,18 @@ pub struct Labels {
     pub title: ::std::string::String,
     pub sorted: ::core::option::Option<::std::string::String>,
     pub slug: ::core::option::Option<::std::string::String>,
-    pub aliases: ::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>>,
+    pub aliases: ::core::option::Option<::pgsid::PgArray<::std::string::String, 1>>,
 }
 
 impl Labels {
-    /// Reads a row holding these columns, by name.
-    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, tokio_postgres::Error> {
+    /// Reads a row holding these columns, by name, their values with what they carry of the client's settings.
+    pub fn from_row(client: &::pgsid::Client<impl ::pgsid::AsClient>, row: &tokio_postgres::Row) -> ::core::result::Result<Self, tokio_postgres::Error> {
         ::core::result::Result::Ok(Self {
             code: row.try_get("code")?,
             title: row.try_get("title")?,
             sorted: row.try_get("sorted")?,
             slug: row.try_get("slug")?,
-            aliases: row.try_get("aliases")?,
+            aliases: client.carried_under(row.try_get("aliases")?, ::pgsid::Collation::C),
         })
     }
 
@@ -547,6 +630,20 @@ pub mod row_types {
         }
     }
 
+    impl ::pgsid::PlainElement for Accounts {
+
+    }
+
+    impl ::pgsid::Element for Accounts {
+        fn element_text(&self) -> ::std::string::String {
+            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.id), ::pgsid::element::field_text(&self.display_name)])
+        }
+
+        fn is_identical_element(&self, other: &Self) -> bool {
+            ::pgsid::element::identical_fields(&self.id, &other.id) && ::pgsid::element::identical_fields(&self.display_name, &other.display_name)
+        }
+    }
+
     /// The row type of public.events.
     #[derive(Debug, Clone, PartialEq)]
     pub struct Events {
@@ -554,7 +651,7 @@ pub mod row_types {
         pub default_id: ::core::option::Option<super::super::public::DefaultEventId>,
         pub account_id: ::core::option::Option<i64>,
         pub state: ::core::option::Option<super::super::public::EventState>,
-        pub states: ::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>>,
+        pub states: ::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>>,
         pub payload: ::core::option::Option<::pgsid::Jsonb>,
         pub audit: ::core::option::Option<::pgsid::Jsonb>,
         pub metadata: ::core::option::Option<super::super::public::EventMetadata>,
@@ -568,7 +665,7 @@ pub mod row_types {
             let mut default_id: ::core::option::Option<super::super::public::DefaultEventId> = ::core::option::Option::None;
             let mut account_id: ::core::option::Option<i64> = ::core::option::Option::None;
             let mut state: ::core::option::Option<super::super::public::EventState> = ::core::option::Option::None;
-            let mut states: ::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>> = ::core::option::Option::None;
+            let mut states: ::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>> = ::core::option::Option::None;
             let mut payload: ::core::option::Option<::pgsid::Jsonb> = ::core::option::Option::None;
             let mut audit: ::core::option::Option<::pgsid::Jsonb> = ::core::option::Option::None;
             let mut metadata: ::core::option::Option<super::super::public::EventMetadata> = ::core::option::Option::None;
@@ -580,7 +677,7 @@ pub mod row_types {
                     "default_id" => default_id = <::core::option::Option<super::super::public::DefaultEventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "account_id" => account_id = <::core::option::Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "state" => state = <::core::option::Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "states" => states = <::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "states" => states = <::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "payload" => payload = <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "audit" => audit = <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "metadata" => metadata = <::core::option::Option<super::super::public::EventMetadata> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
@@ -611,7 +708,7 @@ pub mod row_types {
                         "default_id" => <::core::option::Option<super::super::public::DefaultEventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "account_id" => <::core::option::Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "state" => <::core::option::Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "states" => <::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "states" => <::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "payload" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "audit" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "metadata" => <::core::option::Option<super::super::public::EventMetadata> as postgres_types::FromSql<'a>>::accepts(field.type_()),
@@ -660,7 +757,7 @@ pub mod row_types {
                         "default_id" => <::core::option::Option<super::super::public::DefaultEventId> as postgres_types::ToSql>::accepts(field.type_()),
                         "account_id" => <::core::option::Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
                         "state" => <::core::option::Option<super::super::public::EventState> as postgres_types::ToSql>::accepts(field.type_()),
-                        "states" => <::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>> as postgres_types::ToSql>::accepts(field.type_()),
+                        "states" => <::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>> as postgres_types::ToSql>::accepts(field.type_()),
                         "payload" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::ToSql>::accepts(field.type_()),
                         "audit" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::ToSql>::accepts(field.type_()),
                         "metadata" => <::core::option::Option<super::super::public::EventMetadata> as postgres_types::ToSql>::accepts(field.type_()),
@@ -690,6 +787,26 @@ pub mod row_types {
         }
     }
 
+    impl ::pgsid::PlainElement for Events {
+
+    }
+
+    impl ::pgsid::Element for Events {
+        const CARRIES: bool = true;
+
+        fn element_text(&self) -> ::std::string::String {
+            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.id), ::pgsid::element::field_text(&self.default_id), ::pgsid::element::field_text(&self.account_id), ::pgsid::element::field_text(&self.state), ::pgsid::element::field_text(&self.states), ::pgsid::element::field_text(&self.payload), ::pgsid::element::field_text(&self.audit), ::pgsid::element::field_text(&self.metadata), ::pgsid::element::field_text(&self.note), ::pgsid::element::field_text(&self.created_at)])
+        }
+
+        fn is_identical_element(&self, other: &Self) -> bool {
+            ::pgsid::element::identical_fields(&self.id, &other.id) && ::pgsid::element::identical_fields(&self.default_id, &other.default_id) && ::pgsid::element::identical_fields(&self.account_id, &other.account_id) && ::pgsid::element::identical_fields(&self.state, &other.state) && ::pgsid::element::identical_fields(&self.states, &other.states) && ::pgsid::element::identical_fields(&self.payload, &other.payload) && ::pgsid::element::identical_fields(&self.audit, &other.audit) && ::pgsid::element::identical_fields(&self.metadata, &other.metadata) && ::pgsid::element::identical_fields(&self.note, &other.note) && ::pgsid::element::identical_fields(&self.created_at, &other.created_at)
+        }
+
+        fn carry(&mut self, settings: &::pgsid::Settings) {
+            ::pgsid::CarriesSettings::carry_settings(self, settings);
+        }
+    }
+
     /// The row type of public.labels.
     #[derive(Debug, Clone, PartialEq)]
     pub struct Labels {
@@ -697,7 +814,7 @@ pub mod row_types {
         pub title: ::core::option::Option<::std::string::String>,
         pub sorted: ::core::option::Option<::std::string::String>,
         pub slug: ::core::option::Option<::std::string::String>,
-        pub aliases: ::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>>,
+        pub aliases: ::core::option::Option<::pgsid::PgArray<::std::string::String, 1>>,
     }
 
     impl<'a> postgres_types::FromSql<'a> for Labels {
@@ -706,14 +823,14 @@ pub mod row_types {
             let mut title: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
             let mut sorted: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
             let mut slug: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
-            let mut aliases: ::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>> = ::core::option::Option::None;
+            let mut aliases: ::core::option::Option<::pgsid::PgArray<::std::string::String, 1>> = ::core::option::Option::None;
             for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
                 match field.name() {
                     "code" => code = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "title" => title = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "sorted" => sorted = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "slug" => slug = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "aliases" => aliases = <::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "aliases" => aliases = <::core::option::Option<::pgsid::PgArray<::std::string::String, 1>> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.labels").into()),
                 };
             }
@@ -734,7 +851,7 @@ pub mod row_types {
                         "title" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "sorted" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "slug" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "aliases" => <::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "aliases" => <::core::option::Option<::pgsid::PgArray<::std::string::String, 1>> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         _ => false,
                     }),
                     _ => false,
@@ -773,7 +890,7 @@ pub mod row_types {
                         "title" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
                         "sorted" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
                         "slug" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
-                        "aliases" => <::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>> as postgres_types::ToSql>::accepts(field.type_()),
+                        "aliases" => <::core::option::Option<::pgsid::PgArray<::std::string::String, 1>> as postgres_types::ToSql>::accepts(field.type_()),
                         _ => false,
                     }),
                     _ => false,
@@ -788,6 +905,33 @@ pub mod row_types {
                 return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
             };
             postgres_types::ToSql::to_sql(self, ty, out)
+        }
+    }
+
+    impl ::pgsid::CarriesSettings for Labels {
+        fn carry_settings(&mut self, settings: &::pgsid::Settings) {
+            ::pgsid::CarriesSettings::carry_collation(&mut self.aliases, ::pgsid::Collation::C);
+            ::pgsid::CarriesSettings::carry_settings(&mut self.aliases, settings);
+        }
+    }
+
+    impl ::pgsid::PlainElement for Labels {
+
+    }
+
+    impl ::pgsid::Element for Labels {
+        const CARRIES: bool = true;
+
+        fn element_text(&self) -> ::std::string::String {
+            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.code), ::pgsid::element::field_text(&self.title), ::pgsid::element::field_text(&self.sorted), ::pgsid::element::field_text(&self.slug), ::pgsid::element::field_text(&self.aliases)])
+        }
+
+        fn is_identical_element(&self, other: &Self) -> bool {
+            ::pgsid::element::identical_fields(&self.code, &other.code) && ::pgsid::element::identical_fields(&self.title, &other.title) && ::pgsid::element::identical_fields(&self.sorted, &other.sorted) && ::pgsid::element::identical_fields(&self.slug, &other.slug) && ::pgsid::element::identical_fields(&self.aliases, &other.aliases)
+        }
+
+        fn carry(&mut self, settings: &::pgsid::Settings) {
+            ::pgsid::CarriesSettings::carry_settings(self, settings);
         }
     }
 
@@ -891,6 +1035,26 @@ pub mod row_types {
         }
     }
 
+    impl ::pgsid::PlainElement for EventDetails {
+
+    }
+
+    impl ::pgsid::Element for EventDetails {
+        const CARRIES: bool = true;
+
+        fn element_text(&self) -> ::std::string::String {
+            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.id), ::pgsid::element::field_text(&self.actor), ::pgsid::element::field_text(&self.account_id), ::pgsid::element::field_text(&self.display_name)])
+        }
+
+        fn is_identical_element(&self, other: &Self) -> bool {
+            ::pgsid::element::identical_fields(&self.id, &other.id) && ::pgsid::element::identical_fields(&self.actor, &other.actor) && ::pgsid::element::identical_fields(&self.account_id, &other.account_id) && ::pgsid::element::identical_fields(&self.display_name, &other.display_name)
+        }
+
+        fn carry(&mut self, settings: &::pgsid::Settings) {
+            ::pgsid::CarriesSettings::carry_settings(self, settings);
+        }
+    }
+
     /// The row type of public.event_totals.
     #[derive(Debug, Clone, PartialEq)]
     pub struct EventTotals {
@@ -968,6 +1132,20 @@ pub mod row_types {
                 return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
             };
             postgres_types::ToSql::to_sql(self, ty, out)
+        }
+    }
+
+    impl ::pgsid::PlainElement for EventTotals {
+
+    }
+
+    impl ::pgsid::Element for EventTotals {
+        fn element_text(&self) -> ::std::string::String {
+            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.state), ::pgsid::element::field_text(&self.total)])
+        }
+
+        fn is_identical_element(&self, other: &Self) -> bool {
+            ::pgsid::element::identical_fields(&self.state, &other.state) && ::pgsid::element::identical_fields(&self.total, &other.total)
         }
     }
 }

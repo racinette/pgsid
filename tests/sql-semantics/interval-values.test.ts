@@ -302,7 +302,7 @@ async fn main() {
     let (span, back) = (Interval::of(1, 2, 3), Interval::of(-14, 40, -91806500000));
     let full = Trips {
         rest: Some(Interval::INFINITY),
-        spans: Some(vec![Some(back), None, Some(Interval::NEG_INFINITY)]),
+        spans: Some(PgArray::new(vec![Some(back), None, Some(Interval::NEG_INFINITY)]).unwrap()),
         period: Some(Range::Bounds { lower: Bound::Included(back), upper: Bound::Excluded(span) }),
         kept: Some(Brief(Interval::of(0, 30, 0))),
         leg: Some(Leg { span: Some(span), note: Some("slow".to_owned()) }),

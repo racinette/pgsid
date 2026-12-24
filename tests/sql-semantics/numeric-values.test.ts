@@ -232,7 +232,7 @@ async fn main() {
         exact: number("-10000.50"),
         maybe: Some(number(&largest)),
         scaled: Some(number("1.005")),
-        list: Some(vec![Some(number("0.00")), None, Some(number("NaN"))]),
+        list: Some(::pgsid::PgArray::new(vec![Some(number("0.00")), None, Some(number("NaN"))]).unwrap()),
         cost: Some(Price(number("3"))),
         entry: Some(Item { amount: Some(number("1.50")), label: Some("x".to_owned()) }),
         span: Some(ranges.get(0)),
@@ -242,7 +242,7 @@ async fn main() {
     let back = insert(&client, &row).await.unwrap();
     // A nullable numeric column is an Option of the numeric.
     let maybe: Option<Numeric> = back.maybe.clone();
-    let list = back.list.clone().unwrap();
+    let list = back.list.clone().unwrap().to_list();
     let texts = [
         back.exact.to_string(),
         back.scaled.clone().unwrap().to_string(),
@@ -278,8 +278,8 @@ async fn main() {
         Sales { scaled: Some(number("1234.5")), ..empty(503) },
         Sales { scaled: Some(number("NaN")), ..empty(504) },
         Sales { maybe: Some(number("1.00")), ..empty(505) },
-        Sales { list: Some(vec![Some(number("999.99"))]), ..empty(506) },
-        Sales { list: Some(vec![Some(number("1e3"))]), ..empty(507) },
+        Sales { list: Some(::pgsid::PgArray::new(vec![Some(number("999.99"))]).unwrap()), ..empty(506) },
+        Sales { list: Some(::pgsid::PgArray::new(vec![Some(number("1e3"))]).unwrap()), ..empty(507) },
         Sales { cost: Some(Price(number("-0.004"))), ..empty(508) },
         Sales { cost: Some(Price(number("-0.005"))), ..empty(509) },
         Sales { entry: Some(Item { amount: Some(number("1000")), label: None }), ..empty(510) },

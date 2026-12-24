@@ -178,7 +178,7 @@ pub struct GetEventStatesParams {
 /// A row of GetEventStates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetEventStatesRow {
-    pub states: ::core::option::Option<::std::vec::Vec<::core::option::Option<crate::db::public::EventState>>>,
+    pub states: ::core::option::Option<::pgsid::PgArray<crate::db::public::EventState, 1>>,
 }
 
 impl GetEventStatesRow {
@@ -210,8 +210,8 @@ pub struct GetEventTypesRow {
     pub id: crate::db::public::EventId,
     pub default_id: ::core::option::Option<crate::db::public::DefaultEventId>,
     pub state: crate::db::public::EventState,
-    pub states: ::core::option::Option<::std::vec::Vec<::core::option::Option<crate::db::public::EventState>>>,
-    pub numbers: ::std::vec::Vec<::core::option::Option<i32>>,
+    pub states: ::core::option::Option<::pgsid::PgArray<crate::db::public::EventState, 1>>,
+    pub numbers: ::pgsid::PgArray<i32, 1>,
 }
 
 impl GetEventTypesRow {

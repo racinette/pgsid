@@ -428,16 +428,16 @@ async fn main() {
             b: b.clone(),
             d: d.clone(),
             r#box: r#box.clone(),
-            js: Some(vec![None, j.clone()]),
-            bs: Some(vec![None, b.clone()]),
-            boxes: Some(vec![r#box]),
-            ds: Some(vec![None, d]),
+            js: Some(::pgsid::PgArray::new(vec![None, j.clone()]).unwrap()),
+            bs: Some(::pgsid::PgArray::new(vec![None, b.clone()]).unwrap()),
+            boxes: Some(::pgsid::PgArray::new(vec![r#box]).unwrap()),
+            ds: Some(::pgsid::PgArray::new(vec![None, d]).unwrap()),
         };
         q::insert_held(&client, &params).await.unwrap();
         let back = q::get_held(&client, &q::GetHeldParams { n: Some(params.n) }).await.unwrap().unwrap();
         let (j, b) = (j.unwrap(), b.unwrap());
-        let boxed = back.boxes.clone().unwrap()[0].clone().unwrap();
-        for value in [&back.j, &back.r#box.clone().unwrap().y, &back.js.clone().unwrap()[1], &boxed.y] {
+        let boxed = back.boxes.clone().unwrap().to_list()[0].clone().unwrap();
+        for value in [&back.j, &back.r#box.clone().unwrap().y, &back.js.clone().unwrap().to_list()[1], &boxed.y] {
             if !value.as_ref().unwrap().is_identical(&j) {
                 failures.push(format!("json {text:?} comes back as {value:?}"));
             }
@@ -446,9 +446,9 @@ async fn main() {
             &back.b,
             &back.d.clone().map(|tagged| tagged.0),
             &back.r#box.clone().unwrap().x,
-            &back.bs.clone().unwrap()[1],
+            &back.bs.clone().unwrap().to_list()[1],
             &boxed.x,
-            &back.ds.clone().unwrap()[1].clone().map(|tagged| tagged.0),
+            &back.ds.clone().unwrap().to_list()[1].clone().map(|tagged| tagged.0),
         ] {
             let value = value.as_ref().unwrap();
             if !value.is_identical(&b) || *value != b || value.key() != b.key() {

@@ -12,7 +12,7 @@ import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
-import { buildProject } from '../support/declared-settings.js'
+import { buildProject, rustDeclaration } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
@@ -483,7 +483,7 @@ it.skipIf(!cargoAvailable)(
           `mod db;
 use db::pgsid::*;
 use db::public::*;
-
+${rustDeclaration({ defaultCollation: 'C', serverEncoding: encoding })}
 fn main() {
     let cases = [
         ("ascii", "hello"),
@@ -497,14 +497,23 @@ fn main() {
         ("nul_euro", "\\u{0}\\u{20ac}"),
     ];
     for (name, value) in cases {
+        // An array holds no text the server refuses, whose message its constructor gives.
+        let list = PgArray::text(declared_settings(), vec![Some("ok".to_owned()), Some(value.to_owned())]);
+        if let Err(error) = &list {
+            println!("{name} ts_check sql:{}:{}", error.code(), error.message());
+        }
+        let refused = list.is_err();
         let row = EncNotes {
             t: Some(value.to_owned()),
             n: Some(value.to_owned()),
-            ts: Some(vec![Some("ok".to_owned()), Some(value.to_owned())]),
+            ts: list.ok(),
         };
         let mut evaluations = EncNotesCheckInput::from(&row).evaluate();
         evaluations.sort_by(|left, right| left.constraint.cmp(right.constraint));
         for eval in evaluations {
+            if refused && eval.constraint == "ts_check" {
+                continue;
+            }
             let rendered = match &eval.result {
                 Ok(value) => format!("ok:{value:?}"),
                 Err(CheckFailure::Sql(error)) => format!("sql:{}:{}", error.code(), error.message()),

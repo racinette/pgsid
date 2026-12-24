@@ -245,6 +245,10 @@ type Parameter = string | null | { rust: string }
 // The queries whose values are, or hold, values of no equality: geometric types, tsquery,
 // xml and json.
 const unequal: ReadonlySet<string> = new Set([
+  'Shorts',
+  'Unplannables',
+  'Spans',
+  'Pairs',
   'Path',
   'Paths',
   'Txids',
@@ -273,7 +277,7 @@ const unequal: ReadonlySet<string> = new Set([
   'Placed',
 ])
 // The queries whose compared values carry the server's encoding, which a value read has of its client.
-const encoded: ReadonlySet<string> = new Set(['Vector', 'Vectors', 'VectorDoc'])
+const encoded: ReadonlySet<string> = new Set(['Vector', 'Vectors', 'VectorDoc', 'Nested'])
 const cases: [string, Parameter[]][] = [
   ['Discounted', ['100', '0.15']],
   ['Discounted', ['19.99', null]],
@@ -374,7 +378,7 @@ const cases: [string, Parameter[]][] = [
   ['Appended', [null, '3']],
   ['Counted', ['{1,NULL,3}']],
   ['Picked3', ['{a,NULL,héllo}']],
-  ['Picked3', [{ rust: 'Some(vec![Some("a".to_owned()), Some("b\\0".to_owned())])' }]],
+  ['Picked3', [{ rust: 'received(&[Some("a"), Some("b\\0")])' }]],
   ['Unpaired', ['(1,one)']],
   ['Unpaired', ['(,one)']],
   ['Unpaired', [null]],
@@ -573,14 +577,18 @@ const cases: [string, Parameter[]][] = [
   ['Positives', ['{1,NULL,3}']],
   [
     'Positives',
-    [{ rust: 'Some(vec![Some(db::public::Positive(1)), None, Some(db::public::Positive(-2))])' }],
+    [
+      {
+        rust: 'db::pgsid::PgArray::new(vec![Some(db::public::Positive(1)), None, Some(db::public::Positive(-2))]).ok()',
+      },
+    ],
   ],
   ['Shorts', ['{ab,NULL,abc}']],
   [
     'Shorts',
     [
       {
-        rust: 'Some(vec![Some(db::public::ShortText("toolong".to_owned())), Some(db::public::ShortText("a\\0".to_owned()))])',
+        rust: 'received(&[Some("toolong"), Some("a\\0")])',
       },
     ],
   ],
@@ -588,7 +596,7 @@ const cases: [string, Parameter[]][] = [
     'Shorts',
     [
       {
-        rust: 'Some(vec![Some(db::public::ShortText("ok".to_owned())), Some(db::public::ShortText("a\\0".to_owned())), Some(db::public::ShortText("toolong".to_owned()))])',
+        rust: 'received(&[Some("ok"), Some("a\\0"), Some("toolong")])',
       },
     ],
   ],
@@ -599,7 +607,7 @@ const cases: [string, Parameter[]][] = [
     'Nested',
     [
       {
-        rust: 'Some(db::public::Nest { p: None, items: None, span: None, tags: Some(vec![Some(db::public::ShortText("long".to_owned()))]) })',
+        rust: 'Some(db::public::Nest { p: None, items: None, span: None, tags: received(&[Some("long")]) })',
       },
     ],
   ],
@@ -616,9 +624,9 @@ const cases: [string, Parameter[]][] = [
   ['Unplannable', [{ rust: 'Some(db::public::Unplannable("abc".to_owned()))' }]],
   ['Unplannable', [{ rust: 'Some(db::public::Unplannable("a\\0".to_owned()))' }]],
   ['Unplannable', [{ rust: 'None' }]],
-  ['Unplannables', [{ rust: 'Some(vec![Some(db::public::Unplannable("a\\0".to_owned()))])' }]],
-  ['Unplannables', [{ rust: 'Some(vec![None])' }]],
-  ['Unplannables', [{ rust: 'Some(vec![])' }]],
+  ['Unplannables', [{ rust: 'received(&[Some("a\\0")])' }]],
+  ['Unplannables', [{ rust: 'received(&[None])' }]],
+  ['Unplannables', [{ rust: 'received(&[])' }]],
   [
     'UnplannableSecond',
     [
@@ -802,6 +810,20 @@ fn shown<V: std::fmt::Debug>(ours: &V, theirs: &V) -> bool {
 // A value read, with the encoding of its server.
 fn alike<V: Clone + PartialEq + CarriesSettings>(theirs: &V, ours: &V) -> bool {
     pgsid::server_encoding::carried(&pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() }, theirs.clone()) == *ours
+}
+
+// An array of text as a server sends it, whose text no constructor has refused.
+fn received<V: FromSqlOwned + CarriesSettings>(texts: &[Option<&str>]) -> Option<V> {
+    let mut raw: Vec<u8> = [i32::from(!texts.is_empty()), 1, 25].into_iter().flat_map(i32::to_be_bytes).collect();
+    if !texts.is_empty() {
+        raw.extend([texts.len() as i32, 1].into_iter().flat_map(i32::to_be_bytes));
+    }
+    for text in texts {
+        raw.extend(text.map_or(-1, |text| text.len() as i32).to_be_bytes());
+        raw.extend(text.unwrap_or_default().as_bytes());
+    }
+    let value = V::from_sql(&tokio_postgres::types::Type::TEXT_ARRAY, &raw).unwrap();
+    Some(pgsid::server_encoding::carried(&pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() }, value))
 }
 
 async fn compare<V: FromSqlOwned + std::fmt::Debug>(

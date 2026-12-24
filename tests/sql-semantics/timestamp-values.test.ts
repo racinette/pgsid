@@ -356,8 +356,8 @@ async fn main() {
     let full = Stays {
         closed: Some(Timestamptz::INFINITY),
         planned: Some(local),
-        instants: Some(vec![Some(seen), None, Some(Timestamptz::NEG_INFINITY)]),
-        locals: Some(vec![Some(local), None, Some(Timestamp::INFINITY)]),
+        instants: Some(PgArray::new(vec![Some(seen), None, Some(Timestamptz::NEG_INFINITY)]).unwrap()),
+        locals: Some(PgArray::new(vec![Some(local), None, Some(Timestamp::INFINITY)]).unwrap()),
         span: Some(span.clone()),
         spans: Some(Multirange(vec![span])),
         plan: Some(Range::Bounds { lower: Bound::Excluded(local), upper: Bound::Unbounded }),

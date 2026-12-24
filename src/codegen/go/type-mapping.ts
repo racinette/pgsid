@@ -14,6 +14,7 @@ import type {
   JsonSchemaDocument,
 } from '../../config/schema.js'
 import type { DatabaseColumn, ValueLineage } from '../../query/value-lineage.js'
+import { directColumn } from '../shared/column-collations.js'
 import { resolveJsonSchemaLineage } from '../shared/json-schema-lineage.js'
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
 import { go, type GoExpression } from './ast.js'
@@ -537,13 +538,6 @@ const findEnum = (
   oid?: number,
 ): EnumInfo | undefined =>
   (oid === undefined ? undefined : enums.find((item) => item.oid === oid)) ?? enums.find(named)
-
-const directColumn = (value: ValueLineage): DatabaseColumn | null =>
-  value.kind === 'column'
-    ? value.column
-    : value.kind === 'row-absence'
-      ? directColumn(value.origin)
-      : null
 
 const columnKey = (column: DatabaseColumn): string =>
   `${column.schema}.${column.relation}.${column.column}`

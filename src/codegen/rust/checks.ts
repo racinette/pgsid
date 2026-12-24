@@ -31,7 +31,7 @@ import {
 } from './ast.js'
 import { rustCheckInputItems, rustSourceItems, type RustSourceModule } from './evaluator.js'
 import { createRustCheckContainers, type RustCheckContainers } from './check-containers.js'
-import { arrayLikeElementType, isCatalogVectorType } from '../../sql-semantics/expressions.js'
+import { isCatalogVectorType } from '../../sql-semantics/expressions.js'
 import { rustDeclaredType, rustValueDerive, rustXmlReached } from './type-mapping.js'
 import { rustEnumVariants } from './names.js'
 import {
@@ -230,9 +230,6 @@ export interface RustCheckSubject {
     access: RustBaseAccess
     typeMod: number
     baseOid: number
-    counts?: readonly number[]
-    // An array read as nested vectors of whichever depth the value has.
-    nested?: boolean
   } | null
   /** A PostgreSQL enum's Rust type. */
   enumType: (schema: string, name: string) => RustType
@@ -291,8 +288,8 @@ export const rustXmlUnrefused = (settings: RustExpression): RustExpression =>
 /**
  * How the server's reading of a parameter of a type is decided before a statement is sent: through
  * the type's domain's checks where it is a domain with CHECKs; by no step where no value the Rust
- * type holds is refused; by the reader the schema generates for the type, `nested` for an array it
- * takes at any depth; or by none where the evaluator does not read the type.
+ * type holds is refused; by the reader the schema generates for the type; or by none where the
+ * evaluator does not read the type.
  */
 export function rustParameterReading(
   type: { typeName: string; typeOid: number },
@@ -301,7 +298,6 @@ export function rustParameterReading(
   | { kind: 'domain' | 'infallible' | 'unread' }
   | {
       kind: 'reader'
-      nested: boolean
       resolved: NonNullable<ReturnType<typeof resolveColumnCheckType>>
     } {
   const domain = catalog.domains.find((item) => item.oid === type.typeOid)
@@ -332,7 +328,6 @@ export function rustParameterReading(
     return { kind: 'infallible' }
   return {
     kind: 'reader',
-    nested: !domain && !isCatalogVectorType(resolved.type) && !!arrayLikeElementType(resolved.type),
     resolved,
   }
 }
@@ -530,9 +525,7 @@ export function rustInputReadings(
     const base = found.access(binding)
     let converted: RustExpression | null
     if (container(input, rustType)) {
-      const convert = found.nested
-        ? subject.containers.nested(input.type)
-        : subject.containers.input(input.type, found.typeMod, found.counts ?? [1], rustType)
+      const convert = subject.containers.input(input.type, found.typeMod, rustType)
       converted = convert
         ? rust.call(path(...subject.checks, convert), rustSettings(), rust.borrow(base))
         : null

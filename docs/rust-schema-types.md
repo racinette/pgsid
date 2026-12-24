@@ -7,13 +7,14 @@ domain and table of a database, built from the values of the types they hold.
 
 An array has the number of dimensions its column declares, one unless the
 column's dimensions mapping declares another, and is never read for it from
-the value. One dimension is a vector of options; a deeper single count is a
-wrapper of nested vectors of that depth. Several declared counts are an enum
-with a variant of nested vectors for each count, shared by every column that
-declares the same counts. An array the server returns with another count fails
-to read, naming the dimensions mapping, and an array whose sub-arrays differ in
-length is refused before it is sent. The empty array reads as the variant of
-the lowest declared count.
+the value. Every count is one type, generic over its elements and that number.
+Several declared counts are an enum with a variant for the array of each count,
+shared by every column that declares the same counts. An array the server
+returns with another count fails to read, naming the dimensions mapping. The
+empty array reads as the variant of the lowest declared count.
+
+Each enum, domain, composite type and table has what an array needs of its
+elements, so an array of them prints itself and tells its values apart.
 
 ## JSON documents
 

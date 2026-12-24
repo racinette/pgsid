@@ -44,7 +44,8 @@ import {
 } from './names.js'
 import { rustMessageName } from './setting-parameter.js'
 import { renderRustRowGroups, rustRowGroupLocal, rustRowGroupTestable } from './row-groups.js'
-import { literalBase, literalItems, literalVariant } from './schema.js'
+import { carriedValue, literalBase, literalItems, literalVariant } from './schema.js'
+import { outputCollation } from '../shared/column-collations.js'
 import {
   nullableRustType,
   resolveRustColumnType,
@@ -324,11 +325,14 @@ function queryItems(
   const declaredColumn = (index: number) =>
     columnOids[index] !== undefined && declaredMultirange(analysis, [columnOids[index]])
   // A value that carries the server's encoding is read with the client's.
+  const columnTypes = analysis.description?.columnTypes ?? []
+  const lineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
   const encodedColumn = (index: number) =>
-    columnOids[index] !== undefined &&
-    reachedTypes(analysis.description?.types ?? [], [columnOids[index]]).some(
-      (type) => type.kind === 'base' && rustEncodedReached(type.name, catalog),
-    )
+    rustEncodedReached(columnTypes[index] ?? 'unknown', catalog, columnOids[index]) ||
+    (columnOids[index] !== undefined &&
+      reachedTypes(analysis.description?.types ?? [], [columnOids[index]]).some(
+        (type) => type.kind === 'base' && rustEncodedReached(type.name, catalog),
+      ))
   const checks = inputs
     ? writeChecks(analysis, catalog, context, inputs, parameters, parameterTypes, reads)
     : []
@@ -423,7 +427,6 @@ function queryItems(
     'output-type-shape',
     diagnostics,
   )
-  const lineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
   const outputs = analysis.contract.outputs
   const notNull = outputNames.map((_, index) => outputs[index]?.notNull ?? false)
   // A column whose CHECKs admit only some literals holds one of them, as an enum of its own.
@@ -575,7 +578,15 @@ function queryItems(
           )
         : rust.method(rust.ident('row'), 'try_get', rust.number(index)),
     )
-    return encodedColumn(index) ? rust.method(rust.ident('client'), 'carried', value) : value
+    return encodedColumn(index)
+      ? carriedValue(
+          value,
+          { typeName: columnTypes[index] ?? 'unknown', typeOid: columnOids[index] },
+          outputCollation(lineage?.[index], catalog),
+          catalog,
+          context,
+        )
+      : value
   }
   // A group's field takes the place of its first column.
   const rowFields: (RustField & { value: RustExpression })[] = outputNames.flatMap((_, index) => [
@@ -983,77 +994,16 @@ function writeChecks(
         : []
     }),
   )
-  // A parameter read by its type's input, through the reader the schema holds for the type, which
-  // takes an array's nested vectors whatever their depth.
-  const typeRead = (number: number, oid: number, settings: RustExpression): RustExpression => {
-    const reader = (value: RustExpression) =>
-      rust.call(
-        rust.expressionPath(...values(context, 'parameters'), `read_${oid}`),
-        settings,
-        rust.string(name(number)),
-        value,
-      )
-    const type = parameters[number - 1]!.type
-    const inner = optional(number) && type.kind === 'path' ? type.generics![0]! : type
-    const named = inner.kind === 'path' ? inner.path.at(-1)! : ''
-    const counts = /^Array\d(?:Or\d)+$/u.test(named)
-      ? named.slice('Array'.length).split('Or')
-      : null
-    if (counts) {
-      const variant = (count: string, body: RustExpression) => ({
-        pattern: {
-          kind: 'tuple-struct' as const,
-          path: [...(inner as { path: string[] }).path, `D${count}`],
-          items: [rust.binding('value')],
-        },
-        body,
-      })
-      const read = reader(rust.call(pgsid('CheckValue', 'Value'), rust.ident('value')))
-      return optional(number)
-        ? {
-            kind: 'match',
-            value: rust.method(parameter(number), 'as_ref'),
-            arms: [
-              {
-                pattern: { kind: 'path', path: rustStdPath('None') },
-                body: rust.call(rust.stdValue('Ok'), rust.bool(true)),
-              },
-              ...counts.map((count) => ({
-                ...variant(count, read),
-                pattern: {
-                  kind: 'tuple-struct' as const,
-                  path: rustStdPath('Some'),
-                  items: [variant(count, read).pattern],
-                },
-              })),
-            ],
-          }
-        : {
-            kind: 'match',
-            value: rust.ref_(parameter(number)),
-            arms: counts.map((count) => variant(count, read)),
-          }
-    }
-    // A fixed depth beyond one is a newtype of the nested vectors.
-    if (/^D\d$/u.test(named))
-      return reader(
-        optional(number)
-          ? rust.call(
-              pgsid('CheckValue', 'from'),
-              rust.method(rust.method(parameter(number), 'as_ref'), 'map', {
-                kind: 'closure',
-                parameters: [{ pattern: rust.binding('value') }],
-                body: rust.ref_(rust.field(rust.ident('value'), '0')),
-              }),
-            )
-          : rust.call(pgsid('CheckValue', 'Value'), rust.ref_(rust.field(parameter(number), '0'))),
-      )
-    return reader(
+  // A parameter read by its type's input, through the reader the schema holds for the type.
+  const typeRead = (number: number, oid: number, settings: RustExpression): RustExpression =>
+    rust.call(
+      rust.expressionPath(...values(context, 'parameters'), `read_${oid}`),
+      settings,
+      rust.string(name(number)),
       optional(number)
         ? rust.call(pgsid('CheckValue', 'from'), rust.method(parameter(number), 'as_ref'))
         : rust.call(pgsid('CheckValue', 'Value'), rust.ref_(parameter(number))),
     )
-  }
   // The last parameter a check runs after: every one where a row is checked, else the last
   // parameter read as a domain.
   const last = tablePlans.length ? parameters.length : Math.max(0, ...domainReads.keys())

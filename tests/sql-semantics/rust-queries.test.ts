@@ -99,7 +99,7 @@ mod queries {
     pub mod groups;
 }
 
-use db::pgsid::{Array1Or2, CheckError, CheckValue, Date, Numeric, QueryError, D2};
+use db::pgsid::{Array1Or2, CheckError, CheckValue, Date, Numeric, QueryError};
 use db::public::{BasketsCheckInput, Dnn, Dpos, PayKind};
 use queries::groups::*;
 
@@ -213,10 +213,10 @@ async fn main() {
     ]);
 
     // Arrays take the dimension counts their columns declare.
-    add_grid(&client, &AddGridParams { id: 1, cells: Some(Array1Or2::D2(vec![vec![Some(1), Some(2)], vec![Some(3), None]])), wide: Some(D2(vec![vec![Some(4)]])) }).await.unwrap();
+    add_grid(&client, &AddGridParams { id: 1, cells: Some(Array1Or2::D2(::pgsid::PgArray::new(vec![vec![Some(1), Some(2)], vec![Some(3), None]]).unwrap())), wide: Some(::pgsid::PgArray::new(vec![vec![Some(4)]]).unwrap()) }).await.unwrap();
     check!(failures, get_grid(&client, &GetGridParams { id: Some(1) }).await.unwrap(), Some(GetGridRow {
-        cells: Some(Array1Or2::D2(vec![vec![Some(1), Some(2)], vec![Some(3), None]])),
-        wide: Some(D2(vec![vec![Some(4)]])),
+        cells: Some(Array1Or2::D2(::pgsid::PgArray::new(vec![vec![Some(1), Some(2)], vec![Some(3), None]]).unwrap())),
+        wide: Some(::pgsid::PgArray::new(vec![vec![Some(4)]]).unwrap()),
     }));
 
     // Every command checks the rows it writes before it sends the statement: a row the CHECKs
@@ -282,7 +282,7 @@ async fn main() {
     // A domain's CHECK refusing an element of an array parameter as the server reads it is that
     // constraint's failure, not the parameter's.
     let db = client.transaction().await.unwrap();
-    let counts = Some(vec![Some(Dpos(2)), Some(Dpos(-1))]);
+    let counts = Some(::pgsid::PgArray::new(vec![Some(Dpos(2)), Some(Dpos(-1))]).unwrap());
     let refused = match db.execute(FILL_BASKET_SQL, &[&counts, &5i32, &Some(1i32)]).await {
         Ok(_) => "accepted".to_owned(),
         Err(error) => error.as_db_error().map_or_else(|| error.to_string(), |db| db.message().to_owned()),
@@ -296,23 +296,22 @@ async fn main() {
         },
         Some(refused.clone())
     );
-    // So is one the row's own reading meets, in a value given to a CheckInput: the element's
-    // domain's CHECK, or its NOT NULL, as the server reports either.
-    let basket = |counts: Vec<Option<Dpos>>, marks: Vec<Option<Dnn>>| BasketsCheckInput {
-        counts: CheckValue::Value(counts),
-        marks: CheckValue::Value(marks),
+    // So is one the row's own reading meets, in a value given to a CheckInput.
+    let basket = |counts: Vec<Option<Dpos>>| BasketsCheckInput {
+        counts: CheckValue::Value(::pgsid::PgArray::new(counts).unwrap()),
         total: CheckValue::Value(-1),
         ..Default::default()
     };
     check!(
         failures,
-        match basket(vec![Some(Dpos(-1))], vec![]).validate() {
+        match basket(vec![Some(Dpos(-1))]).validate() {
             Err(error @ CheckError::DomainViolation { owner: "public.dpos", constraint: "dpos_positive", .. }) => Some(error.to_string()),
             other => Some(format!("{other:?}")),
         },
         Some(refused)
     );
     let db = client.transaction().await.unwrap();
+    // A NULL its element's domain refuses is refused as the array is made.
     let marks: Vec<Option<Dnn>> = vec![None];
     let refused = match db.execute("UPDATE baskets SET marks = $1 WHERE id = 1", &[&marks]).await {
         Ok(_) => "accepted".to_owned(),
@@ -321,10 +320,7 @@ async fn main() {
     db.rollback().await.unwrap();
     check!(
         failures,
-        match basket(vec![], vec![None]).validate() {
-            Err(CheckError::NotNull { owner: "public.dnn", column: None, error }) => Some(error.message().to_owned()),
-            other => Some(format!("{other:?}")),
-        },
+        ::pgsid::PgArray::<Dnn, 1>::new(marks).err().map(|error| error.message().to_owned()),
         Some(refused)
     );
 

@@ -112,21 +112,21 @@ text_type!(
     "The value of a string, with the database's default collation, whose parts the settings give."
 );
 text_type!(
-    Name, "name", Collation::C, identifier,
+    Name, "name", Collation::C, |settings, held| Held { value: identifier(settings, &held.value), ..held },
     "A `name` value for a function: its string, the server's encoding and its collation. A string longer than the server's limit on an identifier's bytes is cut to it, at the end of a character; one that may be longer panics where the settings do not have the limit.",
     "The value of a string, with the collation `C`."
 );
 
 #[track_caller]
-fn identifier(settings: &Settings, held: Held) -> Held {
+pub(crate) fn identifier(settings: &Settings, value: &str) -> String {
     let limit = settings.max_identifier_bytes;
     let kept = name_from_encoded_text(
-        make_text_value(&held.value),
+        make_text_value(value),
         limit.map_or(-1, MaxIdentifierBytes::get),
-        encoding_argument(Some(held.encoding)),
+        encoding_argument(settings.server_encoding),
     );
     match kept {
-        TextValue::Value(value) => Held { value, ..held },
+        TextValue::Value(value) => value,
         _ if limit.is_none() => unanswered(
             "name",
             "The server's limit on an identifier's bytes is not known.",

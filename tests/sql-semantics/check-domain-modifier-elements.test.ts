@@ -61,6 +61,8 @@ type Case = {
   // The row as Go and Rust give it, where their types hold it.
   go?: string
   rust?: string
+  // The elements of an array Rust does not make, as the domain refuses one of them.
+  refused?: string
 }
 
 const goCode = (codes: readonly string[]) =>
@@ -78,83 +80,83 @@ const cases: Case[] = [
     text: { id: '1', codes: '{abcd}' },
     row: { id: 1, codes: ['abcd'] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['abcd'])})`,
-    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(vec![${rustCode('abcd')}])`,
+    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(words(vec![${rustCode('abcd')}]))`,
   },
   {
     label: 'element cut to the modifier, then failing the domain CHECK',
     text: { id: '1', codes: '{"bad  "}' },
     row: { id: 1, codes: ['bad  '] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['bad  '])})`,
-    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(vec![${rustCode('bad  ')}])`,
+    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(words(vec![${rustCode('bad  ')}]))`,
   },
   {
     label: 'element failing the domain CHECK',
     text: { id: '1', codes: '{ok,bad}' },
     row: { id: 1, codes: ['ok', 'bad'] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'bad'])})`,
-    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(vec![${rustCode('ok')}, ${rustCode('bad')}])`,
+    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(words(vec![${rustCode('ok')}, ${rustCode('bad')}]))`,
   },
   // A slice of values holds no NULL element.
   {
     label: 'NULL element of a NOT NULL domain',
     text: { id: '1', stricts: '{ok,NULL}' },
     row: { id: 1, stricts: ['ok', null] },
-    rust: `id: CheckValue::Value(1), stricts: CheckValue::Value(vec![${rustStrict('ok')}, ${rustStrict(null)}])`,
+    refused: `${rustStrict('ok')}, ${rustStrict(null)}`,
   },
   {
     label: 'element too long for the domain beneath',
     text: { id: '1', stricts: '{abcd}' },
     row: { id: 1, stricts: ['abcd'] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"abcd"}))`,
-    rust: `id: CheckValue::Value(1), stricts: CheckValue::Value(vec![${rustStrict('abcd')}])`,
+    rust: `id: CheckValue::Value(1), stricts: CheckValue::Value(words(vec![${rustStrict('abcd')}]))`,
   },
   {
     label: 'valid arrays',
     text: { id: '1', codes: '{ok,"ab "}', stricts: '{ok}', grid: '{{ok},{no}}' },
     row: { id: 1, codes: ['ok', 'ab '], stricts: ['ok'], grid: [['ok'], ['no']] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'ab '])}), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"ok"})), Grid: pgsid.KnownCheckValue([][]pgsid.Null[Code]{elements([]Code{"ok"}), elements([]Code{"no"})})`,
-    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(vec![${rustCode('ok')}, ${rustCode('ab ')}]), stricts: CheckValue::Value(vec![${rustStrict('ok')}]), grid: CheckValue::Value(D2(vec![vec![${rustCode('ok')}], vec![${rustCode('no')}]]))`,
+    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(words(vec![${rustCode('ok')}, ${rustCode('ab ')}])), stricts: CheckValue::Value(words(vec![${rustStrict('ok')}])), grid: CheckValue::Value(words(vec![vec![${rustCode('ok')}], vec![${rustCode('no')}]]))`,
   },
   {
     label: 'valid elements and another CHECK false',
     text: { id: '-1', codes: '{ok}', stricts: '{ok}' },
     row: { id: -1, codes: ['ok'], stricts: ['ok'] },
     go: `Id: pgsid.KnownCheckValue(int32(-1)), Codes: pgsid.KnownCheckValue(${goCode(['ok'])}), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"ok"}))`,
-    rust: `id: CheckValue::Value(-1), codes: CheckValue::Value(vec![${rustCode('ok')}]), stricts: CheckValue::Value(vec![${rustStrict('ok')}])`,
+    rust: `id: CheckValue::Value(-1), codes: CheckValue::Value(words(vec![${rustCode('ok')}])), stricts: CheckValue::Value(words(vec![${rustStrict('ok')}]))`,
   },
   {
     label: 'element too long in a two-dimensional array',
     text: { id: '1', grid: '{{ok},{abcd}}' },
     row: { id: 1, grid: [['ok'], ['abcd']] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Grid: pgsid.KnownCheckValue([][]pgsid.Null[Code]{elements([]Code{"ok"}), elements([]Code{"abcd"})})`,
-    rust: `id: CheckValue::Value(1), grid: CheckValue::Value(D2(vec![vec![${rustCode('ok')}], vec![${rustCode('abcd')}]]))`,
+    rust: `id: CheckValue::Value(1), grid: CheckValue::Value(words(vec![vec![${rustCode('ok')}], vec![${rustCode('abcd')}]]))`,
   },
   {
     label: 'record field too long',
     text: { id: '1', h: '(abcd,{})' },
     row: { id: 1, h: { c: 'abcd', cs: [] } },
     go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: pgsid.NullFromPtr(ptr(Code("abcd"))), Cs: array([]StrictCode{})})`,
-    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder { c: ${rustCode('abcd')}, cs: Some(vec![]) })`,
+    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder { c: ${rustCode('abcd')}, cs: Some(words(vec![])) })`,
   },
   {
     label: 'element of a record field failing the domain CHECK',
     text: { id: '1', h: '(ok,{bad})' },
     row: { id: 1, h: { c: 'ok', cs: ['bad'] } },
     go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: pgsid.NullFromPtr(ptr(Code("ok"))), Cs: array([]StrictCode{"bad"})})`,
-    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder { c: ${rustCode('ok')}, cs: Some(vec![${rustStrict('bad')}]) })`,
+    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder { c: ${rustCode('ok')}, cs: Some(words(vec![${rustStrict('bad')}])) })`,
   },
   {
     label: 'NULL element inside an array of records',
     text: { id: '1', hs: '{"(ok,\\"{NULL}\\")"}' },
     row: { id: 1, hs: [{ c: 'ok', cs: [null] }] },
-    rust: `id: CheckValue::Value(1), hs: CheckValue::Value(vec![Some(Holder { c: ${rustCode('ok')}, cs: Some(vec![${rustStrict(null)}]) })])`,
+    refused: rustStrict(null),
   },
   {
     label: 'valid array of records and another CHECK false',
     text: { id: '-1', hs: '{"(ok,{ok})"}' },
     row: { id: -1, hs: [{ c: 'ok', cs: ['ok'] }] },
     go: `Id: pgsid.KnownCheckValue(int32(-1)), Hs: pgsid.KnownCheckValue(elements([]Holder{{C: pgsid.NullFromPtr(ptr(Code("ok"))), Cs: array([]StrictCode{"ok"})}}))`,
-    rust: `id: CheckValue::Value(-1), hs: CheckValue::Value(vec![Some(Holder { c: ${rustCode('ok')}, cs: Some(vec![${rustStrict('ok')}]) })])`,
+    rust: `id: CheckValue::Value(-1), hs: CheckValue::Value(PgArray::new(vec![Some(Holder { c: ${rustCode('ok')}, cs: Some(words(vec![${rustStrict('ok')}])) })]).unwrap())`,
   },
   {
     label: 'range bound rounded by the modifier, then failing the domain CHECK',
@@ -209,37 +211,38 @@ const readings: {
   table?: string
   text: Record<string, string>
   parameter: string
-  rust: string
+  rust?: string
+  refused?: string
 }[] = [
   {
     label: 'parameter element too long',
     text: { codes: '{abcd}' },
     parameter: 'codes',
-    rust: `CheckValue::Value(&vec![${rustCode('abcd')}])`,
+    rust: `CheckValue::Value(&words::<_, 1>(vec![${rustCode('abcd')}]))`,
   },
   {
     label: 'parameter element failing the domain CHECK',
     text: { codes: '{bad}' },
     parameter: 'codes',
-    rust: `CheckValue::Value(&vec![${rustCode('bad')}])`,
+    rust: `CheckValue::Value(&words::<_, 1>(vec![${rustCode('bad')}]))`,
   },
   {
     label: 'parameter NULL element of a NOT NULL domain',
     text: { stricts: '{NULL}' },
     parameter: 'stricts',
-    rust: `CheckValue::Value(&vec![${rustStrict(null)}])`,
+    refused: rustStrict(null),
   },
   {
     label: 'parameter element too long for the domain beneath',
     text: { stricts: '{abcd}' },
     parameter: 'stricts',
-    rust: `CheckValue::Value(&vec![${rustStrict('abcd')}])`,
+    rust: `CheckValue::Value(&words::<_, 1>(vec![${rustStrict('abcd')}]))`,
   },
   {
     label: 'valid parameter',
     text: { codes: '{ok}' },
     parameter: 'codes',
-    rust: `CheckValue::Value(&vec![${rustCode('ok')}])`,
+    rust: `CheckValue::Value(&words::<_, 1>(vec![${rustCode('ok')}]))`,
   },
   {
     label: 'parameter of a modifier domain too long',
@@ -820,22 +823,28 @@ ${queryCases.map(([name, params]) => `\t\t{${JSON.stringify(name)}, InsertWritte
         return match[1]!
       }
       const lines = [
+        ...[...cases, ...readings]
+          .filter((item) => item.refused)
+          .map((item) => `    refused(${JSON.stringify(item.label)}, vec![${item.refused}]);`),
         ...cases
           .filter((item) => item.rust)
           .map(
             (item) =>
               `    show(${JSON.stringify(item.label)}, ${typeName(item.table ?? 'coded')}CheckInput { ${item.rust}, ..Default::default() }.validate());`,
           ),
-        ...readings.map(
-          (item) =>
-            `    show_reading(${JSON.stringify(item.label)}, db::pgsid::parameters::${reader(item.parameter)}(declared_settings(), ${JSON.stringify(item.parameter)}, ${item.rust}));`,
-        ),
+        ...readings
+          .filter((item) => item.rust)
+          .map(
+            (item) =>
+              `    show_reading(${JSON.stringify(item.label)}, db::pgsid::parameters::${reader(item.parameter)}(declared_settings(), ${JSON.stringify(item.parameter)}, ${item.rust}));`,
+          ),
       ]
       await writeFile(
         join(root, 'src/main.rs'),
         `mod db;
 
 use db::pgsid::*;
+use db::pgsid::array::{Depth, Nesting};
 use db::public::*;
 ${rustDeclaration({ serverEncoding: 'UTF8' })}
 // Each case's violation of a table's own CHECK, or its error's SQLSTATE and message: a domain
@@ -850,6 +859,17 @@ fn show(label: &str, result: Result<(), CheckError>) {
         }
         Err(error) => panic!("{error}"),
     }
+}
+
+fn words<T: TextElement, const D: usize>(list: <Depth<D> as Nesting>::List<T>) -> PgArray<T, D>
+where
+    Depth<D>: Nesting,
+{
+    PgArray::<T, D>::varchar(&declared_settings(), list).unwrap()
+}
+fn refused(label: &str, list: Vec<Option<StrictCode>>) {
+    let error = PgArray::<StrictCode, 1>::varchar(&declared_settings(), list).unwrap_err();
+    println!("case {label}: {} {}", error.code(), error.message());
 }
 
 // A parameter reader's outcome: read and passing, or the error the server raises reading it.
@@ -877,7 +897,7 @@ ${lines.join('\n')}
         throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
       })
       await expectShown(result.stdout, [
-        ...cases.filter((item) => item.rust),
+        ...cases.filter((item) => item.rust ?? item.refused),
         ...readings.map((item) => ({ ...item, text: { id: '1', ...item.text } })),
       ])
     },

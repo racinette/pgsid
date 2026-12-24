@@ -84,7 +84,7 @@ export function outlineRustSources(
 /** Generated items as the pruner reads them, each printed and with the names its tree reaches. */
 export function rustSourceItems(items: readonly RustItem[]): RustSourceItem[] {
   return items.map((item) => ({
-    name: item.kind === 'use' || item.kind === 'impl' ? null : item.name,
+    name: item.kind === 'use' || item.kind === 'impl' || item.kind === 'macro' ? null : item.name,
     text: printItem(item),
     names: rustItemNames(item),
   }))

@@ -56,21 +56,21 @@ async fn main() {
     tokio::spawn(connection);
     let client = db::pgsid::Client::connect(client, pgsid::Settings::default()).await.unwrap();
     let echo = q::EchoParams {
-        vs: Some(vec![Some(vector("b a:2 b:1")), None]),
+        vs: Some(::pgsid::PgArray::new(vec![Some(vector("b a:2 b:1")), None]).unwrap()),
         d: Some(Doc(vector("y x"))),
         s: Some(Searchable { v: Some(vector("c:3A")), q: Some(query("c & !d")) }),
-        qs: Some(vec![Some(query("a | b")), Some(query("x <-> y")), Some(query("é:*AB"))]),
+        qs: Some(::pgsid::PgArray::new(vec![Some(query("a | b")), Some(query("x <-> y")), Some(query("é:*AB"))]).unwrap()),
         v: Some(vector("fat cat")),
         q: Some(query("cat")),
     };
     let row = q::echo(&client, &echo).await.unwrap().unwrap();
-    assert_eq!(row.vs, Some(vec![Some(vector("'a':2 'b':1")), None]));
+    assert_eq!(row.vs, Some(::pgsid::PgArray::new(vec![Some(vector("'a':2 'b':1")), None]).unwrap()));
     assert_eq!(row.d, Some(vector("'x' 'y'")));
     same(row.s, Some(Searchable { v: Some(vector("'c':3A")), q: Some(query("'c' & !'d'")) }));
     // The client gives the values it reads its server's encoding, in a container too.
-    let terms = row.qs.as_ref().unwrap().last().unwrap().as_ref().unwrap();
+    let terms = row.qs.as_ref().unwrap().at([3]).unwrap();
     assert!(matches!(terms.root(), Some(pgsid::TsqueryNode::Term { text: "é", prefix: true, .. })));
-    same(row.qs, Some(vec![Some(query("'a' | 'b'")), Some(query("'x' <-> 'y'")), Some(query("'é':*AB"))]));
+    same(row.qs, Some(::pgsid::PgArray::new(vec![Some(query("'a' | 'b'")), Some(query("'x' <-> 'y'")), Some(query("'é':*AB"))]).unwrap()));
     assert_eq!(row.v, Some(vector("'cat' 'fat'")));
     same(row.q, Some(query("'cat'")));
     assert_eq!(row.hit, Some(true));

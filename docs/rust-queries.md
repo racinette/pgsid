@@ -68,9 +68,9 @@ A row a query returns, or a table's row, whose columns are built from a declared
 multirange is read by an async `from_row` that takes the client first,
 `from_row(&client, &row).await`, and looks the row's types up where the client's
 types lack them. One with a column that is or holds a text search vector or
-query, XML or a JSON document takes the client first too and reads the row at
-once, giving those values the client's server encoding, and a jsonb the default
-collation; `client.carried(value)` gives them to a value of SQL the client runs
+query, XML, a JSON document or an array of text takes the client first too and
+reads the row at once, giving those values the client's server encoding, a jsonb
+the default collation and an array of text its column's; `client.carried(value)` gives them to a value of SQL the client runs
 itself. Every other `from_row` takes the row alone and reads it at once. A row
 of SQL the client runs itself reads such a column through
 `client.read_column(&row, index).await`, which looks its type up likewise. A

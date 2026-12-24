@@ -550,8 +550,8 @@ fn main() {
     );
     show(
         KindsCheckInput {
-            codes: CheckValue::Value(vec![Some(Code("ab".to_owned()))]),
-            moods: CheckValue::Value(vec![Some(Mood::Calm)]),
+            codes: CheckValue::Value(PgArray::text(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some(Code("ab".to_owned()))]).unwrap()),
+            moods: CheckValue::Value(PgArray::new(vec![Some(Mood::Calm)]).unwrap()),
             n: CheckValue::Omitted,
         }
         .evaluate(),
@@ -708,7 +708,7 @@ const measuredRust = (rows: readonly Measured[]): string => {
     ({ a, label, marks, b, c }) => `    show(MeasuredCheckInput {
         a: ${given(a, (value) => `Tiny(Small(${value}))`)},
         label: ${given(label, (value) => `Tag(${JSON.stringify(value)}.to_owned())`)},
-        marks: ${given(marks, (value) => `vec![${value.map((mark) => `Some(Small(${mark}))`).join(', ')}]`)},
+        marks: ${given(marks, (value) => `PgArray::new(vec![${value.map((mark) => `Some(Small(${mark}))`).join(', ')}]).unwrap()`)},
         b: ${given(b, (value) => `Small(${value})`)},
         c: ${given(c, String)},
     }.evaluate());
