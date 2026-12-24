@@ -306,7 +306,7 @@ async fn main() {
     let full = Trips {
         rest: Some(Interval::INFINITY),
         spans: Some(PgArray::new(vec![Some(back), None, Some(Interval::NEG_INFINITY)]).unwrap()),
-        period: Some(Range::Bounds { lower: Bound::Included(back), upper: Bound::Excluded(span) }),
+        period: Some(Spanrange::new(Bound::Included(back), Bound::Excluded(span)).unwrap()),
         kept: Some(Brief(Interval::of(0, 30, 0))),
         leg: Some(Leg { span: Some(span), note: Some("slow".to_owned()) }),
         ..trip(501, span)

@@ -348,12 +348,13 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     })
   // Whether an element's value alone decides how it reads under given settings: a domain's checks may
   // read more, so an array of values that hold a domain's keeps nothing it was read as.
-  const readAlike = (type: string): boolean =>
-    !type.includes('domain:') &&
-    !compositeProfile(type) &&
-    [rangeTypeProfile(type), multirangeTypeProfile(type)].every(
-      (profile) => !profile || !subtypeDomain(profile),
-    )
+  const readAlike = (type: string): boolean => {
+    if (type.includes('domain:') || compositeProfile(type)) return false
+    const item = arrayLikeElementType(type)
+    if (item) return readAlike(item)
+    const profile = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
+    return !profile || (!subtypeDomain(profile) && readAlike(profile.elementType))
+  }
   /** A converter of an array of whichever dimension counts its type declares. */
   const array = (type: string, typeMod = -1): string | null =>
     define(`array\0${typeMod}\0${type}`, (name) => {
@@ -442,9 +443,9 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       const profile = rangeTypeProfile(type)!
       const domain = subtypeDomain(profile)
       const bound = element(domain ?? profile.elementType)
-      const subtype = publicType(domain ?? profile.elementType)
+      const parameter = publicType(type)
       const calls = rangeConstruction(profile, comparison, evaluator, struct)
-      if (!bound || !subtype || !calls) return null
+      if (!bound || !parameter || !calls) return null
       const empty = calls.empty
       const construct = calls.construct(
         rust.ident('lower'),
@@ -454,15 +455,16 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       return {
         kind: 'fn',
         name,
-        parameters: [
-          { pattern: rust.binding('value'), type: rust.ref(rustValues(context, 'Range', subtype)) },
-        ],
+        parameters: [{ pattern: rust.binding('value'), type: rust.ref(parameter) }],
         result: result(rust.path('RangeValue')),
         body: [
           rust.return(
             call(
               'range',
+              rustSettings(),
               rust.ident('value'),
+              rust.string(name),
+              rust.bool(readAlike(type)),
               converter(bound),
               { kind: 'closure', parameters: [], body: empty },
               {
@@ -483,25 +485,21 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     define(`multirange\0${type}`, (name) => {
       const profile = multirangeTypeProfile(type)!
       const span = range(profile.rangeType)
-      const rangeProfile = rangeTypeProfile(profile.rangeType)
-      const subtype =
-        rangeProfile && publicType(subtypeDomain(rangeProfile) ?? rangeProfile.elementType)
-      if (!span || !subtype) return null
+      const parameter = publicType(type)
+      if (!span || !parameter) return null
       return {
         kind: 'fn',
         name,
-        parameters: [
-          {
-            pattern: rust.binding('value'),
-            type: rust.ref(rustValues(context, 'Multirange', subtype)),
-          },
-        ],
+        parameters: [{ pattern: rust.binding('value'), type: rust.ref(parameter) }],
         result: result(rust.path('MultirangeValue')),
         body: [
           rust.return(
             call(
               'multirange',
+              rustSettings(),
               rust.ident('value'),
+              rust.string(name),
+              rust.bool(readAlike(type)),
               rust.string(profile.identity),
               converter(span),
               {

@@ -1,0 +1,22 @@
+/** The built-in types whose text the server reads by its settings, by their names in the catalog. */
+export const parsedUnderSettings: ReadonlySet<string> = new Set([
+  'aclitem',
+  'oid',
+  'xid',
+  'cid',
+  'xid8',
+  'jsonpath',
+  'json',
+  'jsonb',
+  'money',
+  'char',
+  'tid',
+  'oidvector',
+  'tsvector',
+  'tsquery',
+  'xml',
+  'bpchar',
+  'name',
+  'text',
+  'varchar',
+])

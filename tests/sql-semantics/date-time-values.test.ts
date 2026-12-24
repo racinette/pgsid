@@ -325,7 +325,7 @@ async fn main() {
     let day = |year, month, date| Date::new(year, month, date).unwrap();
     let clock = Time::new(9, 30, 0, 1).unwrap();
     let zoned = Timetz::new(9, 30, 0, 0, 19815).unwrap();
-    let quarter = Range::Bounds { lower: Bound::Included(day(2026, 1, 1)), upper: Bound::Excluded(day(2026, 4, 1)) };
+    let quarter = DateRange::new(Bound::Included(day(2026, 1, 1)), Bound::Excluded(day(2026, 4, 1))).unwrap();
     let full = Plans {
         until: Some(Date::INFINITY),
         clock: Some(clock),
@@ -334,7 +334,7 @@ async fn main() {
         clocks: Some(PgArray::new(vec![Some(Time::new(24, 0, 0, 0).unwrap()), None]).unwrap()),
         zones: Some(PgArray::new(vec![Some(zoned), None]).unwrap()),
         span: Some(quarter.clone()),
-        spans: Some(Multirange(vec![quarter])),
+        spans: Some(DateMultirange::new(vec![quarter])),
         office: Some(Workday(day(2026, 12, 21))),
         shift: Some(Shift { day: Some(day(2026, 12, 21)), opens: Some(clock), closes: Some(zoned) }),
         ..plan(501, day(2026, 12, 21))

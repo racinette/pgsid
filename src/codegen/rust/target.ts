@@ -11,6 +11,7 @@ import { renderRustQueryModule, rustDimensionUnions, rustParameterReads } from '
 import { GeneratedRustNameCollisionError } from './names.js'
 import { renderRustSchemaArtifacts } from './schema.js'
 import { UnsupportedRustTypeError } from './type-mapping.js'
+import { uncheckedRangeMessage, uncheckedRangeTypes } from '../shared/range-support.js'
 
 export interface CreateRustCodegenTargetOptions {
   baseDirectory: string
@@ -148,7 +149,12 @@ export function createRustCodegenTarget(
                       )
                     : undefined,
                 ).map((artifact) => ({ ...artifact, kind: 'schema' })),
-                diagnostics: [],
+                diagnostics: uncheckedRangeTypes(input.catalog).map((range) => ({
+                  code: 'unchecked-range-type',
+                  severity: 'info',
+                  queryId: '<schema>',
+                  message: uncheckedRangeMessage(range),
+                })),
               }
             } catch (cause) {
               if (cause instanceof GeneratedRustNameCollisionError)

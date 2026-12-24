@@ -101,16 +101,20 @@ refuses a value past the precision.
 
 ## Ranges
 
-A range is an enum of the empty range and a pair of bounds, each including or
-excluding its value or unbounded, as the standard library's bound type
-expresses them. A range keeps the bounds it was built with; the server stores,
-and reads back, its canonical form, so a range read again may differ from the
-one written while describing the same values. A multirange is the list of its
-ranges, which the server sorts and merges. tokio-postgres knows a multirange
-type a schema declares only by its name, without its subtype, so a value of one
-moves through the client, which looks the subtype up the first time its types
-lack it, wherever such a value is read or written (see
-[Rust queries](rust-queries.md#the-client)).
+A range is an immutable value whose type names its range type, so ranges of two
+types over one subtype do not mix. Each range type has an alias, the project's
+own in the module of its schema. A range is made from two bounds of the standard
+library, or read from its text, in the form the server stores: a range of
+integers or dates with its lower bound in it and its upper one not, and one that
+no value is in as the empty range. Bounds in the wrong order are refused with
+the server's SQLSTATE and message. A multirange holds its ranges sorted and
+joined. Equality, order, hash and key are the server's, and a range type whose
+order only the server has offers none of them.
+
+tokio-postgres knows a multirange type a schema declares only by its name,
+without its subtype, so a value of one moves through the client, which looks the
+subtype up the first time its types lack it, wherever such a value is read or
+written.
 
 ## Geometric shapes
 

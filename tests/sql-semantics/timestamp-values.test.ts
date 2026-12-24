@@ -355,15 +355,15 @@ async fn main() {
     let mut failures = 0;
     let seen = Timestamptz::parse("2026-12-20T10:11:12.5+05:30").unwrap();
     let local = Timestamp::new(-43, 3, 15, 1, 2, 3, 4).unwrap();
-    let span = Range::Bounds { lower: Bound::Included(seen), upper: Bound::Excluded(Timestamptz::INFINITY) };
+    let span = TstzRange::new(Bound::Included(seen), Bound::Excluded(Timestamptz::INFINITY)).unwrap();
     let full = Stays {
         closed: Some(Timestamptz::INFINITY),
         planned: Some(local),
         instants: Some(PgArray::new(vec![Some(seen), None, Some(Timestamptz::NEG_INFINITY)]).unwrap()),
         locals: Some(PgArray::new(vec![Some(local), None, Some(Timestamp::INFINITY)]).unwrap()),
         span: Some(span.clone()),
-        spans: Some(Multirange(vec![span])),
-        plan: Some(Range::Bounds { lower: Bound::Excluded(local), upper: Bound::Unbounded }),
+        spans: Some(TstzMultirange::new(vec![span])),
+        plan: Some(TsRange::new(Bound::Excluded(local), Bound::Unbounded).unwrap()),
         first: Some(Modern(seen)),
         visit: Some(Visit { seen: Some(seen), planned: Some(Timestamp::new(2026, 12, 20, 9, 30, 0, 1).unwrap()) }),
         ..stay(501, seen)

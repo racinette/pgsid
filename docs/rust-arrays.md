@@ -40,8 +40,7 @@ A second constructor takes the dimensions, each with its lower bound, and a flat
 vector, whose last dimension varies fastest. A third reads PostgreSQL's array
 syntax under the settings, each element by its type's own reader. It panics on a
 NULL without quotes where the settings do not say whether the session reads one
-as a NULL element. An array of composites, ranges or multiranges has no such
-constructor.
+as a NULL element. An array of composites has no such constructor.
 
 An array of text is made by constructors of its own, one for each text type,
 which take the settings. It holds the server's encoding and one collation for
@@ -65,8 +64,9 @@ An array read from a text column carries that column's collation. One computed
 by a query carries none, since the catalog does not tell it, and comparing it
 panics. So does comparing arrays of two encodings or of two collations other
 than the default, under a collation that is not deterministic, or in order under
-a collation whose order is not implemented. Composites, ranges and multiranges
-have no equality in an array yet, so arrays of them have only identity.
+a collation whose order is not implemented. Composites, and ranges
+whose order only the server has, have no equality in an array, so arrays of them
+have only identity.
 
 ## Sending and checking
 

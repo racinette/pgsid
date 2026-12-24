@@ -1,5 +1,7 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
+import { rangeSupport } from '../shared/range-support.js'
+import { parsedUnderSettings } from '../shared/settings-read.js'
 import { oidAliasTypes } from '../../catalog/oid-alias-constant-storage.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { isRustStd, printRustType, rust, type RustAttribute, type RustType } from './ast.js'
@@ -267,6 +269,26 @@ export const rustDeclaredType = (
 // null and no constraint of the relation narrows it.
 export const rustRowTypeModule = 'row_types'
 
+// The module that declares the markers of range types: the crate's holds those of PostgreSQL's own types, and
+// one inside a schema's module those of the schema's.
+export const rustRangeTypeModule = 'range_types'
+
+// The names the crate has for PostgreSQL's own range and multirange types.
+const builtinRanges: Readonly<Record<string, string>> = {
+  int4range: 'Int4Range',
+  int8range: 'Int8Range',
+  numrange: 'NumRange',
+  daterange: 'DateRange',
+  tsrange: 'TsRange',
+  tstzrange: 'TstzRange',
+  int4multirange: 'Int4Multirange',
+  int8multirange: 'Int8Multirange',
+  nummultirange: 'NumMultirange',
+  datemultirange: 'DateMultirange',
+  tsmultirange: 'TsMultirange',
+  tstzmultirange: 'TstzMultirange',
+}
+
 // The relations whose row types the schema modules declare; a sequence's is left out.
 export const rustRowTypeRelations = (catalog: CatalogSnapshot): (TableInfo | ViewInfo)[] => [
   ...catalog.tables.filter((table) => table.relkind !== 'S'),
@@ -374,10 +396,14 @@ export function resolveRustType(
     return held(rustRowType(found.schema, found.name, context))
   }
   if (relation) return rowType(relation)
-  const range = rangeSubtype(schema, name, catalog)
+  const range = rangeSupport(schema, name, catalog)
   if (range) {
-    const subtype = resolveRustType(range.subtype, catalog, context)
-    return rustValues(context, range.kind === 'range' ? 'Range' : 'Multirange', subtype)
+    // A range type over one that has no mapping has none either.
+    resolveRustType(range.subtype, catalog, context)
+    const type = isBuiltin
+      ? rustValues(context, builtinRanges[name]!)
+      : rustDeclaredType(schema!, name, context)
+    return range.unchecked !== null && type.kind === 'path' ? { ...type, unequal: true } : type
   }
   const alias = isBuiltin ? builtinName(name) : ''
   if (values[alias])
@@ -409,8 +435,8 @@ function rustArray(
     : type
 }
 
-// Whether an array of a type has no equality: where the type has none, and of a composite or a range,
-// whose elements the values do not compare.
+// Whether an array of a type has no equality: where the type has none, and of a composite, whose fields the
+// values do not compare.
 function unequalElement(
   pgType: string,
   catalog: CatalogSnapshot,
@@ -425,10 +451,16 @@ function unequalElement(
   return (
     composite !== undefined ||
     relation !== undefined ||
-    Boolean(rangeSubtype(schema, name, catalog)) ||
+    uncheckedRange({ schema, name }, catalog) ||
     (builtin && unequalValues.has(builtinName(name)))
   )
 }
+
+// Whether a type is a range or multirange type whose values have no operators.
+const uncheckedRange = (
+  { schema, name }: { schema?: string | undefined; name: string },
+  catalog: CatalogSnapshot,
+): boolean => (rangeSupport(schema, name, catalog)?.unchecked ?? null) !== null
 
 const textTypes: ReadonlySet<string> = new Set(['text', 'varchar', 'bpchar', 'name'])
 
@@ -454,12 +486,19 @@ export function rustTextType(
 }
 
 /** Whether a type is an array of text, or a domain over one, whose values have one collation. */
-export function rustTextArray(pgType: string, catalog: CatalogSnapshot, typeOid?: number): boolean {
+export const rustTextArray = (
+  pgType: string,
+  catalog: CatalogSnapshot,
+  typeOid?: number,
+): boolean => rustArrayText(pgType, catalog, typeOid) !== null
+
+// The text type an array type, or a domain over one, has elements of; null for any other.
+function rustArrayText(pgType: string, catalog: CatalogSnapshot, typeOid?: number): string | null {
   const seen = new Set<DomainInfo>()
   for (;;) {
-    if (pgType.endsWith('[]')) return rustTextType(pgType.slice(0, -2), catalog) !== null
+    if (pgType.endsWith('[]')) return rustTextType(pgType.slice(0, -2), catalog)
     const { domain } = namedType(pgType, catalog, typeOid)
-    if (!domain || seen.has(domain)) return false
+    if (!domain || seen.has(domain)) return null
     seen.add(domain)
     pgType = domain.baseTypeName
     typeOid = domain.baseTypeOid
@@ -540,8 +579,42 @@ export const rustDeclaredMultirangeReached = (
     typeOid,
   )
 
+// The text type the bounds of a range type or a multirange type are, or are arrays of; null for any other.
+export function rustTextRange(
+  schema: string | undefined,
+  name: string,
+  catalog: CatalogSnapshot,
+): string | null {
+  const subtype = rangeSubtype(schema, name, catalog)?.subtype
+  return subtype === undefined
+    ? null
+    : (rustTextType(subtype, catalog) ?? rustArrayText(subtype, catalog))
+}
+
+/** Whether no setting changes how the text of a value of a type is read, as far as its type tells. */
+export function rustTextSettled(
+  pgType: string,
+  catalog: CatalogSnapshot,
+  seen: ReadonlySet<string> = new Set(),
+): boolean {
+  // Whether NULL without quotes is a NULL element is a setting's.
+  if (pgType.endsWith('[]')) return false
+  if (seen.has(pgType)) return true
+  const inner = new Set([...seen, pgType])
+  const { schema, name, builtin, domain, enumeration, composite, relation } = namedType(
+    pgType,
+    catalog,
+  )
+  if (enumeration) return true
+  if (domain) return !domain.checks.length && rustTextSettled(domain.baseTypeName, catalog, inner)
+  if (composite || relation) return false
+  const range = rangeSubtype(schema, name, catalog)
+  if (range) return rustTextSettled(range.subtype, catalog, inner)
+  return builtin && !parsedUnderSettings.has(builtinName(name))
+}
+
 // The values that carry settings of the server, which the client gives as it reads them; an array of
-// text does too.
+// text does too, and a range of either.
 const carryingValues: ReadonlySet<string> = new Set([
   'tsvector',
   'tsquery',
@@ -561,7 +634,9 @@ export const rustEncodedReached = (
   typeReached(
     pgType,
     catalog,
-    ({ name, builtin }) => builtin && carryingValues.has(builtinName(name)),
+    ({ schema, name, builtin }) =>
+      (builtin && carryingValues.has(builtinName(name))) ||
+      rustTextRange(schema, name, catalog) !== null,
     typeOid,
     (element) => rustTextType(element, catalog) !== null,
   )
@@ -583,7 +658,9 @@ const unequalReached = (pgType: string, catalog: CatalogSnapshot, typeOid?: numb
   typeReached(
     pgType,
     catalog,
-    ({ name, builtin }) => builtin && unequalValues.has(builtinName(name)),
+    ({ schema, name, builtin }) =>
+      (builtin && unequalValues.has(builtinName(name))) ||
+      uncheckedRange({ schema, name }, catalog),
     typeOid,
     (element) => unequalElement(element, catalog),
   )

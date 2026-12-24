@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::ops::Bound;
 
 use postgres_types::{Kind, Type};
 
@@ -14,7 +13,7 @@ use super::settings::XmlOption;
 use super::{setting_arguments, text_arguments, text_values, unanswered, unwrap, wrap};
 use super::{
     Aclitem, Bit, Box as PgBox, Char, Cid, Cidr, Circle, Collation, Date, Inet, Int2vector, Interval, Json, Jsonb, Jsonpath,
-    Line, Lseg, Macaddr, Macaddr8, Money, Multirange, Numeric, Oid, Oidvector, Path, PgLsn, PgSnapshot, Point, Polygon, Range,
+    Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Oidvector, Path, PgLsn, PgSnapshot, Point, Polygon,
     Refcursor, Regclass, Regcollation, Regconfig, Regdictionary, Regnamespace, Regoper, Regoperator, Regproc, Regprocedure,
     Regrole, Regtype, Settings, SqlError, Tid, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, TxidSnapshot, Uuid,
     Varbit, Xid, Xid8, Xml,
@@ -64,11 +63,12 @@ pub(crate) fn name_cut(settings: &Settings, value: &str) -> Option<String> {
     (cut != value).then_some(cut)
 }
 
-/// How two elements of text are compared: whether the spaces that end them count for nothing, and the
-/// collation.
+/// How two elements of text are compared: the function of the server that compares them, whether the
+/// spaces that end them count for nothing, and the collation.
 #[doc(hidden)]
 #[derive(Clone, Copy)]
 pub struct Compared<'a> {
+    pub(crate) function: &'a str,
     pub(crate) padded: bool,
     pub(crate) collation: &'a Collation,
 }
@@ -101,6 +101,9 @@ pub trait Element: Sized {
     fn own_text() -> Option<(TextKind, Collation)> {
         None
     }
+    /// Gives a value of text a shorter string, as a name the server cuts has.
+    #[doc(hidden)]
+    fn cut(&mut self, _: String) {}
 }
 /// An element type whose arrays are made without settings: each but text.
 pub trait PlainElement: Element {}
@@ -111,9 +114,6 @@ pub trait TextElement: Element {
     fn declared_text() -> Option<(TextKind, Collation)>;
     #[doc(hidden)]
     fn string(&self) -> Cow<'_, str>;
-    /// Gives an element a shorter string, as a name the server cuts has.
-    #[doc(hidden)]
-    fn cut(&mut self, string: String);
 }
 /// An element type with PostgreSQL's equality.
 pub trait EqualElement: Element {
@@ -325,6 +325,9 @@ impl Element for String {
     fn own_text() -> Option<(TextKind, Collation)> {
         Some((TextKind::Text, Collation::DEFAULT))
     }
+    fn cut(&mut self, string: String) {
+        *self = string;
+    }
 }
 impl TextElement for String {
     fn declared_text() -> Option<(TextKind, Collation)> {
@@ -332,9 +335,6 @@ impl TextElement for String {
     }
     fn string(&self) -> Cow<'_, str> {
         Cow::Borrowed(self)
-    }
-    fn cut(&mut self, string: String) {
-        *self = string;
     }
 }
 
@@ -439,7 +439,7 @@ impl EqualElement for String {
 impl OrderedElement for String {
     fn compare_element(&self, other: &Self, under: Option<Compared<'_>>) -> Ordering {
         if let Some(under) = under {
-            text_arguments::order("btarraycmp", under.collation);
+            text_arguments::order(under.function, under.collation);
         }
         let compare = if padded(under) {
             operations::sql__pg_catalog__bpcharcmp__b8vl
@@ -574,6 +574,9 @@ impl<D: Declared> Element for D {
     fn own_text() -> Option<(TextKind, Collation)> {
         D::text()
     }
+    fn cut(&mut self, string: String) {
+        self.cut_declared(string);
+    }
 }
 impl<D: Declared<Base: PlainElement>> PlainElement for D {}
 impl<D: Declared<Base: TextElement>> TextElement for D {
@@ -585,9 +588,6 @@ impl<D: Declared<Base: TextElement>> TextElement for D {
             Cow::Borrowed(base) => base.string(),
             Cow::Owned(base) => Cow::Owned(base.string().into_owned()),
         }
-    }
-    fn cut(&mut self, string: String) {
-        self.cut_declared(string);
     }
 }
 impl<D: Declared<Base: EqualElement>> EqualElement for D {
@@ -662,7 +662,7 @@ impl ParsedElement for EnumLabel {
 
 // A part of a composite or a bound of a range as either is printed, in quotes where one of `special` or
 // a space is in it.
-fn part(text: String, special: &[char]) -> String {
+pub(crate) fn part(text: String, special: &[char]) -> String {
     let needed = text.is_empty()
         || text.contains(|character: char| {
             matches!(character, '"' | '\\' | '(' | ')' | ',' | ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
@@ -690,65 +690,6 @@ pub fn identical_fields<T: Element>(left: &Option<T>, right: &Option<T>) -> bool
     match (left, right) {
         (Some(left), Some(right)) => left.is_identical_element(right),
         _ => left.is_none() && right.is_none(),
-    }
-}
-
-impl<T: Element> PlainElement for Range<T> {}
-impl<T: Element> Element for Range<T> {
-    const CARRIES: bool = T::CARRIES;
-    fn element_text(&self) -> String {
-        let Range::Bounds { lower, upper } = self else { return "empty".to_owned() };
-        let text = |value: &T| part(value.element_text(), &['[', ']']);
-        let lower = match lower {
-            Bound::Included(value) => format!("[{}", text(value)),
-            Bound::Excluded(value) => format!("({}", text(value)),
-            Bound::Unbounded => "(".to_owned(),
-        };
-        let upper = match upper {
-            Bound::Included(value) => format!("{}]", text(value)),
-            Bound::Excluded(value) => format!("{})", text(value)),
-            Bound::Unbounded => ")".to_owned(),
-        };
-        format!("{lower},{upper}")
-    }
-    fn is_identical_element(&self, other: &Self) -> bool {
-        let same = |left: &Bound<T>, right: &Bound<T>| match (left, right) {
-            (Bound::Included(left), Bound::Included(right)) | (Bound::Excluded(left), Bound::Excluded(right)) => {
-                left.is_identical_element(right)
-            }
-            (Bound::Unbounded, Bound::Unbounded) => true,
-            _ => false,
-        };
-        match (self, other) {
-            (Range::Empty, Range::Empty) => true,
-            (Range::Bounds { lower, upper }, Range::Bounds { lower: other_lower, upper: other_upper }) => {
-                same(lower, other_lower) && same(upper, other_upper)
-            }
-            _ => false,
-        }
-    }
-    fn carry(&mut self, settings: &Settings) {
-        if let Range::Bounds { lower, upper } = self {
-            for bound in [lower, upper] {
-                if let Bound::Included(value) | Bound::Excluded(value) = bound {
-                    value.carry(settings);
-                }
-            }
-        }
-    }
-}
-impl<T: Element> PlainElement for Multirange<T> {}
-impl<T: Element> Element for Multirange<T> {
-    const CARRIES: bool = T::CARRIES;
-    fn element_text(&self) -> String {
-        let ranges: Vec<String> = self.0.iter().map(Element::element_text).collect();
-        format!("{{{}}}", ranges.join(","))
-    }
-    fn is_identical_element(&self, other: &Self) -> bool {
-        self.0.len() == other.0.len() && self.0.iter().zip(&other.0).all(|(left, right)| left.is_identical_element(right))
-    }
-    fn carry(&mut self, settings: &Settings) {
-        self.0.iter_mut().for_each(|range| range.carry(settings));
     }
 }
 

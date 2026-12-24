@@ -81,7 +81,8 @@ looks a prepared statement's types up and `client.parameter(&value)` sends a
 value with the client's types, for SQL run through the wrapped client.
 
 ```rust
-use db::pgsid::{Client, Multirange, TypeCache};
+use db::pgsid::{Client, TypeCache};
+use db::public::{Floatmultirange, Spans};
 
 // One connection, with types of its own.
 let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await?;
@@ -109,9 +110,9 @@ transaction.rollback().await?;
 // SQL run directly, sending and reading a declared multirange, and a table's
 // row holding one.
 let rows = client.query("SELECT $1::floatmultirange AS f", &[&spans]).await?;
-let back: Multirange<f64> = client.read_column(&rows[0], "f").await?;
+let back: Floatmultirange = client.read_column(&rows[0], "f").await?;
 let rows = client.query("SELECT id, f FROM spans", &[]).await?;
-let span = db::public::Spans::from_row(&client, &rows[0]).await?;
+let span = Spans::from_row(&client, &rows[0]).await?;
 ```
 
 ## Checks before sending

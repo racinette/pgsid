@@ -525,7 +525,7 @@ const cases: [string, Parameter[]][] = [
     'Span',
     [
       {
-        rust: 'Some(db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Included(5), upper: db::pgsid::Bound::Included(1) })',
+        rust: 'Some(received_range(Type::INT4_RANGE, &reversed()))',
       },
     ],
   ],
@@ -533,7 +533,7 @@ const cases: [string, Parameter[]][] = [
     'Span',
     [
       {
-        rust: 'Some(db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Excluded(2147483647), upper: db::pgsid::Bound::Unbounded })',
+        rust: 'Some(received_range(Type::INT4_RANGE, &span(16, &[&2147483647i32.to_be_bytes()])))',
       },
     ],
   ],
@@ -548,7 +548,7 @@ const cases: [string, Parameter[]][] = [
     'MoodSpan',
     [
       {
-        rust: 'Some(db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Included(db::public::Mood::Loud), upper: db::pgsid::Bound::Included(db::public::Mood::Calm) })',
+        rust: 'Some(received_range(declared("moodrange", Kind::Range(Type::TEXT)), &span(6, &[b"loud", b"calm"])))',
       },
     ],
   ],
@@ -557,7 +557,7 @@ const cases: [string, Parameter[]][] = [
     'PositiveSpan',
     [
       {
-        rust: 'Some(db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Included(db::public::PositiveFloat(-1.0)), upper: db::pgsid::Bound::Unbounded })',
+        rust: 'db::public::Positiverange::new(db::pgsid::Bound::Included(db::public::PositiveFloat(-1.0)), db::pgsid::Bound::Unbounded).ok()',
       },
     ],
   ],
@@ -569,7 +569,7 @@ const cases: [string, Parameter[]][] = [
     'Multi',
     [
       {
-        rust: 'Some(db::pgsid::Multirange(vec![db::pgsid::Range::Empty, db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Included(3), upper: db::pgsid::Bound::Included(1) }]))',
+        rust: 'Some(received_range(Type::INT4MULTI_RANGE, &spans(&[&[1], &reversed()])))',
       },
     ],
   ],
@@ -770,7 +770,7 @@ mod queries {
 
 use db::pgsid::{Client, ExpressionError, CarriesSettings, QueryError};
 use expressions::values as e;
-use postgres_types::{FromSqlOwned, ToSql};
+use postgres_types::{FromSqlOwned, Kind, ToSql, Type};
 use queries::values as q;
 
 // The comparisons run their SQL directly, through the client, which looks up the multirange the
@@ -824,6 +824,25 @@ fn received<V: FromSqlOwned + CarriesSettings>(texts: &[Option<&str>]) -> Option
     }
     let value = V::from_sql(&tokio_postgres::types::Type::TEXT_ARRAY, &raw).unwrap();
     Some(pgsid::server_encoding::carried(&pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() }, value))
+}
+
+// A range or multirange as a server would send it, of bounds no constructor takes.
+fn received_range<V: FromSqlOwned>(ty: Type, raw: &[u8]) -> V {
+    V::from_sql(&ty, raw).unwrap()
+}
+fn declared(name: &str, kind: Kind) -> Type {
+    Type::new(name.to_owned(), 90_000, kind, "public".to_owned())
+}
+fn span(flags: u8, bounds: &[&[u8]]) -> Vec<u8> {
+    let sized = bounds.iter().flat_map(|bound| [&(bound.len() as i32).to_be_bytes(), *bound].concat());
+    std::iter::once(flags).chain(sized).collect()
+}
+fn reversed() -> Vec<u8> {
+    span(6, &[&5i32.to_be_bytes(), &1i32.to_be_bytes()])
+}
+fn spans(ranges: &[&[u8]]) -> Vec<u8> {
+    let sized = ranges.iter().flat_map(|range| [&(range.len() as i32).to_be_bytes(), *range].concat());
+    (ranges.len() as i32).to_be_bytes().into_iter().chain(sized).collect()
 }
 
 async fn compare<V: FromSqlOwned + std::fmt::Debug>(

@@ -1059,45 +1059,54 @@ pub fn array<A: ::pgsid::array::AnyArray>(
 }
 
 /// A range's bounds go through the subtype's input, then the evaluator's range constructor orders
-/// and canonicalizes them as range input does.
-pub fn range<T>(
-    value: &::pgsid::Range<T>,
-    bound: impl Fn(Option<&T>) -> Result<ArrayElement, Fault>,
+/// and canonicalizes them as range input does. The range keeps its form as an array does.
+pub fn range<R: ::pgsid::range::AnyRange>(
+    settings: &::pgsid::Settings,
+    value: &R,
+    name: &'static str,
+    kept: bool,
+    bound: impl Fn(Option<&R::Bound>) -> Result<ArrayElement, Fault>,
     empty: impl FnOnce() -> RangeValue,
     construct: impl FnOnce(ArrayElement, ArrayElement, TextValue) -> RangeValue,
 ) -> Result<RangeValue, Fault> {
-    let (lower, upper) = match value {
-        ::pgsid::Range::Empty => return Ok(empty()),
-        ::pgsid::Range::Bounds { lower, upper } => (lower, upper),
-    };
     let mut parts = parts();
-    let mut read = |end: &std::ops::Bound<T>| match end {
-        std::ops::Bound::Unbounded => ArrayElement::Null,
-        std::ops::Bound::Included(value) | std::ops::Bound::Excluded(value) => part(&mut parts, bound(Some(value))),
-    };
-    let (lower_element, upper_element) = (read(lower), read(upper));
-    let flags = format!(
-        "{}{}",
-        if matches!(lower, std::ops::Bound::Included(_)) { "[" } else { "(" },
-        if matches!(upper, std::ops::Bound::Included(_)) { "]" } else { ")" },
-    );
-    parts_read(&parts, || construct(lower_element, upper_element, make_text_value(&flags)))
+    let read = value.held().form((module_path!(), name), Some(settings), |bounds| {
+        let Some((lower, upper)) = bounds else { return (empty(), kept) };
+        let mut read = |end: &std::ops::Bound<R::Bound>| match end {
+            std::ops::Bound::Unbounded => ArrayElement::Null,
+            std::ops::Bound::Included(value) | std::ops::Bound::Excluded(value) => part(&mut parts, bound(Some(value))),
+        };
+        let (lower_element, upper_element) = (read(lower), read(upper));
+        let flags = format!(
+            "{}{}",
+            if matches!(lower, std::ops::Bound::Included(_)) { "[" } else { "(" },
+            if matches!(upper, std::ops::Bound::Included(_)) { "]" } else { ")" },
+        );
+        (construct(lower_element, upper_element, make_text_value(&flags)), kept && parts.fault.is_none())
+    });
+    parts_read(&parts, || read)
 }
 
 /// The evaluator's multirange constructor sorts, drops empty ranges and merges as multirange input
 /// does.
-pub fn multirange<T>(
-    value: &::pgsid::Multirange<T>,
+pub fn multirange<M: ::pgsid::range::AnyMultirange>(
+    settings: &::pgsid::Settings,
+    value: &M,
+    name: &'static str,
+    kept: bool,
     range_type: &str,
-    span: impl Fn(&::pgsid::Range<T>) -> Result<RangeValue, Fault>,
+    span: impl Fn(&M::Range) -> Result<RangeValue, Fault>,
     construct: impl FnOnce(ArrayValue) -> MultirangeValue,
 ) -> Result<MultirangeValue, Fault> {
-    let mut members = make_array_arguments(range_type, 42);
     let mut parts = parts();
-    for item in value.0.iter() {
-        members = append_array_argument(members, part(&mut parts, span(item).map(array_element_from_range)));
-    }
-    parts_read(&parts, || construct(finish_array_constructor(members)))
+    let read = value.held().form((module_path!(), name), Some(settings), |ranges| {
+        let mut members = make_array_arguments(range_type, 42);
+        for item in ranges {
+            members = append_array_argument(members, part(&mut parts, span(item).map(array_element_from_range)));
+        }
+        (construct(finish_array_constructor(members)), kept && parts.fault.is_none())
+    });
+    parts_read(&parts, || read)
 }
 
 const NOT_NULL_VIOLATION: u32 = 3505682;

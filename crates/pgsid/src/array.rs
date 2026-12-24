@@ -12,12 +12,13 @@ use postgres_types::{to_sql_checked, FromSql, IsNull, Kind, ToSql, Type};
 
 use super::check::refusal;
 use super::element::{
-    kind_of, name_cut, Compared, Element, EqualElement, OrderedElement, ParsedElement, PlainElement, TextElement, TextKind,
+    kind_of, Compared, Element, EqualElement, OrderedElement, ParsedElement, PlainElement, TextElement, TextKind,
 };
 use super::evaluator::checkruntime::{self as runtime, ArrayElement, ArrayValue, BoolValue, Int4Value, TextValue};
-use super::server_encoding::{of_settings, same, CarriesSettings};
+use super::held::{carried_part, checked_text, CarriedText, Form, Received};
+use super::server_encoding::{same, CarriesSettings};
 use super::text_arguments::derived_collation;
-use super::{unanswered, Collation, ServerEncoding, Settings, SqlError};
+use super::{unanswered, Collation, Settings, SqlError};
 
 // What a project's own arrays name of the crates this one is built on.
 #[doc(hidden)]
@@ -127,46 +128,17 @@ struct Parts<T> {
     elements: Vec<Option<T>>,
 }
 
-// What an array of text carries once for all its elements: which of the text types they are, the
-// server's encoding, and the collation where it is known.
-#[derive(Clone)]
-struct CarriedText {
-    kind: TextKind,
-    encoding: Option<ServerEncoding>,
-    collation: Option<Collation>,
-}
-
-// The array the server sent, of which the parts are made when first needed.
-struct Received<T> {
-    element: Type,
-    bytes: Vec<u8>,
-    read: fn(&Type, Option<&[u8]>) -> Result<Option<T>, BoxError>,
-}
-impl<T> Clone for Received<T> {
-    fn clone(&self) -> Self {
-        Self { element: self.element.clone(), bytes: self.bytes.clone(), read: self.read }
-    }
-}
-
-// The evaluator's form of an array, what made it, and the settings it was made under.
-#[derive(Clone)]
-struct Form {
-    maker: (&'static str, &'static str),
-    settings: Option<Settings>,
-    value: ArrayValue,
-}
-
 /// An array of any number of dimensions, for generated code.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct Held<T> {
-    received: Option<Received<T>>,
+    received: Option<Received<Option<T>>>,
     count: usize,
     parts: OnceLock<Parts<T>>,
     text: Option<CarriedText>,
     // The settings the elements carry a part of, where the client gave them.
     carried: Option<Box<Settings>>,
-    form: OnceLock<Box<Form>>,
+    form: Form<ArrayValue>,
 }
 
 /// An array type, of one dimension count or of several, for generated code.
@@ -227,7 +199,7 @@ impl<T: Element> Held<T> {
             parts: OnceLock::from(parts),
             text,
             carried: None,
-            form: OnceLock::new(),
+            form: Form::new(),
         }
     }
 
@@ -256,7 +228,7 @@ impl<T: Element> Held<T> {
         self.parts.get_or_init(|| {
             let received = self.received.as_ref().expect("an array is made or received");
             let mut parts = read_parts(received).unwrap_or_else(|error| {
-                panic!("pgsid: the server sent a malformed {}[]: {error}", received.element.name())
+                panic!("pgsid: the server sent a malformed {}[]: {error}", received.item.name())
             });
             if let Some(settings) = &self.carried {
                 parts.elements.iter_mut().flatten().for_each(|item| item.carry(settings));
@@ -284,16 +256,7 @@ impl<T: Element> Held<T> {
         settings: Option<&Settings>,
         make: impl FnOnce() -> (ArrayValue, bool),
     ) -> ArrayValue {
-        if let Some(form) = self.form.get() {
-            if form.maker == maker && form.settings.as_ref() == settings {
-                return form.value.clone();
-            }
-        }
-        let (value, kept) = make();
-        if kept {
-            let _ = self.form.set(Box::new(Form { maker, settings: settings.cloned(), value: value.clone() }));
-        }
-        value
+        self.form.get(maker, settings, make)
     }
 
     /// PostgreSQL's array syntax over the text of each present element, which `item` gives as it is
@@ -356,7 +319,7 @@ impl<T: Element> Held<T> {
     {
         let element = element(ty).ok_or("not an array type")?;
         if let Some(received) = &self.received {
-            if received.element.oid() == element.oid() {
+            if received.item.oid() == element.oid() {
                 out.put_slice(&received.bytes);
                 return Ok(IsNull::No);
             }
@@ -375,15 +338,20 @@ impl<T: Element> Held<T> {
         Ok(IsNull::No)
     }
 
-    // The collation, where the elements are text, that two arrays are compared under.
+    // The collation, where the elements are text, that two arrays are compared under: the one `given`, as
+    // the bounds of ranges are, or the arrays' own.
     #[track_caller]
-    fn compared_under<'a>(&'a self, other: &'a Self, function: &str) -> Option<Compared<'a>> {
-        let (Some(left), Some(right)) = (&self.text, &other.text) else { return None };
+    fn compared_under<'a>(&'a self, other: &'a Self, function: &'a str, given: Option<Compared<'a>>) -> Option<Compared<'a>> {
+        let (Some(left), Some(right)) = (&self.text, &other.text) else { return given };
         same(function, left.encoding, right.encoding);
-        let (Some(first), Some(second)) = (&left.collation, &right.collation) else {
-            unanswered(function, "The collation of an array the server sent is not known.", &[], None)
+        let (function, collation) = match (given, &left.collation, &right.collation) {
+            (Some(given), ..) => (given.function, given.collation),
+            (None, Some(first), Some(second)) => (
+                function,
+                derived_collation(function, "string comparison", [first, second]).expect("two collations have one"),
+            ),
+            _ => unanswered(function, "The collation of an array the server sent is not known.", &[], None),
         };
-        let collation = derived_collation(function, "string comparison", [first, second]).expect("two collations have one");
         if !collation.deterministic {
             let reason = format!(
                 "The collation \"{}\" is not deterministic, so its equality is not that of the characters.",
@@ -391,7 +359,7 @@ impl<T: Element> Held<T> {
             );
             unanswered(function, &reason, &[], None)
         }
-        Some(Compared { padded: left.kind == TextKind::Bpchar, collation })
+        Some(Compared { function, padded: left.kind == TextKind::Bpchar, collation })
     }
 }
 
@@ -440,8 +408,24 @@ impl<T: EqualElement> Held<T> {
     /// A string two arrays share exactly when they are equal.
     #[track_caller]
     pub fn key(&self) -> String {
-        let under = self.compared_under(self, "array_eq");
+        self.key_under(None)
+    }
+    #[track_caller]
+    fn key_under(&self, given: Option<Compared<'_>>) -> String {
+        let under = self.compared_under(self, "array_eq", given);
         self.text(|value| quoted(&value.element_key(under)))
+    }
+    #[track_caller]
+    fn equals(&self, other: &Self, given: Option<Compared<'_>>) -> bool {
+        let under = self.compared_under(other, "array_eq", given);
+        self.compared(other, "array_eq", true, |left, right| i32::from(!left.equals_element(right, under))).is_eq()
+    }
+}
+impl<T: OrderedElement> Held<T> {
+    #[track_caller]
+    fn order(&self, other: &Self, given: Option<Compared<'_>>) -> Ordering {
+        let under = self.compared_under(other, "btarraycmp", given);
+        self.compared(other, "btarraycmp", false, |left, right| left.compare_element(right, under) as i32)
     }
 }
 
@@ -450,8 +434,7 @@ impl<T: EqualElement> Held<T> {
 impl<T: EqualElement> PartialEq for Held<T> {
     #[track_caller]
     fn eq(&self, other: &Self) -> bool {
-        let under = self.compared_under(other, "array_eq");
-        self.compared(other, "array_eq", true, |left, right| i32::from(!left.equals_element(right, under))).is_eq()
+        self.equals(other, None)
     }
 }
 impl<T: EqualElement> Eq for Held<T> {}
@@ -469,8 +452,7 @@ impl<T: OrderedElement> PartialOrd for Held<T> {
 impl<T: OrderedElement> Ord for Held<T> {
     #[track_caller]
     fn cmp(&self, other: &Self) -> Ordering {
-        let under = self.compared_under(other, "btarraycmp");
-        self.compared(other, "btarraycmp", false, |left, right| left.compare_element(right, under) as i32)
+        self.order(other, None)
     }
 }
 
@@ -478,7 +460,7 @@ fn evaluated(dimensions: &[ArrayDimension]) -> Vec<runtime::ArrayDimension> {
     dimensions.iter().map(|&ArrayDimension { lower, length }| runtime::ArrayDimension { lower, length }).collect()
 }
 
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for character in text.chars() {
@@ -543,7 +525,7 @@ pub fn dimension_count(raw: &[u8]) -> Result<usize, BoxError> {
 
 // The binary format is the dimension count, a NULL flag and the element type, each dimension's length
 // and lower bound, then each element's length and bytes, -1 for NULL.
-fn read_parts<T>(Received { element, bytes, read }: &Received<T>) -> Result<Parts<T>, BoxError> {
+fn read_parts<T>(Received { item: element, bytes, read }: &Received<Option<T>>) -> Result<Parts<T>, BoxError> {
     let count = dimension_count(bytes)?;
     let mut raw = bytes.get(12..).ok_or("its header is cut short")?;
     if raw.len() / 8 < count {
@@ -706,7 +688,7 @@ impl<T: Element, const D: usize> PgArray<T, D> {
                 None,
             )
         };
-        let carried = T::own_text().map(|(kind, collation)| carried_text(settings, kind, &collation));
+        let carried = T::own_text().map(|(kind, collation)| CarriedText::of_settings(kind.name(), settings, kind, &collation));
         let mut elements: Vec<Option<T>> = Vec::new();
         for index in 0.. {
             if !runtime::array_text_has_event(&plan, Int4Value::Value(index)) {
@@ -784,32 +766,18 @@ impl<T: PlainElement> TryFrom<Vec<T>> for PgArray<T, 1> {
     }
 }
 
+// The elements of an array of text made here.
 #[track_caller]
-fn carried_text(settings: &Settings, kind: TextKind, collation: &Collation) -> CarriedText {
-    let Some(encoding) = settings.server_encoding else {
-        unanswered(kind.name(), "The server's encoding is not known.", &["serverEncoding"], None)
-    };
-    CarriedText { kind, encoding: Some(encoding), collation: Some(collation.within(settings)) }
-}
-
-// The elements of an array of text made here, which the server's encoding must hold.
-#[track_caller]
-fn checked_text<T: TextElement>(
+fn checked_elements<T: TextElement>(
     settings: &Settings,
     kind: TextKind,
     collation: Option<&Collation>,
     elements: &mut [Option<T>],
 ) -> Result<Option<CarriedText>, SqlError> {
     let (kind, own) = T::declared_text().unwrap_or((kind, kind.default_collation()));
-    let carried = carried_text(settings, kind, collation.unwrap_or(&own));
+    let carried = CarriedText::of_settings(kind.name(), settings, kind, collation.unwrap_or(&own));
     for element in elements.iter_mut().flatten() {
-        of_settings(kind.name(), settings, &element.string())?;
-        if kind == TextKind::Name {
-            let cut = name_cut(settings, &element.string());
-            if let Some(cut) = cut {
-                element.cut(cut);
-            }
-        }
+        checked_text(kind.name(), settings, kind, element)?;
     }
     Ok(Some(carried))
 }
@@ -829,7 +797,7 @@ macro_rules! text_constructors {
             where
                 Depth<D>: Nesting,
             {
-                Self::nested(settings, list, |elements| checked_text(settings, TextKind::$kind, None, elements))
+                Self::nested(settings, list, |elements| checked_elements(settings, TextKind::$kind, None, elements))
             }
             #[doc = concat!("The array of `", $sql, "` of nested vectors, with the collation given.")]
             #[track_caller]
@@ -841,7 +809,7 @@ macro_rules! text_constructors {
             where
                 Depth<D>: Nesting,
             {
-                Self::nested(settings, list, |elements| checked_text(settings, TextKind::$kind, Some(collation), elements))
+                Self::nested(settings, list, |elements| checked_elements(settings, TextKind::$kind, Some(collation), elements))
             }
             #[doc = concat!("The array of `", $sql, "` of its dimensions and its elements in a flat vector.")]
             #[track_caller]
@@ -851,7 +819,7 @@ macro_rules! text_constructors {
                 mut elements: Vec<Option<T>>,
             ) -> Result<Self, SqlError> {
                 Self::declared(dimensions.len())?;
-                let text = checked_text(settings, TextKind::$kind, None, &mut elements)?;
+                let text = checked_elements(settings, TextKind::$kind, None, &mut elements)?;
                 Held::build(settings, dimensions, elements, text).map(Self::made)
             }
             #[doc = concat!("As the constructor of `", $sql, "` of dimensions, with the collation given.")]
@@ -863,7 +831,7 @@ macro_rules! text_constructors {
                 collation: &Collation,
             ) -> Result<Self, SqlError> {
                 Self::declared(dimensions.len())?;
-                let text = checked_text(settings, TextKind::$kind, Some(collation), &mut elements)?;
+                let text = checked_elements(settings, TextKind::$kind, Some(collation), &mut elements)?;
                 Held::build(settings, dimensions, elements, text).map(Self::made)
             })*
         }
@@ -930,21 +898,12 @@ impl<T: Element> Held<T> {
     /// Gives what the settings have to an array of text, or to each element that carries it.
     pub fn carry_settings(&mut self, settings: &Settings) {
         if let Some(text) = &mut self.text {
-            text.encoding = text.encoding.or(settings.server_encoding);
-            text.collation = text.collation.take().map(|collation| collation.within(settings));
+            text.carry(settings);
         } else if T::CARRIES {
             if let Some(parts) = self.parts.get_mut() {
                 parts.elements.iter_mut().flatten().for_each(|item| item.carry(settings));
             } else if self.carried.is_none() {
-                // What an element carries of the settings, without the rest.
-                self.carried = Some(Box::new(Settings {
-                    server_encoding: settings.server_encoding,
-                    default_collation: settings.default_collation,
-                    default_ctype: settings.default_ctype,
-                    regex_character_profile: settings.regex_character_profile.clone(),
-                    max_identifier_bytes: settings.max_identifier_bytes,
-                    ..Settings::default()
-                }));
+                self.carried = Some(carried_part(settings));
             }
         }
     }
@@ -975,7 +934,7 @@ impl<'a, T: Element + for<'x> FromSql<'x>, const D: usize> FromSql<'a> for PgArr
         }
         Ok(Self::made(Held {
             received: Some(Received {
-                element: element.clone(),
+                item: element.clone(),
                 bytes: raw.to_vec(),
                 read: |ty, raw| Option::<T>::from_sql_nullable(ty, raw),
             }),
@@ -983,7 +942,7 @@ impl<'a, T: Element + for<'x> FromSql<'x>, const D: usize> FromSql<'a> for PgArr
             parts: OnceLock::new(),
             text: T::own_text().map(|_| CarriedText { kind: kind_of(element), encoding: None, collation: None }),
             carried: None,
-            form: OnceLock::new(),
+            form: Form::new(),
         }))
     }
     fn accepts(ty: &Type) -> bool {
@@ -1016,16 +975,16 @@ impl<T: Element, const D: usize> Element for PgArray<T, D> {
 }
 impl<T: Element, const D: usize> PlainElement for PgArray<T, D> {}
 impl<T: EqualElement, const D: usize> EqualElement for PgArray<T, D> {
-    fn equals_element(&self, other: &Self, _: Option<Compared<'_>>) -> bool {
-        self == other
+    fn equals_element(&self, other: &Self, under: Option<Compared<'_>>) -> bool {
+        self.held.equals(&other.held, under)
     }
-    fn element_key(&self, _: Option<Compared<'_>>) -> String {
-        self.key()
+    fn element_key(&self, under: Option<Compared<'_>>) -> String {
+        self.held.key_under(under)
     }
 }
 impl<T: OrderedElement, const D: usize> OrderedElement for PgArray<T, D> {
-    fn compare_element(&self, other: &Self, _: Option<Compared<'_>>) -> Ordering {
-        self.cmp(other)
+    fn compare_element(&self, other: &Self, under: Option<Compared<'_>>) -> Ordering {
+        self.held.order(&other.held, under)
     }
 }
 impl<T: ParsedElement, const D: usize> ParsedElement for PgArray<T, D> {

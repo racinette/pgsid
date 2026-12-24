@@ -24,10 +24,10 @@ mod queries {
 }
 
 use db::pgsid::{
-    Array1Or2, ArrayDimension, ArrayNulls, Bound, Box as PgBox, Client, Int2vector, Json, Jsonb, Multirange, Numeric, Date, Aclitem,
-    OrderedElement, ParsedElement, PgArray, Point, Range, Settings, SqlError, Regclass,
+    Array1Or2, ArrayDimension, ArrayNulls, Bound, Box as PgBox, Client, Int2vector, Int4Multirange, Int4Range, Json, Jsonb, Numeric, Date, Aclitem,
+    OrderedElement, ParsedElement, PgArray, Point, Settings, SqlError, Regclass,
 };
-use db::public::{Corner, Digit, Grids, Held, Label, Level, Little, Pair, Positive, Size, Tags, Things};
+use db::public::{Corner, Digit, Grids, Held, Label, Level, Little, Pair, Positive, Size, Span, Tags, Things};
 use queries::arrays::{bound, grid, regrid, BoundParams, GridParams, RegridParams};
 
 type Failures = Vec<String>;
@@ -135,14 +135,14 @@ async fn things(failures: &mut Failures, client: &Client<Db>, settings: &Setting
         ),
         spans: Some(
             PgArray::new(vec![
-                Some(Range::Bounds { lower: Bound::Included(numeric("1.5")), upper: Bound::Excluded(numeric("3")) }),
-                Some(Range::Empty),
+                Some(Span::new(Bound::Included(numeric("1.5")), Bound::Excluded(numeric("3"))).unwrap()),
+                Some(Span::EMPTY),
                 None,
             ])
             .unwrap(),
         ),
         multi: Some(
-            PgArray::new(vec![Some(Multirange(vec![Range::Bounds { lower: Bound::Included(1), upper: Bound::Excluded(2) }])), Some(Multirange(vec![]))])
+            PgArray::new(vec![Some(Int4Multirange::new(vec![Int4Range::new(Bound::Included(1), Bound::Excluded(2)).unwrap()])), Some(Int4Multirange::new(vec![]))])
                 .unwrap(),
         ),
         names: Some(PgArray::name(settings, vec![Some("n".repeat(70)), None]).unwrap()),
@@ -253,6 +253,11 @@ async fn elements(failures: &mut Failures, client: &Client<Db>, settings: &Setti
     ordered::<Positive>(failures, client, settings, "positive", &["{1}", "{2}", "{1,2}", "[0:0]={1}"]).await;
     ordered::<Label>(failures, client, settings, "label", &["{a}", "{B}", "{é}"]).await;
     ordered::<Numeric>(failures, client, settings, "numeric", &["{1.0}", "{1.00}", "{1.0,2}", "{NaN}", "{NULL}", "{}"]).await;
+    for text in ["{\\"[2,1)\\"}", "{\\"[1,2\\"}", "{\\"[ 1.50,2)\\",empty,NULL}"] {
+        refused::<Span>(failures, client, settings, "span", text).await;
+    }
+    ordered::<Span>(failures, client, settings, "span", &["{\\"[1.0,2)\\"}", "{\\"[1,2.0)\\"}", "{\\"(1,2)\\"}", "{empty}", "{\\"(,2)\\"}", "{NULL}"]).await;
+    ordered::<Int4Multirange>(failures, client, settings, "int4multirange", &["{\\"{[1,2)}\\"}", "{\\"{[1,1]}\\"}", "{\\"{}\\"}", "{\\"{[1,2),[5,6)}\\"}"]).await;
     // A type without a binary form is refused by its name, in an array of any.
     let ty = |sql: &str| format!("SELECT $1::{sql}[]");
     let name = PgArray::<_, 1>::new(vec![Some(Regclass::from_name("grids"))]).unwrap();

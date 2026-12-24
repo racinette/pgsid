@@ -44,12 +44,12 @@ mod queries {
 use std::ops::Bound;
 
 use pgsid::Settings;
-use db::pgsid::{Client, Multirange, Range, TypeCache};
-use db::public::{CalmSpans, Mood, Spanned, Spans};
+use db::pgsid::{Client, TypeCache};
+use db::public::{CalmSpans, Floatmultirange, Floatrange, Mood, Moodmultirange, Moodrange, Spanned, Spans};
 use queries::spans as q;
 
-fn span(lower: Bound<f64>, upper: Bound<f64>) -> Range<f64> {
-    Range::Bounds { lower, upper }
+fn span(lower: Bound<f64>, upper: Bound<f64>) -> Floatrange {
+    Floatrange::new(lower, upper).unwrap()
 }
 
 async fn connect(url: &str) -> tokio_postgres::Client {
@@ -66,21 +66,21 @@ async fn phase(client: &tokio_postgres::Client, name: &str) {
 #[tokio::main]
 async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
-    let f = Multirange(vec![
+    let f = Floatmultirange::new(vec![
         span(Bound::Included(5.5), Bound::Excluded(8.0)),
         span(Bound::Unbounded, Bound::Included(1.0)),
         span(Bound::Included(7.0), Bound::Included(9.0)),
-        Range::Empty,
+        Floatrange::EMPTY,
     ]);
-    let sorted = Multirange(vec![
+    let sorted = Floatmultirange::new(vec![
         span(Bound::Unbounded, Bound::Included(1.0)),
         span(Bound::Included(5.5), Bound::Included(9.0)),
     ]);
-    let m = Multirange(vec![Range::Bounds { lower: Bound::Included(Mood::Calm), upper: Bound::Excluded(Mood::Wild) }]);
+    let m = Moodmultirange::new(vec![Moodrange::new(Bound::Included(Mood::Calm), Bound::Excluded(Mood::Wild)).unwrap()]);
     let echo = q::EchoParams {
         f: Some(f.clone()),
         m: Some(m.clone()),
-        fs: Some(::pgsid::PgArray::new(vec![Some(f.clone()), None, Some(Multirange(vec![]))]).unwrap()),
+        fs: Some(::pgsid::PgArray::new(vec![Some(f.clone()), None, Some(Floatmultirange::new(vec![]))]).unwrap()),
         s: Some(Spanned { f: Some(f.clone()), label: Some("x".to_owned()) }),
         d: Some(CalmSpans(f.clone())),
     };
@@ -88,7 +88,7 @@ async fn main() {
         assert_eq!(row.f, Some(sorted.clone()));
         assert_eq!(row.ft.as_deref(), Some("{(,1],[5.5,9]}"));
         assert_eq!(row.m, Some(m.clone()));
-        assert_eq!(row.fs.map(|fs| fs.to_list()), Some(vec![Some(sorted.clone()), None, Some(Multirange(vec![]))]));
+        assert_eq!(row.fs.map(|fs| fs.to_list()), Some(vec![Some(sorted.clone()), None, Some(Floatmultirange::new(vec![]))]));
         assert_eq!(row.s, Some(Spanned { f: Some(sorted.clone()), label: Some("x".to_owned()) }));
         assert_eq!(row.d, Some(sorted.clone()));
         assert_eq!(row.dt.as_deref(), Some("{(,1],[5.5,9]}"));
@@ -109,7 +109,7 @@ async fn main() {
     q::keep(&savepoint, &q::KeepParams { id: 3, f: Some(f.clone()), m: None }).await.unwrap();
     assert_eq!(q::kept(&savepoint).await.unwrap().len(), 2);
     savepoint.rollback().await.unwrap();
-    q::keep(&transaction, &q::KeepParams { id: 2, f: None, m: Some(Multirange(vec![])) }).await.unwrap();
+    q::keep(&transaction, &q::KeepParams { id: 2, f: None, m: Some(Moodmultirange::new(vec![])) }).await.unwrap();
     transaction.commit().await.unwrap();
 
     // Another connection given the same types looks nothing up, as a query or as a table's row.
@@ -121,7 +121,7 @@ async fn main() {
     let kept = q::kept(&second).await.unwrap();
     assert_eq!(kept.len(), 2);
     assert_eq!((kept[0].id, kept[0].f.clone(), kept[0].m.clone()), (1, Some(sorted.clone()), Some(m.clone())));
-    assert_eq!((kept[1].id, kept[1].f.clone(), kept[1].m.clone()), (2, None, Some(Multirange(vec![]))));
+    assert_eq!((kept[1].id, kept[1].f.clone(), kept[1].m.clone()), (2, None, Some(Moodmultirange::new(vec![]))));
     let rows = second.query("SELECT id, f, m FROM spans ORDER BY id", &[]).await.unwrap();
     let row = Spans::from_row(&second, &rows[0]).await.unwrap();
     assert_eq!((row.id, row.f, row.m), (1, Some(sorted.clone()), Some(m.clone())));
@@ -142,7 +142,7 @@ async fn main() {
     assert_eq!((row.id, row.f, row.m), (1, Some(sorted.clone()), Some(m.clone())));
     phase(&first, "again").await;
     let row = Spans::from_row(&fresh, &rows[1]).await.unwrap();
-    assert_eq!((row.id, row.f, row.m), (2, None, Some(Multirange(vec![]))));
+    assert_eq!((row.id, row.f, row.m), (2, None, Some(Moodmultirange::new(vec![]))));
 
     // SQL run directly through a client whose types have looked nothing up sends and returns
     // declared multiranges with no call but the query: the first statement looks its types up,
@@ -150,18 +150,18 @@ async fn main() {
     phase(&first, "query").await;
     let direct = Client::connect(first.get_ref(), Settings::default()).await.unwrap();
     let rows = direct.query("SELECT $1::floatmultirange AS f, $2::moodmultirange AS m", &[&f, &m]).await.unwrap();
-    let back: Multirange<f64> = direct.read_column(&rows[0], "f").await.unwrap();
+    let back: Floatmultirange = direct.read_column(&rows[0], "f").await.unwrap();
     assert_eq!(back, sorted.clone());
-    let back: Multirange<Mood> = direct.read_column(&rows[0], 1).await.unwrap();
+    let back: Moodmultirange = direct.read_column(&rows[0], 1).await.unwrap();
     assert_eq!(back, m.clone());
     phase(&first, "query again").await;
     let statement = direct.prepare("SELECT $1::floatmultirange[] AS fs").await.unwrap();
     let row = direct.query_one(&statement, &[&::pgsid::PgArray::<_, 1>::new(vec![Some(f.clone()), None]).unwrap()]).await.unwrap();
-    let back: ::pgsid::PgArray<Multirange<f64>, 1> = direct.read_column(&row, 0).await.unwrap();
+    let back: ::pgsid::PgArray<Floatmultirange, 1> = direct.read_column(&row, 0).await.unwrap();
     assert_eq!(back.to_list(), vec![Some(sorted.clone()), None]);
     assert_eq!(direct.execute("UPDATE spans SET f = $1 WHERE id = 2", &[&f]).await.unwrap(), 1);
     let row = direct.query_opt("SELECT f FROM spans WHERE id = 2", &[]).await.unwrap().unwrap();
-    let back: Multirange<f64> = direct.read_column(&row, 0).await.unwrap();
+    let back: Floatmultirange = direct.read_column(&row, 0).await.unwrap();
     assert_eq!(back, sorted.clone());
     println!("round trips");
 }

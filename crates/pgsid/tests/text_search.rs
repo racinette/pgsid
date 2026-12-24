@@ -1,8 +1,19 @@
 use std::collections::HashSet;
 
 use bytes::BytesMut;
-use pgsid::{Bound, CarriesSettings, Range, ServerEncoding, Settings, TsWeight, Tsquery, TsqueryNode, Tsvector};
+use pgsid::{
+    Bound, CarriesSettings, CheckedRangeType, Range, RangeType, ServerEncoding, Settings, TsWeight, Tsquery, TsqueryNode, Tsvector,
+};
 use postgres_types::{FromSql, ToSql, Type};
+
+// A range type a project has over tsvector.
+enum Vectors {}
+impl RangeType for Vectors {
+    type Bound = Tsvector;
+    const RANGE: (&'static str, &'static str) = ("public", "vectors");
+    const MULTIRANGE: (&'static str, &'static str) = ("public", "multivectors");
+}
+impl CheckedRangeType for Vectors {}
 
 fn settings(encoding: ServerEncoding) -> Settings {
     Settings { server_encoding: Some(encoding), ..Default::default() }
@@ -187,11 +198,12 @@ fn a_value_read_without_a_client_prints_and_waits_on_the_encoding() {
     // The encoding reaches a value wherever it lies, and never one that has an encoding.
     let raw = sent(&vector("é:1A"), &Type::TS_VECTOR);
     let read = || Tsvector::from_sql(&Type::TS_VECTOR, &raw).unwrap();
-    let mut held = vec![Some(Range::Bounds { lower: Bound::Included(read()), upper: Bound::Unbounded }), None];
+    let from = |lower| Range::<Tsvector, Vectors>::new(Bound::Included(lower), Bound::Unbounded).unwrap();
+    let mut held = vec![Some(from(read())), None];
     held.carry_settings(&settings(ServerEncoding::Utf8));
-    assert_eq!(held[0], Some(Range::Bounds { lower: Bound::Included(vector("é:1A")), upper: Bound::Unbounded }));
+    assert_eq!(held[0], Some(from(vector("é:1A"))));
     held.carry_settings(&settings(ServerEncoding::Latin1));
-    assert_eq!(held[0], Some(Range::Bounds { lower: Bound::Included(vector("é:1A")), upper: Bound::Unbounded }));
+    assert_eq!(held[0], Some(from(vector("é:1A"))));
     // ASCII text is held alike in every encoding.
     let raw = sent(&vector("a:1"), &Type::TS_VECTOR);
     assert_eq!(Tsvector::from_sql(&Type::TS_VECTOR, &raw).unwrap(), vector("a:1"));

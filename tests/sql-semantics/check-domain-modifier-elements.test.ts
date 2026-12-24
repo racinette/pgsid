@@ -171,7 +171,7 @@ const cases: Case[] = [
       },
     },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(num("4.96")), pgsid.Exclusive(num("6"))))`,
-    rust: `id: CheckValue::Value(1), span: CheckValue::Value(Range::Bounds { lower: Bound::Included(Amount(Numeric::parse("4.96").unwrap())), upper: Bound::Excluded(Amount(Numeric::parse("6").unwrap())) })`,
+    rust: `id: CheckValue::Value(1), span: CheckValue::Value(AmountRange::new(Bound::Included(Amount(Numeric::parse("4.96").unwrap())), Bound::Excluded(Amount(Numeric::parse("6").unwrap()))).unwrap())`,
   },
   {
     label: 'range bound beyond the modifier',
@@ -185,7 +185,7 @@ const cases: Case[] = [
       },
     },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(num("1000")), pgsid.Exclusive(num("2000"))))`,
-    rust: `id: CheckValue::Value(1), span: CheckValue::Value(Range::Bounds { lower: Bound::Included(Amount(Numeric::parse("1000").unwrap())), upper: Bound::Excluded(Amount(Numeric::parse("2000").unwrap())) })`,
+    rust: `id: CheckValue::Value(1), span: CheckValue::Value(AmountRange::new(Bound::Included(Amount(Numeric::parse("1000").unwrap())), Bound::Excluded(Amount(Numeric::parse("2000").unwrap()))).unwrap())`,
   },
   {
     label: 'column too long',

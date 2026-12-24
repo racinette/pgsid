@@ -32,7 +32,7 @@ CREATE TABLE task_holders (id integer PRIMARY KEY, held tasks, many tasks[]);
 // generated row, and written again to store the same.
 const main = `mod db;
 
-use db::pgsid::{Bound, Date, Interval, Json, Jsonb, Multirange, Range, Timestamp, Timestamptz};
+use db::pgsid::{Bound, Date, Interval, Json, Jsonb, Int4Multirange, Int4Range, Timestamp, Timestamptz, TstzRange};
 use db::public::{row_types, Mood, NestedPositive, Pair, Positive, Priority, TaskHolders, Tasks, TasksLevel, TasksStatus, Things};
 
 const COLUMNS: &str = "id, feeling, couple, amount, nested, instant, local, day, gap, span, stamps, many, doc, plain, items, words, flag";
@@ -88,12 +88,12 @@ async fn main() {
                 local: Some(local),
                 day: Some(day),
                 gap: Some(Interval::of(14, -3, 3_600_000_001)),
-                span: Some(Range::Bounds { lower: Bound::Excluded(1), upper: Bound::Included(9) }),
-                stamps: Some(Range::Bounds { lower: Bound::Included(Timestamptz::NEG_INFINITY), upper: Bound::Unbounded }),
-                many: Some(Multirange(vec![
-                    Range::Bounds { lower: Bound::Included(5), upper: Bound::Excluded(9) },
-                    Range::Bounds { lower: Bound::Included(1), upper: Bound::Excluded(6) },
-                    Range::Empty,
+                span: Some(Int4Range::new(Bound::Excluded(1), Bound::Included(9)).unwrap()),
+                stamps: Some(TstzRange::new(Bound::Included(Timestamptz::NEG_INFINITY), Bound::Unbounded).unwrap()),
+                many: Some(Int4Multirange::new(vec![
+                    Int4Range::new(Bound::Included(5), Bound::Excluded(9)).unwrap(),
+                    Int4Range::new(Bound::Included(1), Bound::Excluded(6)).unwrap(),
+                    Int4Range::EMPTY,
                 ])),
                 doc: Some(Jsonb::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "{\\"b\\": [1, 2.50], \\"a\\": null}").unwrap()),
                 plain: Some(Json::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "{\\"b\\":1,  \\"b\\":2}").unwrap()),
@@ -114,7 +114,7 @@ async fn main() {
                 id: 2,
                 feeling: None, couple: Some(Pair { left_side: None, label: None }), amount: None, nested: None,
                 instant: Some(Timestamptz::INFINITY), local: Some(Timestamp::NEG_INFINITY), day: Some(Date::INFINITY),
-                gap: Some(Interval::NEG_INFINITY), span: Some(Range::Empty), stamps: None, many: Some(Multirange(vec![])),
+                gap: Some(Interval::NEG_INFINITY), span: Some(Int4Range::EMPTY), stamps: None, many: Some(Int4Multirange::new(vec![])),
                 doc: Some(Jsonb::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "null").unwrap()), plain: None, items: Some(::pgsid::PgArray::new(vec![]).unwrap()), words: None, flag: false,
             },
             vec![
@@ -142,7 +142,7 @@ async fn main() {
     }
     // Reads are the server's canonical form, and a JSON null document is not SQL NULL.
     let back = read(&client, 1).await;
-    if back.span != Some(Range::Bounds { lower: Bound::Included(2), upper: Bound::Excluded(10) }) {
+    if back.span != Some(Int4Range::new(Bound::Included(2), Bound::Excluded(10)).unwrap()) {
         eprintln!("canonical span read as {:?}", back.span);
         failures += 1;
     }

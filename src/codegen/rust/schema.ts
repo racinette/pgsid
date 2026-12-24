@@ -35,7 +35,10 @@ import {
   rustDomainBase,
   rustRowTypeDeclared,
   rustRowTypeModule,
+  rustRangeTypeModule,
   rustRowTypeRelations,
+  rustTextRange,
+  rustTextSettled,
   rustProjectPath,
   rustRuntime,
   rustSchemaModule,
@@ -56,6 +59,7 @@ import {
   type ColumnCollation,
 } from '../shared/column-collations.js'
 import { domainMessageName } from '../shared/check-inputs.js'
+import { rangeSupport, type RangeSupport } from '../shared/range-support.js'
 import { generatorVersion } from '../shared/generator-version.js'
 import {
   planRustChecks,
@@ -486,38 +490,14 @@ function domainElement(
         body: [
           rust.expression(
             rust.call(
-              rust.expressionPath(...rustRuntime, 'TextElement', 'cut'),
+              rust.expressionPath(...rustRuntime, 'Element', 'cut'),
               { kind: 'unary', operator: '&mut ', operand: rust.field(rust.ident('self'), '0') },
               rust.ident('string'),
             ),
           ),
         ],
       })
-    functions.push({
-      kind: 'fn',
-      name: 'text',
-      parameters: [],
-      result: rust.option({
-        kind: 'tuple',
-        items: [runtimeType('element', 'TextKind'), runtimeType('Collation')],
-      }),
-      body: [
-        rust.return(
-          rust.call(rust.stdValue('Some'), {
-            kind: 'tuple',
-            items: [
-              rust.expressionPath(
-                ...rustRuntime,
-                'element',
-                'TextKind',
-                `${textType[0]!.toUpperCase()}${textType.slice(1)}`,
-              ),
-              collationValue(domainCollation(domain, catalog) ?? 'default', context),
-            ],
-          }),
-        ),
-      ],
-    })
+    functions.push(textFunction(textType, domainCollation(domain, catalog) ?? 'default', context))
   }
   return declaredImpl(rust.path(rustTypeName(domain.name)), {
     base,
@@ -626,6 +606,132 @@ function compositeElement(type: RustType, fields: readonly string[], carries: bo
     },
   ]
 }
+
+// The range types and multirange types the schema modules declare: a project's, each over a type that has a
+// mapping.
+const declaredRanges = (
+  catalog: CatalogSnapshot,
+): (RangeSupport['range'] & { of: RangeSupport })[] =>
+  catalog.rangeTypes.flatMap((range) => {
+    const of = rangeSupport(range.schema, range.name, catalog)
+    if (!of) return []
+    try {
+      resolveRustType(of.subtype, catalog, { depth: 0 })
+    } catch (cause) {
+      if (cause instanceof UnsupportedRustTypeError) return []
+      throw cause
+    }
+    return [of.range, of.multirange]
+      .filter(({ schema }) => schema !== 'pg_catalog')
+      .map((named) => ({ ...named, of }))
+  })
+
+// A range type's alias, or a multirange type's, of the crate's type over its subtype and its marker.
+function rangeAlias(
+  { schema, name, of }: ReturnType<typeof declaredRanges>[number],
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+): RustItem {
+  const kind = name === of.range.name && schema === of.range.schema ? 'Range' : 'Multirange'
+  const marker = [rustRangeTypeModule, rustTypeName(of.range.name)]
+  return {
+    kind: 'type',
+    name: rustTypeName(name),
+    visibility: 'pub',
+    doc:
+      `The ${kind.toLowerCase()} type ${schema}.${name}.` +
+      (of.unchecked === null ? '' : ` It is unchecked: ${of.unchecked}.`),
+    type: rust.generic(
+      [...rustRuntime, `${of.unchecked === null ? '' : 'Unchecked'}${kind}`],
+      resolveRustType(of.subtype, catalog, context),
+      of.range.schema === context.schema
+        ? rust.path(...marker)
+        : rust.path(
+            ...Array.from({ length: context.depth }, () => 'super'),
+            rustSchemaModule(of.range.schema, context),
+            ...marker,
+          ),
+    ),
+  }
+}
+
+// What tells a range type apart from every other, and what it is told of its bounds.
+function rangeMarker(
+  of: RangeSupport,
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+): RustItem[] {
+  const { schema, name } = of.range
+  const type = rust.path(rustTypeName(name))
+  const named = ({ schema, name }: RangeSupport['range']): RustExpression => ({
+    kind: 'tuple',
+    items: [rust.string(schema), rust.string(name)],
+  })
+  const marked = (trait: string): RustItem => ({
+    kind: 'impl',
+    trait: runtimeType(trait),
+    type,
+    items: [],
+  })
+  const nameType = runtimeType('range', 'TypeName')
+  return [
+    {
+      kind: 'enum',
+      name: rustTypeName(name),
+      visibility: 'pub',
+      doc: `Tells ranges of ${schema}.${name} from those of every other type.`,
+      variants: [],
+    },
+    {
+      kind: 'impl',
+      trait: runtimeType('RangeType'),
+      type,
+      items: [
+        { kind: 'type', name: 'Bound', type: resolveRustType(of.subtype, catalog, context) },
+        { kind: 'const', name: 'RANGE', type: nameType, value: named(of.range) },
+        { kind: 'const', name: 'MULTIRANGE', type: nameType, value: named(of.multirange) },
+        ...(of.collation === null
+          ? []
+          : [textFunction(rustTextRange(schema, name, catalog) ?? 'text', of.collation, context)]),
+      ],
+    },
+    marked(of.unchecked === null ? 'CheckedRangeType' : 'UncheckedRangeType'),
+    ...(of.collation === null && rustTextSettled(of.subtype, catalog)
+      ? [marked('PlainRangeType')]
+      : []),
+  ]
+}
+
+// A function giving the text type of a domain or of a range's bounds, and its collation.
+const textFunction = (
+  textType: string,
+  collation: ColumnCollation,
+  context: RustTypeContext,
+): RustFunction => ({
+  kind: 'fn',
+  name: 'text',
+  parameters: [],
+  result: rust.option({
+    kind: 'tuple',
+    items: [runtimeType('element', 'TextKind'), runtimeType('Collation')],
+  }),
+  body: [
+    rust.return(
+      rust.call(rust.stdValue('Some'), {
+        kind: 'tuple',
+        items: [
+          rust.expressionPath(
+            ...rustRuntime,
+            'element',
+            'TextKind',
+            `${textType[0]!.toUpperCase()}${textType.slice(1)}`,
+          ),
+          collationValue(collation, context),
+        ],
+      }),
+    ),
+  ],
+})
 
 // A type's name as the text of its refusals has it.
 const quotedName = (name: string): string =>
@@ -1971,6 +2077,7 @@ export function renderRustSchemaArtifacts(
   const rowTypes = rustRowTypeRelations(catalog).filter((relation) =>
     rustRowTypeDeclared(relation, catalog),
   )
+  const ranges = declaredRanges(catalog)
   const schemas = [
     ...new Set(
       [
@@ -1979,6 +2086,7 @@ export function renderRustSchemaArtifacts(
         ...catalog.domains,
         ...catalog.tables.filter((table) => table.relkind !== 'S'),
         ...rowTypes,
+        ...ranges,
       ].map((item) => item.schema),
     ),
   ].sort()
@@ -1999,6 +2107,12 @@ export function renderRustSchemaArtifacts(
     }
     // Each object's items, with the object they are generated from.
     const sourced: { source: string; items: RustItem[] }[] = [
+      ...ranges
+        .filter((item) => item.schema === schema)
+        .map((item) => ({
+          source: `range type ${item.schema}.${item.name}`,
+          items: [rangeAlias(item, catalog, context)],
+        })),
       ...catalog.enums
         .filter((item) => item.schema === schema)
         .map((item) => ({
@@ -2081,11 +2195,21 @@ export function renderRustSchemaArtifacts(
       schemaRowTypes.map((item) => ({ source: item.name, generated: rustTypeName(item.name) })),
       `row type in schema ${schema}`,
     )
-    // The row types' module is a level below the schema's, so it names every type by its path.
-    const rowContext: RustTypeContext = {
+    // A module within the schema's is a level below it, so it names every type by its path.
+    const innerContext: RustTypeContext = {
       depth: 2,
       modules,
     }
+    const markers = ranges.filter(
+      ({ of, name }) => of.range.schema === schema && of.range.name === name,
+    )
+    if (markers.length)
+      items.push({
+        kind: 'mod',
+        name: rustRangeTypeModule,
+        visibility: 'pub',
+        items: markers.flatMap(({ of }) => rangeMarker(of, catalog, innerContext)),
+      })
     if (schemaRowTypes.length)
       items.push({
         kind: 'mod',
@@ -2097,7 +2221,7 @@ export function renderRustSchemaArtifacts(
             item.name,
             item.columns,
             catalog,
-            rowContext,
+            innerContext,
             `The row type of ${schema}.${item.name}.`,
           ),
         ),

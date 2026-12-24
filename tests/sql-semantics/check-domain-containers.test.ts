@@ -248,7 +248,7 @@ const cases: Case[] = [
       },
     },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Span: pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3))))})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), span: CheckValue::Value(Range::Bounds { lower: Bound::Included(OddDom(0)), upper: Bound::Excluded(OddDom(3)) }), ..Default::default() }.validate()',
+    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), span: CheckValue::Value(OddRange::new(Bound::Included(OddDom(0)), Bound::Excluded(OddDom(3))).unwrap()), ..Default::default() }.validate()',
   },
   {
     label: 'domain multirange bound',
@@ -266,7 +266,7 @@ const cases: Case[] = [
       ],
     },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Spans: pgsid.KnownCheckValue(pgsid.Multirange[OddDom]{pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))})})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), spans: CheckValue::Value(Multirange(vec![Range::Bounds { lower: Bound::Included(OddDom(0)), upper: Bound::Excluded(OddDom(3)) }])), ..Default::default() }.validate()',
+    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), spans: CheckValue::Value(OddMultirange::new(vec![OddRange::new(Bound::Included(OddDom(0)), Bound::Excluded(OddDom(3))).unwrap()])), ..Default::default() }.validate()',
   },
   {
     label: 'domain column of a schema that needs quoting',

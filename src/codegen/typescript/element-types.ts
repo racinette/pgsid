@@ -4,6 +4,7 @@ import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import { domainCollation, type ColumnCollation } from '../shared/column-collations.js'
 import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
+import { parsedUnderSettings } from '../shared/settings-read.js'
 import { exportModifier, factory, printFile, propertyName } from './ast.js'
 import { typescriptValuesModule } from './runtime-package.js'
 import { typescriptBuiltinName, typescriptDomainBase } from './sql/codecs.js'
@@ -262,29 +263,6 @@ const partsOf = (type: Declared): readonly string[] =>
       : type.kind === 'enum'
         ? []
         : [type.subtype]
-
-// The types whose text the server reads by its settings.
-const parsedUnderSettings = new Set([
-  'aclitem',
-  'oid',
-  'xid',
-  'cid',
-  'xid8',
-  'jsonpath',
-  'json',
-  'jsonb',
-  'money',
-  'char',
-  'tid',
-  'oidvector',
-  'tsvector',
-  'tsquery',
-  'xml',
-  'bpchar',
-  'name',
-  'text',
-  'varchar',
-])
 
 const string = (text: string) => factory.createStringLiteral(text)
 const thunk = (body: ts.Expression): ts.ArrowFunction =>

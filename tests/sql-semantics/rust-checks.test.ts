@@ -164,15 +164,15 @@ async fn main() {
         grid: Some(PgArray::new(vec![vec![Some(1), Some(2)], vec![Some(3), Some(4)]]).unwrap()),
         either: Some(Array1Or2::D1(PgArray::new(vec![Some(1)]).unwrap())),
         pos: Some(PgArray::new(vec![Some(Positive(2)), None]).unwrap()),
-        span: Some(Range::Bounds { lower: Bound::Included(1), upper: Bound::Excluded(5) }),
-        days: Some(Range::Bounds { lower: Bound::Included(day(2020, 1, 1)), upper: Bound::Unbounded }),
-        many: Some(Multirange(vec![Range::Bounds { lower: Bound::Included(1), upper: Bound::Excluded(3) }])),
+        span: Some(Int4Range::new(Bound::Included(1), Bound::Excluded(5)).unwrap()),
+        days: Some(DateRange::new(Bound::Included(day(2020, 1, 1)), Bound::Unbounded).unwrap()),
+        many: Some(Int4Multirange::new(vec![Int4Range::new(Bound::Included(1), Bound::Excluded(3)).unwrap()])),
         couple: Some(pair(1, "abc", 1)),
         couples: Some(PgArray::new(vec![Some(pair(1, "a", 2)), None]).unwrap()),
         moods: Some(PgArray::new(vec![Some(Mood::Happy)]).unwrap()),
         vec: Some(::pgsid::Int2vector::new(vec![1, 2])),
         labels: Some(PgArray::varchar(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some("ab".to_owned()), None]).unwrap()),
-        ratios: Some(Range::Bounds { lower: Bound::Included(0.5), upper: Bound::Excluded(1.5) }),
+        ratios: Some(Floatrange::new(Bound::Included(0.5), Bound::Excluded(1.5)).unwrap()),
     };
     let containers: Vec<(&str, Boxes)> = vec![
         ("valid containers", full(1)),
@@ -180,12 +180,11 @@ async fn main() {
         ("empty array", Boxes { nums: Some(PgArray::new(vec![]).unwrap()), ..full(3) }),
         ("two dimensions declared either way", Boxes { either: Some(Array1Or2::D2(PgArray::new(vec![vec![Some(1)], vec![Some(2)], vec![Some(3)]]).unwrap())), ..full(4) }),
         ("domain element outside its CHECK", Boxes { pos: Some(PgArray::new(vec![Some(Positive(0))]).unwrap()), ..full(5) }),
-        ("empty range", Boxes { span: Some(Range::Bounds { lower: Bound::Included(3), upper: Bound::Excluded(3) }), ..full(6) }),
-        ("explicitly empty range", Boxes { span: Some(Range::Empty), ..full(7) }),
-        ("reversed range", Boxes { span: Some(Range::Bounds { lower: Bound::Included(5), upper: Bound::Included(1) }), ..full(8) }),
-        ("early days", Boxes { days: Some(Range::Bounds { lower: Bound::Excluded(day(1999, 12, 31)), upper: Bound::Unbounded }), ..full(9) }),
-        ("canonical lower bound", Boxes { days: Some(Range::Bounds { lower: Bound::Excluded(day(2000, 1, 1)), upper: Bound::Unbounded }), ..full(10) }),
-        ("empty multirange", Boxes { many: Some(Multirange(vec![Range::Empty])), ..full(11) }),
+        ("empty range", Boxes { span: Some(Int4Range::new(Bound::Included(3), Bound::Excluded(3)).unwrap()), ..full(6) }),
+        ("explicitly empty range", Boxes { span: Some(Int4Range::EMPTY), ..full(7) }),
+        ("early days", Boxes { days: Some(DateRange::new(Bound::Excluded(day(1999, 12, 31)), Bound::Unbounded).unwrap()), ..full(9) }),
+        ("canonical lower bound", Boxes { days: Some(DateRange::new(Bound::Excluded(day(2000, 1, 1)), Bound::Unbounded).unwrap()), ..full(10) }),
+        ("empty multirange", Boxes { many: Some(Int4Multirange::new(vec![Int4Range::EMPTY])), ..full(11) }),
         ("label beyond its length in a record", Boxes { couple: Some(pair(1, "abcd", 1)), ..full(12) }),
         ("domain field outside its CHECK", Boxes { couple: Some(pair(1, "a", 0)), ..full(13) }),
         ("non-positive record", Boxes { couple: Some(pair(0, "a", 1)), ..full(14) }),
@@ -196,9 +195,22 @@ async fn main() {
         ("vector from zero", Boxes { vec: Some(::pgsid::Int2vector::new(vec![0, 1])), ..full(19) }),
         ("element beyond its length", Boxes { labels: Some(PgArray::varchar(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some("abc".to_owned())]).unwrap()), ..full(20) }),
         ("element padded to its length", Boxes { labels: Some(PgArray::varchar(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some("ab  ".to_owned())]).unwrap()), ..full(21) }),
-        ("empty range of a declared type", Boxes { ratios: Some(Range::Bounds { lower: Bound::Included(1.5), upper: Bound::Excluded(1.5) }), ..full(22) }),
-        ("reversed range of a declared type", Boxes { ratios: Some(Range::Bounds { lower: Bound::Included(2.0), upper: Bound::Included(1.0) }), ..full(23) }),
+        ("empty range of a declared type", Boxes { ratios: Some(Floatrange::new(Bound::Included(1.5), Bound::Excluded(1.5)).unwrap()), ..full(22) }),
     ];
+    // A range whose bounds are reversed is refused as it is made, as the server refuses its text.
+    let refusals = [
+        ("SELECT '[5,1]'::int4range", Int4Range::new(Bound::Included(5), Bound::Included(1)).err()),
+        ("SELECT '[2,1]'::floatrange", Floatrange::new(Bound::Included(2.0), Bound::Included(1.0)).err()),
+    ];
+    for (sql, refused) in refusals {
+        let server = client.simple_query(sql).await.unwrap_err();
+        let server = server.as_db_error().map(|error| (error.code().code().to_owned(), error.message().to_owned()));
+        let refused = refused.map(|error| (error.code().to_owned(), error.message().to_owned()));
+        if refused != server {
+            eprintln!("{sql}: refused as {refused:?}, the server answered {server:?}");
+            failures += 1;
+        }
+    }
     for (name, row) in containers {
         let evaluations = BoxesCheckInput::from(&row).evaluate();
         if let Some(undecided) = evaluations.iter().find(|evaluation| matches!(evaluation.result, Err(CheckFailure::Database { .. } | CheckFailure::Unsupported { .. }))) {

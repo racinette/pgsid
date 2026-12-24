@@ -340,7 +340,7 @@ ${Object.entries(typedNulls)
     'Ok(PgArray({loud,NULL,calm}))',
     'Ok(Some(Loud))',
     'Ok(Some(Pair { left_side: Some(1), right_side: Some("x") }))',
-    'Ok(Some(Bounds { lower: Included(1.0), upper: Excluded(2.0) }))',
+    'Ok(Some(Range([1,2))))',
     'Ok(Some(PgArray({calm,NULL})))',
     'Ok(Some(PgArray({"(1,x)",NULL})))',
     'Ok(Some(PgArray({"[1,2)",NULL})))',

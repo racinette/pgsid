@@ -81,7 +81,7 @@ CREATE TABLE held (
         upper: { value: must(pg['varbit']!('11')), inclusive: false },
       }),
       go: 'pgsid.RangeOf(pgsid.Inclusive(pgsid.MustParseVarbit("")), pgsid.Exclusive(pgsid.MustParseVarbit("11")))',
-      rust: 'Range::Bounds { lower: Bound::Included(Varbit::parse("").unwrap()), upper: Bound::Excluded(Varbit::parse("11").unwrap()) }',
+      rust: 'Bitspan::new(Bound::Included(Varbit::parse("").unwrap()), Bound::Excluded(Varbit::parse("11").unwrap())).unwrap()',
     },
     kept: {
       typescript: (pg) => must(pg['varbit']!('01')),

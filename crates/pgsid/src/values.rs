@@ -13,6 +13,7 @@ pub mod element;
 mod error;
 mod expression;
 mod geometry;
+mod held;
 mod identifiers;
 mod internal_char;
 mod interval;
@@ -24,7 +25,8 @@ mod money;
 mod network;
 mod oid_aliases;
 mod positions;
-mod range;
+#[doc(hidden)]
+pub mod range;
 mod refcursor;
 #[doc(hidden)]
 pub mod server_encoding;
@@ -73,7 +75,12 @@ pub use network::{Cidr, Inet};
 pub use oid_aliases::OidAlias;
 pub use oid_aliases::{Regclass, Regcollation, Regconfig, Regdictionary, Regnamespace, Regoper, Regoperator, Regproc, Regprocedure, Regrole, Regtype};
 pub use positions::{PgLsn, Tid};
-pub use range::{Multirange, Range};
+pub use range::builtin as range_types;
+pub use range::{
+    CheckedRangeType, DateMultirange, DateRange, Int4Multirange, Int4Range, Int8Multirange, Int8Range, Multirange, NumMultirange, NumRange,
+    PlainRangeType, Range, RangeType, TsMultirange, TsRange, TstzMultirange, TstzRange, UncheckedMultirange, UncheckedRange,
+    UncheckedRangeType,
+};
 pub use refcursor::Refcursor;
 pub use server_encoding::CarriesSettings;
 pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IdentifierInput, IntervalStyle, LongBits, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};

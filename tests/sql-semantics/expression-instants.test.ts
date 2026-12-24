@@ -608,16 +608,16 @@ mod expressions {
 
 use db::public::{Brief, Moment};
 use expressions::spans::*;
-use pgsid::{Bound, Date, Interval, Multirange, Range, Settings, Timestamp, Timestamptz};
+use pgsid::{Bound, Date, Interval, Settings, Timestamp, Timestamptz, TstzMultirange, TstzRange};
 
 fn shown<T: std::fmt::Display>(value: Option<T>) -> String {
     value.map_or("null".to_owned(), |value| value.to_string())
 }
 
-fn period(value: Range<Timestamptz>) -> String {
-    match value {
-        Range::Bounds { lower: Bound::Included(lower), upper: Bound::Excluded(upper) } => format!("{lower} {upper}"),
-        other => format!("{other:?}"),
+fn period(value: &TstzRange) -> String {
+    match (value.lower(), value.upper()) {
+        (Bound::Included(lower), Bound::Excluded(upper)) => format!("{lower} {upper}"),
+        _ => format!("{value:?}"),
     }
 }
 
@@ -637,9 +637,9 @@ fn main() {
         println!("{}", shown(bounded(&settings, &BoundedParams { at: Some(Moment(at)) }).unwrap()));
         println!("{}", several(&SeveralParams { a: Some(far), b: Some(ancient) }).unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
         println!("{}", days(&DaysParams { days: Some(::pgsid::PgArray::new(vec![Some(day), None, Some(Date::INFINITY)]).unwrap()) }).unwrap().unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
-        println!("{}", period(self::period_of(at, far)));
-        let spans = Multirange(vec![Range::Bounds { lower: Bound::Included(ancient), upper: Bound::Excluded(at) }]);
-        println!("{}", periods(&PeriodsParams { spans: Some(spans) }).unwrap().unwrap().0.into_iter().map(period).collect::<Vec<_>>().join(" "));
+        println!("{}", period(&self::period_of(at, far)));
+        let spans = TstzMultirange::new(vec![TstzRange::new(Bound::Included(ancient), Bound::Excluded(at)).unwrap()]);
+        println!("{}", periods(&PeriodsParams { spans: Some(spans) }).unwrap().unwrap().ranges().iter().map(period).collect::<Vec<_>>().join(" "));
         let visit = visited(&settings, &VisitedParams { day: Some(day), local: Some(local), at: Some(at), note: Some("noted".to_owned()) }).unwrap();
         println!("{} {} {} {}", shown(visit.day), shown(visit.local), shown(visit.at), shown(visit.note));
         println!("{}", shown(self::lasting(&LastingParams { span: Some(lasting) }).unwrap()));
@@ -662,7 +662,7 @@ fn main() {
     assert_eq!(shown(started(&styled, &StartedParams { at: Some(at) }).unwrap()), ${JSON.stringify(started)});
 }
 
-fn period_of(a: Timestamptz, b: Timestamptz) -> Range<Timestamptz> {
+fn period_of(a: Timestamptz, b: Timestamptz) -> TstzRange {
     expressions::spans::period(&PeriodParams { a: Some(a), b: Some(b) }).unwrap().unwrap()
 }
 `,

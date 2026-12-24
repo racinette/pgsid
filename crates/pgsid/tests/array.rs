@@ -8,8 +8,8 @@ use bytes::BytesMut;
 use pgsid::array::DimensionError;
 use pgsid::element::{EnumLabel, TextKind};
 use pgsid::{
-    ArrayDimension, ArrayNulls, Box as PgBox, CarriesSettings, Collation, DefaultCollation, IdentifierInput, Jsonb, LongBits,
-    MaxIdentifierBytes, Numeric, Oid, PgArray, Point, Range, ServerEncoding, Settings, Tsvector, Uuid, Xml, XmlOption,
+    ArrayDimension, ArrayNulls, Box as PgBox, CarriesSettings, Collation, DefaultCollation, IdentifierInput, Int4Range, Jsonb,
+    LongBits, MaxIdentifierBytes, Numeric, Oid, PgArray, Point, ServerEncoding, Settings, Tsvector, Uuid, Xml, XmlOption,
 };
 use postgres_types::{FromSql, Kind, ToSql, Type};
 
@@ -216,10 +216,7 @@ fn prints_each_element_as_its_own_text() {
     }
     let array = texts(&["NULL", "a,b", "", "a b", "{", "q\"\\", "null", "é"]);
     assert_eq!(array.to_string(), r#"{"NULL","a,b","","a b","{","q\"\\","null",é}"#);
-    let ranges = PgArray::<Range<i32>, 1>::new(vec![
-        Some(Range::Bounds { lower: std::ops::Bound::Included(1), upper: std::ops::Bound::Unbounded }),
-        Some(Range::Empty),
-    ]);
+    let ranges = PgArray::<Int4Range, 1>::new(vec![Some(Int4Range::parse("[1,)").unwrap()), Some(Int4Range::EMPTY)]);
     assert_eq!(ranges.unwrap().to_string(), "{\"[1,)\",empty}");
     assert_eq!(serde_json::to_string(&ints(vec![Some(1)])).unwrap(), "\"{1}\"");
     assert_eq!(format!("{:?}", ints(vec![Some(1)])), "PgArray({1})");

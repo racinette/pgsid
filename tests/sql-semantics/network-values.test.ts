@@ -131,7 +131,7 @@ CREATE TABLE held (
         upper: { value: must(pg['inet']!('::1/64')), inclusive: false },
       }),
       go: 'pgsid.RangeOf(pgsid.Inclusive(pgsid.MustParseInet("10.0.0.1")), pgsid.Exclusive(pgsid.MustParseInet("::1/64")))',
-      rust: 'Range::Bounds { lower: Bound::Included(Inet::parse("10.0.0.1").unwrap()), upper: Bound::Excluded(Inet::parse("::1/64").unwrap()) }',
+      rust: 'Inetrange::new(Bound::Included(Inet::parse("10.0.0.1").unwrap()), Bound::Excluded(Inet::parse("::1/64").unwrap())).unwrap()',
     },
     kept: {
       typescript: (pg) => must(pg['inet']!('10.0.0.1')),

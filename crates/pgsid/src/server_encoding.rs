@@ -2,11 +2,9 @@
 //! default collation too, as an array of text has once for its elements. It comes from the settings a constructor is given, and from the client's where
 //! a row is read.
 
-use std::ops::Bound;
-
 use crate::evaluator::checkruntime::TextConversion;
 use crate::wrap::conversion;
-use crate::{unanswered, Collation, Multirange, Range, ServerEncoding, Settings, SqlError};
+use crate::{unanswered, Collation, ServerEncoding, Settings, SqlError};
 
 /// A value read from a row that carries the encoding of its server, such as a
 /// [`Tsvector`](crate::Tsvector), or holds values that do. A [`Jsonb`](crate::Jsonb) carries the
@@ -37,27 +35,6 @@ impl<T: CarriesSettings> CarriesSettings for Vec<T> {
         }
     }
 }
-impl<T: CarriesSettings> CarriesSettings for Bound<T> {
-    fn carry_settings(&mut self, settings: &Settings) {
-        if let Bound::Included(value) | Bound::Excluded(value) = self {
-            value.carry_settings(settings);
-        }
-    }
-}
-impl<T: CarriesSettings> CarriesSettings for Range<T> {
-    fn carry_settings(&mut self, settings: &Settings) {
-        if let Range::Bounds { lower, upper } = self {
-            lower.carry_settings(settings);
-            upper.carry_settings(settings);
-        }
-    }
-}
-impl<T: CarriesSettings> CarriesSettings for Multirange<T> {
-    fn carry_settings(&mut self, settings: &Settings) {
-        self.0.carry_settings(settings);
-    }
-}
-
 /// A value read from a server, with what it carries of the settings of that server.
 pub fn carried<T: CarriesSettings>(settings: &Settings, mut value: T) -> T {
     value.carry_settings(settings);
