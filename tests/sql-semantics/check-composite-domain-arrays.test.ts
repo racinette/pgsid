@@ -560,6 +560,9 @@ CREATE OPERATOR CLASS leaf_order_ops DEFAULT FOR TYPE leaf USING btree AS FUNCTI
         `CREATE TABLE gate_${name}(lhs text,rhs text,bypass bool,CHECK(CASE WHEN bypass THEN true ELSE ${sql} END))`,
       )
     await pg.exec('CREATE TABLE inputs(lhs text,rhs text,bypass bool)')
+    // The btree class has no equality operator. The session finds the record one only through
+    // the hash class, and only if it looked that class up before it first needed equality.
+    await pg.query('SELECT hash_array(ARRAY[ROW(1)::leaf::approved])')
     const catalog = await snapshotCatalog(pg),
       plans = Object.keys(forms).flatMap((name) => {
         const table = catalog.tables.find((t) => t.name === 'gate_' + name)!,
