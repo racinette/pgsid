@@ -11,6 +11,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arraysOf } from '../support/typescript-arrays.js'
+import { goArrays, goReceived } from '../support/go-arrays.js'
 
 // The server reads every parameter, in order, before the statement runs, and checks nothing of the
 // row before every one is read. Where the generated code cannot decide how the server reads a
@@ -343,6 +344,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-parameter-undecided/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-parameter-undecided/generated/go/schema/public"
@@ -351,20 +353,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
+${goArrays}
+${goReceived}
 
 type counting struct {
 	pgsidpgx.DBTX
@@ -474,9 +464,9 @@ const goClientUtf8Cases = `		{"text the server encoding decides", "INSERT INTO n
 		{"a domain element", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"ok", "1"}, tag(long)},
 			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]public.Word{"ok", "1"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
 		{"a domain element before refused bytes", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"1", "x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]public.Word{"1", "x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]public.Word{"1", "x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
 		{"refused bytes before a domain element", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"x\\x00", "1"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]public.Word{"x\\x00", "1"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]public.Word{"x\\x00", "1"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
 		{"passing domain elements", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"ok"}, pgsid.NullFromPtr(tag(long))},
 			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]public.Word{"ok"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
 		{"a domain field", "INSERT INTO notes (wd, a) VALUES ($1, $2)", []any{public.Worded{W: pgsid.NullFromPtr(word("1")), N: pgsid.NullFromPtr(&one)}, pgsid.NullFromPtr(tag(long))},
@@ -498,7 +488,7 @@ const goUndeclaredCases = `		{"a NUL", "INSERT INTO notes (c, a) VALUES ($1, $2)
 		{"a checked NUL", "INSERT INTO notes (b, a) VALUES ($1, $2)", []any{text("x\\x00"), pgsid.NullFromPtr(tag(long))},
 			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: pgsid.NullFromPtr(text("x\\x00")), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
 		{"an element's NUL", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]public.Word{"x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]public.Word{"x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
 		{"decided", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("ok"), tag(long)},
 			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: pgsid.NullFromPtr(text("ok")), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},`
 

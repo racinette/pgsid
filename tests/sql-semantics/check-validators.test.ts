@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
+import { goElements } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
 import { evaluating } from './check-evaluations.js'
 import { arrayOf } from '../support/typescript-arrays.js'
@@ -508,7 +509,7 @@ const goLedger = (row: Record<string, unknown>, input: boolean): string => {
     label: { base: 'string', pointer: true, value: (value) => JSON.stringify(value) },
     divisor: { base: 'int32', pointer: true, value: (value) => `int32(${String(value)})` },
     codes: {
-      base: '[]pgsid.Null[Code]',
+      base: 'pgsid.Array1[Code]',
       pointer: true,
       value: (value) =>
         `elements([]Code{${(value as string[]).map((code) => JSON.stringify(code)).join(', ')}})`,
@@ -544,14 +545,7 @@ import (
 	other "example.com/pgsid-check-validators/generated/go/schema/other"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
+${goElements}
 func ptr[T any](value T) *T { return &value }
 
 // A validation as the TypeScript validators give it, to compare the two as JSON.

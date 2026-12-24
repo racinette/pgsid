@@ -5,16 +5,25 @@ package public
 import pgsid "github.com/racinette/pgsid/go"
 
 type UserId int32
+
+func (UserId) Array_element() pgsid.ElementType {
+	return pgsid.DomainElement(func(value UserId) int32 {
+		return int32(value)
+	}, func(base int32) UserId {
+		return UserId(base)
+	}, pgsid.DomainParts[UserId]{Name: "user_id"})
+}
+
 type Arrays struct {
-	Id               int32                                          `db:"id"`
-	Ordinary         []pgsid.Null[int32]                            `db:"ordinary"`
-	Matrix           [][]pgsid.Null[int32]                          `db:"matrix"`
-	Cube             pgsid.Null[[][][]pgsid.Null[int32]]            `db:"cube"`
-	Flexible         pgsid.Array1Or2[pgsid.Null[int32]]             `db:"flexible"`
-	OptionalFlexible pgsid.Null[pgsid.Array1Or2[pgsid.Null[int32]]] `db:"optional_flexible"`
-	Owners           [][]pgsid.Null[UserId]                         `db:"owners"`
+	Id               int32                              `db:"id"`
+	Ordinary         pgsid.Array1[int32]                `db:"ordinary"`
+	Matrix           pgsid.Array2[int32]                `db:"matrix"`
+	Cube             pgsid.Null[pgsid.Array3[int32]]    `db:"cube"`
+	Flexible         pgsid.Array1Or2[int32]             `db:"flexible"`
+	OptionalFlexible pgsid.Null[pgsid.Array1Or2[int32]] `db:"optional_flexible"`
+	Owners           pgsid.Array2[UserId]               `db:"owners"`
 }
 type ArrayView struct {
-	Matrix   [][]pgsid.Null[int32]              `db:"matrix"`
-	Flexible pgsid.Array1Or2[pgsid.Null[int32]] `db:"flexible"`
+	Matrix   pgsid.Array2[int32]    `db:"matrix"`
+	Flexible pgsid.Array1Or2[int32] `db:"flexible"`
 }

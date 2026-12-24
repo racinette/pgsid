@@ -15,16 +15,16 @@ type GetArraysParams struct {
 	Id pgsid.Null[int32] `db:"id"`
 }
 type GetArraysRow struct {
-	Ordinary         []pgsid.Null[int32]                            `db:"ordinary"`
-	Matrix           [][]pgsid.Null[int32]                          `db:"matrix"`
-	Cube             pgsid.Null[[][][]pgsid.Null[int32]]            `db:"cube"`
-	Flexible         pgsid.Array1Or2[pgsid.Null[int32]]             `db:"flexible"`
-	OptionalFlexible pgsid.Null[pgsid.Array1Or2[pgsid.Null[int32]]] `db:"optional_flexible"`
-	Owners           [][]pgsid.Null[public.UserId]                  `db:"owners"`
+	Ordinary         pgsid.Array1[int32]                `db:"ordinary"`
+	Matrix           pgsid.Array2[int32]                `db:"matrix"`
+	Cube             pgsid.Null[pgsid.Array3[int32]]    `db:"cube"`
+	Flexible         pgsid.Array1Or2[int32]             `db:"flexible"`
+	OptionalFlexible pgsid.Null[pgsid.Array1Or2[int32]] `db:"optional_flexible"`
+	Owners           pgsid.Array2[public.UserId]        `db:"owners"`
 }
 
 func (q *Queries) GetArrays(ctx context.Context, params GetArraysParams) (GetArraysRow, error) {
 	var row GetArraysRow
-	err := q.db.QueryRow(ctx, GetArraysSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(&row.Ordinary, pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.Matrix, nil, []int{2}, "sql.codegen.go.mappings.column[\"public.arrays.matrix\"].dimensions", "GetArrays", "matrix", false), pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.Cube, nil, []int{3}, "sql.codegen.go.mappings.column[\"public.arrays.cube\"].dimensions", "GetArrays", "cube", true), pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.Flexible, []any{pgsid.D1[pgsid.Null[int32]](nil), pgsid.D2[pgsid.Null[int32]](nil)}, []int{1, 2}, "sql.codegen.go.mappings.column[\"public.arrays.flexible\"].dimensions", "GetArrays", "flexible", false), pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.OptionalFlexible, []any{pgsid.D1[pgsid.Null[int32]](nil), pgsid.D2[pgsid.Null[int32]](nil)}, []int{1, 2}, "sql.codegen.go.mappings.column[\"public.arrays.optional_flexible\"].dimensions", "GetArrays", "optional_flexible", true), pgsidpgx.ArrayTarget[pgsid.Null[public.UserId]](&row.Owners, nil, []int{2}, "sql.codegen.go.mappings.column[\"public.arrays.owners\"].dimensions", "GetArrays", "owners", false)))
+	err := q.db.QueryRow(ctx, GetArraysSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(pgsid.ArrayTarget(&row.Ordinary, pgsid.ArrayColumn{Query: "GetArrays", Column: "ordinary", Setting: "a dimensions declaration for column \"ordinary\" of \"GetArrays\""}), pgsid.ArrayTarget(&row.Matrix, pgsid.ArrayColumn{Query: "GetArrays", Column: "matrix", Setting: "sql.codegen.go.mappings.column[\"public.arrays.matrix\"].dimensions"}), pgsid.ArrayTarget(&row.Cube, pgsid.ArrayColumn{Query: "GetArrays", Column: "cube", Setting: "sql.codegen.go.mappings.column[\"public.arrays.cube\"].dimensions"}), pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "GetArrays", Column: "flexible", Setting: "sql.codegen.go.mappings.column[\"public.arrays.flexible\"].dimensions"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{}), pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.OptionalFlexible, pgsid.ArrayColumn{Query: "GetArrays", Column: "optional_flexible", Setting: "sql.codegen.go.mappings.column[\"public.arrays.optional_flexible\"].dimensions"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{}), pgsid.ArrayTarget(&row.Owners, pgsid.ArrayColumn{Query: "GetArrays", Column: "owners", Setting: "sql.codegen.go.mappings.column[\"public.arrays.owners\"].dimensions"})))
 	return row, err
 }

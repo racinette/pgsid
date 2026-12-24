@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -23,22 +24,6 @@ type carriedSettings struct {
 
 func carriedOf(settings Settings) carriedSettings {
 	return carriedSettings{knownSetting(settings.ServerEncoding), CollationDefault().within(settings), settings.MaxIdentifierBytes}
-}
-
-// CarriedSettingsKey tells the settings whose carried parts differ from one another, compared with ==.
-// It is for generated code.
-func CarriedSettingsKey(settings Settings) any {
-	type key struct {
-		encoding        ServerEncoding
-		order           Null[DefaultCollation]
-		characterType   Null[DefaultCtype]
-		ranges, cases   string
-		identifierLimit Null[MaxIdentifierBytes]
-	}
-	carried := carriedOf(settings)
-	parts := carried.collation.parts
-	profile := parts.RegexCharacterProfile.V
-	return key{carried.encoding, parts.Order, parts.CharacterType, profile.rangesText, profile.casesText, carried.identifierLimit}
 }
 
 // undecidedEncoding is the panic of an operation that turns on how the server holds a value's text.
@@ -88,13 +73,23 @@ func ValueSettings(settings Settings, value EncodedValue) Settings {
 // theirs too.
 type encodedCodec struct {
 	pgtype.Codec
-	carried carriedSettings
+	// Read as a value of an array or a composite is, which any goroutine may do.
+	given atomic.Pointer[carriedSettings]
 }
 
 // carryingCodec is an encodedCodec or a codec built on one.
-type carryingCodec interface{ carry(carriedSettings) }
+type carryingCodec interface{ carry(*carriedSettings) }
 
-func (c *encodedCodec) carry(carried carriedSettings) { c.carried = carried }
+func (c *encodedCodec) carry(carried *carriedSettings) { c.given.Store(carried) }
+
+func (c *encodedCodec) carried() carriedSettings { return givenSettings(&c.given) }
+
+func givenSettings(given *atomic.Pointer[carriedSettings]) carriedSettings {
+	if carried := given.Load(); carried != nil {
+		return *carried
+	}
+	return carriedSettings{}
+}
 
 // carryingCodecOf is the codec itself, or the one generated code has wrapped, where it is one.
 func carryingCodecOf(codec pgtype.Codec) (carryingCodec, bool) {
@@ -159,14 +154,14 @@ type encodedPlan struct {
 }
 
 func (p encodedPlan) Encode(value any, to []byte) ([]byte, error) {
-	return value.(encodedSource).appendEncoded(p.codec.carried.encoding, p.format, to)
+	return value.(encodedSource).appendEncoded(p.codec.carried().encoding, p.format, to)
 }
 
 func (p encodedPlan) Scan(from []byte, target any) error {
 	if from == nil {
 		return fmt.Errorf("cannot scan NULL into %T", target)
 	}
-	return target.(encodedTarget).receiveEncoded(p.codec.carried, p.format, from)
+	return target.(encodedTarget).receiveEncoded(p.codec.carried(), p.format, from)
 }
 
 // RegisterCarriedSettings gives the codecs of a type map the settings of its connection's server that
@@ -177,7 +172,17 @@ func RegisterCarriedSettings(m *pgtype.Map, settings Settings) {
 	registerXML(m)
 	registerJSON(m)
 	registerSystem(m)
-	carried := carriedOf(settings)
+	arrays := arrayExchangeOf(m)
+	if arrays == nil {
+		RegisterCodecs(m)
+		arrays = arrayExchangeOf(m)
+	}
+	carried := &carriedSettings{}
+	*carried = carriedOf(settings)
+	if arrays != nil {
+		arrays.given.Store(carried)
+		arrays.nulls.Store(ArrayNullsArgument(settings) == 1)
+	}
 	for _, oid := range []uint32{pgtype.TSVectorOID, tsqueryOID, pgtype.XMLOID, pgtype.JSONOID, pgtype.JSONBOID, pgtype.JSONPathOID, pgtype.ACLItemOID} {
 		if known, ok := m.TypeForOID(oid); ok {
 			if codec, ok := carryingCodecOf(known.Codec); ok {

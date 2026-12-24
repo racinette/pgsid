@@ -457,15 +457,15 @@ func TestInstants(t *testing.T) {
 		{
 			value, err := Several(SeveralParams{A: some(far), B: some(ancient)})
 			var texts []string
-			for _, item := range value {
+			for _, item := range value.List() {
 				texts = append(texts, shown(item))
 			}
 			add(strings.Join(texts, " "), err)
 		}
 		{
-			value, err := Days(DaysParams{Days: some([]pgsid.Null[pgsid.Date]{some(day), {}, some(pgsid.DateInfinity)})})
+			value, err := Days(DaysParams{Days: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Date]{some(day), {}, some(pgsid.DateInfinity)}))})
 			var texts []string
-			for _, item := range value.V {
+			for _, item := range value.V.List() {
 				texts = append(texts, shown(item))
 			}
 			add(strings.Join(texts, " "), err)
@@ -497,9 +497,9 @@ func TestInstants(t *testing.T) {
 			add(shown(value), err)
 		}
 		{
-			value, err := Lengths(LengthsParams{Spans: some([]pgsid.Null[pgsid.Interval]{some(lasting), {}, some(pgsid.IntervalNegInfinity)})})
+			value, err := Lengths(LengthsParams{Spans: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Interval]{some(lasting), {}, some(pgsid.IntervalNegInfinity)}))})
 			var texts []string
-			for _, item := range value.V {
+			for _, item := range value.V.List() {
 				texts = append(texts, shown(item))
 			}
 			add(strings.Join(texts, " "), err)
@@ -511,7 +511,7 @@ func TestInstants(t *testing.T) {
 		{
 			value, err := Reread(settings, RereadParams{Text: some("${span},P1M")})
 			var texts []string
-			for _, item := range value.V {
+			for _, item := range value.V.List() {
 				texts = append(texts, shown(item))
 			}
 			add(strings.Join(texts, " "), err)

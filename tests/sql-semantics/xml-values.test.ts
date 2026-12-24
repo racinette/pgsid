@@ -272,8 +272,8 @@ func TestTheOptionDecidesContent(t *testing.T) {
 		page, box := public.Leaf(value), public.Boxed{X: held}
 		results, err := public.EvaluatePublicDirectChecks(settings, public.PublicDirectCheckInput{
 			Body: pgsid.KnownCheckValue(value), Page: pgsid.KnownCheckValue(page), Box: pgsid.KnownCheckValue(box),
-			Many: pgsid.KnownCheckValue([]pgsid.Null[pgsid.XML]{{}, held}), Boxes: pgsid.KnownCheckValue([]pgsid.Null[public.Boxed]{some(box)}),
-			Pages: pgsid.KnownCheckValue([]pgsid.Null[public.Leaf]{some(page)}),
+			Many: pgsid.KnownCheckValue(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, held})), Boxes: pgsid.KnownCheckValue(pgsid.MustNewArray1([]pgsid.Null[public.Boxed]{some(box)})),
+			Pages: pgsid.KnownCheckValue(pgsid.MustNewArray1([]pgsid.Null[public.Leaf]{some(page)})),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -342,7 +342,7 @@ func TestExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []pgsid.XML{row.Body.V, row.Page.V, row.Box.V.X.V, row.Many.V[1].V} {
+	for _, value := range []pgsid.XML{row.Body.V, row.Page.V, row.Box.V.X.V, row.Many.V.List()[1].V} {
 		if shown(value) != "true|<a>é</a>" || !value.IsIdentical(pgsid.MustParseXMLContent(utf8, "<a>é</a>")) {
 			t.Errorf("read as %s", shown(value))
 		}
@@ -354,11 +354,11 @@ func TestExchange(t *testing.T) {
 	for index, text := range []string{${rounds}} {
 		many = append(many, some(content(text)))
 		n := int32(110 + index)
-		if err := q.InsertHeld(ctx, InsertHeldParams{N: n, Body: some(content(text)), Many: some(many)}); err != nil {
+		if err := q.InsertHeld(ctx, InsertHeldParams{N: n, Body: some(content(text)), Many: some(pgsid.MustNewArray1(many))}); err != nil {
 			t.Fatal(err)
 		}
 		back, err := q.GetHeld(ctx, GetHeldParams{N: some(n)})
-		if err != nil || back.Body.V.String() != content(text).String() || back.Many.V[index].V.String() != content(text).String() {
+		if err != nil || back.Body.V.String() != content(text).String() || back.Many.V.List()[index].V.String() != content(text).String() {
 			t.Errorf("%q comes back as %s: %v", text, back.Body.V, err)
 		}
 		if back.Body.V.IsIdentical(content(text)) != (back.Body.V.String() == text) {
@@ -406,7 +406,7 @@ func TestExchange(t *testing.T) {
 	direct := func(n int, text string) InsertDirectParams {
 		value := some(content(text))
 		page, box := some(public.Leaf(value.V)), some(public.Boxed{X: value})
-		return InsertDirectParams{N: int32(n), Body: value, Page: page, Box: box, Many: some([]pgsid.Null[pgsid.XML]{{}, value}), Boxes: some([]pgsid.Null[public.Boxed]{box}), Pages: some([]pgsid.Null[public.Leaf]{page})}
+		return InsertDirectParams{N: int32(n), Body: value, Page: page, Box: box, Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, value})), Boxes: some(pgsid.MustNewArray1([]pgsid.Null[public.Boxed]{box})), Pages: some(pgsid.MustNewArray1([]pgsid.Null[public.Leaf]{page}))}
 	}
 	binaryTexts, textOnly := []string{${goTexts(binaryTexts)}}, []string{${goTexts(textOnlyTexts)}}
 	for index, text := range []string{${goTexts(allTexts)}} {
@@ -464,15 +464,15 @@ func TestExchange(t *testing.T) {
 		{InsertHeldParams{Box: some(public.Boxed{X: some(parts)})}, server},
 		{InsertHeldParams{Body: some(library)}, taken(server)},
 		{InsertHeldParams{Page: some(public.Page(library))}, taken(server)},
-		{InsertHeldParams{Many: some([]pgsid.Null[pgsid.XML]{{}, some(whole), some(parts)})}, server},
-		{InsertHeldParams{Body: some(whole), Page: some(public.Page(whole)), Box: some(public.Boxed{X: some(whole)}), Many: some([]pgsid.Null[pgsid.XML]{{}, some(whole)})}, "stored"},
+		{InsertHeldParams{Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, some(whole), some(parts)}))}, server},
+		{InsertHeldParams{Body: some(whole), Page: some(public.Page(whole)), Box: some(public.Boxed{X: some(whole)}), Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, some(whole)}))}, "stored"},
 	} {
 		c.params.N = int32(170 + index)
 		if got := outcome(q.InsertHeld(ctx, c.params)); got != c.want {
 			t.Errorf("a session of documents, row %d: %s, want %s", index, got, c.want)
 		}
 	}
-	_, err = q.CountHeld(ctx, CountHeldParams{N: some(int32(1)), Body: some(whole), Many: some([]pgsid.Null[pgsid.XML]{some(parts)})})
+	_, err = q.CountHeld(ctx, CountHeldParams{N: some(int32(1)), Body: some(whole), Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{some(parts)}))})
 	if got := outcome(err); got != server {
 		t.Errorf("a query without checks: %s", got)
 	}

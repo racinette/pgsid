@@ -2,7 +2,6 @@ package arrays
 
 import (
 	"context"
-	"encoding/json"
 	support "example.com/pgsid-validation/generated/queries/pgsid/pgx"
 	"example.com/pgsidtest"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -24,9 +23,8 @@ func TestNullElementsInNestedAndUnionArrays(t *testing.T) {
 	if err := m.Scan(pgtype.Int4ArrayOID, pgtype.TextFormatCode, matrix, &fixed.Matrix); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(fixed.Matrix)
-	if string(raw) != `[[null]]` {
-		t.Fatal(string(raw))
+	if fixed.Matrix.String() != "{{NULL}}" || fixed.Matrix.At(1, 1).Valid {
+		t.Fatal(fixed.Matrix)
 	}
 	encoded, err := m.Encode(pgtype.Int4ArrayOID, pgtype.BinaryFormatCode, [][]*int32{{nil}}, nil)
 	if err != nil {
@@ -34,14 +32,11 @@ func TestNullElementsInNestedAndUnionArrays(t *testing.T) {
 	}
 	db := &arrayDB{row: codecRow{mapping: m, data: [][]byte{encoded}}}
 	id := pgsid.Null[int32]{V: 1, Valid: true}
-	row, err := New(pgsidtest.Connection(db, pgsid.Settings{})).ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[pgsid.Null[int32]]{{V: 1, Valid: true}}, Id: id})
-	flexible, ok := row.Flexible.(pgsid.D2[pgsid.Null[int32]])
-	if err != nil || !ok || len(flexible) != 1 || flexible[0][0].Valid {
+	row, err := New(pgsidtest.Connection(db, pgsid.Settings{})).ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: flat(e(1)), Id: id})
+	flexible, ok := row.Flexible.(pgsid.Array2[int32])
+	if err != nil || !ok || flexible.String() != "{{NULL}}" {
 		t.Fatalf("%#v: %v", row, err)
 	}
-	ragged := pgsid.D2[pgsid.Null[int32]]{{{V: 1, Valid: true}, {}}, {{}}}
-	_, err = New(pgsidtest.Connection(db, pgsid.Settings{})).UpdateFlexible(context.Background(), UpdateFlexibleParams{Flexible: ragged, Id: id})
-	raggedError(t, err)
 	db.row = codecRow{mapping: m, data: [][]byte{nil}}
 	optional, err := New(pgsidtest.Connection(db, pgsid.Settings{})).OptionalFlexible(context.Background())
 	if err != nil || optional.OptionalFlexible.Valid {

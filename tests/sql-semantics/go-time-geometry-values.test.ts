@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { goArrays } from '../support/go-arrays.js'
 
 const schema = `CREATE DOMAIN zoned AS timetz;
 CREATE TABLE shapes (
@@ -39,21 +40,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
 	if err != nil {

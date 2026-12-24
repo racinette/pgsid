@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
+import { goElements } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
@@ -94,13 +95,15 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
+func nulls[T any](values []T) []pgsid.Null[T] {
 	out := make([]pgsid.Null[T], len(values))
 	for index, value := range values {
 		out[index] = pgsid.Null[T]{V: value, Valid: true}
 	}
 	return out
 }
+
+${goElements}
 
 func ptr[T any](value T) *T { return &value }
 // Each check's failure by its constraint, nil where the check has a value.
@@ -125,7 +128,7 @@ func valid() PublicContainersCheckInput {
 		Moods:     pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(Mood("calm")), pgsid.Inclusive(Mood("tense")))),
 		Many:      pgsid.KnownCheckValue(pgsid.Multirange[int32]{pgsid.RangeOf(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](10))}),
 		Items:     pgsid.KnownCheckValue(elements([]int32{1, 2})),
-		Grid:      pgsid.KnownCheckValue[pgsid.Array1Or2[pgsid.Null[int32]]](pgsid.D2[pgsid.Null[int32]]{elements([]int32{1, 2}), elements([]int32{3, 4})}),
+		Grid:      pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](pgsid.MustNewArray2([][]pgsid.Null[int32]{nulls([]int32{1, 2}), nulls([]int32{3, 4})})),
 		Positives: pgsid.KnownCheckValue(elements([]Positive{1, 2})),
 		Pairs:     pgsid.KnownCheckValue(elements([]Pair{{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](2)), Label: pgsid.NullFromPtr(ptr("abc"))}})),
 		One:       pgsid.KnownCheckValue(Pair{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](2)), Label: pgsid.NullFromPtr(ptr("ab"))}),
@@ -196,23 +199,50 @@ func TestServerOutcomes(t *testing.T) {
 		},
 		"trailing spaces element": func(input *PublicContainersCheckInput) { input.Labels = pgsid.KnownCheckValue(elements([]string{"abc   "})) },
 		"short label element":     func(input *PublicContainersCheckInput) { input.Labels = pgsid.KnownCheckValue(elements([]string{"ab"})) },
-		"NULL items":      func(input *PublicContainersCheckInput) { input.Items = pgsid.NullCheckValue[[]pgsid.Null[int32]]() },
+		"NULL items":      func(input *PublicContainersCheckInput) { input.Items = pgsid.NullCheckValue[pgsid.Array1[int32]]() },
 		"empty multirange": func(input *PublicContainersCheckInput) {
 			input.Many = pgsid.KnownCheckValue(pgsid.Multirange[int32]{})
 		},
-		"ragged grid": func(input *PublicContainersCheckInput) {
-			input.Grid = pgsid.KnownCheckValue[pgsid.Array1Or2[pgsid.Null[int32]]](pgsid.D2[pgsid.Null[int32]]{elements([]int32{1, 2}), elements([]int32{3})})
-		},
 		"one-dimensional grid": func(input *PublicContainersCheckInput) {
-			input.Grid = pgsid.KnownCheckValue[pgsid.Array1Or2[pgsid.Null[int32]]](pgsid.D1[pgsid.Null[int32]](elements([]int32{1, 2, 3})))
+			input.Grid = pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](elements([]int32{1, 2, 3}))
 		},
 	}
 	expected := map[string]string{EXPECTED}
+	// A nested list that is no rectangle makes no array, with the server's error where it is made.
+	_, err := pgsid.NewArray2([][]pgsid.Null[int32]{nulls([]int32{1, 2}), nulls([]int32{3})})
+	var ragged *pgsid.SQLError
+	if !errors.As(err, &ragged) || ragged.SQLState() != "2202E" {
+		t.Errorf("a ragged list: %v", err)
+	}
+	if _, err := pgsid.ParseArray2[int32](pgsid.Settings{}, "{{1,2},{3}}"); !errors.As(err, &ragged) || ragged.SQLState() != expected["ragged grid"] {
+		t.Errorf("a ragged text: %v", err)
+	}
 	for name, apply := range cases {
 		input := valid()
 		apply(&input)
 		if got := outcome(t, input); got != expected[name] {
 			t.Errorf("%s: got %q, the server %q", name, got, expected[name])
+		}
+	}
+}
+// The converter refuses an array of a number of dimensions the column does not declare: the number is
+// part of the public type, so only a value of another type has it.
+func TestDeclaredDimensions(t *testing.T) {
+	flat, grid := elements([]int32{1}), pgsid.MustNewArray2([][]pgsid.Null[int32]{nulls([]int32{1})})
+	settings := pgsid.Settings{}
+	for name, item := range map[string]struct {
+		read  func(any) bool
+		value any
+		want  bool
+	}{
+		"one dimension of one":        {func(value any) bool { _, _, ok := ITEMS(settings, value); return ok }, flat, true},
+		"two dimensions of one":       {func(value any) bool { _, _, ok := ITEMS(settings, value); return ok }, grid, false},
+		"no dimension of one":         {func(value any) bool { _, _, ok := ITEMS(settings, value); return ok }, pgsid.Array2[int32]{}, true},
+		"two dimensions of one or two": {func(value any) bool { _, _, ok := GRID(settings, value); return ok }, grid, true},
+		"three dimensions of one or two": {func(value any) bool { _, _, ok := GRID(settings, value); return ok }, pgsid.MustNewArray3([][][]pgsid.Null[int32]{{nulls([]int32{1})}}), false},
+	} {
+		if got := item.read(item.value); got != item.want {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }
@@ -285,14 +315,24 @@ it('reads public Go containers as the server reads them, part by part', async ()
   }
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
+  // The converters of the two integer arrays, by the numbers of dimensions each column declares.
+  const checks = await readFile(join(root, 'generated/schema/public/checks.go'), 'utf8')
+  const converter = (counts: string): string =>
+    new RegExp(
+      `^func (\\w+)\\([^\\n]*\\n\\treturn checkPublicArray\\(value, \\[\\]int\\{${counts}\\}, "pg_catalog.int4"`,
+      'mu',
+    ).exec(checks)![1]!
   await writeFile(
     join(root, 'generated/schema/public/containers_test.go'),
-    goTest.replace(
-      'EXPECTED',
-      Object.entries(expected)
-        .map(([name, state]) => `${JSON.stringify(name)}: ${JSON.stringify(state)}`)
-        .join(', '),
-    ),
+    goTest
+      .replace(
+        'EXPECTED',
+        Object.entries(expected)
+          .map(([name, state]) => `${JSON.stringify(name)}: ${JSON.stringify(state)}`)
+          .join(', '),
+      )
+      .replaceAll('ITEMS(', `${converter('1')}(`)
+      .replaceAll('GRID(', `${converter('1, 2')}(`),
   )
   await run('go', ['vet', './...'], { cwd: root }).catch(
     (error: { stdout: string; stderr: string }) => {

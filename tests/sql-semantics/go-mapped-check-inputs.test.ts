@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goElements } from '../support/go-arrays.js'
 
 // A type mapping gives a column's values another Go type than the one its CHECK input's converter
 // is written for. pgx sends a Go string as text, which the type's input reads; how it sends any
@@ -73,14 +74,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
+${goElements}
 // One constraint's result for an input: true, false or NULL, or why it has none.
 func result(t *testing.T, input PublicMappedCheckInput, constraint string) string {
 	evaluations, err := EvaluatePublicMappedConstraints(input)

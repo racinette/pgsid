@@ -113,10 +113,10 @@ sql:
     expect(declared).toEqual({
       echo: [
         'F pgsid.Null[pgsiddb.Mood] `db:"f"`',
-        'Fs pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"fs"`',
+        'Fs pgsid.Null[pgsid.Array1[pgsiddb.Mood]] `db:"fs"`',
         'P pgsid.Null[pgsiddb.Pair] `db:"p"`',
         'Feeling pgsid.Null[pgsiddb.Mood] `db:"feeling"`',
-        'Feelings pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"feelings"`',
+        'Feelings pgsid.Null[pgsid.Array1[pgsiddb.Mood]] `db:"feelings"`',
         'BothSides pgsid.Null[pgsiddb.Pair] `db:"both_sides"`',
       ],
       addFeeling: [
@@ -129,7 +129,7 @@ sql:
       expressions: [
         'M pgsid.Null[pgsiddb.Mood] `db:"m"`',
         'func Calmer(settings pgsid.Settings, params CalmerParams) (value pgsid.Null[bool], err CalmerFailure) {',
-        'Ms pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"ms"`',
+        'Ms pgsid.Null[pgsid.Array1[pgsiddb.Mood]] `db:"ms"`',
         'func FirstMood(settings pgsid.Settings, params FirstMoodParams) (value pgsid.Null[pgsiddb.Mood], err FirstMoodFailure) {',
         'P pgsid.Null[pgsiddb.Pair] `db:"p"`',
         'func PairLeft(settings pgsid.Settings, params PairLeftParams) (value pgsid.Null[int32], err PairLeftFailure) {',
@@ -161,9 +161,19 @@ type Mood string
 const MoodCalm Mood = "calm"
 const MoodLoud Mood = "loud"
 
+func (Mood) Array_element() pgsid.ElementType {
+\treturn pgsid.EnumElement[Mood]("mood", MoodCalm, MoodLoud)
+}
+
 type Pair struct {
 \tLeftSide  pgsid.Null[int32] \`db:"left_side"\`
 \tRightSide pgsid.Null[Mood]  \`db:"right_side"\`
+}
+
+func (Pair) Array_element() pgsid.ElementType {
+\treturn pgsid.CompositeElement("pair", func(value *Pair) []pgsid.ElementField {
+\t\treturn []pgsid.ElementField{pgsid.FieldElement(&value.LeftSide), pgsid.FieldElement(&value.RightSide)}
+\t})
 }
 `,
     )
@@ -200,7 +210,7 @@ func main() {
 	calm, loud, one, zero := pgsiddb.MoodCalm, pgsiddb.MoodLoud, int32(1), int32(0)
 	row := feelings.EchoRow{
 		Feeling:   pgsid.NullFromPtr(&calm),
-		Feelings:  pgsid.NullFromPtr(&[]pgsid.Null[pgsiddb.Mood]{pgsid.NullFromPtr(&loud), pgsid.NullFromPtr(&calm)}),
+		Feelings:  pgsid.Null[pgsid.Array1[pgsiddb.Mood]]{V: pgsid.MustNewArray1([]pgsid.Null[pgsiddb.Mood]{pgsid.NullFromPtr(&loud), pgsid.NullFromPtr(&calm)}), Valid: true},
 		BothSides: pgsid.NullFromPtr(&pgsiddb.Pair{LeftSide: pgsid.NullFromPtr(&one), RightSide: pgsid.NullFromPtr(&loud)}),
 	}
 	_ = feelings.EchoParams{F: row.Feeling, Fs: row.Feelings, P: row.BothSides}
@@ -211,7 +221,7 @@ func main() {
 		BothSides: pgsid.CheckValueOfNull(row.BothSides),
 	}
 	fmt.Println(pgsidcheck.ValidatePublicFeelingsChecks(input) == nil)
-	input.Feeling = pgsid.KnownCheckValue(row.Feelings.V[0].V)
+	input.Feeling = pgsid.KnownCheckValue(row.Feelings.V.At(1).V)
 	fmt.Println(code(pgsidcheck.ValidatePublicFeelingsChecks(input)))
 	input.Feeling = pgsid.KnownCheckValue(row.Feeling.V)
 	input.BothSides = pgsid.KnownCheckValue(pgsiddb.Pair{LeftSide: pgsid.NullFromPtr(&zero), RightSide: row.Feeling})
@@ -260,7 +270,7 @@ sql:
     const types = async (path: string) =>
       (await readFile(join(root, path), 'utf8'))
         .split('\n')
-        .filter((line) => /^(type|const) |^\t\w+ /u.test(line))
+        .filter((line) => /^(type|const) |^\t(?!return )\w+ /u.test(line))
         .map((line) => line.replace(/\s+/gu, ' ').trim())
     expect(await types('app/generated/pgsid/db/catalog.go')).toEqual([
       'type Mood string',
@@ -272,7 +282,7 @@ sql:
       'type Stamped struct {',
       'At pgsid.Null[pgsid.Timestamptz] `db:"at"`',
       'InnerPair pgsid.Null[Pair] `db:"inner_pair"`',
-      'Moods pgsid.Null[[]pgsid.Null[Mood]] `db:"moods"`',
+      'Moods pgsid.Null[pgsid.Array1[Mood]] `db:"moods"`',
     ])
     expect(await types('lib/generated/pgsid/db/catalog.go')).toEqual([
       'type Mood string',

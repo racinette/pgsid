@@ -8,6 +8,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 	checkruntime "github.com/racinette/pgsid/go/checkruntime"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -190,54 +191,54 @@ func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure chec
 	}
 	p.failed, p.kind, p.failure, p.note = true, kind, failure, note
 }
-func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool)) (checkruntime.ArrayValue, checkReadNote, bool) {
-	depth := counts[0]
+func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.ArrayValue, checkReadNote, bool) {
+	held, own := value.(interface {
+		DimensionCount() int
+		IsNull() bool
+	})
 	native := reflect.ValueOf(value)
-	if len(counts) > 1 {
-		name := native.Type().Name()
-		count, err := strconv.Atoi(strings.TrimPrefix(name[:max(strings.IndexByte(name, '['), 0)], "D"))
-		if err != nil {
+	if own {
+		if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) {
 			return checkruntime.ArrayValue{}, checkReadNote{}, false
 		}
-		depth = count
-	}
-	var parts checkPublicParts
-	lengths := []int{}
-	cells := []any{}
-	var walk func(items reflect.Value, level int) bool
-	walk = func(items reflect.Value, level int) bool {
-		if items.Kind() != reflect.Slice {
-			return false
-		}
-		if len(lengths) == level {
-			lengths = append(lengths, items.Len())
-		} else if lengths[level] != items.Len() {
-			parts.fail(checkruntime.ArrayElementError, checkruntime.MakeSqlError(3484946), checkReadNote{})
-		}
-		for index := 0; index < items.Len(); index++ {
-			if level+1 >= depth {
-				cells = append(cells, items.Index(index).Interface())
-			} else if !walk(items.Index(index), level+1) {
-				return false
-			}
-		}
-		return true
-	}
-	if !walk(native, 0) {
+	} else if native.Kind() != reflect.Slice {
 		return checkruntime.ArrayValue{}, checkReadNote{}, false
 	}
-	arguments := checkruntime.MakeArrayArguments(elementType, kind)
-	if len(cells) > 0 {
-		for _, length := range lengths {
-			arguments = checkruntime.AppendArrayDimension(arguments, 1, length)
+	var parts checkPublicParts
+	wellFormed := true
+	form := func() (checkruntime.ArrayValue, bool) {
+		var dimensions []pgsid.ArrayDimension
+		var cells []any
+		if own {
+			dimensions, cells, _ = pgsid.ArrayCells(value)
+		} else if native.Len() > 0 {
+			dimensions = []pgsid.ArrayDimension{pgsid.NewArrayDimension(1, int32(native.Len()))}
+			for index := 0; index < native.Len(); index++ {
+				cells = append(cells, native.Index(index).Interface())
+			}
 		}
+		arguments := checkruntime.MakeArrayArguments(elementType, kind)
+		for _, dimension := range dimensions {
+			arguments = checkruntime.AppendArrayDimension(arguments, int(dimension.Lower()), int(dimension.Length()))
+		}
+		for _, cell := range cells {
+			part, note, ok := element(cell)
+			if !ok {
+				wellFormed = false
+				return checkruntime.ArrayValue{}, false
+			}
+			arguments = checkruntime.AppendArrayArgument(arguments, parts.read(part, note))
+		}
+		return checkruntime.FinishArrayArguments(arguments), !parts.failed
 	}
-	for _, cell := range cells {
-		part, note, ok := element(cell)
-		if !ok {
-			return checkruntime.ArrayValue{}, checkReadNote{}, false
-		}
-		arguments = checkruntime.AppendArrayArgument(arguments, parts.read(part, note))
+	var array checkruntime.ArrayValue
+	if own && kept != "" {
+		array = pgsid.ArrayForm(value, kept, settings, form)
+	} else {
+		array, _ = form()
+	}
+	if !wellFormed {
+		return checkruntime.ArrayValue{}, checkReadNote{}, false
 	}
 	if parts.failed {
 		if parts.kind == checkruntime.ArrayElementUnknown {
@@ -248,7 +249,7 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
 		}
 		return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: parts.failure}, parts.note, true
 	}
-	return checkruntime.FinishArrayArguments(arguments), checkReadNote{}, true
+	return array, checkReadNote{}, true
 }
 func checkPublicComposite(value any, typeName string, fields []string, convert []func(any) (checkruntime.ArrayElement, checkReadNote, bool)) (checkruntime.CompositeValue, checkReadNote, bool) {
 	native := reflect.ValueOf(value)
@@ -1808,7 +1809,7 @@ func checkPublicElement1(settings pgsid.Settings, value any) (checkruntime.Array
 func checkPublicArray0(settings pgsid.Settings, value any) (checkruntime.ArrayValue, checkReadNote, bool) {
 	return checkPublicArray(value, []int{1}, "enum:[\"public\",\"event_state\"]", 6, func(value any) (checkruntime.ArrayElement, checkReadNote, bool) {
 		return checkPublicElement1(settings, value)
-	})
+	}, "-1:enum:[\"public\",\"event_state\"][\"ready\",\"in-progress\",\"done\"]", settings)
 }
 func checkPublicElement3(settings pgsid.Settings, value any) (checkruntime.ArrayElement, checkReadNote, bool) {
 	cell, null := checkPublicCell(value)
@@ -1947,7 +1948,7 @@ type PublicEventsCheckInput struct {
 	DefaultId pgsid.CheckValue[DefaultEventId]
 	AccountId pgsid.CheckValue[int64]
 	State     pgsid.CheckValue[EventState]
-	States    pgsid.CheckValue[[]pgsid.Null[EventState]]
+	States    pgsid.CheckValue[pgsid.Array1[EventState]]
 	Payload   pgsid.CheckValue[pgsid.JSONB[jsonschemas.EventPayload]]
 	Audit     pgsid.CheckValue[pgsid.JSONB[jsonschemas.EventAudit]]
 	Metadata  pgsid.CheckValue[EventMetadata]
@@ -2016,7 +2017,7 @@ func evaluatePublicEventsConstraintsFrom(settings pgsid.Settings, input PublicEv
 	checkGiven(nulls, "state", checkFrom(input.State))
 	checkGiven(nulls, "payload", checkFrom(input.Payload))
 	checkGiven(nulls, "created_at", checkFrom(input.CreatedAt))
-	field0, message0, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.States)), func(value []pgsid.Null[EventState]) (checkruntime.ArrayValue, checkReadNote, bool) {
+	field0, message0, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.States)), func(value pgsid.Array1[EventState]) (checkruntime.ArrayValue, checkReadNote, bool) {
 		return checkPublicArray0(settings, value)
 	})
 	if !ok {

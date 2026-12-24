@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goArrays } from '../support/go-arrays.js'
 
 // pgx registers a type only from types it has registered already: an array after its element, a
 // domain after its base type, a range after its subtype, a multirange after its range, and a
@@ -46,21 +47,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 func num(text string) public.Amount {
 	value, err := pgsid.ParseNumeric(text)
 	if err != nil {
@@ -101,7 +88,7 @@ func TestRegisterTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(row.Span, params.Span) || !reflect.DeepEqual(row.Spans, params.Spans) ||
-		!reflect.DeepEqual(row.Item, params.Item) || !reflect.DeepEqual(row.Items, params.Items) {
+		!reflect.DeepEqual(row.Item, params.Item) || row.Items.V.String() != params.Items.V.String() {
 		t.Errorf("read back %+v from %+v", row, params)
 	}
 	t.Log("round-tripped")

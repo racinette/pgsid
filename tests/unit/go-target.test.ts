@@ -277,7 +277,6 @@ describe('Go codegen target', () => {
     expect(support.diagnostics).toEqual([])
     expect(support.artifacts.map((item) => item.path)).toEqual([
       '/workspace/internal/queries/pgsid/pgx/db.go',
-      '/workspace/internal/queries/pgsid/pgx/array.go',
       '/workspace/internal/queries/jsonschemas/payload.go',
       '/workspace/internal/queries/pgsid/db/version.go',
     ])
@@ -319,7 +318,6 @@ describe('Go codegen target', () => {
     expect(support.diagnostics).toEqual([])
     expect(support.artifacts.map((item) => item.path)).toEqual([
       '/workspace/internal/queries/pgsid/pgx/db.go',
-      '/workspace/internal/queries/pgsid/pgx/array.go',
       '/workspace/internal/queries/jsonschemas/payload.go',
       '/workspace/internal/queries/pgsid/db/version.go',
     ])

@@ -231,21 +231,9 @@ the null wrapper. In JSON a value is its document.
 
 ## Arrays
 
-An array has the number of dimensions its column declares, one unless a mapping
-declares another, and is never read for it from the value. One declared count is
-a nested slice of that depth, whose elements lie in the null wrapper, since any
-element may be NULL. Several counts are a sealed interface over the element
-type, which the array of each declared count, a nested slice of that depth,
-implements; an array of any other count, or of other elements, is not a value of
-the interface, so the compiler refuses it. Every column and parameter that
-declares the same counts shares the interface.
-
-A value the server returns with a count its declaration does not allow fails
-the read, and the error names the setting that declares the counts. A
-parameter is refused before the statement runs when it is not rectangular,
-and an empty array of any count is sent as the empty array rather than as
-NULL. The empty array reads back as the array of the lowest declared count.
-The lower bounds PostgreSQL keeps for each dimension are not part of the value.
+An array is an immutable value of a type for its number of dimensions, generic
+over its elements. It holds each element in the null wrapper, the lower bound of
+each dimension, and for text the server's encoding and the collation.
 
 ## Expression failures
 
@@ -258,7 +246,7 @@ refused the value. A value that cannot be computed here panics, naming the
 expression, the reason and the settings it waits on. A conversion fails as pgx
 would: a NULL where the analysis proves the value present, a text pgx cannot
 read into the value's type, an array whose number of dimensions its declaration
-does not allow, a ragged array parameter, or a parameter pgx cannot send. Both
+does not allow, or a parameter pgx cannot send. Both
 kinds are the runtime package's. An expression that can fail in only some of
 these ways returns an interface of the project's own package that only those
 failures satisfy: an error of one SQLSTATE is a type of that package, and a kind

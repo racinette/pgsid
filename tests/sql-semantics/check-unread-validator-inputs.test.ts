@@ -12,6 +12,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { goElements } from '../support/go-arrays.js'
 
 const schema = `CREATE DOMAIN dpos AS integer CONSTRAINT dpos_pos CHECK (VALUE > 0);
 CREATE DOMAIN nn_int AS integer NOT NULL;
@@ -435,14 +436,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
+${goElements}
 func fmtFailure(f pgsid.CheckValidationFailure) string {
 	if f == nil { return "undecided" }
 	var sql *pgsid.SQLError

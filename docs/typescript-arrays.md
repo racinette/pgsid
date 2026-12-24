@@ -11,7 +11,8 @@ declared.
 ## Reading an array
 
 A value gives its elements as a new list, nested as deep as it has dimensions,
-in which `null` is a NULL element. Its dimensions are each a lower bound and a
+in which `null` is a NULL element. Bytes are copied going in and coming out, so
+changing them changes no array. Its dimensions are each a lower bound and a
 length: a server array may start at any subscript, and the bound it starts at is
 kept from reading to sending. An element is read at PostgreSQL's own subscripts,
 counted from the lower bounds, and a subscript outside the array gives `null`,

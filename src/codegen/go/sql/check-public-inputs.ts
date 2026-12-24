@@ -55,7 +55,7 @@ export const goMalformableAdapter = (expression: GoExpression): boolean =>
 // value pgx sends: a value its input rejects becomes that error, and a value no input reads at
 // all is a malformed input. Converters are fixed per family; the ones a check file uses are
 // emitted with it.
-type GoPublicPackage = 'time' | 'operations' | 'reflect' | 'pgtype' | 'strconv' | 'strings'
+type GoPublicPackage = 'time' | 'operations' | 'reflect' | 'pgtype' | 'slices'
 // `values` names the value package's types a converter's source names, which the package must
 // then declare.
 const converters: Record<
@@ -488,57 +488,50 @@ func checkPublicMultirange(value any, rangeType string, span func(any) (checkrun
 }`,
   },
   checkPublicArray: {
+    values: ['ArrayCells', 'ArrayForm', 'ArrayDimension', 'NewArrayDimension'],
     dependencies: ['checkPublicParts'],
-    packages: ['reflect', 'strconv', 'strings'],
-    source: `// An array has the dimension count its column declares, each level a slice, or one of several
-// declared counts as the dimension type it holds; below the declared levels a slice is one element.
-// Array input's rules apply: sub-arrays must match and an array without elements has no dimensions.
-func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool)) (checkruntime.ArrayValue, checkReadNote, bool) {
-  depth := counts[0]
+    packages: ['reflect', 'slices'],
+    source: `// An array has one of the numbers of dimensions its column declares, or none where it is empty. A
+// slice is a value of the Go type a mapping gives the array type as a whole, which has one. The array
+// keeps what was made of it under the name kept, where there is one, and gives it again under the same
+// settings.
+func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.ArrayValue, checkReadNote, bool) {
+  held, own := value.(interface{ DimensionCount() int; IsNull() bool })
   native := reflect.ValueOf(value)
-  if len(counts) > 1 {
-    // The dimension types are named for their counts.
-    name := native.Type().Name()
-    count, err := strconv.Atoi(strings.TrimPrefix(name[:max(strings.IndexByte(name, '['), 0)], "D"))
-    if err != nil { return checkruntime.ArrayValue{}, checkReadNote{}, false }
-    depth = count
+  if own {
+    if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) { return checkruntime.ArrayValue{}, checkReadNote{}, false }
+  } else if native.Kind() != reflect.Slice {
+    return checkruntime.ArrayValue{}, checkReadNote{}, false
   }
   var parts checkPublicParts
-  lengths := []int{}
-  cells := []any{}
-  var walk func(items reflect.Value, level int) bool
-  walk = func(items reflect.Value, level int) bool {
-    if items.Kind() != reflect.Slice { return false }
-    if len(lengths) == level {
-      lengths = append(lengths, items.Len())
-    } else if lengths[level] != items.Len() {
-      parts.fail(checkruntime.ArrayElementError, checkruntime.MakeSqlError(3484946), checkReadNote{})
+  wellFormed := true
+  form := func() (checkruntime.ArrayValue, bool) {
+    var dimensions []pgsid.ArrayDimension
+    var cells []any
+    if own {
+      dimensions, cells, _ = pgsid.ArrayCells(value)
+    } else if native.Len() > 0 {
+      dimensions = []pgsid.ArrayDimension{pgsid.NewArrayDimension(1, int32(native.Len()))}
+      for index := 0; index < native.Len(); index++ { cells = append(cells, native.Index(index).Interface()) }
     }
-    for index := 0; index < items.Len(); index++ {
-      if level+1 >= depth {
-        cells = append(cells, items.Index(index).Interface())
-      } else if !walk(items.Index(index), level+1) {
-        return false
-      }
+    arguments := checkruntime.MakeArrayArguments(elementType, kind)
+    for _, dimension := range dimensions { arguments = checkruntime.AppendArrayDimension(arguments, int(dimension.Lower()), int(dimension.Length())) }
+    for _, cell := range cells {
+      part, note, ok := element(cell)
+      if !ok { wellFormed = false; return checkruntime.ArrayValue{}, false }
+      arguments = checkruntime.AppendArrayArgument(arguments, parts.read(part, note))
     }
-    return true
+    return checkruntime.FinishArrayArguments(arguments), !parts.failed
   }
-  if !walk(native, 0) { return checkruntime.ArrayValue{}, checkReadNote{}, false }
-  arguments := checkruntime.MakeArrayArguments(elementType, kind)
-  if len(cells) > 0 {
-    for _, length := range lengths { arguments = checkruntime.AppendArrayDimension(arguments, 1, length) }
-  }
-  for _, cell := range cells {
-    part, note, ok := element(cell)
-    if !ok { return checkruntime.ArrayValue{}, checkReadNote{}, false }
-    arguments = checkruntime.AppendArrayArgument(arguments, parts.read(part, note))
-  }
+  var array checkruntime.ArrayValue
+  if own && kept != "" { array = pgsid.ArrayForm(value, kept, settings, form) } else { array, _ = form() }
+  if !wellFormed { return checkruntime.ArrayValue{}, checkReadNote{}, false }
   if parts.failed {
     if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.ArrayUnknown(), parts.note, true }
     if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueUnimplemented}, checkReadNote{}, true }
     return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: parts.failure}, parts.note, true
   }
-  return checkruntime.FinishArrayArguments(arguments), checkReadNote{}, true
+  return array, checkReadNote{}, true
 }`,
   },
   checkPublicComposite: {

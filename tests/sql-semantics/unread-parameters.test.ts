@@ -13,6 +13,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { goArrays } from '../support/go-arrays.js'
 
 // Every parameter no check reads is still read by the server before any check runs. Valid unread
 // parameters must not leave a later check undecided (the failing row is rejected unsent); invalid
@@ -157,21 +158,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 type counting struct {
 	pgsidpgx.DBTX
 	sent int

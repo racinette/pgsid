@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 // The types a registration reaches, each with the types it needs registered before it: an array
@@ -74,6 +75,8 @@ func registerTypesInOrder(ctx context.Context, conn *pgx.Conn, names []string) e
 		return err
 	}
 	reached := map[uint32]reachedType{}
+	// Each domain's base type.
+	bases := map[uint32]uint32{}
 	for rows.Next() {
 		var oid uint32
 		var scalar bool
@@ -81,6 +84,9 @@ func registerTypesInOrder(ctx context.Context, conn *pgx.Conn, names []string) e
 		if err := rows.Scan(&oid, &item.schema, &item.name, &item.kind, &scalar, &item.needs, &item.fields, &item.fieldTypes); err != nil {
 			rows.Close()
 			return err
+		}
+		if item.kind == "d" {
+			bases[oid] = item.needs[0]
 		}
 		// pgx registers a scalar base type itself, or not at all.
 		if _, known := conn.TypeMap().TypeForOID(oid); known || scalar {
@@ -138,7 +144,7 @@ func registerTypesInOrder(ctx context.Context, conn *pgx.Conn, names []string) e
 	}
 	for _, oid := range order {
 		item := reached[oid]
-		codec, err := reachedCodec(conn.TypeMap(), item)
+		codec, err := reachedCodec(conn.TypeMap(), item, bases)
 		if err != nil {
 			return err
 		}
@@ -150,7 +156,7 @@ func registerTypesInOrder(ctx context.Context, conn *pgx.Conn, names []string) e
 	return nil
 }
 
-func reachedCodec(m *pgtype.Map, item reachedType) (pgtype.Codec, error) {
+func reachedCodec(m *pgtype.Map, item reachedType, bases map[uint32]uint32) (pgtype.Codec, error) {
 	registered := func(oid uint32) (*pgtype.Type, error) {
 		if known, ok := m.TypeForOID(oid); ok {
 			return known, nil
@@ -159,7 +165,9 @@ func reachedCodec(m *pgtype.Map, item reachedType) (pgtype.Codec, error) {
 	}
 	switch item.kind {
 	case "e":
-		return &pgtype.EnumCodec{}, nil
+		// pgx's own codec of enums keeps the labels it reads, which the values of an array read by several
+		// goroutines would add to at once.
+		return pgtype.TextCodec{}, nil
 	case "c":
 		fields := make([]pgtype.CompositeCodecField, len(item.fields))
 		for index, name := range item.fields {
@@ -178,7 +186,14 @@ func reachedCodec(m *pgtype.Map, item reachedType) (pgtype.Codec, error) {
 		}
 		switch item.kind {
 		case "b":
-			return &pgtype.ArrayCodec{ElementType: held}, nil
+			base, domain := bases[item.needs[0]]
+			for next, nested := bases[base]; nested; next, nested = bases[next] {
+				base = next
+			}
+			if !domain {
+				base = item.needs[0]
+			}
+			return pgsid.ArrayCodec(m, held, base), nil
 		case "d":
 			return held.Codec, nil
 		case "r":

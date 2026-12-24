@@ -507,6 +507,21 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       const read = scalar(type, typeMod, steps)
       return cellBody(read, steps.message)
     })
+  // Whether an element's value alone decides how it reads under given settings: a domain's checks may
+  // read more, so an array of values that hold a domain's keeps nothing it was read as.
+  const readAlike = (type: string): boolean =>
+    !type.includes('domain:') &&
+    !compositeProfile(type) &&
+    [rangeTypeProfile(type), multirangeTypeProfile(type)].every(
+      (profile) => !profile || !domainNamed(profile.subtype),
+    )
+  // The labels an enum's value is read among, which tell apart the enums of one name.
+  const enumLabels = (type: string): string => {
+    if (!type.startsWith('enum:')) return ''
+    const [schema, name] = JSON.parse(type.slice('enum:'.length)) as [string, string]
+    const labels = options.enums.find((item) => item.schema === schema && item.name === name)
+    return JSON.stringify(labels?.values ?? [])
+  }
   // An array's type modifier is its elements': array input reads each element through the
   // coercion an assignment uses, which refuses a value too long where an explicit cast cuts it.
   const arrayConverter = (type: string, counts: readonly number[] = [1], typeMod = -1): string =>
@@ -528,6 +543,8 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           go.string(arrayElementIdentity(item)),
           go.number(arrayElementFamily(item)!),
           go.ident(convert),
+          go.string(readAlike(item) ? `${typeMod}:${item}${enumLabels(item)}` : ''),
+          goSettings(),
         ])
         // Composite elements are checked against their type plan, as stored composites are.
         if (!compositeProfile(item)) return [go.return(array)]

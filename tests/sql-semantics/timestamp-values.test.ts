@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { must } from '../../packages/runtime/src/pg/must.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
+import { goAlike } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
@@ -156,6 +157,7 @@ func queries(t *testing.T, ctx context.Context, conn *pgx.Conn) *Queries {
 
 func some[T any](value T) pgsid.Null[T] { return pgsid.Null[T]{V: value, Valid: true} }
 
+${goAlike}
 func TestRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	conn := connect(t, ctx)
@@ -165,8 +167,8 @@ func TestRoundTrip(t *testing.T) {
 	planned := pgsid.MustNewTimestamp(2026, 12, 20, 9, 30, 0, 1)
 	rows := []InsertStayParams{
 		{N: 101, Opened: seen, Closed: some(pgsid.TimestamptzInfinity), Planned: some(local),
-			Instants: some([]pgsid.Null[pgsid.Timestamptz]{some(seen), {}, some(pgsid.TimestamptzNegInfinity)}),
-			Locals:   some([]pgsid.Null[pgsid.Timestamp]{some(local), {}, some(pgsid.TimestampInfinity)}),
+			Instants: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timestamptz]{some(seen), {}, some(pgsid.TimestamptzNegInfinity)})),
+			Locals:   some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timestamp]{some(local), {}, some(pgsid.TimestampInfinity)})),
 			Span:     some(stay), Spans: some(pgsid.Multirange[pgsid.Timestamptz]{stay}),
 			Plan:  some(pgsid.RangeOf(pgsid.Exclusive(local), pgsid.Unbounded[pgsid.Timestamp]())),
 			First: some(seen), Visit: some(public.Visit{Seen: some(seen), Planned: some(planned)})},
@@ -188,7 +190,7 @@ func TestRoundTrip(t *testing.T) {
 			got, want := reflect.ValueOf(back), reflect.ValueOf(row)
 			for index := range want.NumField() {
 				name := want.Type().Field(index).Name
-				if !reflect.DeepEqual(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
+				if !alike(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
 					t.Errorf("%d: %s read back as %v", row.N, name, got.FieldByName(name))
 				}
 			}

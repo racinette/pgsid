@@ -13,14 +13,14 @@ const GetAccessSQL = "SELECT matrix[1][2] AS element, matrix[1] AS incomplete,\n
 type GetAccessParams struct {
 }
 type GetAccessRow struct {
-	Element       pgsid.Null[int32]                  `db:"element"`
-	Incomplete    pgsid.Null[int32]                  `db:"incomplete"`
-	Sliced        [][]pgsid.Null[int32]              `db:"sliced"`
-	FlexibleSlice pgsid.Array1Or2[pgsid.Null[int32]] `db:"flexible_slice"`
+	Element       pgsid.Null[int32]      `db:"element"`
+	Incomplete    pgsid.Null[int32]      `db:"incomplete"`
+	Sliced        pgsid.Array2[int32]    `db:"sliced"`
+	FlexibleSlice pgsid.Array1Or2[int32] `db:"flexible_slice"`
 }
 
 func (q *Queries) GetAccess(ctx context.Context) (GetAccessRow, error) {
 	var row GetAccessRow
-	err := q.db.QueryRow(ctx, GetAccessSQL).Scan(pgsidpgx.ScanTargets(pgsidpgx.Nullable(&row.Element), pgsidpgx.Nullable(&row.Incomplete), pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.Sliced, nil, []int{2}, "the array dimensions declared for its source columns", "GetAccess", "sliced", false), pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.FlexibleSlice, []any{pgsid.D1[pgsid.Null[int32]](nil), pgsid.D2[pgsid.Null[int32]](nil)}, []int{1, 2}, "the array dimensions declared for its source columns", "GetAccess", "flexible_slice", false)))
+	err := q.db.QueryRow(ctx, GetAccessSQL).Scan(pgsidpgx.ScanTargets(pgsidpgx.Nullable(&row.Element), pgsidpgx.Nullable(&row.Incomplete), pgsid.ArrayTarget(&row.Sliced, pgsid.ArrayColumn{Query: "GetAccess", Column: "sliced", Setting: "the array dimensions declared for its source columns"}), pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.FlexibleSlice, pgsid.ArrayColumn{Query: "GetAccess", Column: "flexible_slice", Setting: "the array dimensions declared for its source columns"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
 	return row, err
 }

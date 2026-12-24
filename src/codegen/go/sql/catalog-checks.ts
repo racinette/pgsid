@@ -424,6 +424,8 @@ export function renderGoSchemaCheckArtifacts(
   // The exported names the check file declares for its tables and domains, each with the one it
   // is made from.
   names: readonly GoCheckName[]
+  // The functions the check file declares, each with whether it takes the settings first.
+  functions: ReadonlyMap<string, boolean>
   // What the checks are translated from.
   parts: CheckRustParts | null
   rust: string | null
@@ -531,7 +533,15 @@ export function renderGoSchemaCheckArtifacts(
     ...catalogGroups.filter((group) => group.kind === 'domain'),
   ]
   if (!groups.length)
-    return { checks: '', values: new Set(), names: [], parts: null, rust: null, rustFiles: null }
+    return {
+      checks: '',
+      values: new Set(),
+      names: [],
+      functions: new Map(),
+      parts: null,
+      rust: null,
+      rustFiles: null,
+    }
   // Each group's names are made from its own: two groups whose names are made alike would declare
   // the same validators.
   assertUniqueGoNames(
@@ -3016,8 +3026,7 @@ export function renderGoSchemaCheckArtifacts(
         : []),
       ...(rustInputAdapters.has('checkRustFloat4') ? [{ path: 'math' }, { path: 'reflect' }] : []),
       ...(publicPackages.has('reflect') ? [{ path: 'reflect' }] : []),
-      ...(publicPackages.has('strconv') ? [{ path: 'strconv' }] : []),
-      ...(publicPackages.has('strings') ? [{ path: 'strings' }] : []),
+      ...(publicPackages.has('slices') ? [{ path: 'slices' }] : []),
       ...(publicPackages.has('pgtype') ? [{ path: 'github.com/jackc/pgx/v5/pgtype' }] : []),
       ...(publicPackages.has('time') ? [{ path: 'time' }] : []),
       ...(publicPackages.has('operations')
@@ -3074,6 +3083,13 @@ ${groups.some((group) => group.routing) ? goCheckRouteSource : ''}`,
       goDeclaredNames([checks])
         .flat()
         .filter((name) => /^[A-Z]/u.test(name)),
+    ),
+    functions: new Map(
+      checkDeclarations.flatMap((item) =>
+        item.kind === 'function' && !item.receiver
+          ? [[item.name, item.parameters[0]?.names?.[0] === 'settings'] as const]
+          : [],
+      ),
     ),
   }
 }
@@ -3651,6 +3667,9 @@ func CheckInputOf[T any](value any, _ pgsid.CheckValue[T]) pgsid.CheckValue[T] {
   case *T: return pgsid.CheckValueOf(given)
   case pgsid.Null[T]: return pgsid.CheckValueOfNull(given)
   case T: return pgsid.KnownCheckValue(given)
+  case nil:
+    // A choice of arrays given none is refused as it is sent.
+    return pgsid.CheckValue[T]{}
   }
   panic("pgsid: a parameter of another type than its CHECK input's")
 }
@@ -3819,9 +3838,11 @@ func parameterValue(value any) (reflect.Value, bool) {
   }
 }
 // Whether pgx sends a value of the type as the kind it holds: a type with methods may send other
-// bytes.
+// bytes, but for the method that says what an array does with it.
 func parameterPlain(native reflect.Value) bool {
-  return reflect.PointerTo(native.Type()).NumMethod() == 0
+  methods := reflect.PointerTo(native.Type()).NumMethod()
+  if _, ok := native.Interface().(interface{ Array_element() pgsid.ElementType }); ok { methods-- }
+  return methods == 0
 }
 // Whether the part is read from a Go slice, so that an array's slice of slices holds its
 // dimensions only above parts that are not.
@@ -4226,6 +4247,14 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     return nil, true
   case 'a':
     element := p.parts[0]
+    if element.kind == 'f' { return nil, true }
+    if _, cells, ok := pgsid.ArrayCells(rawVal); ok {
+      for _, cell := range cells {
+        if failure, _ := element.read(cell, binary, true, settings); failure != nil { return failure, true }
+      }
+      return nil, true
+    }
+    // The Go type a mapping gives the array type as a whole.
     lengths := []int{}
     var walk func(items reflect.Value, depth int) (error, bool)
     walk = func(items reflect.Value, depth int) (error, bool) {

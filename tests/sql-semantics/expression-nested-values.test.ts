@@ -276,25 +276,25 @@ ${Object.entries(typedNulls)
   ).catch((error: { stdout?: string; stderr?: string }) => {
     throw new Error(`${error.stdout}${error.stderr}`)
   })
-  // A null wrapper prints as its value and whether it holds one.
+  // A null wrapper prints as its value and whether it holds one, and an array as its text.
   expect(go.stdout.split('\n').filter((line) => line.startsWith('case '))).toEqual([
-    'case Listed: [{1 true} {0 false}] <nil>',
-    'case Paired: [{{{1 true} { false}} true}] <nil>',
-    'case Pairs: [{{{1 true} { false}} true} {{{0 false} { false}} false}] <nil>',
-    'case Held: {{[{{{1 true} { false}} true} {{{0 false} { false}} false}] true} {[{calm true} { false}] true}} <nil>',
-    'case Moods: [{loud true} { false} {calm true}] <nil>',
+    'case Listed: {1,NULL} <nil>',
+    'case Paired: {"(1,)"} <nil>',
+    'case Pairs: {"(1,)",NULL} <nil>',
+    'case Held: {{{"(1,)",NULL} true} {{calm,NULL} true}} <nil>',
+    'case Moods: {loud,NULL,calm} <nil>',
     'case NullMood 1: {loud true} <nil>',
     'case NullPair 1: {{{1 true} {x true}} true} <nil>',
     'case NullRange 1: {{{1 true true} {2 true false} false} true} <nil>',
-    'case NullMoods 1: {[{calm true} { false}] true} <nil>',
-    'case NullPairs 1: {[{{{1 true} {x true}} true} {{{0 false} { false}} false}] true} <nil>',
-    'case NullRanges 1: {[{{{1 true true} {2 true false} false} true} {{{0 false false} {0 false false} false} false}] true} <nil>',
+    'case NullMoods 1: {{calm,NULL} true} <nil>',
+    'case NullPairs 1: {{"(1,x)",NULL} true} <nil>',
+    'case NullRanges 1: {{"[1,2)",NULL} true} <nil>',
     'case NullMood 0: { false} <nil>',
     'case NullPair 0: {{{0 false} { false}} false} <nil>',
     'case NullRange 0: {{{0 false false} {0 false false} false} false} <nil>',
-    'case NullMoods 0: {[] false} <nil>',
-    'case NullPairs 0: {[] false} <nil>',
-    'case NullRanges 0: {[] false} <nil>',
+    'case NullMoods 0: {{} false} <nil>',
+    'case NullPairs 0: {{} false} <nil>',
+    'case NullRanges 0: {{} false} <nil>',
   ])
   const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
   if (spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0) return

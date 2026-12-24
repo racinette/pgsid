@@ -5,12 +5,11 @@ import "github.com/jackc/pgx/v5/pgtype"
 // RegisterCodecs has a type map read and write this package's values as the server's own form of
 // them, and gives it timetz, money, tsquery, the system types pgx leaves out, such as pg_lsn and regclass, and
 // their arrays: an array or a composite of them has no codec without its element's. A map without its codecs exchanges a Numeric
-// as text, and reads neither a timestamp after the year 9999 nor an array of boxes from the text
-// format. It changes how no other Go type is read or written, replaces no codec the map
+// as text, reads neither a timestamp after the year 9999 nor an array of boxes from the text format,
+// and exchanges no array of this package. It changes how no other Go type is read or written, replaces no codec the map
 // has of a type pgx leaves out, and registering again changes nothing.
 func RegisterCodecs(m *pgtype.Map) {
 	registerMoney(m)
-	registerBoxArray(m)
 	registerTextSearch(m)
 	registerXML(m)
 	registerJSON(m)
@@ -57,6 +56,7 @@ func RegisterCodecs(m *pgtype.Map) {
 			Codec: &pgtype.ArrayCodec{ElementType: timetz},
 		})
 	}
+	registerArrays(m)
 }
 
 // wrapCodec gives a type its codec wrapped, and has the containers' codecs read by it: a container codec of pgx scans by the codec its element had when it was made.
@@ -80,9 +80,11 @@ func wrapCodec(m *pgtype.Map, oid uint32, containers [][2]uint32, wrap func(pgty
 			continue
 		}
 		var codec pgtype.Codec
-		switch held.Codec.(type) {
+		switch holding := held.Codec.(type) {
 		case *pgtype.ArrayCodec:
 			codec = &pgtype.ArrayCodec{ElementType: element}
+		case *arrayCodec:
+			codec = newArrayCodec(holding.exchange, element, holding.base)
 		case *pgtype.RangeCodec:
 			codec = &pgtype.RangeCodec{ElementType: element}
 		case *pgtype.MultirangeCodec:

@@ -90,6 +90,12 @@ func (s scanTargets) ScanRow(rows pgx.Rows) error {
 			}
 		}
 	}
+	for _, target := range targets {
+		if nullable, ok := target.(nullTarget); ok {
+			target = nullable.value
+		}
+		pgsid.SettleCollations(target)
+	}
 	for _, target := range s.targets {
 		if checked, ok := target.(columnTarget); ok {
 			if err := checked.bind(); err != nil {

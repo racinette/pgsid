@@ -292,7 +292,7 @@ func trees(t *testing.T, ctx context.Context, q *Queries, first int32) {
 		if index == len(given.Trees) {
 			want = "local other_tree"
 		}
-		if got := outcome(q.InsertTree(ctx, InsertTreeParams{N: first + int32(index), Search: value, Queries: some([]pgsid.Null[pgsid.Tsquery]{value})})); got != want {
+		if got := outcome(q.InsertTree(ctx, InsertTreeParams{N: first + int32(index), Search: value, Queries: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Tsquery]{value}))})); got != want {
 			t.Errorf("%s: %s, want %s", text, got, want)
 		}
 	}
@@ -328,7 +328,7 @@ func exchange(t *testing.T, ctx context.Context, db pgsid.DBTX, first int32) {
 	if encoding != "UTF8" {
 		vector, query = fmt.Sprintf(wait, "tsvector"), fmt.Sprintf(wait, "tsquery")
 	}
-	for _, value := range []pgsid.Tsvector{row.Words.V, row.Doc.V, row.BothOf.V.V.V, row.Many.V[1].V} {
+	for _, value := range []pgsid.Tsvector{row.Words.V, row.Doc.V, row.BothOf.V.V.V, row.Many.V.List()[1].V} {
 		if value.String() != "'a':2A 'é':1" {
 			t.Errorf("read as %s", value)
 		}
@@ -336,7 +336,7 @@ func exchange(t *testing.T, ctx context.Context, db pgsid.DBTX, first int32) {
 			t.Errorf("the lexemes are %s", got)
 		}
 	}
-	for _, value := range []pgsid.Tsquery{row.Search.V, row.BothOf.V.Q.V, row.Queries.V[0].V} {
+	for _, value := range []pgsid.Tsquery{row.Search.V, row.BothOf.V.Q.V, row.Queries.V.List()[0].V} {
 		if value.String() != "'é' & 'b'" {
 			t.Errorf("read as %s", value)
 		}
@@ -356,7 +356,7 @@ func exchange(t *testing.T, ctx context.Context, db pgsid.DBTX, first int32) {
 		{InsertHeldParams{Words: some(pgsid.MustParseTsvector(under(encoding), "a b c"))}, "local few_words"},
 		{InsertHeldParams{Search: some(pgsid.MustParseTsquery(under(encoding), "a & b & c"))}, "local small_search"},
 		{InsertHeldParams{Doc: some(public.Doc(pgsid.MustParseTsvector(under(encoding), "a b c")))}, "local short_doc"},
-		{InsertHeldParams{Queries: some([]pgsid.Null[pgsid.Tsquery]{some(long), {}})}, "stored"},
+		{InsertHeldParams{Queries: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Tsquery]{some(long), {}}))}, "stored"},
 		{InsertHeldParams{Words: some(pgsid.MustParseTsvector(utf8, "é b c"))}, map[bool]string{true: "local few_words", false: "server few_words"}[encoding == "UTF8"]},
 	} {
 		c.params.N = first + 1 + int32(index)

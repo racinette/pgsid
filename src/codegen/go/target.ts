@@ -32,7 +32,6 @@ import {
   goNullsImportPath,
   goNullsOutDir,
   goValueArtifacts,
-  goArrayRuntimeFile,
   goCheckReadingDirectory,
   goCheckReadingImportPath,
   goProjectDirectory,
@@ -427,13 +426,6 @@ export function createGoCodegenTarget(
                           },
                         ]
                       : []),
-                    // Dimensions a query declares beside its name need these as much as a
-                    // column mapping's do, and support files are rendered without the queries.
-                    {
-                      kind: 'helpers' as const,
-                      path: join(dirname(helper.path), 'array.go'),
-                      content: goArrayRuntimeFile('pgsidpgx'),
-                    },
                     ...(Object.values(goJsonSchemaBindings(config, schemas).columns).some(
                       (binding) => binding.runtimeValidation,
                     )

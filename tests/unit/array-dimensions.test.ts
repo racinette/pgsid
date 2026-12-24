@@ -77,23 +77,17 @@ describe('array dimensions', () => {
     ).toThrow("Unrecognized key(s) in object: 'pgType'")
   })
 
-  it('uses nested Go slices for fixed depths and a shared pgsid interface for a union', () => {
-    const fixed = resolveGoPgType('integer[]', config, undefined, undefined, undefined, 3)
-    const union = resolveGoPgType(
-      'integer[]',
-      config,
-      undefined,
-      undefined,
-      createGoTypeContext('example.com/app/schema', config),
-      [2, 1],
-    )
+  it('names the Go array type of a fixed depth and a shared pgsid interface for a union', () => {
+    const context = createGoTypeContext('example.com/app/schema', config)
+    const fixed = resolveGoPgType('integer[]', config, undefined, undefined, context, 3)
+    const union = resolveGoPgType('integer[]', config, undefined, undefined, context, [2, 1])
     const source = printGoFile({
       package: 'arrays',
       imports: union.imports.map((item) => ({ path: item.path, alias: item.as })),
       declarations: [go.type('Cube', fixed.type), go.type('Flexible', union.type)],
     })
-    expect(source).toContain('type Cube [][][]pgsid.Null[int32]')
-    expect(source).toContain('type Flexible pgsid.Array1Or2[pgsid.Null[int32]]')
+    expect(source).toContain('type Cube pgsid.Array3[int32]')
+    expect(source).toContain('type Flexible pgsid.Array1Or2[int32]')
     expect(union.arrayDimensions).toEqual([1, 2])
   })
 

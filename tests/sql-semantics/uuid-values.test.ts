@@ -91,8 +91,8 @@ func TestRoundTrip(t *testing.T) {
 	}
 	zero, ones, sample := pgsid.MustParseUUID("${zero}"), pgsid.MustParseUUID("${ones}"), pgsid.MustParseUUID("${sample}")
 	rows := []InsertThingParams{
-		{N: 101, Id: zero, Ids: some([]pgsid.Null[pgsid.UUID]{some(ones), {}}), Owner: some(sample), Pair: some(public.Tagged{Id: some(made.Made), Label: some("x")})},
-		{N: 102, Id: ones, Maybe: some(sample), Ids: some([]pgsid.Null[pgsid.UUID]{}), Pair: some(public.Tagged{})},
+		{N: 101, Id: zero, Ids: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.UUID]{some(ones), {}})), Owner: some(sample), Pair: some(public.Tagged{Id: some(made.Made), Label: some("x")})},
+		{N: 102, Id: ones, Maybe: some(sample), Ids: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.UUID]{})), Pair: some(public.Tagged{})},
 		{N: 103, Id: made.Made, Maybe: some(zero), Owner: some(pgsid.NewUUIDV7())},
 	}
 	for _, row := range rows {
@@ -105,12 +105,12 @@ func TestRoundTrip(t *testing.T) {
 		}
 		// A nullable uuid column is a pgsid.Null of the uuid.
 		var maybe pgsid.Null[pgsid.UUID] = back.Maybe
-		if back.Id != row.Id || maybe != row.Maybe || back.Owner != row.Owner || back.Pair != row.Pair || back.Ids.Valid != row.Ids.Valid || len(back.Ids.V) != len(row.Ids.V) {
+		if back.Id != row.Id || maybe != row.Maybe || back.Owner != row.Owner || back.Pair != row.Pair || back.Ids.Valid != row.Ids.Valid || len(back.Ids.V.List()) != len(row.Ids.V.List()) {
 			t.Fatalf("%d read back as %+v", row.N, back)
 		}
-		for index := range row.Ids.V {
-			if back.Ids.V[index] != row.Ids.V[index] {
-				t.Fatalf("%d element %d read back as %v", row.N, index, back.Ids.V[index])
+		for index := range row.Ids.V.List() {
+			if back.Ids.V.List()[index] != row.Ids.V.List()[index] {
+				t.Fatalf("%d element %d read back as %v", row.N, index, back.Ids.V.List()[index])
 			}
 		}
 		var text string

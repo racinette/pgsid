@@ -26,8 +26,8 @@ NULL, and a JSON null document is a value.
 The column's type modifier applies as it does on input: a varchar longer than
 its length fails, and trailing spaces past it are dropped. Ranges, multiranges,
 arrays and records are built through the evaluator's copies of the server's
-constructors, so bounds are ordered and canonicalized, empty ranges dropped
-from a multirange, and an array whose sub-arrays differ in length refused.
+constructors, so bounds are ordered and canonicalized and empty ranges dropped
+from a multirange.
 Each bound, element and field converts through its own type and modifier, one
 of a domain type through its base type under the modifier the bottom domain of
 its chain declares, and then meets the domain's constraints, NOT NULL first and

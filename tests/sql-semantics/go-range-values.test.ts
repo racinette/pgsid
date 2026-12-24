@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goArrays } from '../support/go-arrays.js'
 
 const schema = `CREATE TYPE floatspan AS RANGE (subtype = float8);
 CREATE TYPE textspan AS RANGE (subtype = text, collation = "C");
@@ -48,21 +49,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
 	if err != nil {
@@ -219,7 +206,7 @@ func TestRangeRoundTrip(t *testing.T) {
 	if len(row.Many.V) != 1 || (row.Many.V)[0] != ints(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](6)) {
 		t.Errorf("multirange read as %v", row.Many.V)
 	}
-	if len(row.List.V) != 3 || !row.List.V[0].V.IsEmpty() || row.List.V[1].V != (pgsid.Range[int32]{}) || !row.List.V[2].V.IsEmpty() {
+	if len(row.List.V.List()) != 3 || !row.List.V.List()[0].V.IsEmpty() || row.List.V.List()[1].V != (pgsid.Range[int32]{}) || !row.List.V.List()[2].V.IsEmpty() {
 		t.Errorf("list read as %v", row.List)
 	}
 	if !row.FloatMany.Valid || row.FloatMany.V == nil || len(row.FloatMany.V) != 0 {

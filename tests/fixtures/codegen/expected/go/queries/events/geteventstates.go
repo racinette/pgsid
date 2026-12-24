@@ -15,11 +15,11 @@ type GetEventStatesParams struct {
 	Id pgsid.Null[int64] `db:"id"`
 }
 type GetEventStatesRow struct {
-	States pgsid.Null[[]pgsid.Null[public.EventState]] `db:"states"`
+	States pgsid.Null[pgsid.Array1[public.EventState]] `db:"states"`
 }
 
 func (q *Queries) GetEventStates(ctx context.Context, params GetEventStatesParams) (GetEventStatesRow, error) {
 	var row GetEventStatesRow
-	err := q.db.QueryRow(ctx, GetEventStatesSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(pgsidpgx.Nullable(&row.States)))
+	err := q.db.QueryRow(ctx, GetEventStatesSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(pgsid.ArrayTarget(&row.States, pgsid.ArrayColumn{Query: "GetEventStates", Column: "states", Setting: "a dimensions declaration for column \"states\" of \"GetEventStates\""})))
 	return row, err
 }

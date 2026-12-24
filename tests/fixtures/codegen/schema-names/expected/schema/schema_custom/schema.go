@@ -2,7 +2,23 @@
 
 package schema_custom
 
+import pgsid "github.com/racinette/pgsid/go"
+
 type EventId int64
+
+func (EventId) Array_element() pgsid.ElementType {
+	return pgsid.DomainElement(func(value EventId) int64 {
+		return int64(value)
+	}, func(base int64) EventId {
+		return EventId(base)
+	}, pgsid.DomainParts[EventId]{Name: "event_id", Refuse: func(settings pgsid.Settings, value pgsid.Null[EventId]) error {
+		if value.Valid {
+			return nil
+		}
+		return pgsid.NewSQLError("23502", pgsid.CheckMessageName(settings, "domain schema_custom.event_id does not allow null values", "domain \"schema_custom\".\"event_id\" does not allow null values"))
+	}})
+}
+
 type Events struct {
 	Id EventId `db:"id"`
 }

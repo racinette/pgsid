@@ -37,7 +37,7 @@ func TestPostgresNullRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Payload.Valid || document(t, got.Payload.V).RequiredNullable.Valid || !got.NullableValue.Valid || document(t, got.NullableValue.V).Valid || document(t, got.MaybePayload).Valid || !got.Numbers.Valid || got.Numbers.V[1].Valid || !got.Metadata.Valid || got.Metadata.V.Label.Valid || !got.Metadata.V.Payload.Valid || got.Metadata.V.Payload.V.String() != "null" {
+	if !got.Payload.Valid || document(t, got.Payload.V).RequiredNullable.Valid || !got.NullableValue.Valid || document(t, got.NullableValue.V).Valid || document(t, got.MaybePayload).Valid || !got.Numbers.Valid || got.Numbers.V.At(2).Valid || !got.Metadata.Valid || got.Metadata.V.Label.Valid || !got.Metadata.V.Payload.Valid || got.Metadata.V.Payload.V.String() != "null" {
 		t.Fatalf("wrong decoded flags: %+v", got)
 	}
 	params := SetItemParams{Id: pgsid.Null[int64]{V: 1, Valid: true}, UserId: pgsid.Null[public.UserId]{V: 0, Valid: true}, State: got.State, Numbers: got.Numbers, Metadata: got.Metadata}
@@ -52,7 +52,7 @@ func TestPostgresNullRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := document(t, got.Payload.V)
-	if !got.UserId.Valid || got.UserId.V != 0 || !payload.OptionalNullable.Valid || !payload.Nested.Enabled.Set || payload.Nested.Enabled.V || payload.Values[0].Valid || !payload.Values[1].Valid || got.Numbers.V[1].Valid || !got.Metadata.V.Payload.Valid {
+	if !got.UserId.Valid || got.UserId.V != 0 || !payload.OptionalNullable.Valid || !payload.Nested.Enabled.Set || payload.Nested.Enabled.V || payload.Values[0].Valid || !payload.Values[1].Valid || got.Numbers.V.At(2).Valid || !got.Metadata.V.Payload.Valid {
 		t.Fatalf("roundtrip changed states: %+v", got)
 	}
 	parts, err := documentparts.New(pgsidtest.Connection(conn, pgsid.Settings{})).GetParts(ctx, documentparts.GetPartsParams{Id: id.Id})

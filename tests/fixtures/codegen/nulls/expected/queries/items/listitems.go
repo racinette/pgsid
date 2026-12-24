@@ -20,7 +20,7 @@ type ListItemsRow struct {
 	State         pgsid.Null[public.State]                      `db:"state"`
 	Payload       pgsid.Null[pgsid.JSONB[jsonschemas.Document]] `db:"payload"`
 	MaybePayload  pgsid.JSONB[jsonschemas.MaybeDocument]        `db:"maybe_payload"`
-	Numbers       pgsid.Null[[]pgsid.Null[int64]]               `db:"numbers"`
+	Numbers       pgsid.Null[pgsid.Array1[int64]]               `db:"numbers"`
 	Metadata      pgsid.Null[public.Profile]                    `db:"metadata"`
 	NullableValue pgsid.Null[pgsid.JSONB[pgsid.Null[string]]]   `db:"nullable_value"`
 }
@@ -34,7 +34,7 @@ func (q *Queries) ListItems(ctx context.Context) ([]ListItemsRow, error) {
 	items := make([]ListItemsRow, 0)
 	for rows.Next() {
 		var row ListItemsRow
-		if err := rows.Scan(pgsidpgx.EncodedTargets(q.settings, &row.Id, pgsidpgx.Nullable(&row.UserId), pgsidpgx.Nullable(&row.State), pgsidpgx.Nullable(&row.Payload), &row.MaybePayload, pgsidpgx.Nullable(&row.Numbers), pgsidpgx.Nullable(&row.Metadata), pgsidpgx.Nullable(&row.NullableValue))); err != nil {
+		if err := rows.Scan(pgsidpgx.EncodedTargets(q.settings, &row.Id, pgsidpgx.Nullable(&row.UserId), pgsidpgx.Nullable(&row.State), pgsidpgx.Nullable(&row.Payload), &row.MaybePayload, pgsid.ArrayTarget(&row.Numbers, pgsid.ArrayColumn{Query: "ListItems", Column: "numbers", Setting: "a dimensions declaration for column \"numbers\" of \"ListItems\""}), pgsidpgx.Nullable(&row.Metadata), pgsidpgx.Nullable(&row.NullableValue))); err != nil {
 			return nil, err
 		}
 		items = append(items, row)

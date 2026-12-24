@@ -249,7 +249,7 @@ func (c *xmlCodec) DecodeValue(_ *pgtype.Map, _ uint32, format int16, raw []byte
 		return nil, nil
 	}
 	var value XML
-	err := value.receiveEncoded(c.carried, format, raw)
+	err := value.receiveEncoded(c.carried(), format, raw)
 	return value, err
 }
 
@@ -258,12 +258,12 @@ type binaryXMLPlan struct{ codec *xmlCodec }
 func (p binaryXMLPlan) Encode(value any, to []byte) ([]byte, error) {
 	switch value := value.(type) {
 	case string:
-		return appendBinaryXML(p.codec.carried.encoding, value, to)
+		return appendBinaryXML(p.codec.carried().encoding, value, to)
 	case []byte:
 		if value == nil {
 			return nil, nil
 		}
-		return appendBinaryXML(p.codec.carried.encoding, string(value), to)
+		return appendBinaryXML(p.codec.carried().encoding, string(value), to)
 	}
 	return nil, fmt.Errorf("pgsid: %T is no xml text", value)
 }

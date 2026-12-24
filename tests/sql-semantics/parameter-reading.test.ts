@@ -10,6 +10,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arraysOf } from '../support/typescript-arrays.js'
+import { goArrays, goReceived } from '../support/go-arrays.js'
 
 // The server reads every parameter, in order, before the statement runs: exec_bind_message
 // converts its text from the client's encoding (pg_client_to_server, refusing a NUL byte or bytes
@@ -181,6 +182,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-parameter-reading/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-parameter-reading/generated/go/schema/public"
@@ -188,20 +190,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
+${goArrays}
+${goReceived}
 
 type counting struct {
 	pgsidpgx.DBTX
@@ -309,9 +299,9 @@ func TestParameterReading(t *testing.T) {
 		{"stored", "INSERT INTO notes (a, b) VALUES ($1, $2)", []string{"a", "b"}, []any{tag("ok"), text("ok")},
 			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: pgsid.NullFromPtr(tag("ok")), B: pgsid.NullFromPtr(text("ok"))}) }, ""},
 		{"array element", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"ok", "x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: array([]string{"ok", "x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
+			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: received([]string{"ok", "x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"array element's bytes", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"a\\xe9"}, tag(long)},
-			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: array([]string{"a\\xe9"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
+			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: received([]string{"a\\xe9"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"array read", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"ok", "é"}, tag(long)},
 			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: array([]string{"ok", "é"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"composite field", "INSERT INTO boxes (l, a) VALUES ($1, $2)", []string{"l", "a"}, []any{public.Labelled{Label: pgsid.NullFromPtr(text("\\xff")), N: pgsid.NullFromPtr(&one)}, tag(long)},
@@ -323,11 +313,11 @@ func TestParameterReading(t *testing.T) {
 		{"earlier field refused", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, tag("ok")},
 			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}), A: pgsid.NullFromPtr(tag("ok"))}) }, ""},
 		{"domain element", "INSERT INTO boxes (tags, a) VALUES ($1, $2)", []string{"tags", "a"}, []any{[]public.Tag{"x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: array([]public.Tag{"x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
+			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: received([]public.Tag{"x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"domain element violated through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]public.Tag{public.Tag(long)}},
 			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: array([]public.Tag{public.Tag(long)})}) }, ""},
 		{"domain element's bytes through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]public.Tag{"ok", "x\\x00"}},
-			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: array([]public.Tag{"ok", "x\\x00"})}) }, ""},
+			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: received([]public.Tag{"ok", "x\\x00"})}) }, ""},
 		{"interval check", "INSERT INTO boxes (i) VALUES ($1)", []string{"i"}, []any{&negative},
 			func(q *Queries) error { return q.InsertInterval(ctx, InsertIntervalParams{I: pgsid.NullFromPtr(&negative)}) }, ""},
 		{"interval domain", "INSERT INTO boxes (sp) VALUES ($1)", []string{"sp"}, []any{&negative},

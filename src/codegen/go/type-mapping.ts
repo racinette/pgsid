@@ -14,10 +14,10 @@ import type {
   JsonSchemaDocument,
 } from '../../config/schema.js'
 import type { DatabaseColumn, ValueLineage } from '../../query/value-lineage.js'
-import { directColumn } from '../shared/column-collations.js'
+import { directColumn, type ColumnCollation } from '../shared/column-collations.js'
 import { resolveJsonSchemaLineage } from '../shared/json-schema-lineage.js'
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
-import { go, type GoExpression } from './ast.js'
+import { go, type GoExpression, type GoField } from './ast.js'
 import {
   nullStruct,
   goNullsImportPath,
@@ -79,9 +79,10 @@ export const localGoTypeContext = (context: GoTypeContext | undefined): GoTypeCo
 export interface ResolvedGoType {
   type: GoExpression
   imports: GoTypeImport[]
+  // For an array, and a domain over one, the numbers of dimensions it may have; and for an array the
+  // type of its elements.
   arrayDimensions?: readonly number[]
   arrayElementType?: GoExpression
-  dimensionUnion?: boolean
 }
 
 const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImport[] }>> = {
@@ -235,13 +236,33 @@ function goMappingOf(pgType: string, config: Config) {
 // The OIDs of the types whose values carry the encoding of the server they were read from: json, xml,
 // tsvector, tsquery and jsonb, which carries the database's default collation too.
 const encodedOids: ReadonlySet<number> = new Set([114, 142, 3614, 3615, 3802])
+// Those of text, varchar, bpchar and name, whose arrays carry the two for their elements.
+const textOids: ReadonlySet<number> = new Set([19, 25, 1042, 1043])
 
 /** Whether a value of a described type is or holds one that carries its server's encoding. */
 export const goEncodedReached = (
   types: readonly DescribedType[] | undefined,
   oid: number | undefined,
-): boolean =>
-  oid !== undefined && reachedTypes(types ?? [], [oid]).some((type) => encodedOids.has(type.oid))
+): boolean => {
+  if (oid === undefined) return false
+  const reached = reachedTypes(types ?? [], [oid])
+  const baseOf = (typeOid: number): number => {
+    const type = reached.find((item) => item.oid === typeOid)
+    return type?.kind === 'domain' ? baseOf(type.base) : typeOid
+  }
+  return reached.some(
+    (type) =>
+      encodedOids.has(type.oid) || (type.kind === 'array' && textOids.has(baseOf(type.element))),
+  )
+}
+
+const textTypes: ReadonlySet<string> = new Set(['text', 'varchar', 'bpchar', 'name'])
+
+/** Which of the text types a type is. */
+export const goTextType = (pgType: string, config: Config): string | null => {
+  const { alias, schema } = goMappingOf(pgType, config)
+  return (schema === undefined || schema === 'pg_catalog') && textTypes.has(alias) ? alias : null
+}
 
 // Whether the config maps the type, or for an array its elements, to a Go type of its choice.
 export const goTypeIsMapped = (pgType: string, config: Config): boolean =>
@@ -263,9 +284,7 @@ export function resolveGoPgType(
     )
   if (mapping) {
     const resolved = mapped(mapping)
-    return array
-      ? arrayType(resolved, dimensions ?? 1, dimensions !== undefined, context)
-      : resolved
+    return array ? arrayType(resolved, dimensions ?? 1, context) : resolved
   }
   const named = (item: { schema: string; name: string }) =>
     item.schema === schema && item.name === unqualified
@@ -286,9 +305,13 @@ export function resolveGoPgType(
   if (domain && !catalog) {
     resolved = resolveGoPgType(domain.baseTypeName, config, undefined, domain.baseTypeOid, context)
   } else if (domain) {
+    const base = resolveGoDomainBase(domain, catalog!, config, context)
     resolved = config.sql.codegen?.go?.domains
-      ? namedType(domain.name, domain.schema, context)
-      : resolveGoDomainBase(domain, catalog!, config, context)
+      ? {
+          ...namedType(domain.name, domain.schema, context),
+          ...(base.arrayDimensions ? { arrayDimensions: base.arrayDimensions } : {}),
+        }
+      : base
   } else if (valueType) {
     if (!context?.nullsImportPath)
       throw new GoValuePackageError(`Go ${valueType.name} values require an import path context`)
@@ -324,37 +347,57 @@ export function resolveGoPgType(
   } else {
     resolved = mapped(defaultTypes[alias] ?? defaultTypes[unmodified] ?? { type: 'any' })
   }
-  return array ? arrayType(resolved, dimensions ?? 1, dimensions !== undefined, context) : resolved
+  return array ? arrayType(resolved, dimensions ?? 1, context) : resolved
 }
 
 function arrayType(
   resolved: ResolvedGoType,
   dimensions: number | readonly number[],
-  explicit: boolean,
   context: GoTypeContext | undefined,
 ): ResolvedGoType {
-  const element = nullStruct('Null', resolved.type)
-  if (typeof dimensions !== 'number') {
-    if (!context?.nullsImportPath)
-      throw new GoValuePackageError(
-        'Go arrays of several dimension counts require an import path context',
-      )
-    return {
-      ...resolved,
-      type: go.index(go.selector(go.ident('pgsid'), goArrayUnionName(dimensions)), element),
-      imports: [...resolved.imports, { path: goRuntimeModule, as: 'pgsid' }],
-      arrayDimensions: [...dimensions].sort((a, b) => a - b),
-      arrayElementType: element,
-      dimensionUnion: true,
-    }
-  }
-  let type = element
-  for (let index = 0; index < dimensions; index++) type = go.slice(type)
+  if (!context?.nullsImportPath)
+    throw new GoValuePackageError('Go arrays require an import path context')
+  const counts =
+    typeof dimensions === 'number' ? [dimensions] : [...dimensions].sort((a, b) => a - b)
   return {
-    ...resolved,
-    type,
-    ...(explicit ? { arrayDimensions: [dimensions], arrayElementType: element } : {}),
+    type: go.index(go.selector(go.ident('pgsid'), goArrayName(counts)), resolved.type),
+    imports: [...resolved.imports, { path: goRuntimeModule, as: 'pgsid' }],
+    arrayDimensions: counts,
+    arrayElementType: resolved.type,
   }
+}
+
+/** What an array column is read with, given the names an error has and what declares its dimensions. */
+export const goArrayColumn = (
+  { type, arrayDimensions = [], arrayElementType }: ResolvedGoType,
+  names: { query: string; column: string; setting: string },
+  collation: ColumnCollation | null,
+): NonNullable<GoField['arrayColumn']> => ({
+  ...names,
+  ...(collation ? { collation: goCollation(collation) } : {}),
+  ...(arrayDimensions.length > 1
+    ? {
+        choice: {
+          type,
+          members: arrayDimensions.map((count) =>
+            go.index(go.selector(go.ident('pgsid'), goArrayName([count])), arrayElementType!),
+          ),
+        },
+      }
+    : {}),
+})
+
+/** A collation, as the runtime package makes it. */
+export const goCollation = (collation: ColumnCollation): GoExpression => {
+  const member = (name: string) => go.selector(go.ident('pgsid'), name)
+  if (typeof collation === 'string')
+    return go.call(member(collation === 'default' ? 'CollationDefault' : `Collation${collation}`))
+  return go.call(member('MustNewCollation'), [
+    go.composite(member('CollationParts'), [
+      go.keyValue('Name', go.string(collation.name)),
+      ...(collation.deterministic ? [go.keyValue('Deterministic', go.ident('true'))] : []),
+    ]),
+  ])
 }
 
 export function resolveGoDomainBase(
@@ -365,9 +408,13 @@ export function resolveGoDomainBase(
 ): ResolvedGoType {
   const nested = catalog.domains.find((item) => item.oid === domain.baseTypeOid)
   if (nested) {
+    const base = resolveGoDomainBase(nested, catalog, config, context)
     return config.sql.codegen?.go?.domains
-      ? namedType(nested.name, nested.schema, context)
-      : resolveGoDomainBase(nested, catalog, config, context)
+      ? {
+          ...namedType(nested.name, nested.schema, context),
+          ...(base.arrayDimensions ? { arrayDimensions: base.arrayDimensions } : {}),
+        }
+      : base
   }
   return resolveGoPgType(domain.baseTypeName, config, catalog, domain.baseTypeOid, context)
 }
@@ -386,7 +433,6 @@ export function ownsGoValue(
     nested = catalog.domains.find((item) => item.oid === base.baseTypeOid)
   )
     base = nested
-  if (base.baseTypeName.endsWith('[]')) return false
   let type = resolveGoPgType(base.baseTypeName, config, catalog, base.baseTypeOid, context).type
   while (type.kind === 'index') type = type.left
   return type.kind === 'selector' && type.left.kind === 'ident' && type.left.name === 'pgsid'
@@ -542,9 +588,10 @@ const findEnum = (
 const columnKey = (column: DatabaseColumn): string =>
   `${column.schema}.${column.relation}.${column.column}`
 
-// The name of the pgsid interface an array of several declared dimension counts takes.
-export const goArrayUnionName = (dimensions: readonly number[]): string =>
-  `Array${[...dimensions].sort((a, b) => a - b).join('Or')}`
+// The name of the pgsid type of an array of these numbers of dimensions, in order: the array of one
+// number, or the interface the arrays of several share.
+export const goArrayName = (dimensions: readonly number[]): string =>
+  `Array${dimensions.join('Or')}`
 
 // Whether a type is json or jsonb, under every domain it is declared over.
 const jsonTypeOf = (
@@ -640,6 +687,9 @@ export const createGoTypeContext = (
     goProjectAlias,
     'pgsidpgx',
     'pgsidcheck',
+    // The parameters of functions that name the types of other packages.
+    'value',
+    'base',
     ...customImports.map((item) => item.as ?? item.path.split('/').at(-1)!),
   ])
   const names = [

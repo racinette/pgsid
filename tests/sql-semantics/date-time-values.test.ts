@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { must } from '../../packages/runtime/src/pg/must.js'
 import { servePglite } from '../support/pglite-server.js'
+import { goAlike } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -149,6 +150,7 @@ func queries(t *testing.T, ctx context.Context, conn *pgx.Conn) *Queries {
 
 func some[T any](value T) pgsid.Null[T] { return pgsid.Null[T]{V: value, Valid: true} }
 
+${goAlike}
 func TestRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	conn := connect(t, ctx)
@@ -157,9 +159,9 @@ func TestRoundTrip(t *testing.T) {
 	quarter := pgsid.RangeOf(pgsid.Inclusive(day(2026, 1, 1)), pgsid.Exclusive(day(2026, 4, 1)))
 	rows := []InsertPlanParams{
 		{N: 101, Day: day(2026, 12, 21), Until: some(pgsid.DateInfinity), Clock: some(noon), Zoned: some(zoned),
-			Days:   some([]pgsid.Null[pgsid.Date]{some(day(-43, 3, 15)), {}, some(pgsid.DateNegInfinity)}),
-			Clocks: some([]pgsid.Null[pgsid.Time]{some(pgsid.MustNewTime(24, 0, 0, 0)), {}}),
-			Zones:  some([]pgsid.Null[pgsid.Timetz]{some(zoned), {}}),
+			Days:   some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Date]{some(day(-43, 3, 15)), {}, some(pgsid.DateNegInfinity)})),
+			Clocks: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Time]{some(pgsid.MustNewTime(24, 0, 0, 0)), {}})),
+			Zones:  some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timetz]{some(zoned), {}})),
 			Span:   some(quarter), Spans: some(pgsid.Multirange[pgsid.Date]{quarter}), Office: some(day(2026, 12, 21)),
 			Shift: some(public.Shift{Day: some(day(2026, 12, 21)), Opens: some(noon), Closes: some(zoned)})},
 		{N: 102, Day: pgsid.DateNegInfinity},
@@ -175,7 +177,7 @@ func TestRoundTrip(t *testing.T) {
 		got, want := reflect.ValueOf(back), reflect.ValueOf(row)
 		for index := range want.NumField() {
 			name := want.Type().Field(index).Name
-			if !reflect.DeepEqual(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
+			if !alike(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
 				t.Errorf("%d: %s read back as %v", row.N, name, got.FieldByName(name))
 			}
 		}

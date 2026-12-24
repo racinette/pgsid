@@ -53,14 +53,13 @@ dimension. Lower bounds are kept from reading to sending. A depth the column doe
 not declare fails to read, with an error naming the setting to change; one it
 does not declare cannot be written, since the depth is part of the type.
 
-In Go a fixed depth produces nested slices. A depth is never inferred from how a
-value nests: below its declared levels a slice is one element.
-
-Go represents an explicit list of depths with flat elements and dimension
-metadata, retaining custom lower bounds. Generated Go executors check those
-depths on input and output. Fixed-depth Go outputs are checked and reshaped by
-the executor as well. Fixed-depth Go inputs are assumptions without additional
-dimension validation.
+In Go an array is a value of the type for its number of dimensions, generic over
+its elements, and several allowed depths make a sealed interface the type of
+each implements. The elements of a domain over an array are arrays, which are no
+further dimension. Lower bounds are kept from reading to sending. A depth the
+column does not declare fails to read, with an error naming the setting to
+change; one it does not declare cannot be written, since the depth is part of
+the type.
 
 Direct writes inherit the destination annotation. CTEs and views preserve
 source annotations, and slices keep the source depth. Scalar subscripts yield
@@ -69,6 +68,5 @@ Unknown transformations fall back to the described PostgreSQL type with the
 default depth.
 
 SQL NULL remains distinct from an empty array. An empty array has no
-dimensions, in TypeScript and Rust whatever its column declares. Go accepts empty
-arrays with zero dimensions for every allowed depth. Element nullability applies to
-scalar members rather than intermediate slices.
+dimensions, whatever its column declares. Element nullability applies to scalar
+members rather than intermediate lists.

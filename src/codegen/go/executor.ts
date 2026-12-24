@@ -37,6 +37,27 @@ export interface GoCheckInputPlan extends CheckInputPlan {
 }
 
 const id = go.ident
+
+/** The target an array column is read through, which tells the array what is known of its column. */
+export const goArrayTarget = (
+  target: GoExpression,
+  column: NonNullable<GoField['arrayColumn']>,
+): GoExpression => {
+  const known = go.composite(go.selector(id('pgsid'), 'ArrayColumn'), [
+    go.keyValue('Query', go.string(column.query)),
+    go.keyValue('Column', go.string(column.column)),
+    go.keyValue('Setting', go.string(column.setting)),
+    ...(column.collation ? [go.keyValue('Collation', column.collation)] : []),
+  ])
+  return column.choice
+    ? go.call(go.index(go.selector(id('pgsid'), 'ArrayChoiceTarget'), column.choice.type), [
+        target,
+        known,
+        ...column.choice.members.map((type) => go.composite(type)),
+      ])
+    : go.call(go.selector(id('pgsid'), 'ArrayTarget'), [target, known])
+}
+
 // The connection's settings, as a query's method reads them.
 export const goQuerySettings = go.selector(id('q'), 'settings')
 const field = (name: string, type: ReturnType<typeof id>): GoField => ({ names: [name], type })
@@ -173,37 +194,24 @@ export function goExecutorDeclaration(
     id('ctx'),
     id(`${name}SQL`),
     ...parameterFields.map((item, index) =>
-      item.jsonValidation || item.arrayValidation
-        ? id(`${item.arrayValidation ? 'array' : 'json'}Input${index + 1}`)
-        : item.sqlNullable
-          ? go.call(member('pgsidpgx', item.sqlJson ? 'JSONValue' : 'Value'), [
-              member('params', item.names![0]!),
-            ])
-          : member('params', item.names![0]!),
+      item.array
+        ? go.call(member('pgsid', item.sqlNullable ? 'NullableArrayArgument' : 'ArrayArgument'), [
+            goQuerySettings,
+            member('params', item.names![0]!),
+          ])
+        : item.jsonValidation
+          ? id(`jsonInput${index + 1}`)
+          : item.sqlNullable
+            ? go.call(member('pgsidpgx', item.sqlJson ? 'JSONValue' : 'Value'), [
+                member('params', item.names![0]!),
+              ])
+            : member('params', item.names![0]!),
     ),
   ]
   const query = (method: string) => go.call(go.selector(member('q', 'db'), method), args)
   const scanTarget = (item: GoField, index: number) => {
     const target = go.address(grouped.has(index) ? local(index) : member('row', item.names![0]!))
-    if (item.arrayValidation)
-      return go.call(go.index(member('pgsidpgx', 'ArrayTarget'), item.arrayValidation.element), [
-        target,
-        item.arrayValidation.union
-          ? go.composite(
-              go.slice(go.any()),
-              item.arrayValidation.dimensions.map((count) =>
-                go.call(go.index(member('pgsid', `D${count}`), item.arrayValidation!.element), [
-                  id('nil'),
-                ]),
-              ),
-            )
-          : id('nil'),
-        go.composite(go.slice(id('int')), item.arrayValidation.dimensions.map(go.number)),
-        go.string(item.arrayValidation.setting),
-        go.string(item.arrayValidation.query),
-        go.string(item.arrayValidation.column),
-        id(item.arrayValidation.nullable ? 'true' : 'false'),
-      ])
+    if (item.arrayColumn) return goArrayTarget(target, item.arrayColumn)
     if (item.jsonValidation)
       return go.call(member('pgsidpgx', 'ValidatedJSON'), [
         target,
@@ -301,35 +309,21 @@ export function goExecutorDeclaration(
           ? [go.composite(id(`${name}Row`), []), id('err')]
           : [id('nil'), id('err')]
   const inputChecks: GoStatement[] = parameterFields.flatMap((item, index) => {
-    if (!item.jsonValidation && !item.arrayValidation) return []
+    if (!item.jsonValidation) return []
     const value = item.sqlNullable
-      ? go.call(member('pgsidpgx', item.arrayValidation ? 'Value' : 'JSONValue'), [
-          member('params', item.names![0]!),
-        ])
+      ? go.call(member('pgsidpgx', 'JSONValue'), [member('params', item.names![0]!)])
       : member('params', item.names![0]!)
     return [
       go.assign(
-        [id(`${item.arrayValidation ? 'array' : 'json'}Input${index + 1}`), id('err')],
+        [id(`jsonInput${index + 1}`), id('err')],
         [
-          item.arrayValidation
-            ? go.call(
-                go.index(member('pgsidpgx', 'ValidateArrayInput'), item.arrayValidation.element),
-                [
-                  value,
-                  go.composite(go.slice(id('int')), item.arrayValidation.dimensions.map(go.number)),
-                  go.string(item.arrayValidation.setting),
-                  go.string(item.arrayValidation.query),
-                  go.string(item.arrayValidation.column),
-                  id(item.arrayValidation.nullable ? 'true' : 'false'),
-                ],
-              )
-            : go.call(member('pgsidpgx', 'ValidateJSONInput'), [
-                value,
-                go.string(item.jsonValidation!.contract),
-                go.string(item.jsonValidation!.query),
-                go.string(item.jsonValidation!.column),
-                id(analysis.contract.params[index]?.notNull ? 'false' : 'true'),
-              ]),
+          go.call(member('pgsidpgx', 'ValidateJSONInput'), [
+            value,
+            go.string(item.jsonValidation.contract),
+            go.string(item.jsonValidation.query),
+            go.string(item.jsonValidation.column),
+            id(analysis.contract.params[index]?.notNull ? 'false' : 'true'),
+          ]),
         ],
       ),
       go.if(go.notEqual(id('err'), id('nil')), [go.return(...failure)]),

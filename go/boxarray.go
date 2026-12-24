@@ -10,16 +10,6 @@ import (
 // array are apart by semicolons, and the server quotes none, where pgx reads and writes commas.
 type boxArrayCodec struct{ *pgtype.ArrayCodec }
 
-func registerBoxArray(m *pgtype.Map) {
-	known, ok := m.TypeForOID(pgtype.BoxArrayOID)
-	if !ok {
-		return
-	}
-	if codec, ok := known.Codec.(*pgtype.ArrayCodec); ok {
-		m.RegisterType(&pgtype.Type{Name: known.Name, OID: known.OID, Codec: boxArrayCodec{codec}})
-	}
-}
-
 func (c boxArrayCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, value any) pgtype.EncodePlan {
 	plan := c.ArrayCodec.PlanEncode(m, oid, format, value)
 	if plan == nil || format != pgtype.TextFormatCode {

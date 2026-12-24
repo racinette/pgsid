@@ -52,7 +52,7 @@ Replacements for the Go types pgsid picks.
 Type: map from a PostgreSQL type to a Go type. Optional.
 
 Replaces the Go type of every value of a PostgreSQL type. An array of the type
-becomes a slice of the mapped type.
+becomes an array of the mapped type.
 
 ### `sql.codegen.go.mappings.pgType.<type>`
 

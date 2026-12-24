@@ -13,6 +13,7 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { goElements } from '../support/go-arrays.js'
 
 // The order a row's failures come in. The server reads every value of a row, a domain's value
 // through the domain's input, which refuses NULL where the domain is NOT NULL and then checks the
@@ -404,14 +405,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
+${goElements}
 func TestFailureOrder(t *testing.T) {
 	var sql *pgsid.SQLError
 	if failure := ValidatePublicR1Checks(PublicR1CheckInput{T: pgsid.KnownCheckValue("a\\x00b"), D: pgsid.KnownCheckValue(Dpos(-1))}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {

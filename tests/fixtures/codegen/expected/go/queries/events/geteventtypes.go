@@ -18,12 +18,12 @@ type GetEventTypesRow struct {
 	Id        public.EventId                              `db:"id"`
 	DefaultId pgsid.Null[public.DefaultEventId]           `db:"default_id"`
 	State     public.EventState                           `db:"state"`
-	States    pgsid.Null[[]pgsid.Null[public.EventState]] `db:"states"`
-	Numbers   []pgsid.Null[int32]                         `db:"numbers"`
+	States    pgsid.Null[pgsid.Array1[public.EventState]] `db:"states"`
+	Numbers   pgsid.Array1[int32]                         `db:"numbers"`
 }
 
 func (q *Queries) GetEventTypes(ctx context.Context, params GetEventTypesParams) (GetEventTypesRow, error) {
 	var row GetEventTypesRow
-	err := q.db.QueryRow(ctx, GetEventTypesSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(&row.Id, pgsidpgx.Nullable(&row.DefaultId), &row.State, pgsidpgx.Nullable(&row.States), &row.Numbers))
+	err := q.db.QueryRow(ctx, GetEventTypesSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(&row.Id, pgsidpgx.Nullable(&row.DefaultId), &row.State, pgsid.ArrayTarget(&row.States, pgsid.ArrayColumn{Query: "GetEventTypes", Column: "states", Setting: "a dimensions declaration for column \"states\" of \"GetEventTypes\""}), pgsid.ArrayTarget(&row.Numbers, pgsid.ArrayColumn{Query: "GetEventTypes", Column: "numbers", Setting: "a dimensions declaration for column \"numbers\" of \"GetEventTypes\""})))
 	return row, err
 }

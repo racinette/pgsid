@@ -21,7 +21,8 @@ export const byteaType: OrderedElementType<Uint8Array> = {
   session: false,
   check: (value) => {
     if (!(value instanceof Uint8Array)) throw new TypeError('A bytea is a Uint8Array')
-    return { ok: true, value }
+    // The container holds bytes of its own, which its maker cannot change after a check has read them.
+    return { ok: true, value: new Uint8Array(value) }
   },
   parse: (text) =>
     readElement('bytea', byteaFromText(makeTextValue(text)), (bytes: Uint8Array) => bytes),

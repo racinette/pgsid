@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
 import { dirname, join, posix } from 'node:path'
-import { withGeneratedHeader } from '../generated-header.js'
 import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
-import { goRuntimeModule, runtimeSource } from './runtime-source.js'
+import { goRuntimeModule } from './runtime-source.js'
 import type { ExpressionOutcomeSummary } from '../shared/expression-outcomes.js'
 
 export const goNullsOutDir = (schemaOutDir: string): string => join(schemaOutDir, 'pgsid')
@@ -18,12 +17,6 @@ export const nullStruct = (
   kind: 'Null' | 'Undefined' | 'NullOrUndefined',
   type: GoExpression,
 ): GoExpression => go.index(go.selector(go.ident('pgsid'), kind), type)
-// The array dimension checks, copied whole into a package with their comments.
-export const goArrayRuntimeFile = (packageName: string): string =>
-  withGeneratedHeader(
-    'go',
-    runtimeSource('array.go').replace(/^package pgsidpgx\b/u, `package ${packageName}`),
-  )
 // The null wrappers' own package in the runtime module, which names no driver.
 export const goNullWrappersImportPath = `${goRuntimeModule}/null`
 // The package of a project's own declarations, beneath its value directory, and the name
@@ -230,34 +223,6 @@ const goFailureInterfaceDeclarations = (
       [{ type: go.ident(name) }],
       narrowBody,
     ),
-  ]
-}
-
-// An array of one of several dimension counts: a sealed interface over its element type that the
-// array of each count implements. Its method takes the element type, so that an array of other
-// elements is not one.
-export const goArrayUnionDeclarations = (name: string): GoDeclaration[] => {
-  const element = go.ident('T')
-  const typeParams = [{ names: ['T'], type: go.any() }]
-  const method = `${name[0]!.toLowerCase()}${name.slice(1)}`
-  return [
-    go.type(
-      name,
-      go.interface([{ names: [method], type: go.functionType([{ type: element }], []) }]),
-      typeParams,
-    ),
-    ...name
-      .slice('Array'.length)
-      .split('Or')
-      .map((count) =>
-        go.function(
-          method,
-          [{ type: element }],
-          [],
-          [],
-          [{ type: go.index(go.ident(`D${count}`), element) }],
-        ),
-      ),
   ]
 }
 

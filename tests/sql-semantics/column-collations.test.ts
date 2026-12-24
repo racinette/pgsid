@@ -282,7 +282,7 @@ func said(settings pgsid.Settings) map[string]any {
 		add(db.EvaluatePublicLabelsChecks(settings, db.PublicLabelsCheckInput{
 			C: value(text), P: value(text), D: value(text), E: value(text), N: value(text),
 			Dc: pgsid.KnownCheckValue(db.Code(text)), Dd: pgsid.KnownCheckValue(db.Code(text)),
-			A: pgsid.KnownCheckValue([]pgsid.Null[string]{some}),
+			A: pgsid.KnownCheckValue(pgsid.MustNewArray1WithSettings(settings, []pgsid.Null[string]{some})),
 			F: pgsid.KnownCheckValue(db.Fields{C: some, P: some, E: some}),
 		}))
 		add(db.EvaluatePublicClashesChecks(settings, db.PublicClashesCheckInput{C: value(text), P: value(text)}))

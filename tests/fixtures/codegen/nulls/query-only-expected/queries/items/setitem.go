@@ -16,12 +16,12 @@ type SetItemParams struct {
 	UserId   pgsid.Null[int64]                             `db:"user_id"`
 	State    pgsid.Null[pgsiddb.State]                     `db:"state"`
 	Payload  pgsid.Null[pgsid.JSONB[jsonschemas.Document]] `db:"payload"`
-	Numbers  pgsid.Null[[]pgsid.Null[int64]]               `db:"numbers"`
+	Numbers  pgsid.Null[pgsid.Array1[int64]]               `db:"numbers"`
 	Metadata pgsid.Null[pgsiddb.Profile]                   `db:"metadata"`
 	Id       pgsid.Null[int64]                             `db:"id"`
 }
 
 func (q *Queries) SetItem(ctx context.Context, params SetItemParams) error {
-	_, err := q.db.Exec(ctx, SetItemSQL, pgsidpgx.Value(params.UserId), pgsidpgx.Value(params.State), pgsidpgx.JSONValue(params.Payload), pgsidpgx.Value(params.Numbers), pgsidpgx.Value(params.Metadata), pgsidpgx.Value(params.Id))
+	_, err := q.db.Exec(ctx, SetItemSQL, pgsidpgx.Value(params.UserId), pgsidpgx.Value(params.State), pgsidpgx.JSONValue(params.Payload), pgsid.NullableArrayArgument(q.settings, params.Numbers), pgsidpgx.Value(params.Metadata), pgsidpgx.Value(params.Id))
 	return err
 }

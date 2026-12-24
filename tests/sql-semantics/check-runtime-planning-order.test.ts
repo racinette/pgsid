@@ -10,6 +10,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { goSettings } from '../support/expression-settings.js'
 
 const run = promisify(execFile)
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
@@ -245,19 +246,14 @@ sql:
       `package public
 import (
   "encoding/json"
+  "errors"
   "os"
   "testing"
+  "github.com/jackc/pgx/v5/pgtype"
   pgsid "github.com/racinette/pgsid/go"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-func describe(evals []pgsid.CheckEvaluation) []string {
+${goSettings('elementSettings', { serverEncoding: 'UTF8' })}func describe(evals []pgsid.CheckEvaluation) []string {
   out := make([]string, 0, len(evals))
   for _, e := range evals {
     _, failure := e.Result()
@@ -273,6 +269,14 @@ func describe(evals []pgsid.CheckEvaluation) []string {
     }
   }
   return out
+}
+// Whether a value is made, rather than left unanswered.
+func made(run func()) (ok bool) {
+  defer func() {
+    if _, unanswered := recover().(pgsid.UnansweredError); unanswered { ok = false }
+  }()
+  run()
+  return true
 }
 func TestRuntimePlan(t *testing.T) {
   neg := int32(-1)
@@ -310,7 +314,17 @@ func TestRuntimePlan(t *testing.T) {
   res["d_nul_first"] = describe(edNul)[0]
   res["d_empty_valid"] = ValidatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: pgsid.KnownCheckValue(dEmpty)}) == nil
 
-  res["arr_nul_valid"] = ValidatePublicTArrChecks(PublicTArrCheckInput{Items: pgsid.KnownCheckValue(elements([]DPlan{dNul}))}) == nil
+  // An array holds no text the server refuses. One with a NULL the server decides on is not made
+  // here, and one it sent is read.
+  _, err = pgsid.NewArray1WithSettings(elementSettings(), []pgsid.Null[DPlan]{{V: dNul, Valid: true}})
+  var refused *pgsid.SQLError
+  if errors.As(err, &refused) { res["arr_nul_code"] = refused.SQLState() }
+  res["arr_null_made"] = made(func() { pgsid.MustNewArray1WithSettings(elementSettings(), []pgsid.Null[DPlan]{{}}) })
+  types := pgtype.NewMap()
+  pgsid.RegisterCarriedSettings(types, elementSettings())
+  var items pgsid.Array1[DPlan]
+  if err := types.Scan(pgtype.TextArrayOID, pgtype.TextFormatCode, []byte("{NULL}"), &items); err != nil { t.Fatal(err) }
+  res["arr_null_valid"] = ValidatePublicTArrChecks(PublicTArrCheckInput{Items: pgsid.KnownCheckValue(items)}) == nil
 
   ep, err := EvaluatePublicPRootChecks(PublicPRootCheckInput{K: pgsid.KnownCheckValue(one), N: pgsid.KnownCheckValue(neg)})
   if err != nil { t.Fatal(err) }
@@ -339,7 +353,9 @@ func TestRuntimePlan(t *testing.T) {
       d_null_valid: false,
       d_nul_first: 'z_plan:database',
       d_empty_valid: false,
-      arr_nul_valid: true,
+      arr_nul_code: '22021',
+      arr_null_made: false,
+      arr_null_valid: true,
       p_one: ['z_plan:database', 'a_pos:ok'],
       p_one_valid: false,
     })

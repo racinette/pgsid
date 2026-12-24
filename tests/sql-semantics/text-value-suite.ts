@@ -12,6 +12,8 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { goAlike } from '../support/go-arrays.js'
+import { arraysOf, listsOf } from '../support/typescript-arrays.js'
 import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
@@ -176,6 +178,7 @@ func connect(t *testing.T, ctx context.Context) (*pgx.Conn, *Queries) {
 	return conn, New(connection)
 }
 
+${goAlike}
 func TestRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	_, q := connect(t, ctx)
@@ -194,7 +197,7 @@ func TestRoundTrip(t *testing.T) {
 		got, want := reflect.ValueOf(back), reflect.ValueOf(row)
 		for index := range want.NumField() {
 			name := want.Type().Field(index).Name
-			if !reflect.DeepEqual(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
+			if !alike(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
 				t.Errorf("%d: %s read back as %v", row.N, name, got.FieldByName(name))
 			}
 		}
@@ -533,8 +536,10 @@ sql:
 
   it('makes, writes, reads and checks the values in TypeScript as the server does', async () => {
     const { pg, query, queryable } = await loaded()
-    const full = Object.fromEntries(
-      Object.entries(family.columns).map(([name, { typescript }]) => [name, typescript(pg)]),
+    const full = arraysOf(
+      Object.fromEntries(
+        Object.entries(family.columns).map(([name, { typescript }]) => [name, typescript(pg)]),
+      ),
     )
     for (const row of [
       { n: 1, ...full },
@@ -543,7 +548,7 @@ sql:
       expect(await query['insertHeld']!(queryable, row)).toEqual({ ok: true, value: undefined })
       const read = await query['getHeld']!(queryable, { n: row.n })
       if (!read.ok) throw read.error
-      expect(shown(read.value)).toEqual(shown(row))
+      expect(shown(listsOf(read.value))).toEqual(shown(listsOf(row)))
     }
     for (const { type, accepted, refused, order } of oracles) {
       const make = pg[type.parse ?? type.name]!

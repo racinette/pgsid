@@ -12,10 +12,30 @@ type EventState string
 const EventStatePending EventState = "pending"
 const EventStatePaid EventState = "paid"
 
+func (EventState) Array_element() pgsid.ElementType {
+	return pgsid.EnumElement[EventState]("event_state", EventStatePending, EventStatePaid)
+}
+
 type EventId int64
+
+func (EventId) Array_element() pgsid.ElementType {
+	return pgsid.DomainElement(func(value EventId) int64 {
+		return int64(value)
+	}, func(base int64) EventId {
+		return EventId(base)
+	}, pgsid.DomainParts[EventId]{Name: "event_id"})
+}
+
 type EventMetadata struct {
 	Event pgsid.Null[public.EventId] `db:"event"`
 }
+
+func (EventMetadata) Array_element() pgsid.ElementType {
+	return pgsid.CompositeElement("event_metadata", func(value *EventMetadata) []pgsid.ElementField {
+		return []pgsid.ElementField{pgsid.FieldElement(&value.Event)}
+	})
+}
+
 type Events struct {
 	Id       EventId                   `db:"id"`
 	SourceId public.EventId            `db:"source_id"`

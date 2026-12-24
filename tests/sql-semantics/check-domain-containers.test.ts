@@ -10,6 +10,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { goArrays } from '../support/go-arrays.js'
 
 const run = promisify(execFile)
 
@@ -467,21 +468,7 @@ import (
 
 func ptr[T any](value T) *T { return &value }
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 // Each case's violation of its table's own CHECK, or its error's SQLSTATE and message.
 func show(label, table string, failure pgsid.CheckValidationFailure) {
 	var violation *pgsid.CheckViolation

@@ -98,7 +98,7 @@ func TestRoundTrip(t *testing.T) {
 	largest := "1" + strings.Repeat("0", 131071)
 	row, err := q.InsertSale(ctx, InsertSaleParams{
 		N: 101, Exact: number("-10000.50"), Maybe: some(number(largest)), Scaled: some(number("1.005")),
-		List: some([]pgsid.Null[pgsid.Numeric]{some(number("0.00")), {}, some(number("NaN"))}), Cost: some(number("3")),
+		List: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Numeric]{some(number("0.00")), {}, some(number("NaN"))})), Cost: some(number("3")),
 		Entry: some(public.Item{Amount: some(number("1.50")), Label: some("x")}), Span: some(span("-1.50", "2.0")),
 		Spans: some(pgsid.Multirange[pgsid.Numeric]{span("1.0", "2"), span("3.00", "Infinity")}),
 	})
@@ -108,11 +108,11 @@ func TestRoundTrip(t *testing.T) {
 	// A nullable numeric column is a pgsid.Null of the numeric.
 	var maybe pgsid.Null[pgsid.Numeric] = row.Maybe
 	got := []string{
-		row.Exact.String(), row.Scaled.V.String(), row.List.V[0].V.String(), row.List.V[2].V.String(), row.Cost.V.String(), row.Entry.V.Amount.V.String(),
+		row.Exact.String(), row.Scaled.V.String(), row.List.V.List()[0].V.String(), row.List.V.List()[2].V.String(), row.Cost.V.String(), row.Entry.V.Amount.V.String(),
 		bound(row.Span.V.Lower()), bound(row.Span.V.Upper()), bound(row.Spans.V[1].Lower()), bound(row.Spans.V[1].Upper()),
 	}
 	want := []string{"-10000.50", "1.01", "0.00", "NaN", "3.00", "1.50", "-1.50", "2.0", "3.00", "Infinity"}
-	if strings.Join(got, " ") != strings.Join(want, " ") || maybe.V.String() != largest || row.List.V[1].Valid {
+	if strings.Join(got, " ") != strings.Join(want, " ") || maybe.V.String() != largest || row.List.V.List()[1].Valid {
 		t.Errorf("read back %v", got)
 	}
 	// The column rounds to its scale: an equal value comes back at another one.
@@ -158,8 +158,8 @@ func TestChecks(t *testing.T) {
 		}
 		return "stored"
 	}
-	list := func(text string) pgsid.Null[[]pgsid.Null[pgsid.Numeric]] {
-		return some([]pgsid.Null[pgsid.Numeric]{some(number(text))})
+	list := func(text string) pgsid.Null[pgsid.Array1[pgsid.Numeric]] {
+		return some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Numeric]{some(number(text))}))
 	}
 	for index, c := range []struct {
 		params InsertSaleParams

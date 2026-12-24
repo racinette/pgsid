@@ -12,6 +12,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf, arraysOf, listedArraysOf } from '../support/typescript-arrays.js'
+import { goArrays } from '../support/go-arrays.js'
 
 const run = promisify(execFile)
 
@@ -114,7 +115,7 @@ const cases: Case[] = [
     label: 'valid arrays',
     text: { id: '1', codes: '{ok,"ab "}', stricts: '{ok}', grid: '{{ok},{no}}' },
     row: { id: 1, codes: ['ok', 'ab '], stricts: ['ok'], grid: [['ok'], ['no']] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'ab '])}), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"ok"})), Grid: pgsid.KnownCheckValue([][]pgsid.Null[Code]{elements([]Code{"ok"}), elements([]Code{"no"})})`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'ab '])}), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"ok"})), Grid: pgsid.KnownCheckValue(pgsid.MustNewArray2WithSettings(elementSettings(), [][]pgsid.Null[Code]{elements([]Code{"ok"}).List(), elements([]Code{"no"}).List()}))`,
     rust: `id: CheckValue::Value(1), codes: CheckValue::Value(words(vec![${rustCode('ok')}, ${rustCode('ab ')}])), stricts: CheckValue::Value(words(vec![${rustStrict('ok')}])), grid: CheckValue::Value(words(vec![vec![${rustCode('ok')}], vec![${rustCode('no')}]]))`,
   },
   {
@@ -128,7 +129,7 @@ const cases: Case[] = [
     label: 'element too long in a two-dimensional array',
     text: { id: '1', grid: '{{ok},{abcd}}' },
     row: { id: 1, grid: [['ok'], ['abcd']] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Grid: pgsid.KnownCheckValue([][]pgsid.Null[Code]{elements([]Code{"ok"}), elements([]Code{"abcd"})})`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), Grid: pgsid.KnownCheckValue(pgsid.MustNewArray2WithSettings(elementSettings(), [][]pgsid.Null[Code]{elements([]Code{"ok"}).List(), elements([]Code{"abcd"}).List()}))`,
     rust: `id: CheckValue::Value(1), grid: CheckValue::Value(words(vec![vec![${rustCode('ok')}], vec![${rustCode('abcd')}]]))`,
   },
   {
@@ -545,21 +546,7 @@ import (
 
 func ptr[T any](value T) *T { return &value }
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 func num(text string) Amount {
 	value, err := pgsid.ParseNumeric(text)
 	if err != nil {
@@ -707,21 +694,7 @@ func (c *counting) Exec(ctx context.Context, sql string, args ...any) (pgconn.Co
 
 func ptr[T any](value T) *T { return &value }
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 func num(text string) pgsid.Numeric {
 	value, err := pgsid.ParseNumeric(text)
 	if err != nil {

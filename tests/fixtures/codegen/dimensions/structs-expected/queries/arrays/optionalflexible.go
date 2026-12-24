@@ -13,11 +13,11 @@ const OptionalFlexibleSQL = "SELECT optional_flexible FROM arrays;"
 type OptionalFlexibleParams struct {
 }
 type OptionalFlexibleRow struct {
-	OptionalFlexible pgsid.Null[pgsid.Array1Or2[pgsid.Null[int32]]] `db:"optional_flexible"`
+	OptionalFlexible pgsid.Null[pgsid.Array1Or2[int32]] `db:"optional_flexible"`
 }
 
 func (q *Queries) OptionalFlexible(ctx context.Context) (OptionalFlexibleRow, error) {
 	var row OptionalFlexibleRow
-	err := q.db.QueryRow(ctx, OptionalFlexibleSQL).Scan(pgsidpgx.ScanTargets(pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.OptionalFlexible, []any{pgsid.D1[pgsid.Null[int32]](nil), pgsid.D2[pgsid.Null[int32]](nil)}, []int{1, 2}, "sql.codegen.go.mappings.column[\"public.arrays.optional_flexible\"].dimensions", "OptionalFlexible", "optional_flexible", true)))
+	err := q.db.QueryRow(ctx, OptionalFlexibleSQL).Scan(pgsidpgx.ScanTargets(pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.OptionalFlexible, pgsid.ArrayColumn{Query: "OptionalFlexible", Column: "optional_flexible", Setting: "sql.codegen.go.mappings.column[\"public.arrays.optional_flexible\"].dimensions"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
 	return row, err
 }

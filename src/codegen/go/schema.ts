@@ -21,6 +21,7 @@ import {
   type GoDeclaration,
   type GoExpression,
   type GoField,
+  type GoStatement,
 } from './ast.js'
 import { renderGoEvaluators, type GoEvaluatorUse } from './evaluator.js'
 import { renderGoSchemaCheckArtifacts, type GoCheckName } from './sql/catalog-checks.js'
@@ -31,7 +32,13 @@ import {
   goNullsOutDir,
   goNullsImportPath,
 } from './nulls.js'
-import { columnCollation, type ColumnCollation } from '../shared/column-collations.js'
+import {
+  columnCollation,
+  compositeFieldCollation,
+  domainCollation,
+} from '../shared/column-collations.js'
+import { domainMessageName } from '../shared/check-inputs.js'
+import { goMessageName, goSettings, goSettingsParameter } from './setting-parameter.js'
 import { normalizeGoImports } from './imports.js'
 import { goRuntimeModule } from './runtime-source.js'
 import {
@@ -53,6 +60,9 @@ import {
 import {
   createGoTypeContext,
   type GoTypeContext,
+  goCollation,
+  goTextType,
+  goTypeIsMapped,
   nullableGoType,
   storedGoColumnNotNull,
   addGoNullImport,
@@ -65,8 +75,34 @@ import {
   type ResolvedGoType,
 } from './type-mapping.js'
 
+const runtimeType = (name: string) => go.selector(go.ident('pgsid'), name)
+
+// What an array does with elements of a type the generated code declares. The underscore, which no
+// other generated name has, tells the method from a field.
+const elementMethod = (
+  typeName: string,
+  element: GoExpression,
+  imports: GoTypeImport[],
+): GoDeclaration => {
+  imports.push({ path: goRuntimeModule, as: 'pgsid' })
+  return go.function(
+    'Array_element',
+    [],
+    [{ type: runtimeType('ElementType') }],
+    [go.return(element)],
+    [{ type: go.ident(typeName) }],
+  )
+}
+
+// A type's name as the text of its refusals has it.
+const quotedName = (name: string): string =>
+  /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
+
 // An enum's type, a string, and a constant of it for each label.
-export const goEnumDeclarations = (enumeration: EnumInfo): GoDeclaration[] => {
+export const goEnumDeclarations = (
+  enumeration: EnumInfo,
+  imports: GoTypeImport[],
+): GoDeclaration[] => {
   const typeName = goName(enumeration.name)
   assertUniqueGoNames(
     enumeration.values.map((value) => ({
@@ -80,6 +116,114 @@ export const goEnumDeclarations = (enumeration: EnumInfo): GoDeclaration[] => {
     ...enumeration.values.map((value) =>
       go.const(`${typeName}${goName(value)}`, go.string(value), go.ident(typeName)),
     ),
+    elementMethod(
+      typeName,
+      go.call(go.index(runtimeType('EnumElement'), go.ident(typeName)), [
+        go.string(quotedName(enumeration.name)),
+        ...enumeration.values.map((value) => go.ident(`${typeName}${goName(value)}`)),
+      ]),
+      imports,
+    ),
+  ]
+}
+
+// A domain that is a type of its own as an array's element, which is its base type's under its
+// constraints; none where a configured type is beneath it, which the method could not be given.
+const domainElement = (
+  domain: DomainInfo,
+  base: GoExpression,
+  catalog: CatalogSnapshot,
+  config: Config,
+  imports: GoTypeImport[],
+  // The functions of the package's checks, each with whether it takes the settings.
+  functions: ReadonlyMap<string, boolean>,
+): GoDeclaration[] => {
+  const chain: DomainInfo[] = []
+  for (
+    let layer: DomainInfo | undefined = domain;
+    layer && !chain.includes(layer);
+    layer = catalog.domains.find((item) => item.oid === layer!.baseTypeOid)
+  )
+    chain.push(layer)
+  if (
+    chain.some((layer) => goTypeIsMapped(layer.baseTypeName, config)) ||
+    (base.kind === 'parsed' && base.value === 'any')
+  )
+    return []
+  const typeName = goName(domain.name)
+  const own = go.ident(typeName)
+  const value = go.ident('value')
+  const text = goTextType(chain.at(-1)!.baseTypeName, config)
+  const collation = text && domainCollation(domain, catalog)
+  const message = (of: (name: string) => string) =>
+    goMessageName(of(domainMessageName(domain)), of(domainMessageName(domain, true)))
+  const input = goName(`${domain.schema}_${domain.name}`)
+  const constraints = `Evaluate${input}DomainConstraints`
+  const refusal: GoStatement[] | null = functions.has(constraints)
+    ? [
+        go.assign(
+          [go.ident('evaluations'), go.ident('err')],
+          [
+            go.call(go.ident(constraints), [
+              ...(functions.get(constraints) ? [goSettings()] : []),
+              go.composite(go.ident(`${input}CheckInput`), [
+                go.keyValue('Value', go.call(runtimeType('CheckValueOfNull'), [value])),
+              ]),
+            ]),
+          ],
+        ),
+        go.return(
+          go.call(runtimeType('DomainRefusal'), [
+            message((name) => name),
+            go.ident('evaluations'),
+            go.ident('err'),
+          ]),
+        ),
+      ]
+    : chain.some((layer) => layer.notNull)
+      ? [
+          go.if(go.selector(value, 'Valid'), [go.return(go.ident('nil'))]),
+          go.return(
+            go.call(runtimeType('NewSQLError'), [
+              go.string('23502'),
+              message((name) => `domain ${name} does not allow null values`),
+            ]),
+          ),
+        ]
+      : null
+  const convert = (parameter: string, from: GoExpression, to: GoExpression): GoExpression => ({
+    kind: 'function-literal',
+    parameters: [{ names: [parameter], type: from }],
+    results: [{ type: to }],
+    body: [go.return(go.call(to, [go.ident(parameter)]))],
+  })
+  return [
+    elementMethod(
+      typeName,
+      go.call(runtimeType('DomainElement'), [
+        convert('value', own, base),
+        convert('base', base, own),
+        go.composite(go.index(runtimeType('DomainParts'), own), [
+          go.keyValue('Name', go.string(quotedName(domain.name))),
+          ...(text ? [go.keyValue('Text', go.string(text))] : []),
+          ...(refusal
+            ? [
+                go.keyValue('Refuse', {
+                  kind: 'function-literal',
+                  parameters: [
+                    goSettingsParameter(),
+                    { names: ['value'], type: go.index(runtimeType('Null'), own) },
+                  ],
+                  results: [{ type: go.ident('error') }],
+                  body: refusal,
+                }),
+              ]
+            : []),
+          ...(collation ? [go.keyValue('Collation', goCollation(collation))] : []),
+        ]),
+      ]),
+      imports,
+    ),
   ]
 }
 
@@ -90,7 +234,9 @@ export const goCompositeDeclaration = (
   catalog: CatalogSnapshot | undefined,
   context: GoTypeContext,
   imports: GoTypeImport[],
-): GoDeclaration => {
+  // The catalog that has the collations of the fields.
+  collations: CatalogSnapshot,
+): GoDeclaration[] => {
   assertUniqueGoNames(
     composite.attributes.map((attribute) => ({
       source: attribute.name,
@@ -108,13 +254,46 @@ export const goCompositeDeclaration = (
     )
     imports.push(...resolved.imports)
     addGoNullImport(imports, context, nullableGoType(resolved.type, false))
+    const collation = resolved.arrayDimensions
+      ? compositeFieldCollation(composite, attribute, collations)
+      : null
+    const place = go.address(go.selector(go.ident('value'), goName(attribute.name)))
     return {
-      names: [goName(attribute.name)],
-      type: nullableGoType(resolved.type, false),
-      tag: `db:${JSON.stringify(attribute.name)}`,
+      declared: {
+        names: [goName(attribute.name)],
+        type: nullableGoType(resolved.type, false),
+        tag: `db:${JSON.stringify(attribute.name)}`,
+      },
+      element: collation
+        ? go.call(runtimeType('TextArrayField'), [place, goCollation(collation)])
+        : go.call(runtimeType('FieldElement'), [place]),
     }
   })
-  return go.type(goName(composite.name), go.struct(fields))
+  const typeName = goName(composite.name)
+  const listed = go.slice(runtimeType('ElementField'))
+  return [
+    go.type(typeName, go.struct(fields.map(({ declared }) => declared))),
+    elementMethod(
+      typeName,
+      go.call(runtimeType('CompositeElement'), [
+        go.string(quotedName(composite.name)),
+        {
+          kind: 'function-literal',
+          parameters: [{ names: ['value'], type: go.pointer(go.ident(typeName)) }],
+          results: [{ type: listed }],
+          body: [
+            go.return(
+              go.composite(
+                listed,
+                fields.map(({ element }) => element),
+              ),
+            ),
+          ],
+        },
+      ]),
+      imports,
+    ),
+  ]
 }
 
 // What a render without a schema output leaves for the project package it writes into: the
@@ -221,8 +400,8 @@ const renderGoValueTypesFile = (
       declarations.set(
         item,
         'values' in item
-          ? goEnumDeclarations(item)
-          : [goCompositeDeclaration(item, config, undefined, context, imports)],
+          ? goEnumDeclarations(item, imports)
+          : goCompositeDeclaration(item, config, undefined, context, imports, catalog),
       )
     pending = [...named].filter((item) => !declarations.has(item))
   }
@@ -234,7 +413,7 @@ const renderGoValueTypesFile = (
   assertUniqueGoNames(
     [
       ...ordered.flatMap((item) =>
-        declarations.get(item)!.map((declaration) => ({
+        packageLevel(declarations.get(item)!).map((declaration) => ({
           source: `${'values' in item ? 'enum' : 'composite'} ${item.schema}.${item.name}`,
           generated: declaration.name,
         })),
@@ -257,6 +436,10 @@ const renderGoValueTypesFile = (
     },
   ]
 }
+
+// The declarations whose names the package has, which a method's is not.
+const packageLevel = (declarations: readonly GoDeclaration[]): GoDeclaration[] =>
+  declarations.filter((item) => item.kind !== 'function' || !item.receiver)
 
 // A declaration of the project's package, which names the package's own types without a qualifier.
 const unqualified = <T extends GoDeclaration | GoExpression>(node: T): T => {
@@ -363,16 +546,33 @@ export function renderGoSchemaArtifacts(
       ]
       assertUniqueGoNames(named, 'generated Go type')
 
+      const directory = goSchemaDirectory(scope, target.schema.names)
+      const currentPath = `${importPath.replace(/\/$/u, '')}/${directory}`
+      const checks = renderGoSchemaCheckArtifacts(
+        catalog.tables.filter((table) => table.schema === scope && table.relkind !== 'S'),
+        goPackageName(directory),
+        catalog.domains,
+        catalog.domains.filter((domain) => domain.schema === scope),
+        catalog,
+        config,
+        context,
+        // The package's own translated checks sit in an internal directory beneath it.
+        `${currentPath}/internal`,
+        [],
+      )
       // Each declaration's name, with the object it is generated from.
       const declared: GoCheckName[] = []
       const declare = (source: string, items: readonly GoDeclaration[]) => {
         declarations.push(...items)
-        declared.push(...items.map((item) => ({ source, generated: item.name })))
+        declared.push(...packageLevel(items).map((item) => ({ source, generated: item.name })))
       }
       for (const enumeration of catalog.enums
         .filter((item) => item.schema === scope)
         .sort(byQualifiedName))
-        declare(`enum ${enumeration.schema}.${enumeration.name}`, goEnumDeclarations(enumeration))
+        declare(
+          `enum ${enumeration.schema}.${enumeration.name}`,
+          goEnumDeclarations(enumeration, imports),
+        )
       if (target.domains) {
         for (const domain of orderedDomains(catalog.domains).filter(
           (item) => item.schema === scope,
@@ -382,19 +582,29 @@ export function renderGoSchemaArtifacts(
           addGoNullImport(imports, context, resolved.type)
           // A defined type drops the methods pgx moves a pgsid value with; an alias keeps them.
           declare(`domain ${domain.schema}.${domain.name}`, [
-            (ownsGoValue(domain, catalog, config, context) ? go.alias : go.type)(
-              goName(domain.name),
-              resolved.type,
-            ),
+            ...(ownsGoValue(domain, catalog, config, context)
+              ? [go.alias(goName(domain.name), resolved.type)]
+              : [
+                  go.type(goName(domain.name), resolved.type),
+                  ...domainElement(
+                    domain,
+                    resolved.type,
+                    catalog,
+                    config,
+                    imports,
+                    checks.functions,
+                  ),
+                ]),
           ])
         }
       }
       for (const composite of catalog.compositeTypes
         .filter((item) => item.schema === scope)
         .sort(byQualifiedName))
-        declare(`composite ${composite.schema}.${composite.name}`, [
-          goCompositeDeclaration(composite, config, catalog, context, imports),
-        ])
+        declare(
+          `composite ${composite.schema}.${composite.name}`,
+          goCompositeDeclaration(composite, config, catalog, context, imports, catalog),
+        )
       for (const table of [...catalog.tables]
         .filter((item) => item.relkind !== 'S' && item.schema === scope)
         .sort(byQualifiedName)) {
@@ -414,15 +624,13 @@ export function renderGoSchemaArtifacts(
         ])
       }
 
-      const directory = goSchemaDirectory(scope, target.schema.names)
       assertUniqueGoNames(
-        declarations.map((declaration) => ({
+        packageLevel(declarations).map((declaration) => ({
           source: declaration.name,
           generated: declaration.name,
         })),
         `declaration in Go schema package ${scope ?? 'JSON Schemas'}`,
       )
-      const currentPath = `${importPath.replace(/\/$/u, '')}/${directory}`
       const normalizedImports = normalizeGoImports(imports)
       dependencies.set(
         currentPath,
@@ -438,18 +646,6 @@ export function renderGoSchemaArtifacts(
             declarations,
           }),
         })
-      const checks = renderGoSchemaCheckArtifacts(
-        catalog.tables.filter((table) => table.schema === scope && table.relkind !== 'S'),
-        goPackageName(directory),
-        catalog.domains,
-        catalog.domains.filter((domain) => domain.schema === scope),
-        catalog,
-        config,
-        context,
-        // The package's own translated checks sit in an internal directory beneath it.
-        `${currentPath}/internal`,
-        [],
-      )
       for (const name of checks.values) values.add(name)
       assertUniqueGoPackageNames([...declared, ...checks.names], directory)
       if (checks.checks)
@@ -581,25 +777,13 @@ const collationDeclarations = (
         name,
         [],
         [{ type: go.selector(go.ident('pgsid'), 'Collation') }],
-        [go.return(collationValue(collation))],
+        [go.return(goCollation(collation))],
         undefined,
         undefined,
         `${name} is the collation of ${relation.schema}.${relation.name}.${column.name}.`,
       ),
     ]
   })
-
-const collationValue = (collation: ColumnCollation): GoExpression => {
-  const member = (name: string) => go.selector(go.ident('pgsid'), name)
-  if (typeof collation === 'string')
-    return go.call(member(collation === 'default' ? 'CollationDefault' : `Collation${collation}`))
-  return go.call(member('MustNewCollation'), [
-    go.composite(member('CollationParts'), [
-      go.keyValue('Name', go.string(collation.name)),
-      ...(collation.deterministic ? [go.keyValue('Deterministic', go.ident('true'))] : []),
-    ]),
-  ])
-}
 
 const field = (column: ColumnInfo, resolved: ResolvedGoType, notNull: boolean): GoField => ({
   names: [goName(column.name)],

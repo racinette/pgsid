@@ -2,16 +2,14 @@ package arrays
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 
-	support "example.com/pgsid-validation/generated/queries/pgsid/pgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 var newCodecMap = pgtype.NewMap
@@ -73,14 +71,6 @@ func (db *arrayDB) Query(_ context.Context, _ string, args ...any) (pgx.Rows, er
 	return nil, errors.New("unexpected Query")
 }
 
-func decode[T any](t *testing.T, raw string) T {
-	t.Helper()
-	var value T
-	if err := json.Unmarshal([]byte(raw), &value); err != nil {
-		t.Fatal(err)
-	}
-	return value
-}
 func encoded(t *testing.T, values ...any) codecRow {
 	t.Helper()
 	mapping := newCodecMap()
@@ -96,17 +86,8 @@ func encoded(t *testing.T, values ...any) codecRow {
 }
 func depthError(t *testing.T, err error, query, column string) {
 	t.Helper()
-	var detail *support.ArrayDimensionError
+	var detail *pgsid.ArrayDimensionError
 	if !errors.As(err, &detail) || detail.Query != query || detail.Column != column || detail.Actual != 3 || !reflect.DeepEqual(detail.Allowed, []int{1, 2}) {
 		t.Fatalf("missing dimension context %s.%s: %v", query, column, err)
 	}
 }
-
-func raggedError(t *testing.T, err error) {
-	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), "equal, positive lengths") {
-		t.Fatalf("ragged array accepted: %v", err)
-	}
-}
-
-func pointer[T any](value T) *T { return &value }

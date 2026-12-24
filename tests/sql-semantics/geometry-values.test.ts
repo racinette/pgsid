@@ -147,13 +147,13 @@ CREATE TABLE held (
     ring: column('Circle', '<(Infinity,1),0>'),
     spots: {
       typescript: (pg) => [read('Point', '(1,2)')(pg), null],
-      go: '[]pgsid.Null[pgsid.Point]{some(pgsid.NewPoint(1, 2)), {}}',
-      rust: 'vec![Some(Point::new(1.0, 2.0)), None]',
+      go: 'pgsid.MustNewArray1([]pgsid.Null[pgsid.Point]{some(pgsid.NewPoint(1, 2)), {}})',
+      rust: 'PgArray::new(vec![Some(Point::new(1.0, 2.0)), None]).unwrap()',
     },
     frames: {
       typescript: (pg) => [read('Box', '(3,4),(1,2)')(pg), null, read('Box', '(1,1),(0,0)')(pg)],
-      go: '[]pgsid.Null[pgsid.Box]{some(pgsid.NewBox(pgsid.NewPoint(1, 2), pgsid.NewPoint(3, 4))), {}, some(pgsid.MustParseBox("1,1,0,0"))}',
-      rust: 'vec![Some(pgsid::Box::new(Point::new(1.0, 2.0), Point::new(3.0, 4.0))), None, Some(pgsid::Box::parse("1,1,0,0").unwrap())]',
+      go: 'pgsid.MustNewArray1([]pgsid.Null[pgsid.Box]{some(pgsid.NewBox(pgsid.NewPoint(1, 2), pgsid.NewPoint(3, 4))), {}, some(pgsid.MustParseBox("1,1,0,0"))})',
+      rust: 'PgArray::new(vec![Some(pgsid::Box::new(Point::new(1.0, 2.0), Point::new(3.0, 4.0))), None, Some(pgsid::Box::parse("1,1,0,0").unwrap())]).unwrap()',
     },
     kept: {
       ...column('Point', '(1,2)'),

@@ -288,8 +288,8 @@ func TestExchange(t *testing.T) {
 		j, b := some(pgsid.MustParseJSON[any](made, text)), some(pgsid.MustParseJSONB[any](made, text))
 		d, box := some(public.Tagged(b.V)), some(public.Boxed{X: b, Y: j})
 		return InsertHeldParams{
-			N: int32(n), J: j, B: b, D: d, Box: box, Js: some([]pgsid.Null[pgsid.JSON[any]]{{}, j}), Bs: some([]pgsid.Null[pgsid.JSONB[any]]{{}, b}),
-			Boxes: some([]pgsid.Null[public.Boxed]{box}), Ds: some([]pgsid.Null[public.Tagged]{{}, d}),
+			N: int32(n), J: j, B: b, D: d, Box: box, Js: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.JSON[any]]{{}, j})), Bs: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.JSONB[any]]{{}, b})),
+			Boxes: some(pgsid.MustNewArray1([]pgsid.Null[public.Boxed]{box})), Ds: some(pgsid.MustNewArray1([]pgsid.Null[public.Tagged]{{}, d})),
 		}
 	}
 	whole := os.Getenv("PGSID_WHOLE_SERVER") != ""
@@ -303,12 +303,12 @@ func TestExchange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, value := range []pgsid.JSON[any]{back.J.V, back.Box.V.Y.V, back.Js.V[1].V, back.Boxes.V[0].V.Y.V} {
+		for _, value := range []pgsid.JSON[any]{back.J.V, back.Box.V.Y.V, back.Js.V.List()[1].V, back.Boxes.V.List()[0].V.Y.V} {
 			if !value.IsIdentical(p.J.V) {
 				t.Errorf("json %q comes back as %q", text, value)
 			}
 		}
-		for _, value := range []pgsid.JSONB[any]{back.B.V, pgsid.JSONB[any](back.D.V), back.Box.V.X.V, back.Bs.V[1].V, back.Boxes.V[0].V.X.V, pgsid.JSONB[any](back.Ds.V[1].V)} {
+		for _, value := range []pgsid.JSONB[any]{back.B.V, pgsid.JSONB[any](back.D.V), back.Box.V.X.V, back.Bs.V.List()[1].V, back.Boxes.V.List()[0].V.X.V, pgsid.JSONB[any](back.Ds.V.List()[1].V)} {
 			if !value.IsIdentical(p.B.V) || !value.Equal(p.B.V) || value.Key() != p.B.V.Key() {
 				t.Errorf("jsonb %q comes back as %q", text, value)
 			}

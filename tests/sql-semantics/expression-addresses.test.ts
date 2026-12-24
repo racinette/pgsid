@@ -69,14 +69,14 @@ const contained: typeof cases = [
     sql: '@v::inet[]',
     literal: `ARRAY['10.0.0.1/8', '::1']`,
     typescript: (make) => [make.inet('10.0.0.1/8'), make.inet('::1')],
-    go: '[]pgsid.Null[pgsid.Inet]{some(pgsid.MustParseInet("10.0.0.1/8")), some(pgsid.MustParseInet("::1"))}',
+    go: 'pgsid.MustNewArray1([]pgsid.Null[pgsid.Inet]{some(pgsid.MustParseInet("10.0.0.1/8")), some(pgsid.MustParseInet("::1"))})',
   },
   {
     name: 'Masks',
     sql: "array_remove(@v::varbit[], B'01')",
     literal: `ARRAY['01', '1']::varbit[]`,
     typescript: (make) => [make.varbit('01'), make.varbit('1')],
-    go: '[]pgsid.Null[pgsid.Varbit]{some(pgsid.MustParseVarbit("01")), some(pgsid.MustParseVarbit("1"))}',
+    go: 'pgsid.MustNewArray1([]pgsid.Null[pgsid.Varbit]{some(pgsid.MustParseVarbit("01")), some(pgsid.MustParseVarbit("1"))})',
   },
   {
     name: 'Lowest',
@@ -222,8 +222,8 @@ var _ public.Port
 
 func some[T any](value T) pgsid.Null[T] { return pgsid.Null[T]{V: value, Valid: true} }
 
-// The values alone of what the wrappers and the slices print.
-var bare = strings.NewReplacer("{", "", "}", "", "[", "", "]", "", " true", "")
+// The values alone of what the wrappers and the arrays print.
+var bare = strings.NewReplacer(",", " ", "{", "", "}", "", "[", "", "]", "", " true", "")
 
 func TestAnswers(t *testing.T) {
 	answered := func(name, want string, value any, err error) {

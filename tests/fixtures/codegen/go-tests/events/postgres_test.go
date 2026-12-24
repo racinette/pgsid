@@ -42,7 +42,7 @@ func TestPostgresExecutor(t *testing.T) {
 		t.Fatalf("got %#v, %v", row, err)
 	}
 	states, err := queries.GetEventStates(ctx, GetEventStatesParams{Id: pgsid.NullFromPtr(&id)})
-	if err != nil || len(states.States.V) != 2 || states.States.V[0].V != public.EventStateReady || states.States.V[1].V != public.EventStateDone {
+	if err != nil || len(states.States.V.List()) != 2 || states.States.V.At(1).V != public.EventStateReady || states.States.V.At(2).V != public.EventStateDone {
 		t.Fatalf("array got %#v, %v", states, err)
 	}
 

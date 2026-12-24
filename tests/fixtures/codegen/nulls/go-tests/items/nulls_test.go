@@ -105,7 +105,7 @@ func TestSQLNullsAndCodecs(t *testing.T) {
 	if payloadErr != nil || maybeErr != nil || nullableErr != nil {
 		t.Fatal(payloadErr, maybeErr, nullableErr)
 	}
-	if !got.UserId.Valid || got.UserId.V != 7 || !got.State.Valid || !got.Payload.Valid || payload.RequiredNullable.Valid || maybe.Valid || !got.NullableValue.Valid || nullable.Valid || !got.Numbers.Valid || got.Numbers.V[1].Valid || !got.Numbers.V[2].Valid || !got.Metadata.Valid || got.Metadata.V.Label.Valid || !got.Metadata.V.Payload.Valid || got.Metadata.V.Payload.V.String() != "null" {
+	if !got.UserId.Valid || got.UserId.V != 7 || !got.State.Valid || !got.Payload.Valid || payload.RequiredNullable.Valid || maybe.Valid || !got.NullableValue.Valid || nullable.Valid || !got.Numbers.Valid || got.Numbers.V.At(2).Valid || !got.Numbers.V.At(3).Valid || !got.Metadata.Valid || got.Metadata.V.Label.Valid || !got.Metadata.V.Payload.Valid || got.Metadata.V.Payload.V.String() != "null" {
 		t.Fatalf("wrong values: %+v", got)
 	}
 	encoded, err := d.rows.m.Encode(90002, pgtype.TextFormatCode, got.Metadata.V, nil)
@@ -115,7 +115,7 @@ func TestSQLNullsAndCodecs(t *testing.T) {
 	if string(encoded) != "(7,,null)" {
 		t.Fatalf("composite changed: %s", encoded)
 	}
-	encoded, err = d.rows.m.Encode(pgtype.Int8ArrayOID, pgtype.TextFormatCode, got.Numbers.V, nil)
+	encoded, err = d.rows.m.Encode(pgtype.Int8ArrayOID, pgtype.TextFormatCode, pgsid.ArrayArgument(pgsid.Settings{ArrayNulls: pgsid.Null[pgsid.ArrayNulls]{V: true, Valid: true}}, got.Numbers.V), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

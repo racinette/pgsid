@@ -41,6 +41,16 @@ const failure = (result: { readonly ok: boolean; readonly error?: unknown }): un
   return (result.error as { readonly code: string }).code
 }
 
+it('holds bytes that no one else can change', () => {
+  const bytes = new Uint8Array([1, 2])
+  const array = must(pg.array(pg.byteaType, [bytes]))
+  bytes[0] = 9
+  array.toList()[0]![0] = 9
+  array.at(1)![0] = 9
+  expect(String(array)).toBe(String.raw`{"\\x0102"}`)
+  expect(array.at(1)).toEqual(new Uint8Array([1, 2]))
+})
+
 describe('an array made here', () => {
   it('holds a list of one dimension', () => {
     const value = ints([1, null, 3])

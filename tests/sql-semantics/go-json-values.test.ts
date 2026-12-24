@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { goArrays } from '../support/go-arrays.js'
 
 const schema = `CREATE TABLE documents (
   id integer PRIMARY KEY, exact json, normal jsonb, typed jsonb, list jsonb[],
@@ -36,21 +37,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
 	if err != nil {
@@ -117,7 +104,7 @@ func TestJSONRoundTrip(t *testing.T) {
 	if object, ok := value.(map[string]any); err != nil || !ok || object["b"] != float64(2) {
 		t.Fatalf("exact decodes as %#v, %v", value, err)
 	}
-	if len(row.List.V) != 3 || row.List.V[0].V.String() != "[1, 2]" || row.List.V[1].V.String() != "null" || row.List.V[2].V.String() != \`"x"\` {
+	if len(row.List.V.List()) != 3 || row.List.V.List()[0].V.String() != "[1, 2]" || row.List.V.List()[1].V.String() != "null" || row.List.V.List()[2].V.String() != \`"x"\` {
 		t.Fatalf("list read as %v", row.List)
 	}
 	if err := queries.InsertDocument(ctx, InsertDocumentParams{Id: 2}); err != nil {

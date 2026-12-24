@@ -14,6 +14,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { buildProject } from '../support/declared-settings.js'
+import { goElements } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -289,14 +290,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
+${goElements}
 // Each check's result as certain, unsupported or the database's, told by the failure's own type.
 func kinds(t *testing.T, input PublicKindsCheckInput) map[string]string {
 	results, err := EvaluatePublicKindsChecks(input)
@@ -326,9 +320,14 @@ func TestKinds(t *testing.T) {
 	if given["codes_present"] != "unsupported" || given["moods_present"] != "certain" || given["n_positive"] != "certain" {
 		t.Errorf("given: %v", given)
 	}
-	unlisted := kinds(t, PublicKindsCheckInput{Moods: pgsid.KnownCheckValue(elements([]Mood{"calm", "sad"}))})
-	if unlisted["moods_present"] != "database" || unlisted["n_positive"] != "database" {
-		t.Errorf("unlisted label and omitted column: %v", unlisted)
+	omitted := kinds(t, PublicKindsCheckInput{Moods: pgsid.KnownCheckValue(elements([]Mood{"calm"}))})
+	if omitted["moods_present"] != "certain" || omitted["n_positive"] != "database" {
+		t.Errorf("omitted column: %v", omitted)
+	}
+	// A label the enum lacks makes no array, with the error of the enum's input.
+	var refused *pgsid.SQLError
+	if _, err := pgsid.NewArray1([]pgsid.Null[Mood]{{V: "sad", Valid: true}}); !errors.As(err, &refused) || refused.SQLState() != "22P02" || refused.Message() != \`invalid input value for enum mood: "sad"\` {
+		t.Errorf("unlisted label: %v", err)
 	}
 }
 
@@ -420,14 +419,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
+${goElements}
 func reasons(t *testing.T, evaluate func() ([]pgsid.CheckEvaluation, error)) map[string][2]any {
 	t.Helper()
 	results, err := evaluate()
@@ -747,9 +739,9 @@ const measuredGo = (rows: readonly Measured[]): string => {
       ...given(
         'Marks',
         marks,
-        '[]pgsid.Null[public.Small]',
+        'pgsid.Array1[public.Small]',
         (value) =>
-          `[]pgsid.Null[public.Small]{${value.map((mark) => `{V: ${mark}, Valid: true}`).join(', ')}}`,
+          `pgsid.MustNewArray1([]pgsid.Null[public.Small]{${value.map((mark) => `{V: ${mark}, Valid: true}`).join(', ')}})`,
       ),
       ...given('B', b, 'public.Small', String),
       ...given('C', c, 'int32', String),

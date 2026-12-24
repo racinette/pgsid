@@ -9,8 +9,18 @@ type State string
 const StateReady State = "ready"
 const StateDone State = "done"
 
+func (State) Array_element() pgsid.ElementType {
+	return pgsid.EnumElement[State]("state", StateReady, StateDone)
+}
+
 type Profile struct {
 	Id      pgsid.Null[int64]            `db:"id"`
 	Label   pgsid.Null[string]           `db:"label"`
 	Payload pgsid.Null[pgsid.JSONB[any]] `db:"payload"`
+}
+
+func (Profile) Array_element() pgsid.ElementType {
+	return pgsid.CompositeElement("profile", func(value *Profile) []pgsid.ElementField {
+		return []pgsid.ElementField{pgsid.FieldElement(&value.Id), pgsid.FieldElement(&value.Label), pgsid.FieldElement(&value.Payload)}
+	})
 }

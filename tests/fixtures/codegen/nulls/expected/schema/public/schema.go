@@ -12,18 +12,38 @@ type State string
 const StateReady State = "ready"
 const StateDone State = "done"
 
+func (State) Array_element() pgsid.ElementType {
+	return pgsid.EnumElement[State]("state", StateReady, StateDone)
+}
+
 type UserId int64
+
+func (UserId) Array_element() pgsid.ElementType {
+	return pgsid.DomainElement(func(value UserId) int64 {
+		return int64(value)
+	}, func(base int64) UserId {
+		return UserId(base)
+	}, pgsid.DomainParts[UserId]{Name: "user_id"})
+}
+
 type Profile struct {
 	Id      pgsid.Null[UserId]           `db:"id"`
 	Label   pgsid.Null[string]           `db:"label"`
 	Payload pgsid.Null[pgsid.JSONB[any]] `db:"payload"`
 }
+
+func (Profile) Array_element() pgsid.ElementType {
+	return pgsid.CompositeElement("profile", func(value *Profile) []pgsid.ElementField {
+		return []pgsid.ElementField{pgsid.FieldElement(&value.Id), pgsid.FieldElement(&value.Label), pgsid.FieldElement(&value.Payload)}
+	})
+}
+
 type Items struct {
 	Id           int64                                         `db:"id"`
 	UserId       pgsid.Null[UserId]                            `db:"user_id"`
 	State        pgsid.Null[State]                             `db:"state"`
 	Payload      pgsid.Null[pgsid.JSONB[jsonschemas.Document]] `db:"payload"`
 	MaybePayload pgsid.JSONB[jsonschemas.MaybeDocument]        `db:"maybe_payload"`
-	Numbers      pgsid.Null[[]pgsid.Null[int64]]               `db:"numbers"`
+	Numbers      pgsid.Null[pgsid.Array1[int64]]               `db:"numbers"`
 	Metadata     pgsid.Null[Profile]                           `db:"metadata"`
 }

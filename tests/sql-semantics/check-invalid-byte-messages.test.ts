@@ -22,6 +22,7 @@ import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { publicSystemConstructors } from './public-value-constructors.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { goSettings } from '../support/expression-settings.js'
 
 // Each column reads text through textrecv, as a parameter sent in binary is read: on its own, as
 // an array's element and as a record's field.
@@ -234,18 +235,16 @@ it('gives the server message for refused bytes in Go', async () => {
     `package public
 import ("encoding/json";"errors";"os";"strings";"testing";pgsid "github.com/racinette/pgsid/go")
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-func TestMessages(t *testing.T) {
+${goSettings('elementSettings', { serverEncoding: 'UTF8' })}func TestMessages(t *testing.T) {
   results := map[string]string{}
   for _, item := range []struct{ name, text string }{${cases({ ...texts, ...bytes })}} {
     text, one := item.text, int32(1)
-    input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(pgsid.NewRefcursor(text)), Ts: pgsid.KnownCheckValue(elements([]string{"ok", text})), P: pgsid.KnownCheckValue(Pair{N: pgsid.NullFromPtr(&one), T: pgsid.NullFromPtr(&text)})}
+    input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(pgsid.NewRefcursor(text)), P: pgsid.KnownCheckValue(Pair{N: pgsid.NullFromPtr(&one), T: pgsid.NullFromPtr(&text)})}
+    // An array holds no text the server refuses, whose message its constructor gives.
+    list, err := pgsid.NewArray1WithSettings(elementSettings(), []pgsid.Null[string]{{V: "ok", Valid: true}, {V: text, Valid: true}})
+    if refused := (*pgsid.SQLError)(nil); errors.As(err, &refused) {
+      results[item.name+" ts"] = refused.SQLState() + " " + refused.Message()
+    } else if err != nil { t.Fatal(item.name, err) } else { input.Ts = pgsid.KnownCheckValue(list) }
     // A JSON string holds no NUL byte.
     if !strings.Contains(text, "\\x00") {
       document, err := pgsid.ParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, "\\"" + text + "\\"")
@@ -257,7 +256,7 @@ func TestMessages(t *testing.T) {
     checks, err := EvaluatePublicRefusedChecks(input)
     if err != nil { t.Fatal(item.name, err) }
     for _, check := range checks {
-      if _, known := results[item.name+" j"]; known && check.Constraint() == "j_check" { continue }
+      if _, known := results[item.name+" "+strings.TrimSuffix(check.Constraint(), "_check")]; known { continue }
       result := resultKind(check) + " " + resultReason(check)
       if resultKind(check) == "sql" { result = resultCode(check) + " " + resultReason(check) }
       if resultTrue(check) { result = "stored" }

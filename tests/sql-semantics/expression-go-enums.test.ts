@@ -95,10 +95,10 @@ describe('Go expressions over an enum without a schema output', () => {
     expect(await signatures(root)).toEqual([
       '\tM pgsid.Null[pgsiddb.Mood] `db:"m"`',
       'func Label(settings pgsid.Settings, params LabelParams) (value pgsid.Null[pgsiddb.Mood], err LabelFailure) {',
-      '\tMs pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"ms"`',
-      'func Moods(settings pgsid.Settings, params MoodsParams) (value pgsid.Null[[]pgsid.Null[pgsiddb.Mood]], err MoodsFailure) {',
-      '\tMs pgsid.Null[pgsid.Array1Or2[pgsid.Null[pgsiddb.Mood]]] `db:"ms"`',
-      'func Grid(settings pgsid.Settings, params GridParams) (value pgsid.Null[pgsid.Array1Or2[pgsid.Null[pgsiddb.Mood]]], err GridFailure) {',
+      '\tMs pgsid.Null[pgsid.Array1[pgsiddb.Mood]] `db:"ms"`',
+      'func Moods(settings pgsid.Settings, params MoodsParams) (value pgsid.Null[pgsid.Array1[pgsiddb.Mood]], err MoodsFailure) {',
+      '\tMs pgsid.Null[pgsid.Array1Or2[pgsiddb.Mood]] `db:"ms"`',
+      'func Grid(settings pgsid.Settings, params GridParams) (value pgsid.Null[pgsid.Array1Or2[pgsiddb.Mood]], err GridFailure) {',
       '\tM pgsid.Null[pgsiddb.Mood] `db:"m"`',
       'func Louder(settings pgsid.Settings, params LouderParams) (value pgsid.Null[bool], err LouderFailure) {',
       '\tM pgsid.Null[pgsiddb.Mood] `db:"m"`',
@@ -137,12 +137,19 @@ ${goSettings('serverSettings', {
   arrayNulls: true,
   quoteAllIdentifiers: false,
 })}
-func moods(labels ...pgsiddb.Mood) pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] {
+func moods(labels ...pgsiddb.Mood) pgsid.Null[pgsid.Array1[pgsiddb.Mood]] {
 	elements := make([]pgsid.Null[pgsiddb.Mood], len(labels))
 	for index, label := range labels {
 		elements[index] = pgsid.NullFromPtr(&label)
 	}
-	return pgsid.NullFromPtr(&elements)
+	array := pgsid.MustNewArray1(elements)
+	return pgsid.NullFromPtr(&array)
+}
+
+// An array of a label that is not its type's fails where it is made.
+func refused(label pgsiddb.Mood) error {
+	_, err := pgsid.NewArray1([]pgsid.Null[pgsiddb.Mood]{pgsid.NullFromPtr(&label)})
+	return err
 }
 
 func code(err error) string {
@@ -162,11 +169,9 @@ func main() {
 		fmt.Println(code(err))
 	}
 	if listed, err := values.Moods(serverSettings(), values.MoodsParams{Ms: moods(pgsiddb.MoodCalm, loud)}); err == nil {
-		fmt.Println(listed)
+		fmt.Println(listed.V, listed.V.List())
 	}
-	if _, err := values.Moods(serverSettings(), values.MoodsParams{Ms: moods(quiet)}); err != nil {
-		fmt.Println(code(err))
-	}
+	fmt.Println(code(refused(quiet)))
 	if louder, err := values.Louder(serverSettings(), values.LouderParams{M: pgsid.NullFromPtr(&loud)}); err == nil {
 		fmt.Println(louder.V)
 	}
@@ -177,7 +182,7 @@ func main() {
 `,
     )
     expect(await run('go', ['run', './cmd/probe'], root)).toBe(
-      'loud\n22P02\n{[{calm true} {loud true}] true}\n22P02\ntrue\n23514\n',
+      'loud\n22P02\n{calm,loud} [{calm true} {loud true}]\n22P02\ntrue\n23514\n',
     )
   }, 300_000)
 
@@ -199,20 +204,13 @@ func main() {
     ])
   }, 300_000)
 
-  it('report an expression that generates a name the array dimension checks declare', async () => {
-    const { built } = await project({
+  it('keep no name of the array dimension checks from an expression', async () => {
+    const { root, built } = await project({
       schema: "CREATE TYPE mood AS ENUM ('a');\n",
       expressions:
         '-- name: ArrayTarget\n-- dimensions: @ms [1, 2]\nSELECT @ms::mood[] AS value;\n',
     })
-    expect(built.state.diagnostics.map((item) => item.diagnostic)).toEqual([
-      {
-        code: 'generated-name-collision',
-        severity: 'error',
-        queryId: 'expressions/values.sql#ArrayTarget',
-        message:
-          'declaration in Go expression package names "expression ArrayTarget" and "the array dimension checks" both generate ArrayTarget',
-      },
-    ])
+    expect(built.state.diagnostics).toEqual([])
+    await run('go', ['vet', './...'], root)
   }, 300_000)
 })

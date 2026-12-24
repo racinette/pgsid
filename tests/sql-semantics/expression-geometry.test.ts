@@ -62,14 +62,14 @@ const contained: typeof cases = [
     sql: '@v::point[]',
     literal: `ARRAY['(1,2)', '(NaN,-0)']`,
     typescript: (make) => [make.point('(1,2)'), make.point('(NaN,-0)')],
-    go: '[]pgsid.Null[pgsid.Point]{some(pgsid.NewPoint(1, 2)), some(pgsid.MustParsePoint("(NaN,-0)"))}',
+    go: 'pgsid.MustNewArray1([]pgsid.Null[pgsid.Point]{some(pgsid.NewPoint(1, 2)), some(pgsid.MustParsePoint("(NaN,-0)"))})',
   },
   {
     name: 'Frames',
     sql: '@v::box[]',
     literal: `ARRAY['(3,4),(1,2)', '(1,1),(0,0)']`,
     typescript: (make) => [make.box('(3,4),(1,2)'), make.box('(1,1),(0,0)')],
-    go: '[]pgsid.Null[pgsid.Box]{some(pgsid.MustParseBox("(3,4),(1,2)")), some(pgsid.MustParseBox("(1,1),(0,0)"))}',
+    go: 'pgsid.MustNewArray1([]pgsid.Null[pgsid.Box]{some(pgsid.MustParseBox("(3,4),(1,2)")), some(pgsid.MustParseBox("(1,1),(0,0)"))})',
   },
   {
     name: 'Ring',
@@ -208,9 +208,9 @@ func some[T any](value T) pgsid.Null[T] { return pgsid.Null[T]{V: value, Valid: 
 // The values alone of what the wrappers and the slices print, whose own texts have brackets too.
 func bare(value any) string {
 	switch value := value.(type) {
-	case pgsid.Null[[]pgsid.Null[pgsid.Point]]:
+	case pgsid.Null[pgsid.Array1[pgsid.Point]]:
 		return joined(value.V)
-	case pgsid.Null[[]pgsid.Null[pgsid.Box]]:
+	case pgsid.Null[pgsid.Array1[pgsid.Box]]:
 		return joined(value.V)
 	}
 	text := fmt.Sprint(value)
@@ -220,7 +220,8 @@ func bare(value any) string {
 	return text
 }
 
-func joined[T fmt.Stringer](values []pgsid.Null[T]) string {
+func joined[T fmt.Stringer](array pgsid.Array1[T]) string {
+	values := array.List()
 	texts := make([]string, len(values))
 	for index, value := range values {
 		texts[index] = value.V.String()

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/racinette/pgsid/go/checkruntime"
@@ -75,7 +76,7 @@ func (m Money) Value() (driver.Value, error) { return nil, moneyLocaleError() }
 // settings of its type map's session say that is the session's. A Go string is exchanged as the
 // server's text. The types that hold money keep a pointer to the codec, so the settings given to it
 // later are theirs too.
-type moneyCodec struct{ cLocale bool }
+type moneyCodec struct{ cLocale atomic.Bool }
 
 // The OIDs of money and its array, which pgx has no names for.
 const (
@@ -155,7 +156,7 @@ func (c *moneyCodec) DecodeValue(m *pgtype.Map, oid uint32, format int16, src []
 }
 
 func (c *moneyCodec) text(value Money) (string, error) {
-	text := pg_catalog.MoneyToTextContext(WrapMoney(value), c.cLocale)
+	text := pg_catalog.MoneyToTextContext(WrapMoney(value), c.cLocale.Load())
 	if text.Kind != checkruntime.TextValueValue {
 		return "", moneyLocaleError()
 	}
@@ -190,8 +191,8 @@ func (p moneyTextPlan) Scan(from []byte, target any) error {
 	if from == nil {
 		return moneyNullError()
 	}
-	read := pg_catalog.MoneyFromTextContext(checkruntime.MakeTextValue(string(from)), p.codec.cLocale)
-	if !p.codec.cLocale || read.Kind != checkruntime.MoneyValueValue {
+	read := pg_catalog.MoneyFromTextContext(checkruntime.MakeTextValue(string(from)), p.codec.cLocale.Load())
+	if !p.codec.cLocale.Load() || read.Kind != checkruntime.MoneyValueValue {
 		return moneyLocaleError()
 	}
 	*target.(moneyTarget).moneyTarget() = NewMoney(read.Value)
@@ -223,7 +224,7 @@ func RegisterSettings(m *pgtype.Map, settings Settings) {
 	RegisterCarriedSettings(m, settings)
 	if known, ok := m.TypeForOID(moneyOID); ok {
 		if codec, ok := known.Codec.(*moneyCodec); ok {
-			codec.cLocale = MoneyLocaleCArgument(settings)
+			codec.cLocale.Store(MoneyLocaleCArgument(settings))
 		}
 	}
 }

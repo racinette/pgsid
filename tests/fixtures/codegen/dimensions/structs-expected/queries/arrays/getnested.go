@@ -13,12 +13,12 @@ const GetNestedSQL = "WITH first AS (SELECT matrix, flexible FROM arrays),\nseco
 type GetNestedParams struct {
 }
 type GetNestedRow struct {
-	Renamed  [][]pgsid.Null[int32]              `db:"renamed"`
-	Flexible pgsid.Array1Or2[pgsid.Null[int32]] `db:"flexible"`
+	Renamed  pgsid.Array2[int32]    `db:"renamed"`
+	Flexible pgsid.Array1Or2[int32] `db:"flexible"`
 }
 
 func (q *Queries) GetNested(ctx context.Context) (GetNestedRow, error) {
 	var row GetNestedRow
-	err := q.db.QueryRow(ctx, GetNestedSQL).Scan(pgsidpgx.ScanTargets(pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.Renamed, nil, []int{2}, "sql.codegen.go.mappings.column[\"public.arrays.matrix\"].dimensions", "GetNested", "renamed", false), pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.Flexible, []any{pgsid.D1[pgsid.Null[int32]](nil), pgsid.D2[pgsid.Null[int32]](nil)}, []int{1, 2}, "sql.codegen.go.mappings.column[\"public.arrays.flexible\"].dimensions", "GetNested", "flexible", false)))
+	err := q.db.QueryRow(ctx, GetNestedSQL).Scan(pgsidpgx.ScanTargets(pgsid.ArrayTarget(&row.Renamed, pgsid.ArrayColumn{Query: "GetNested", Column: "renamed", Setting: "sql.codegen.go.mappings.column[\"public.arrays.matrix\"].dimensions"}), pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "GetNested", Column: "flexible", Setting: "sql.codegen.go.mappings.column[\"public.arrays.flexible\"].dimensions"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
 	return row, err
 }

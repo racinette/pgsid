@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goArrays } from '../support/go-arrays.js'
 
 // A Go query writing a column of a type whose CHECK input reads the value pgx sends as the server
 // reads it checks the row before sending: date, time, timetz, timestamp, timestamptz, point, line,
@@ -141,21 +142,7 @@ import (
 
 func given[T any](value T) *T { return &value }
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 type counting struct {
 	pgsidpgx.DBTX
 	sent int

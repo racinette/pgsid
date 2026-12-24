@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goArrays } from '../support/go-arrays.js'
 
 const schema = `CREATE DOMAIN price AS numeric(12,2) CHECK (VALUE >= 0);
 CREATE TABLE amounts (
@@ -43,21 +44,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
 	if err != nil {
@@ -215,7 +202,7 @@ func TestQueries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if row.Exact.V.String() != server(t, ctx, conn, "SELECT exact FROM amounts WHERE id = $1", id) || row.Scaled.V.String() != "1.200" || row.Cost.V.String() != "3.00" || len(row.List.V) != 2 || row.List.V[1].V.String() != "2.50" {
+		if row.Exact.V.String() != server(t, ctx, conn, "SELECT exact FROM amounts WHERE id = $1", id) || row.Scaled.V.String() != "1.200" || row.Cost.V.String() != "3.00" || len(row.List.V.List()) != 2 || row.List.V.List()[1].V.String() != "2.50" {
 			t.Errorf("%s read back as %v %v %v %v", text, row.Exact, row.Scaled, row.Cost, row.List)
 		}
 		var echoed string
@@ -236,7 +223,7 @@ func TestQueries(t *testing.T) {
 	for _, c := range [][2]string{{"999.9994", "1"}, {"999.9995", "1"}, {"1", "-0.004"}, {"1", "-0.005"}, {"NaN", "1"}} {
 		evaluations, err := public.EvaluatePublicAmountsChecks(public.PublicAmountsCheckInput{
 			Id: pgsid.KnownCheckValue(int32(100)), Exact: pgsid.NullCheckValue[pgsid.Numeric](), Scaled: pgsid.KnownCheckValue(numeric(t, c[0])),
-			Cost: pgsid.KnownCheckValue(numeric(t, c[1])), List: pgsid.NullCheckValue[[]pgsid.Null[pgsid.Numeric]](),
+			Cost: pgsid.KnownCheckValue(numeric(t, c[1])), List: pgsid.NullCheckValue[pgsid.Array1[pgsid.Numeric]](),
 		})
 		if err != nil {
 			t.Fatal(err)

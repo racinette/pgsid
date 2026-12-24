@@ -43,7 +43,6 @@ import { interpretValueLineage } from '../../query/value-lineage.js'
 import {
   planArrayDimensionInputs,
   resolveArrayDimensions,
-  arrayDimensionsSetting,
   assertDeclaredDimensionTargets,
   declaredDimensions,
   entryDimensionsSetting,
@@ -57,6 +56,7 @@ import {
   type GoExpression,
   type GoField,
 } from './ast.js'
+import { outputCollation } from '../shared/column-collations.js'
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import { renderGoRowGroups } from './row-groups.js'
 import { normalizeGoImports } from './imports.js'
@@ -66,6 +66,7 @@ import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './na
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import {
   addGoNullImport,
+  goArrayColumn,
   nullableGoType,
   resolveGoPgType,
   resolveGoValueType,
@@ -467,29 +468,7 @@ const renderQuery = (
           })
         : []
     return {
-      ...(executor && resolved.arrayDimensions
-        ? {
-            arrayValidation: {
-              dimensions: resolved.arrayDimensions,
-              element: resolved.arrayElementType!,
-              // A parameter written to several columns takes the depths they share.
-              setting:
-                destinations.length > 1
-                  ? arrayDimensionsSetting(undefined, 'go')
-                  : entryDimensionsSetting(
-                      definition,
-                      { parameter: index + 1 },
-                      destinations[0],
-                      'go',
-                      config.sql.codegen?.go?.mappings.column ?? {},
-                    ),
-              union: resolved.dimensionUnion ?? false,
-              query: analysis.query.name,
-              column: sourceName,
-              nullable: !parameter.notNull,
-            },
-          }
-        : {}),
+      ...(resolved.arrayDimensions ? { array: true } : {}),
       ...(validations.length
         ? {
             jsonValidation: {
@@ -595,7 +574,7 @@ const renderQuery = (
       throw new Error('Go CHECK input validation requires a helper import path')
     imports.push({ path: goCheckReadingImportPath(helperImportPath), as: 'pgsidcheck' })
   }
-  if (parameterFields.some((field) => field.jsonValidation || field.arrayValidation)) {
+  if (parameterFields.some((field) => field.jsonValidation)) {
     if (!helperImportPath) throw new Error('Go input validation requires a helper import path')
     imports.push({ path: helperImportPath, as: 'pgsidpgx' })
   }
@@ -672,21 +651,21 @@ const renderQuery = (
     return {
       ...(executor && resolved.arrayDimensions
         ? {
-            arrayValidation: {
-              dimensions: resolved.arrayDimensions,
-              element: resolved.arrayElementType!,
-              setting: entryDimensionsSetting(
-                definition,
-                { column: name },
-                lineage?.[index],
-                'go',
-                config.sql.codegen?.go?.mappings.column ?? {},
-              ),
-              union: resolved.dimensionUnion ?? false,
-              query: analysis.query.name,
-              column: name,
-              nullable: !(analysis.contract.outputs[index]?.notNull ?? false),
-            },
+            arrayColumn: goArrayColumn(
+              resolved,
+              {
+                query: analysis.query.name,
+                column: name,
+                setting: entryDimensionsSetting(
+                  definition,
+                  { column: name },
+                  lineage?.[index],
+                  'go',
+                  config.sql.codegen?.go?.mappings.column ?? {},
+                ),
+              },
+              outputCollation(lineage?.[index], checkCatalog),
+            ),
           }
         : {}),
       ...(validation
@@ -704,7 +683,7 @@ const renderQuery = (
       tag: `db:${JSON.stringify(name)}`,
     }
   })
-  if (outputFields.some((field) => field.jsonValidation || field.arrayValidation)) {
+  if (outputFields.some((field) => field.jsonValidation)) {
     if (!helperImportPath) throw new Error('Go output validation requires a helper import path')
     imports.push({ path: helperImportPath, as: 'pgsidpgx' })
   }

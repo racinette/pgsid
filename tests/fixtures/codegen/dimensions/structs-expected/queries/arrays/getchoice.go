@@ -13,11 +13,11 @@ const GetChoiceSQL = "SELECT CASE WHEN id > 0 THEN matrix ELSE ordinary END AS m
 type GetChoiceParams struct {
 }
 type GetChoiceRow struct {
-	Mixed pgsid.Array1Or2[pgsid.Null[int32]] `db:"mixed"`
+	Mixed pgsid.Array1Or2[int32] `db:"mixed"`
 }
 
 func (q *Queries) GetChoice(ctx context.Context) (GetChoiceRow, error) {
 	var row GetChoiceRow
-	err := q.db.QueryRow(ctx, GetChoiceSQL).Scan(pgsidpgx.ScanTargets(pgsidpgx.ArrayTarget[pgsid.Null[int32]](&row.Mixed, []any{pgsid.D1[pgsid.Null[int32]](nil), pgsid.D2[pgsid.Null[int32]](nil)}, []int{1, 2}, "the array dimensions declared for its source columns", "GetChoice", "mixed", false)))
+	err := q.db.QueryRow(ctx, GetChoiceSQL).Scan(pgsidpgx.ScanTargets(pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Mixed, pgsid.ArrayColumn{Query: "GetChoice", Column: "mixed", Setting: "the array dimensions declared for its source columns"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
 	return row, err
 }

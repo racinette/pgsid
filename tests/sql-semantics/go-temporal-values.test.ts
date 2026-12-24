@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goArrays } from '../support/go-arrays.js'
 
 const schema = `CREATE TABLE moments (
   id integer PRIMARY KEY, day date, local timestamp, instant timestamptz, span interval,
@@ -38,21 +39,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
-func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
-	if values == nil {
-		return pgsid.Null[[]pgsid.Null[T]]{}
-	}
-	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
-}
-
+${goArrays}
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
 	if err != nil {
@@ -102,7 +89,7 @@ func TestTemporalRoundTrip(t *testing.T) {
 			Local:       pgsid.NullFromPtr(pointer(pgsid.TimestampNegInfinity)),
 			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzNegInfinity)),
 			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalNegInfinity)),
-			Instants:    pgsid.Null[[]pgsid.Null[pgsid.Timestamptz]]{},
+			Instants:    pgsid.Null[pgsid.Array1[pgsid.Timestamptz]]{},
 			RequiredDay: pgsid.DateInfinity,
 		}, [6]*string{text("-infinity"), text("-infinity"), text("-infinity"), text("-infinity"), nil, text("infinity")}},
 		{InsertMomentParams{
@@ -145,10 +132,10 @@ func TestTemporalRoundTrip(t *testing.T) {
 		same("local", show(row.Local.Ptr()), show(c.params.Local.Ptr()))
 		same("instant", show(row.Instant.Ptr()), show(c.params.Instant.Ptr()))
 		same("span", show(row.Span.Ptr()), show(c.params.Span.Ptr()))
-		same("instants", len(row.Instants.V), len(c.params.Instants.V))
+		same("instants", len(row.Instants.V.List()), len(c.params.Instants.V.List()))
 		same("instants nil", !row.Instants.Valid, !c.params.Instants.Valid)
-		for i := range row.Instants.V {
-			same("instant element", show(row.Instants.V[i].Ptr()), show(c.params.Instants.V[i].Ptr()))
+		for i := range row.Instants.V.List() {
+			same("instant element", show(row.Instants.V.List()[i].Ptr()), show(c.params.Instants.V.List()[i].Ptr()))
 		}
 		same("required day", row.RequiredDay.String(), c.params.RequiredDay.String())
 		if span := row.Span.Ptr(); span != nil {

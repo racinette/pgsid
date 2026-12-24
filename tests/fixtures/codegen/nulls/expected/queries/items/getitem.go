@@ -21,13 +21,13 @@ type GetItemRow struct {
 	State         pgsid.Null[public.State]                      `db:"state"`
 	Payload       pgsid.Null[pgsid.JSONB[jsonschemas.Document]] `db:"payload"`
 	MaybePayload  pgsid.JSONB[jsonschemas.MaybeDocument]        `db:"maybe_payload"`
-	Numbers       pgsid.Null[[]pgsid.Null[int64]]               `db:"numbers"`
+	Numbers       pgsid.Null[pgsid.Array1[int64]]               `db:"numbers"`
 	Metadata      pgsid.Null[public.Profile]                    `db:"metadata"`
 	NullableValue pgsid.Null[pgsid.JSONB[pgsid.Null[string]]]   `db:"nullable_value"`
 }
 
 func (q *Queries) GetItem(ctx context.Context, params GetItemParams) (GetItemRow, error) {
 	var row GetItemRow
-	err := q.db.QueryRow(ctx, GetItemSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.EncodedTargets(q.settings, &row.Id, pgsidpgx.Nullable(&row.UserId), pgsidpgx.Nullable(&row.State), pgsidpgx.Nullable(&row.Payload), &row.MaybePayload, pgsidpgx.Nullable(&row.Numbers), pgsidpgx.Nullable(&row.Metadata), pgsidpgx.Nullable(&row.NullableValue)))
+	err := q.db.QueryRow(ctx, GetItemSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.EncodedTargets(q.settings, &row.Id, pgsidpgx.Nullable(&row.UserId), pgsidpgx.Nullable(&row.State), pgsidpgx.Nullable(&row.Payload), &row.MaybePayload, pgsid.ArrayTarget(&row.Numbers, pgsid.ArrayColumn{Query: "GetItem", Column: "numbers", Setting: "a dimensions declaration for column \"numbers\" of \"GetItem\""}), pgsidpgx.Nullable(&row.Metadata), pgsidpgx.Nullable(&row.NullableValue)))
 	return row, err
 }

@@ -71,8 +71,8 @@ CREATE TABLE held (
     },
     many: {
       typescript: (pg) => [must(pg['bit']!('01')), null, must(pg['bit']!('10'))],
-      go: '[]pgsid.Null[pgsid.Bit]{some(pgsid.MustParseBit("01")), {}, some(pgsid.MustParseBit("10"))}',
-      rust: 'vec![Some(Bit::parse("01").unwrap()), None, Some(Bit::parse("10").unwrap())]',
+      go: 'pgsid.MustNewArray1([]pgsid.Null[pgsid.Bit]{some(pgsid.MustParseBit("01")), {}, some(pgsid.MustParseBit("10"))})',
+      rust: 'PgArray::new(vec![Some(Bit::parse("01").unwrap()), None, Some(Bit::parse("10").unwrap())]).unwrap()',
     },
     span: {
       typescript: (pg) => ({

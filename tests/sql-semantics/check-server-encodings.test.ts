@@ -20,6 +20,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { evaluating } from './check-evaluations.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { goSettings, type ServerSettings } from '../support/expression-settings.js'
 
 const run = promisify(execFile)
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
@@ -197,16 +198,9 @@ it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
       await writeFile(
         join(root, 'go', label, 'public', 'encodings_test.go'),
         `package public
-import ("encoding/json";"os";"path/filepath";"testing";pgsid "github.com/racinette/pgsid/go")
+import ("encoding/json";"errors";"os";"path/filepath";"testing";pgsid "github.com/racinette/pgsid/go")
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-func TestEncodings(t *testing.T) {
+${goSettings('elementSettings', contexts[label] as Partial<ServerSettings>)}func TestEncodings(t *testing.T) {
   inputs := map[string]string{
     "ascii": "hello",
     "empty": "",
@@ -221,13 +215,17 @@ func TestEncodings(t *testing.T) {
   results := map[string]map[string]any{}
   for name, value := range inputs {
     v := value
-    checks, err := EvaluatePublicEncNotesChecks(PublicEncNotesCheckInput{
-      T: pgsid.KnownCheckValue(v),
-      N: pgsid.KnownCheckValue(v),
-      Ts: pgsid.KnownCheckValue(elements([]string{"ok", v})),
-    })
+    input := PublicEncNotesCheckInput{T: pgsid.KnownCheckValue(v), N: pgsid.KnownCheckValue(v)}
+    // An array holds no text the server refuses, whose message its constructor gives.
+    list, err := pgsid.NewArray1WithSettings(elementSettings(), []pgsid.Null[string]{{V: "ok", Valid: true}, {V: v, Valid: true}})
+    var refused *pgsid.SQLError
+    if errors.As(err, &refused) {
+      results["${label} "+name+" ts_check"] = map[string]any{"ok": false, "kind": "sql", "code": refused.SQLState(), "message": refused.Message()}
+    } else if err != nil { t.Fatal(name, err) } else { input.Ts = pgsid.KnownCheckValue(list) }
+    checks, err := EvaluatePublicEncNotesChecks(input)
     if err != nil { t.Fatal(name, err) }
     for _, check := range checks {
+      if check.Constraint() == "ts_check" && refused != nil { continue }
       var res map[string]any
       switch resultKind(check) {
       case "value":
@@ -264,7 +262,17 @@ func TestEncodings(t *testing.T) {
     for (const label of Object.keys(contexts)) {
       Object.assign(goResults, JSON.parse(await readFile(join(out, `${label}.json`), 'utf8')))
     }
-    expect(goResults).toEqual(expectedAll)
+    // A Go string is UTF8, so an array of text is made or refused without the client's encoding.
+    const madeAs = (key: string): unknown => {
+      const [label, name, constraint] = key.split(' ') as [string, keyof typeof inputs, string]
+      const declared = expectedFor(label.replace('_no_client', ''), name, constraint)
+      return constraint === 'ts_check' && (declared as { kind?: string }).kind === 'sql'
+        ? declared
+        : expectedAll[key]
+    }
+    expect(goResults).toEqual(
+      Object.fromEntries(Object.keys(expectedAll).map((key) => [key, madeAs(key)])),
+    )
   } finally {
     await pg.close()
     await rm(root, { recursive: true, force: true })

@@ -17,6 +17,7 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { goSettings, type ServerSettings } from '../support/expression-settings.js'
 
 type Evaluation = {
   constraint: string
@@ -173,22 +174,33 @@ it('refuses text holding a NUL byte as the server does in every target, where th
       await writeFile(
         join(root, 'go', label, 'public', 'refusals_test.go'),
         `package public
-import ("encoding/json";"os";"path/filepath";"testing";pgsid "github.com/racinette/pgsid/go")
+import ("encoding/json";"errors";"os";"path/filepath";"slices";"testing";pgsid "github.com/racinette/pgsid/go")
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
+${goSettings('elementSettings', contexts[label] as Partial<ServerSettings>)}
+func made(list []pgsid.Null[string]) (array pgsid.Array1[string], refused *pgsid.SQLError, unanswered bool) {
+  defer func() {
+    if panicked, ok := recover().(pgsid.UnansweredError); ok { unanswered = slices.Equal(panicked.Settings, []string{"serverEncoding"}) }
+  }()
+  array, err := pgsid.NewArray1WithSettings(elementSettings(), list)
+  errors.As(err, &refused)
+  return
 }
 func TestRefusals(t *testing.T) {
-  results := map[string]map[string]any{}
+  results := map[string]any{}
   for name, value := range map[string]string{"ascii": "a\\x00b", "wide": "\\u00e9\\x00", "plain": "\\u00e9"} {
     text, other := value, "ok"
-    checks, err := EvaluatePublicNulTextChecks(PublicNulTextCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), Ts: pgsid.KnownCheckValue(elements([]string{other, text}))})
+    input := PublicNulTextCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text)}
+    // An array holds no text the server refuses, whose message its constructor gives, and is not made
+    // where the server's encoding is not known.
+    list, refused, unanswered := made([]pgsid.Null[string]{{V: other, Valid: true}, {V: text, Valid: true}})
+    if refused != nil {
+      if refused.Message() != ${JSON.stringify(refusal.slice(6))} { t.Fatal(name, refused) }
+      results["${label} "+name+" ts_check"] = map[string]any{"ok": false, "error": map[string]any{"kind": "sql", "code": refused.SQLState()}}
+    } else if unanswered { results["${label} "+name+" ts_check"] = "unanswered" } else { input.Ts = pgsid.KnownCheckValue(list) }
+    checks, err := EvaluatePublicNulTextChecks(input)
     if err != nil { t.Fatal(name, err) }
     for _, check := range checks {
+      if check.Constraint() == "ts_check" && (refused != nil || unanswered) { continue }
       // Each result in the shape of the TypeScript one it is compared with.
       result := map[string]any{"ok": false, "error": map[string]any{"kind": "database"}}
       if resultKind(check) == "unsupported" { result["error"] = map[string]any{"kind": "unsupported"} }
@@ -210,7 +222,14 @@ func TestRefusals(t *testing.T) {
     const goResults: Record<string, unknown> = {}
     for (const label of goPackages)
       Object.assign(goResults, JSON.parse(await readFile(join(out, label + '.json'), 'utf8')))
-    expect(goResults).toEqual(all)
+    expect(goResults).toEqual(
+      Object.fromEntries(
+        Object.entries(all).map(([name, result]) => [
+          name,
+          name.endsWith('ts_check') && !name.startsWith('utf8') ? 'unanswered' : result,
+        ]),
+      ),
+    )
   } finally {
     await pg.close()
     await rm(root, { recursive: true, force: true })

@@ -34,9 +34,15 @@ func ArgumentEncoding(function string, values ...TextArgument) (ServerEncoding, 
 // panics where two others conflict, with the *SQLError the function raises, which names what the
 // function reads the collation for, such as "string comparison". It is for generated code.
 func ArgumentCollation(purpose string, values ...TextArgument) (Collation, bool) {
-	var derived Collation
+	collations := make([]Collation, len(values))
 	for index, value := range values {
-		given := value.Collation()
+		collations[index] = value.Collation()
+	}
+	return derivedCollation(purpose, collations...), len(values) > 0
+}
+
+func derivedCollation(purpose string, collations ...Collation) (derived Collation) {
+	for index, given := range collations {
 		switch {
 		case index == 0 || derived.IsDefault() && !given.IsDefault():
 			derived = given
@@ -44,7 +50,7 @@ func ArgumentCollation(purpose string, values ...TextArgument) (Collation, bool)
 			panic(NewSQLError("42P22", "could not determine which collation to use for "+purpose))
 		}
 	}
-	return derived, len(values) > 0
+	return derived
 }
 
 // CollationOrder is the order a function reads. It panics where the collation lacks it, naming it.

@@ -509,8 +509,9 @@ describe("the packages' state", () => {
 
   it('has the package-level variables it had, and no other', () => {
     // The Go value code's: the infinite values of four types; the patterns of the server's text of
-    // a timestamp and of an interval, which nothing changes; the pgx type map that element texts are
-    // written through, made on first use; the type a codec tells its targets by; what the evaluator
+    // a timestamp and of an interval, which nothing changes; the error of an array whose NULL is not
+    // sent as text, and the array types a type map is given codecs of; the pgx type maps that element
+    // texts are written through, each by one goroutine at a time; the type a codec tells its targets by; what the evaluator
     // does for each text search type and for json and jsonb; the state of the zero xml value; and the
     // time of the last version 7 uuid, which the server keeps for a session too, so that each is
     // greater than the one before.
@@ -522,11 +523,12 @@ describe("the packages' state", () => {
         }),
       ),
     ).toEqual({
+      'go/array_codec.go': ['ErrArrayNulls', 'arrayOIDs'],
       'go/date.go': ['DateInfinity', 'DateNegInfinity'],
       'go/interval.go': ['postgresIntervalText', 'IntervalInfinity', 'IntervalNegInfinity'],
       'go/json.go': ['jsonOnlyType'],
       'go/jsonb.go': ['jsonbType'],
-      'go/range.go': ['textMapOnce', 'textMap'],
+      'go/range.go': ['textMaps'],
       'go/server_encoding.go': ['encodedTargetType'],
       'go/text_search.go': ['tsvectorType', 'tsqueryType'],
       'go/timestamp.go': ['serverTimeText', 'TimestampInfinity', 'TimestampNegInfinity'],

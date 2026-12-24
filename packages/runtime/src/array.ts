@@ -80,6 +80,11 @@ interface Held {
   forms: Map<unknown, { readonly under: unknown; readonly form: unknown }> | undefined
 }
 
+// An element as it is given out. Bytes are the one element that can be changed in place, so they are
+// copied: an array never holds a value other than the one a check has read.
+const given = (value: unknown): unknown =>
+  value instanceof Uint8Array ? new Uint8Array(value) : value
+
 const making = /* @__PURE__ */ Symbol('pgsid.array')
 let heldBy: (value: PgArray<unknown, DimensionCount>) => Held
 let made: (held: Held) => PgArray<unknown, DimensionCount>
@@ -116,7 +121,7 @@ export class PgArray<T, D extends DimensionCount> {
   /** The elements in a new list, nested as deep as the array has dimensions; its indexes start at 0. */
   toList(): ArrayList<T, D> {
     const { dimensions, elements } = partsOf(this.#held)
-    let lists: unknown[] = [...elements]
+    let lists: unknown[] = elements.map(given)
     for (const { length } of dimensions.slice(1).reverse())
       lists = Array.from({ length: lists.length / length }, (_, index) =>
         lists.slice(index * length, (index + 1) * length),
@@ -136,7 +141,7 @@ export class PgArray<T, D extends DimensionCount> {
       if (!Number.isInteger(offset) || offset < 0 || offset >= length) return null
       place = place * length + offset
     }
-    return elements[place] as T | null
+    return given(elements[place]) as T | null
   }
   /**
    * PostgreSQL's array syntax over each element's own text: `{1,NULL,3}`, or `[0:1]={1,2}` where a lower

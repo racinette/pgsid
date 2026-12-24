@@ -1040,6 +1040,7 @@ describe('expression functions in Go', () => {
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -1049,14 +1050,6 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 	pgsiddb "example.com/expressions/generated/go/schema/pgsid/db"
 )
-
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
 
 type expressionCase struct {
 	Name          string
@@ -1076,7 +1069,7 @@ ${names.map((name) => `\t${JSON.stringify(name)}: ${name},`).join('\n')}
 func unionTarget(name string, target any) any {
 	switch name {
 	case "Either":
-		return ArrayTarget[pgsid.Null[int32]](target, []any{pgsid.D1[pgsid.Null[int32]](nil), pgsid.D2[pgsid.Null[int32]](nil)}, []int{1, 2}, "", name, "", true)
+		return pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](target, pgsid.ArrayColumn{Query: name}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})
 	}
 	return target
 }
@@ -1134,10 +1127,13 @@ func called(function reflect.Value, params reflect.Value) (results []reflect.Val
 
 ${goSettings('serverSettings', settings)}
 
-// Whether two values are the same: a text search or xml value keeps what it was made from beside its
-// parts, so it is compared by its text.
+// Whether two values are the same: a text search, xml or array value keeps what it was made from
+// beside its parts, so it is compared by its text.
 func same(a, b any) bool {
 	switch a := a.(type) {
+	case pgsid.Null[pgsid.JSONPath]:
+		b := b.(pgsid.Null[pgsid.JSONPath])
+		return a.Valid == b.Valid && a.V.String() == b.V.String()
 	case pgsid.Null[pgsid.XML]:
 		b := b.(pgsid.Null[pgsid.XML])
 		return a.Valid == b.Valid && a.V.String() == b.V.String()
@@ -1148,11 +1144,31 @@ func same(a, b any) bool {
 		b := b.(pgsid.Null[pgsid.Tsquery])
 		return a.Valid == b.Valid && a.V.String() == b.V.String()
 	}
+	if left, ok := array(a); ok {
+		right, _ := array(b)
+		return left == right
+	}
 	return reflect.DeepEqual(a, b)
 }
 
+// The text of an array, or of a wrapper of one, and "" for a NULL.
+func array(value any) (string, bool) {
+	held, valid := reflect.ValueOf(value), true
+	if held.Kind() == reflect.Struct && held.NumField() == 2 && held.Type().Field(0).Name == "V" {
+		held, valid = held.Field(0), held.Field(1).Bool()
+	}
+	if !held.Type().Implements(reflect.TypeFor[interface{ DimensionCount() int }]()) {
+		return "", false
+	}
+	if !valid {
+		return "", true
+	}
+	return held.Interface().(fmt.Stringer).String(), true
+}
+
 func TestExpressions(t *testing.T) {
-	pgsid.RegisterCarriedSettings(expressionTypes, serverSettings())
+	types := expressionTypeMap()
+	pgsid.RegisterCarriedSettings(types, serverSettings())
 	data, err := os.ReadFile("cases.json")
 	if err != nil {
 		t.Fatal(err)
@@ -1172,7 +1188,7 @@ func TestExpressions(t *testing.T) {
 			if index, ok := unionParameters[c.Name]; ok && index == i {
 				target = unionTarget(c.Name, target)
 			}
-			if err := expressionTypes.Scan(c.ParameterOids[i], pgtype.TextFormatCode, []byte(*c.Params[i]), target); err != nil {
+			if err := types.Scan(c.ParameterOids[i], pgtype.TextFormatCode, []byte(*c.Params[i]), target); err != nil {
 				t.Fatalf("%s: parameter %d: %v", c.Name, i+1, err)
 			}
 		}
@@ -1206,7 +1222,7 @@ func TestExpressions(t *testing.T) {
 			}
 			expected := reflect.New(results[0].Type())
 			if c.Text != nil {
-				if err := expressionTypes.Scan(c.ValueOid, pgtype.TextFormatCode, []byte(*c.Text), unionTarget(c.Name, expected.Interface())); err != nil {
+				if err := types.Scan(c.ValueOid, pgtype.TextFormatCode, []byte(*c.Text), unionTarget(c.Name, expected.Interface())); err != nil {
 					t.Fatalf("%s: server value %q: %v", c.Name, *c.Text, err)
 				}
 			}
@@ -1269,13 +1285,30 @@ func TestConversion(t *testing.T) {
 	}
 	// The value declares two dimensions, so an array of one fails as a query's column does.
 	flat := "{1,2}"
-	var dimensions *ArrayDimensionError
+	var dimensions *pgsid.ArrayDimensionError
 	if _, err := readGrid(&flat); kind(err) != "conversion" || !errors.As(err, &dimensions) || dimensions.Actual != 1 {
 		t.Errorf("an array of one dimension where two are declared: %v", err)
 	}
-	// A parameter its declared dimensions refuse is never sent.
-	if _, err := Extended(serverSettings(), ExtendedParams{Grid: pgsid.Null[[][]pgsid.Null[int32]]{V: [][]pgsid.Null[int32]{elements([]int32{1, 2}), elements([]int32{3})}, Valid: true}}); kind(err) != "conversion" {
-		t.Errorf("a ragged array parameter: %v", err)
+	// A parameter that gives no array of those its declaration allows is never sent.
+	if _, err := Either(serverSettings(), EitherParams{Items: pgsid.Null[pgsid.Array1Or2[int32]]{Valid: true}}); kind(err) != "conversion" || !strings.Contains(err.Error(), "is given none") {
+		t.Errorf("a choice of no array: %v", err)
+	}
+	// The evaluator reads the text of a parameter, whose NULL is an element only where arrayNulls is on;
+	// a query would send it in binary.
+	holding := AppendedParams{Items: pgsid.Null[pgsid.Array1[int32]]{V: pgsid.MustNewArray1([]pgsid.Null[int32]{{}}), Valid: true}}
+	settings := serverSettings()
+	for _, nulls := range []pgsid.Null[pgsid.ArrayNulls]{{}, {V: false, Valid: true}} {
+		settings.ArrayNulls = nulls
+		_, unanswered := called(reflect.ValueOf(func(params AppendedParams) pgsid.Null[pgsid.Array1[int32]] {
+			value, _ := Appended(settings, params)
+			return value
+		}), reflect.ValueOf(holding))
+		if unanswered == nil || !reflect.DeepEqual(unanswered.Settings, []string{"arrayNulls"}) {
+			t.Errorf("an array holding NULL under arrayNulls %v: %v", nulls, unanswered)
+		}
+	}
+	if value, err := Appended(serverSettings(), holding); err != nil || value.V.String() != "{NULL,NULL}" {
+		t.Errorf("an array holding NULL: %v, %v", value, err)
 	}
 }
 

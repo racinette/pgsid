@@ -153,8 +153,7 @@ error as the cause. In TypeScript a value where the analysis proves it always
 NULL fails too. In Rust and Go a parameter its type cannot send fails as well,
 as in TypeScript does one its type allows that no driver sends, such as a
 fractional integer; and in Go so does an array, parameter or value, whose
-number of dimensions its declaration does not allow, or a ragged array
-parameter.
+number of dimensions its declaration does not allow.
 
 An unanswered call is no result, since no caller can handle it as a value of
 the expression: PostgreSQL has an answer, and this evaluator does not. It
@@ -163,5 +162,7 @@ the value or the evaluator does not implement a behaviour it needs, and an
 expression that can fail in no other way returns its value directly. The
 message names the expression, the reason, and the settings it waits on: those
 the evaluator tells, or where it tells none, every absent one among those the
-function reads. A CHECK of the same expression never throws for it: a
-validator has the server to leave the row to, and reports both states.
+function reads. In Go an array parameter holding a NULL waits on `arrayNulls`
+where that setting is off or absent and the expression itself reads it. A CHECK
+of the same expression never throws for it: a validator has the server to leave
+the row to, and reports both states.

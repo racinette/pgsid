@@ -13,16 +13,17 @@ export interface GoField {
   sqlNullable?: boolean
   sqlJson?: boolean
   jsonValidation?: { contract: string; column: string; query: string }
-  arrayValidation?: {
-    dimensions: readonly number[]
-    element: GoExpression
-    // Where the dimension counts are declared, for messages naming the setting to change.
-    setting: string
-    // Whether the field is the interface several counts share rather than a nested slice.
-    union: boolean
+  // Whether the value is an array, or one of a domain over an array.
+  array?: boolean
+  // What an array is read with: the names an error has, where its numbers of dimensions are declared,
+  // its elements' collation where they are text of one that is known, and the interface that arrays of
+  // several numbers share, with their types.
+  arrayColumn?: {
     query: string
     column: string
-    nullable: boolean
+    setting: string
+    collation?: GoExpression
+    choice?: { type: GoExpression; members: readonly GoExpression[] }
   }
 }
 

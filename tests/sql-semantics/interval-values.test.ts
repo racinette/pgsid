@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { must } from '../../packages/runtime/src/pg/must.js'
 import { servePglite } from '../support/pglite-server.js'
+import { goAlike } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
@@ -145,6 +146,7 @@ func queries(t *testing.T, ctx context.Context, conn *pgx.Conn) *Queries {
 
 func some[T any](value T) pgsid.Null[T] { return pgsid.Null[T]{V: value, Valid: true} }
 
+${goAlike}
 func TestRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	conn := connect(t, ctx)
@@ -152,7 +154,7 @@ func TestRoundTrip(t *testing.T) {
 	span, back := pgsid.IntervalOf(1, 2, 3), pgsid.IntervalOf(-14, 40, -91806500000)
 	rows := []InsertTripParams{
 		{N: 101, Span: span, Rest: some(pgsid.IntervalInfinity),
-			Spans:  some([]pgsid.Null[pgsid.Interval]{some(back), {}, some(pgsid.IntervalNegInfinity)}),
+			Spans:  some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Interval]{some(back), {}, some(pgsid.IntervalNegInfinity)})),
 			Period: some(pgsid.RangeOf(pgsid.Inclusive(back), pgsid.Exclusive(span))),
 			Kept:   some(pgsid.IntervalOf(0, 30, 0)), Leg: some(public.Leg{Span: some(span), Note: some("slow")})},
 		{N: 102, Span: pgsid.IntervalNegInfinity},
@@ -173,7 +175,7 @@ func TestRoundTrip(t *testing.T) {
 			got, want := reflect.ValueOf(back), reflect.ValueOf(row)
 			for index := range want.NumField() {
 				name := want.Type().Field(index).Name
-				if !reflect.DeepEqual(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
+				if !alike(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
 					t.Errorf("%d: %s read back as %v", row.N, name, got.FieldByName(name))
 				}
 			}

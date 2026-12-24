@@ -14,6 +14,7 @@ import type * as runtimeQueryable from '../../packages/runtime/src/queryable.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { connected } from '../support/connected.js'
+import { goAlike } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -127,6 +128,7 @@ func outcome(err error) string {
 	return "unsent " + err.Error()
 }
 
+${goAlike}
 func TestMoney(t *testing.T) {
 	ctx := context.Background()
 	known := os.Getenv("PGSID_MONEY_LOCALE") == "C"
@@ -177,7 +179,7 @@ func TestMoney(t *testing.T) {
 	price := public.Priced{Label: some("two"), Price: some(least)}
 	for _, row := range []InsertHeldParams{
 		{
-			N: 101, Amount: some(most), FloorAmount: some(least), Amounts: some([]pgsid.Null[pgsid.Money]{some(least), none, some(most)}),
+			N: 101, Amount: some(most), FloorAmount: some(least), Amounts: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Money]{some(least), none, some(most)})),
 			Price: some(price), Cost: some(public.Cost(most)), Described: some(least),
 			Span: some(pgsid.RangeOf(pgsid.Inclusive(least), pgsid.Exclusive(most))),
 		},
@@ -193,7 +195,7 @@ func TestMoney(t *testing.T) {
 		got, want := reflect.ValueOf(back), reflect.ValueOf(row)
 		for index := range want.NumField() {
 			name := want.Type().Field(index).Name
-			if !reflect.DeepEqual(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
+			if !alike(got.FieldByName(name).Interface(), want.Field(index).Interface()) {
 				t.Errorf("%d: %s read back as %v", row.N, name, got.FieldByName(name))
 			}
 		}

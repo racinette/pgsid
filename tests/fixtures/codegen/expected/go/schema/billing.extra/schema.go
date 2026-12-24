@@ -2,7 +2,18 @@
 
 package billing_extra
 
+import pgsid "github.com/racinette/pgsid/go"
+
 type EventId int64
+
+func (EventId) Array_element() pgsid.ElementType {
+	return pgsid.DomainElement(func(value EventId) int64 {
+		return int64(value)
+	}, func(base int64) EventId {
+		return EventId(base)
+	}, pgsid.DomainParts[EventId]{Name: "event_id"})
+}
+
 type Events struct {
 	Id EventId `db:"id"`
 }

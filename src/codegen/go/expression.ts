@@ -4,7 +4,6 @@ import {
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
 import {
-  goArrayRuntimeFile,
   goFailureInterfaceName,
   goFailureMembers,
   goProjectAlias,
@@ -51,6 +50,7 @@ import {
   type GoStatement,
 } from './ast.js'
 import type { GoEvaluatorUse } from './evaluator.js'
+import { goArrayTarget } from './executor.js'
 import { normalizeGoImports } from './imports.js'
 import { goCallable } from './sql/check-public-inputs.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
@@ -58,6 +58,7 @@ import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
 import { goDeclaredNames } from '../shared/check-rust-transpile.js'
 import {
   addGoNullImport,
+  goArrayColumn,
   goEncodedReached,
   goTypeIsMapped,
   nullableGoType,
@@ -99,6 +100,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -106,29 +108,27 @@ import (
 	checkruntime "${goRuntimeModule}/checkruntime"
 )
 
-var expressionTypes = expressionTypeMap()
+// Type maps, each for one call at a time, as a type map keeps the plans it makes.
+var expressionTypes = sync.Pool{New: func() any { return expressionTypeMap() }}
 
-// pgx writes nested slices of a plain type as text with the array's dimensions, but a named
-// member of a dimension union as one dimension of slices, so an array is written as the plain type.
-func expressionPlainArray(value any) any {
-	array := reflect.ValueOf(value)
-	if !array.IsValid() || array.Kind() != reflect.Slice {
-		return value
-	}
-	return array.Convert(expressionPlainSlice(array.Type())).Interface()
-}
-
-func expressionPlainSlice(kind reflect.Type) reflect.Type {
-	if kind.Kind() != reflect.Slice {
-		return kind
-	}
-	return reflect.SliceOf(expressionPlainSlice(kind.Elem()))
+// The settings as an evaluation that does not read arrayNulls takes them: NULL in the text of an array
+// is an element to it.
+func expressionArrays(settings pgsid.Settings) pgsid.Settings {
+	settings.ArrayNulls = pgsid.Null[pgsid.ArrayNulls]{V: true, Valid: true}
+	return settings
 }
 
 // A parameter as the bytes of the text pgx would send for it. A parameter its Go value cannot be
-// sent as fails as a query sending it would, with pgx's error.
-func expressionInput(oid uint32, value any) (checkruntime.ByteaValue, pgsid.ExpressionFailure) {
-	text, err := expressionTypes.Encode(oid, pgtype.TextFormatCode, value, []byte{})
+// sent as fails as a query sending it would, with pgx's error. The evaluator reads the text under the
+// settings, where the server reads an array it is sent in binary: one it would read otherwise panics.
+func expressionInput(name string, settings pgsid.Settings, oid uint32, value any) (checkruntime.ByteaValue, pgsid.ExpressionFailure) {
+	types := expressionTypes.Get().(*pgtype.Map)
+	defer expressionTypes.Put(types)
+	pgsid.RegisterCarriedSettings(types, settings)
+	text, err := types.Encode(oid, pgtype.TextFormatCode, value, []byte{})
+	if errors.Is(err, pgsid.ErrArrayNulls) {
+		panic(pgsid.UnansweredError{Function: name, Reason: "The evaluator reads the text of an array, whose NULL is an element only where the setting is on.", Settings: []string{"arrayNulls"}})
+	}
 	if err != nil {
 		return checkruntime.ByteaValue{}, pgsid.NewConversionError(err)
 	}
@@ -136,13 +136,6 @@ func expressionInput(oid uint32, value any) (checkruntime.ByteaValue, pgsid.Expr
 		return checkruntime.ByteaNull(), nil
 	}
 	return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: text}, nil
-}
-// An array parameter its declared dimensions refuse fails as a query sending it would.
-func expressionArrayInput(value any, err error) (any, pgsid.ExpressionFailure) {
-	if err != nil {
-		return nil, pgsid.NewConversionError(err)
-	}
-	return value, nil
 }
 // The text of the value of the expression named. A value the evaluator does not answer panics,
 // saying why and naming the settings it waits on: those the evaluation tells through the
@@ -185,12 +178,17 @@ func expressionText(name string, value checkruntime.TextValue, requirement func(
 func expressionNull() pgsid.ExpressionFailure {
 	return pgsid.NewConversionError(errors.New("pgsid: The value is NULL, which its type cannot hold"))
 }
-// A value its Go type cannot hold, such as an array with a NULL element read into a slice of
-// values, fails as a query reading it would: with pgx's scan error.
-func expressionScan(oid uint32, text string, target any) pgsid.ExpressionFailure {
-	if err := expressionTypes.Scan(oid, pgtype.TextFormatCode, []byte(text), target); err != nil {
+// A value its Go type cannot hold, such as an array of a number of dimensions its type does not allow,
+// fails as a query reading it would: with pgx's scan error. What values carry of the settings is given
+// them as they are read.
+func expressionScan(settings pgsid.Settings, oid uint32, text string, target any) pgsid.ExpressionFailure {
+	types := expressionTypes.Get().(*pgtype.Map)
+	defer expressionTypes.Put(types)
+	pgsid.RegisterCarriedSettings(types, settings)
+	if err := types.Scan(oid, pgtype.TextFormatCode, []byte(text), target); err != nil {
 		return pgsid.NewConversionError(err)
 	}
+	pgsid.SettleCollations(target)
 	return nil
 }
 func expressionType(m *pgtype.Map, oid uint32) *pgtype.Type {
@@ -204,13 +202,14 @@ func expressionTextType(m *pgtype.Map, name string, oid uint32) {
 	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: &pgtype.TextFormatOnlyCodec{Codec: pgtype.TextCodec{}}})
 }
 func expressionEnum(m *pgtype.Map, name string, oid uint32) {
-	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: &pgtype.EnumCodec{}})
+	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: pgtype.TextCodec{}})
 }
 func expressionDomain(m *pgtype.Map, name string, oid, base uint32) {
 	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: expressionType(m, base).Codec})
 }
-func expressionArray(m *pgtype.Map, name string, oid, element uint32) {
-	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: &pgtype.ArrayCodec{ElementType: expressionType(m, element)}})
+// An array type, with the type beneath every domain its elements are of.
+func expressionArray(m *pgtype.Map, name string, oid, element, base uint32) {
+	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: pgsid.ArrayCodec(m, expressionType(m, element), base)})
 }
 func expressionComposite(m *pgtype.Map, name string, oid uint32, names []string, types []uint32) {
 	fields := make([]pgtype.CompositeCodecField, len(names))
@@ -343,6 +342,7 @@ func expression${name}(name string, value checkruntime.${held}Value, requirement
 const supportValues = ['ExpressionFailure', 'NewConversionError', 'NewSQLError', 'UnansweredError']
 
 const id = go.ident
+const noSettings = go.composite(go.selector(id('pgsid'), 'Settings'))
 
 // The OIDs of the types this package has a codec for and pgx has none, and of their arrays: money,
 // tsquery, and the system types.
@@ -354,26 +354,6 @@ const ownOids: ReadonlySet<number> = new Set([
   ...[3734, 3735, 3769, 3770, 4089, 4090, 4096, 4097, 4191, 4192],
 ])
 const pgxKnows = (oid: number): boolean => PGX_DEFAULT_TYPES.has(oid) || ownOids.has(oid)
-
-// A type map whose codecs are being used is not given other settings, so there is one for each that values carry.
-const encodedSource = `
-var expressionEncodedTypes sync.Map
-
-// expressionEncodedScan reads a value as expressionScan does, with what values carry of the settings
-// in those that do.
-func expressionEncodedScan(settings pgsid.Settings, oid uint32, text string, target any) pgsid.ExpressionFailure {
-	key := pgsid.CarriedSettingsKey(settings)
-	types, ok := expressionEncodedTypes.Load(key)
-	if !ok {
-		m := expressionTypeMap()
-		pgsid.RegisterCarriedSettings(m, settings)
-		types, _ = expressionEncodedTypes.LoadOrStore(key, m)
-	}
-	if err := types.(*pgtype.Map).Scan(oid, pgtype.TextFormatCode, []byte(text), target); err != nil {
-		return pgsid.NewConversionError(err)
-	}
-	return nil
-}`
 
 // How a described type reaches the map: pgx's own codec or this package's, or one registered from
 // its catalog row. A base type pgx has no codec for is registered as text, as pgx registers its own
@@ -604,10 +584,7 @@ export function renderGoExpressionPackage(
   const values = new Set<string>(supportValues)
   const failures = new Map<string, readonly string[]>()
   const files: { path: string; content: string }[] = []
-  let arrays = false
   const payloadsUsed = new Set<string>()
-  // Whether a value is read with the encoding of the settings.
-  let encodedUsed = false
   for (const [index, analysis] of ordered.entries()) {
     const entry = group.values[index]!
     if (entry.kind !== 'supported') continue
@@ -652,20 +629,7 @@ export function renderGoExpressionPackage(
         nullStruct: !parameter.notNull,
         oid: parameterOids[position]!,
         type,
-        // An array of declared dimensions is checked against them as a query's input is.
-        array: resolved.arrayDimensions
-          ? {
-              dimensions: resolved.arrayDimensions,
-              element: resolved.arrayElementType!,
-              setting: entryDimensionsSetting(
-                definition,
-                { parameter: position + 1 },
-                undefined,
-                'go',
-              ),
-              nullable: !parameter.notNull,
-            }
-          : undefined,
+        array: resolved.arrayDimensions !== undefined,
       }
     })
     const valueType = resolveGoPgType(
@@ -678,7 +642,6 @@ export function renderGoExpressionPackage(
         ?.dimensions,
     )
     imports.push(...valueType.imports)
-    if (valueType.arrayDimensions || fields.some((field) => field.array)) arrays = true
     const notNull = analysis.contract.outputs[0]?.notNull ?? false
     const result = nullableGoType(valueType.type, notNull)
     addGoNullImport(imports, options.context, result)
@@ -700,7 +663,7 @@ export function renderGoExpressionPackage(
             payload: received,
             ...(zeroRefusals.has(payloadNames[received]!) ? { payloadRefusal: '22P02' } : {}),
           }
-        const info = goScalarTextFact(field.oid, Boolean(field.array), field.type)
+        const info = goScalarTextFact(field.oid, field.array, field.type)
         return {
           nullable,
           textFact: info.textFact,
@@ -836,13 +799,12 @@ export function renderGoExpressionPackage(
       payload === undefined &&
       settingsRead.length > 0 &&
       goEncodedReached(analysis.description?.types, valueOid)
-    encodedUsed ||= encoded
     const scan = (target: GoExpression): GoStatement =>
       go.assign(
         [id('err')],
         [
-          go.call(id(encoded ? 'expressionEncodedScan' : 'expressionScan'), [
-            ...(encoded ? [goSettings()] : []),
+          go.call(id('expressionScan'), [
+            encoded ? goSettings() : noSettings,
             go.number(valueOid),
             go.dereference(text),
             target,
@@ -850,8 +812,6 @@ export function renderGoExpressionPackage(
         ],
         '=',
       )
-    const declared = (dimensions: readonly number[]) =>
-      go.composite(go.slice(id('int')), dimensions.map(go.number))
     const rawErr = id('rawErr')
     const onRawErr = (): GoStatement =>
       go.if(go.notEqual(rawErr, id('nil')), [
@@ -866,6 +826,10 @@ export function renderGoExpressionPackage(
             )
           : go.expression(go.call(id('panic'), [rawErr])),
       ])
+    const givenSettings = settingsRead.length ? goSettings() : noSettings
+    const inputSettings = settingsRead.includes('array_nulls')
+      ? givenSettings
+      : go.call(id('expressionArrays'), [givenSettings])
     const body: GoStatement[] = [
       ...settingsRead.map((setting) =>
         go.assign([id(settingConstant(setting))], [goSettingArgument(setting)]),
@@ -890,34 +854,23 @@ export function renderGoExpressionPackage(
           ]
         }
         const value = field.nullStruct ? go.call(go.selector(selected, 'SQLValue')) : selected
-        const checked = id(`${variable}Array`)
         return [
-          ...(field.array
-            ? [
-                go.assign(
-                  [checked, rawErr],
-                  [
-                    go.call(id('expressionArrayInput'), [
-                      go.call(go.index(id('ValidateArrayInput'), field.array.element), [
-                        value,
-                        declared(field.array.dimensions),
-                        go.string(field.array.setting),
-                        go.string(analysis.query.name),
-                        go.string(field.source),
-                        id(field.array.nullable ? 'true' : 'false'),
-                      ]),
-                    ]),
-                  ],
-                ),
-                onRawErr(),
-              ]
-            : []),
           go.assign(
             [id(variable), rawErr],
             [
               go.call(id('expressionInput'), [
+                go.string(analysis.query.name),
+                inputSettings,
                 go.number(field.oid),
-                field.array ? go.call(id('expressionPlainArray'), [checked]) : value,
+                field.array
+                  ? go.call(
+                      go.selector(
+                        id('pgsid'),
+                        field.nullStruct ? 'NullableArrayArgument' : 'ArrayArgument',
+                      ),
+                      [inputSettings, selected],
+                    )
+                  : value,
               ]),
             ],
           ),
@@ -963,7 +916,7 @@ export function renderGoExpressionPackage(
       ]),
       // A value the analysis proves present, or one whose type is nil when NULL, is read in place;
       // otherwise it is read into the null wrapper or a new pointer.
-      // An array of declared dimensions is read through their check, as a query's column is.
+      // An array is read through its target, as a query's column is.
       ...(payload !== undefined
         ? notNull
           ? [go.assign([id('value')], [go.dereference(text)], '=')]
@@ -974,30 +927,23 @@ export function renderGoExpressionPackage(
         : valueType.arrayDimensions
           ? [
               scan(
-                go.call(go.index(id('ArrayTarget'), valueType.arrayElementType!), [
+                goArrayTarget(
                   go.address(id('value')),
-                  valueType.dimensionUnion
-                    ? go.composite(
-                        go.slice(go.any()),
-                        valueType.arrayDimensions.map((count) =>
-                          go.call(
-                            go.index(
-                              go.selector(id('pgsid'), `D${count}`),
-                              valueType.arrayElementType!,
-                            ),
-                            [id('nil')],
-                          ),
-                        ),
-                      )
-                    : id('nil'),
-                  declared(valueType.arrayDimensions),
-                  go.string(
-                    entryDimensionsSetting(definition, { column: valueName }, undefined, 'go'),
+                  goArrayColumn(
+                    valueType,
+                    {
+                      query: analysis.query.name,
+                      column: valueName,
+                      setting: entryDimensionsSetting(
+                        definition,
+                        { column: valueName },
+                        undefined,
+                        'go',
+                      ),
+                    },
+                    null,
                   ),
-                  go.string(analysis.query.name),
-                  go.string(valueName),
-                  id(notNull ? 'false' : 'true'),
-                ]),
+                ),
               ),
             ]
           : notNull
@@ -1094,6 +1040,11 @@ export function renderGoExpressionPackage(
     })
   }
 
+  // The type beneath every domain a type is.
+  const baseOf = (oid: number): number => {
+    const type = types.get(oid)
+    return type?.kind === 'domain' ? baseOf(type.base) : oid
+  }
   // Each registered type follows the types it is built from, as the description orders them.
   const registrations = [...types.values()]
     .filter((type) => registration(type) === 'registered')
@@ -1110,7 +1061,7 @@ export function renderGoExpressionPackage(
         case 'domain':
           return call('expressionDomain', go.number(type.base))
         case 'array':
-          return call('expressionArray', go.number(type.element))
+          return call('expressionArray', go.number(type.element), go.number(baseOf(type.element)))
         case 'range':
           return call('expressionRange', go.number(type.subtype))
         case 'multirange':
@@ -1135,7 +1086,6 @@ export function renderGoExpressionPackage(
     package: options.packageName,
     imports: normalizeGoImports([
       { path: 'github.com/jackc/pgx/v5/pgtype' },
-      ...(encodedUsed ? [{ path: 'sync' }] : []),
       ...(types.has(moneyOid) ? [{ path: goRuntimeModule, as: 'pgsid' }] : []),
     ]),
     declarations: [
@@ -1178,22 +1128,9 @@ export function renderGoExpressionPackage(
     ],
     // The null wrappers inside an array or a composite are read and written by the same plans a
     // query's connection is given.
-    source: `${supportSource(options.packageName)}${[...payloadsUsed].sort().map(payloadSource).join('')}${encodedUsed ? encodedSource : ''}\n${runtimeSourceBody('null-plans.go')}`,
+    source: `${supportSource(options.packageName)}${[...payloadsUsed].sort().map(payloadSource).join('')}\n${runtimeSourceBody('null-plans.go')}`,
   })
-  // The package's support, and the array dimension checks queries use for entries that declare
-  // dimensions.
-  const runtimes = [
-    { path: 'pgsid.go', content: support, source: "the expressions' support" },
-    ...(arrays
-      ? [
-          {
-            path: 'pgsid_array.go',
-            content: goArrayRuntimeFile(options.packageName),
-            source: 'the array dimension checks',
-          },
-        ]
-      : []),
-  ]
+  const runtimes = [{ path: 'pgsid.go', content: support, source: "the expressions' support" }]
   try {
     const declared = goDeclaredNames(runtimes.map((file) => file.content))
     assertUniqueGoNames(

@@ -10,6 +10,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { goElements } from '../support/go-arrays.js'
 
 // A domain violation names the domain as format_type_be prints it: unqualified where the session's
 // search path shows the domain (TypeIsVisible), qualified where the path leaves it out, or where a
@@ -54,14 +55,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-func elements[T any](values []T) []pgsid.Null[T] {
-	out := make([]pgsid.Null[T], len(values))
-	for index, value := range values {
-		out[index] = pgsid.Null[T]{V: value, Valid: true}
-	}
-	return out
-}
-
+${goElements}
 // NULL as the input field given takes it.
 func null[T any](pgsid.CheckValue[T]) pgsid.CheckValue[T] { return pgsid.NullCheckValue[T]() }
 

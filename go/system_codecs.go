@@ -34,7 +34,7 @@ func (c *systemCodec) DecodeValue(_ *pgtype.Map, _ uint32, format int16, raw []b
 		return nil, nil
 	}
 	target := c.target()
-	if err := target.receiveEncoded(c.carried, format, raw); err != nil {
+	if err := target.receiveEncoded(c.carried(), format, raw); err != nil {
 		return nil, err
 	}
 	return target.(interface{ held() any }).held(), nil
@@ -100,7 +100,7 @@ func registerSystem(m *pgtype.Map) {
 	}
 	for _, item := range systemTypes() {
 		codec := func(inner pgtype.Codec) pgtype.Codec {
-			return &systemCodec{encodedCodec{Codec: inner}, item.target}
+			return &systemCodec{encodedCodec: encodedCodec{Codec: inner}, target: item.target}
 		}
 		if _, known := m.TypeForOID(item.oid); known {
 			if item.oid == pgtype.ACLItemOID || item.oid == pgtype.JSONPathOID {

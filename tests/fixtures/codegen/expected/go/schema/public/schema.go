@@ -13,12 +13,47 @@ const EventStateReady EventState = "ready"
 const EventStateInProgress EventState = "in-progress"
 const EventStateDone EventState = "done"
 
+func (EventState) Array_element() pgsid.ElementType {
+	return pgsid.EnumElement[EventState]("event_state", EventStateReady, EventStateInProgress, EventStateDone)
+}
+
 type EventId int64
+
+func (EventId) Array_element() pgsid.ElementType {
+	return pgsid.DomainElement(func(value EventId) int64 {
+		return int64(value)
+	}, func(base int64) EventId {
+		return EventId(base)
+	}, pgsid.DomainParts[EventId]{Name: "event_id", Refuse: func(settings pgsid.Settings, value pgsid.Null[EventId]) error {
+		evaluations, err := EvaluatePublicEventIdDomainConstraints(settings, PublicEventIdCheckInput{Value: pgsid.CheckValueOfNull(value)})
+		return pgsid.DomainRefusal(pgsid.CheckMessageName(settings, "event_id", "\"event_id\""), evaluations, err)
+	}})
+}
+
 type DefaultEventId EventId
+
+func (DefaultEventId) Array_element() pgsid.ElementType {
+	return pgsid.DomainElement(func(value DefaultEventId) EventId {
+		return EventId(value)
+	}, func(base EventId) DefaultEventId {
+		return DefaultEventId(base)
+	}, pgsid.DomainParts[DefaultEventId]{Name: "default_event_id", Refuse: func(settings pgsid.Settings, value pgsid.Null[DefaultEventId]) error {
+		evaluations, err := EvaluatePublicDefaultEventIdDomainConstraints(settings, PublicDefaultEventIdCheckInput{Value: pgsid.CheckValueOfNull(value)})
+		return pgsid.DomainRefusal(pgsid.CheckMessageName(settings, "default_event_id", "\"default_event_id\""), evaluations, err)
+	}})
+}
+
 type EventMetadata struct {
 	Source     pgsid.Null[string]        `db:"source"`
 	Confidence pgsid.Null[pgsid.Numeric] `db:"confidence"`
 }
+
+func (EventMetadata) Array_element() pgsid.ElementType {
+	return pgsid.CompositeElement("event_metadata", func(value *EventMetadata) []pgsid.ElementField {
+		return []pgsid.ElementField{pgsid.FieldElement(&value.Source), pgsid.FieldElement(&value.Confidence)}
+	})
+}
+
 type Accounts struct {
 	Id          int64  `db:"id"`
 	DisplayName string `db:"display_name"`
@@ -34,7 +69,7 @@ type Events struct {
 	DefaultId DefaultEventId                                  `db:"default_id"`
 	AccountId pgsid.Null[int64]                               `db:"account_id"`
 	State     EventState                                      `db:"state"`
-	States    pgsid.Null[[]pgsid.Null[EventState]]            `db:"states"`
+	States    pgsid.Null[pgsid.Array1[EventState]]            `db:"states"`
 	Payload   pgsid.JSONB[jsonschemas.EventPayload]           `db:"payload"`
 	Audit     pgsid.Null[pgsid.JSONB[jsonschemas.EventAudit]] `db:"audit"`
 	Metadata  pgsid.Null[EventMetadata]                       `db:"metadata"`
@@ -52,7 +87,7 @@ type Labels struct {
 	Title   string                           `db:"title"`
 	Sorted  pgsid.Null[string]               `db:"sorted"`
 	Slug    pgsid.Null[string]               `db:"slug"`
-	Aliases pgsid.Null[[]pgsid.Null[string]] `db:"aliases"`
+	Aliases pgsid.Null[pgsid.Array1[string]] `db:"aliases"`
 }
 
 // Labels_CodeCollation is the collation of public.labels.code.

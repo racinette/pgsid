@@ -157,17 +157,16 @@ func boolIndex(value bool) int {
 	return 0
 }
 
-var (
-	textMapOnce sync.Once
-	textMap     *pgtype.Map
-)
+// A type map keeps the plans it has made, so no two calls use one at once.
+var textMaps = sync.Pool{New: func() any { return pgtype.NewMap() }}
 
 func elementText(value any) (string, error) {
 	if valuer, ok := value.(pgtype.TextValuer); ok {
 		text, err := valuer.TextValue()
 		return text.String, err
 	}
-	textMapOnce.Do(func() { textMap = pgtype.NewMap() })
+	textMap := textMaps.Get().(*pgtype.Map)
+	defer textMaps.Put(textMap)
 	// An empty buffer tells an empty text apart from NULL, which encodes as nil.
 	text, err := textMap.Encode(0, pgtype.TextFormatCode, value, []byte{})
 	if err != nil {

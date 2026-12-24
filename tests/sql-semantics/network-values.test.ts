@@ -116,13 +116,13 @@ CREATE TABLE held (
     },
     hosts: {
       typescript: (pg) => [must(pg['inet']!('::1')), null, must(pg['inet']!('10.0.0.1/8'))],
-      go: '[]pgsid.Null[pgsid.Inet]{some(pgsid.MustParseInet("::1")), {}, some(pgsid.MustParseInet("10.0.0.1/8"))}',
-      rust: 'vec![Some(Inet::parse("::1").unwrap()), None, Some(Inet::parse("10.0.0.1/8").unwrap())]',
+      go: 'pgsid.MustNewArray1([]pgsid.Null[pgsid.Inet]{some(pgsid.MustParseInet("::1")), {}, some(pgsid.MustParseInet("10.0.0.1/8"))})',
+      rust: 'PgArray::new(vec![Some(Inet::parse("::1").unwrap()), None, Some(Inet::parse("10.0.0.1/8").unwrap())]).unwrap()',
     },
     macs: {
       typescript: (pg) => [must(pg['macaddr']!('08:00:2b:01:02:03')), null],
-      go: '[]pgsid.Null[pgsid.Macaddr]{some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), {}}',
-      rust: 'vec![Some(Macaddr::from_bytes([8, 0, 0x2b, 1, 2, 3])), None]',
+      go: 'pgsid.MustNewArray1([]pgsid.Null[pgsid.Macaddr]{some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), {}})',
+      rust: 'PgArray::new(vec![Some(Macaddr::from_bytes([8, 0, 0x2b, 1, 2, 3])), None]).unwrap()',
     },
     span: {
       typescript: (pg) => ({
