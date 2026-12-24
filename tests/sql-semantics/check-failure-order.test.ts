@@ -12,6 +12,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // The order a row's failures come in. The server reads every value of a row, a domain's value
 // through the domain's input, which refuses NULL where the domain is NOT NULL and then checks the
@@ -298,7 +299,7 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
   ])
   expect(zod['withPlChecks']!(z.object({ n: z.number() })).safeParse({ n: 0 }).success).toBe(false)
   // A domain's check false for an element is that check's violation, as for any domain value.
-  expect(checks['validatePublicTgChecks']!({ tags: ['long'] })).toEqual({
+  expect(checks['validatePublicTgChecks']!({ tags: arrayOf(['long']) })).toEqual({
     ok: false,
     error: {
       kind: 'violation',
@@ -307,8 +308,8 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
       domain: 'dshort',
     },
   })
-  const element = zod['withTgChecks']!(z.object({ tags: z.array(z.string()) })).safeParse({
-    tags: ['long'],
+  const element = zod['withTgChecks']!(z.object({ tags: z.unknown() })).safeParse({
+    tags: arrayOf(['long']),
   }) as { error?: { issues: { message: string; path: unknown[]; params?: unknown }[] } }
   expect(element.error?.issues.map(({ message, path, params }) => [message, path, params])).toEqual(
     [[elementViolation, [], { code: '23514', constraint: 'dshort_short' }]],

@@ -2,13 +2,14 @@
 import type { UpdateFlexibleParams } from "../../../types/queries/arrays/UpdateFlexible.js";
 export type { UpdateFlexibleParams } from "../../../types/queries/arrays/UpdateFlexible.js";
 import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidArrayCodec from "@pgsid/runtime/internal/array-codec";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const updateFlexibleSql = "UPDATE arrays SET flexible = $1, optional_flexible = $2 WHERE id = $3;";
 export async function updateFlexible(db: pgsid.Connection, params: UpdateFlexibleParams): globalThis.Promise<pgsid.Result<number, pgsid.QueryError>> {
-    const input1 = _pgsidCodecs.encodeArray(params["flexible"], _pgsidCodecs.encodeInt4, ",", [1, 2], "flexible");
+    const input1 = _pgsidArrayCodec.encodeArray(params["flexible"], _pgsidCodecs.encodeInt4, [1, 2], "flexible", db.settings);
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
-    const input2 = _pgsidCodecs.encodeArray(params["optional"], _pgsidCodecs.encodeInt4, ",", [1, 2], "optional");
+    const input2 = _pgsidArrayCodec.encodeArray(params["optional"], _pgsidCodecs.encodeInt4, [1, 2], "optional", db.settings);
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
     const input3 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");

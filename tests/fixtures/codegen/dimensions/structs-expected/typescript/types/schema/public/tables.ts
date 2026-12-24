@@ -3,72 +3,30 @@ import type * as _PgsidPg from "@pgsid/runtime/pg";
 import type * as helpers from "../helpers.js";
 export type Arrays = helpers.TableTypes<{
     "id": _PgsidPg.Int4;
-    "ordinary": (_PgsidPg.Int4 | null)[];
-    "matrix": (_PgsidPg.Int4 | null)[][];
-    "cube": (_PgsidPg.Int4 | null)[][][] | null;
-    "flexible": {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    };
-    "optional_flexible": {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    } | null;
-    "owners": (import("./domains.js").UserId | null)[][];
+    "ordinary": _PgsidPg.PgArray<_PgsidPg.Int4, 1>;
+    "matrix": _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "cube": _PgsidPg.PgArray<_PgsidPg.Int4, 3> | null;
+    "flexible": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "optional_flexible": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2> | null;
+    "owners": _PgsidPg.PgArray<import("./domains.js").UserId, 2>;
 }, {
     "id": _PgsidPg.Int4;
-    "ordinary": (_PgsidPg.Int4 | null)[];
-    "matrix": (_PgsidPg.Int4 | null)[][];
-    "cube"?: (_PgsidPg.Int4 | null)[][][] | null;
-    "flexible": {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    };
-    "optional_flexible"?: {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    } | null;
-    "owners": (import("./domains.js").UserId | null)[][];
+    "ordinary": _PgsidPg.PgArray<_PgsidPg.Int4, 1>;
+    "matrix": _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "cube"?: _PgsidPg.PgArray<_PgsidPg.Int4, 3> | null;
+    "flexible": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "optional_flexible"?: _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2> | null;
+    "owners": _PgsidPg.PgArray<import("./domains.js").UserId, 2>;
 }, {
     "id"?: _PgsidPg.Int4;
-    "ordinary"?: (_PgsidPg.Int4 | null)[];
-    "matrix"?: (_PgsidPg.Int4 | null)[][];
-    "cube"?: (_PgsidPg.Int4 | null)[][][] | null;
-    "flexible"?: {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    };
-    "optional_flexible"?: {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    } | null;
-    "owners"?: (import("./domains.js").UserId | null)[][];
+    "ordinary"?: _PgsidPg.PgArray<_PgsidPg.Int4, 1>;
+    "matrix"?: _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "cube"?: _PgsidPg.PgArray<_PgsidPg.Int4, 3> | null;
+    "flexible"?: _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "optional_flexible"?: _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2> | null;
+    "owners"?: _PgsidPg.PgArray<import("./domains.js").UserId, 2>;
 }>;
 export type ArrayView = helpers.TableTypes<{
-    "matrix": (_PgsidPg.Int4 | null)[][];
-    "flexible": {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    };
+    "matrix": _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "flexible": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
 }, never, never>;

@@ -10,6 +10,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { arraysOf } from '../support/typescript-arrays.js'
 
 // The server reads every parameter, in order, before the statement runs, and checks nothing of the
 // row before every one is read. Where the generated code cannot decide how the server reads a
@@ -578,7 +579,7 @@ sql:
     sent = 0
     const result = (await runtime[query]!(
       counting,
-      Object.fromEntries(named[query]!.map((name, at) => [name, params[at]])),
+      arraysOf(Object.fromEntries(named[query]!.map((name, at) => [name, params[at]]))),
     )) as
       { ok: true } | { ok: false; error: { code?: string; message: string; constraint?: string } }
     expect(
@@ -609,9 +610,9 @@ sql:
 }
 
 it('sends a statement whose earlier parameter it cannot read, under a declared UTF8 client encoding, in TypeScript and Go', async () => {
-  await run({ clientEncoding: 'UTF8' }, clientUtf8Cases, goClientUtf8Cases)
+  await run({ clientEncoding: 'UTF8', arrayNulls: true }, clientUtf8Cases, goClientUtf8Cases)
 }, 300_000)
 
 it('sends a statement whose earlier parameter holds a NUL under an undeclared client encoding, in TypeScript and Go', async () => {
-  await run({}, undeclaredCases, goUndeclaredCases)
+  await run({ arrayNulls: true }, undeclaredCases, goUndeclaredCases)
 }, 300_000)

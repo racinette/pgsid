@@ -12,6 +12,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { timestamptzModule } from '../support/timestamptz-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { arrayOf, listsOf } from '../support/typescript-arrays.js'
 
 const schema = `CREATE TYPE address AS (street text, number integer, tags text[]);
 CREATE TYPE person AS (name text, home address, balance numeric, seen timestamptz, stay int4range);
@@ -34,14 +35,14 @@ const address = (street: string | null, number: number | null, tags: (string | n
 })
 // A numeric is written here as { numeric: text } and an instant as { instant: text }: sent as the
 // value of its module, and read back into that form, since the value has no fields of its own for
-// toEqual to compare.
+// toEqual to compare. An array is written as its list.
 const n = (text: string) => ({ numeric: text })
 const at = (text: string) => ({ instant: text })
 let numeric: (value: string) => unknown
 let instant: (text: string) => unknown
 const send = (value: unknown): unknown =>
   Array.isArray(value)
-    ? value.map(send)
+    ? arrayOf(value.map(send))
     : value && typeof value === 'object'
       ? 'numeric' in value && typeof value.numeric === 'string'
         ? numeric(value.numeric)
@@ -53,11 +54,13 @@ const read = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.map(read)
     : value && typeof value === 'object'
-      ? value.constructor?.name === 'Numeric'
-        ? n(String(value))
-        : value.constructor?.name === 'Timestamptz'
-          ? at(String(value))
-          : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, read(item)]))
+      ? value.constructor?.name === 'PgArray'
+        ? read(listsOf(value))
+        : value.constructor?.name === 'Numeric'
+          ? n(String(value))
+          : value.constructor?.name === 'Timestamptz'
+            ? at(String(value))
+            : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, read(item)]))
       : value
 const rows = [
   {

@@ -26,7 +26,8 @@ plain language values. A range is either `{ empty: true }` or has a lower and an
 upper bound, each `{ value, inclusive }` or `null` when unbounded, so an
 unbounded side has no inclusivity to state. An empty range is a value without
 points, distinct from SQL NULL, and a null bound is unbounded, unlike an
-infinite one. A multirange is the list of its ranges. A composite value, and a
+infinite one. A multirange is the list of its ranges. An array is a frozen value
+of a class typed by its elements and its number of dimensions. A composite value, and a
 relation's row, is an object of its fields. A timestamp and a timestamp with
 time zone are frozen values of a class each, holding the server's count of
 microseconds, infinities included. A timestamp gives its fields; an instant

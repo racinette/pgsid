@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 const run = promisify(execFile)
 
@@ -393,7 +394,7 @@ describe('domain values inside arrays and records', () => {
   it('fail as the server does in TypeScript, with its message', async () => {
     for (const item of cases) {
       const expected = await server(item.table, item.text)
-      const validation = validator(item.table)(item.row)
+      const validation = validator(item.table)(listedArraysOf(item.row, ['spans']) as object)
       if (expected === null) {
         expect(validation, item.label).toEqual({ ok: true, value: undefined })
         continue

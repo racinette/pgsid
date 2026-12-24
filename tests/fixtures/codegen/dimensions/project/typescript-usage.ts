@@ -5,64 +5,73 @@ import type { GetAccessRow } from './generated/typescript/types/queries/arrays/G
 import type { GetChoiceRow } from './generated/typescript/types/queries/arrays/GetChoice.js'
 import type { InsertFromCteParams } from './generated/typescript/types/queries/arrays/InsertFromCte.js'
 import type { UserId } from './generated/typescript/types/schema/public/domains.js'
+import { userIdType } from './generated/typescript/types/schema/public/types.js'
 import * as pg from '@pgsid/runtime/pg'
 
 declare function expectType<T>(value: T): void
 declare const row: GetArraysRow
-expectType<(number | null)[]>(row.ordinary)
-expectType<(number | null)[][]>(row.matrix)
-expectType<(number | null)[][][] | null>(row.cube)
-type Flexible =
-  | { readonly dimensions: 1; readonly elements: (number | null)[] }
-  | { readonly dimensions: 2; readonly elements: (number | null)[][] }
+expectType<pg.PgArray<pg.Int4, 1>>(row.ordinary)
+expectType<(number | null)[]>(row.ordinary.toList())
+expectType<pg.PgArray<pg.Int4, 2>>(row.matrix)
+expectType<(number | null)[][]>(row.matrix.toList())
+expectType<number | null>(row.matrix.at(1, 2))
+// @ts-expect-error A matrix takes a subscript for each dimension.
+void row.matrix.at(1)
+expectType<pg.PgArray<pg.Int4, 3> | null>(row.cube)
+type Flexible = pg.PgArray<pg.Int4, 1> | pg.PgArray<pg.Int4, 2>
 expectType<Flexible>(row.flexible)
-expectType<(UserId | null)[][]>(row.owners)
+expectType<pg.PgArray<UserId, 2>>(row.owners)
 declare const nested: GetNestedRow
-expectType<(number | null)[][]>(nested.renamed)
+expectType<pg.PgArray<pg.Int4, 2>>(nested.renamed)
 declare const view: GetViewRow
-expectType<(number | null)[][]>(view.matrix)
+expectType<pg.PgArray<pg.Int4, 2>>(view.matrix)
 declare const access: GetAccessRow
 expectType<number | null>(access.element)
 expectType<number | null>(access.incomplete)
-expectType<(number | null)[][] | null>(access.sliced)
+expectType<pg.PgArray<pg.Int4, 2> | null>(access.sliced)
 declare const choice: GetChoiceRow
 expectType<Flexible>(choice.mixed)
 declare const input: InsertFromCteParams
-expectType<readonly (readonly (number | null)[])[] | null>(input.matrix)
-type FlexibleInput =
-  | { readonly dimensions: 1; readonly elements: readonly (number | null)[] }
-  | { readonly dimensions: 2; readonly elements: readonly (readonly (number | null)[])[] }
-expectType<FlexibleInput | null>(input.flexible)
-// An int4 is a number its constructor has checked.
-const [one, two, three] = [1, 2, 3].map((value) => pg.must(pg.int4(value)).value)
-// A parameter only reads its array, so a frozen one is accepted.
-const frozen: readonly (readonly pg.Int4[])[] = Object.freeze([Object.freeze([one!])])
-const accepted: InsertFromCteParams['matrix'] = frozen
+expectType<pg.PgArray<pg.Int4, 2> | null>(input.matrix)
+expectType<Flexible | null>(input.flexible)
+// A list is only read, so a frozen one is accepted.
+const frozen: readonly (readonly number[])[] = Object.freeze([Object.freeze([1])])
+const accepted: InsertFromCteParams['matrix'] = pg.must(pg.array(pg.int4Type, frozen))
 void accepted
+const owners: GetArraysRow['owners'] = pg.must(pg.array(userIdType, [[1, null]]))
+void owners
 
-// Several declared dimension counts are told apart by the count, never by nesting.
-const vector: GetArraysRow['flexible'] = { dimensions: 1, elements: [one!, null] }
-const matrix: GetArraysRow['flexible'] = {
-  dimensions: 2,
-  elements: [
-    [one!, null],
-    [two!, three!],
-  ],
-}
+// Several declared dimension counts are told apart by the count.
+const vector: GetArraysRow['flexible'] = pg.must(pg.array(pg.int4Type, [1, null]))
+const matrix: GetArraysRow['flexible'] = pg.must(
+  pg.array(pg.int4Type, [
+    [1, null],
+    [2, 3],
+  ]),
+)
 void vector
 void matrix
+if (row.flexible.dimensionCount === 2) expectType<pg.PgArray<pg.Int4, 2>>(row.flexible)
+const made = pg.must(
+  pg.arrayOf(
+    pg.int4Type,
+    [
+      { lower: 0, length: 1 },
+      { lower: 1, length: 1 },
+    ],
+    [1],
+  ),
+)
+expectType<pg.PgArray<pg.Int4, 2>>(made)
 // @ts-expect-error The union does not include three dimensions.
-const cube: GetArraysRow['flexible'] = { dimensions: 3, elements: [[[1]]] }
+const cube: GetArraysRow['flexible'] = pg.must(pg.array(pg.int4Type, [[[1]]]))
 void cube
-// @ts-expect-error The count must match the nesting of the elements.
-const mismatched: GetArraysRow['flexible'] = { dimensions: 1, elements: [[1]] }
-void mismatched
-// @ts-expect-error A union value names its count.
+// @ts-expect-error A list is no array.
 const untagged: GetArraysRow['flexible'] = [1, null]
 void untagged
 // @ts-expect-error A fixed matrix cannot be a vector.
-const wrongMatrix: GetArraysRow['matrix'] = [1, 2]
+const wrongMatrix: GetArraysRow['matrix'] = pg.must(pg.array(pg.int4Type, [1, 2]))
 void wrongMatrix
-// @ts-expect-error SQL NULL elements occur at the leaf level.
-const nullRow: GetArraysRow['matrix'] = [null]
+// @ts-expect-error NULL elements occur at the leaf level.
+const nullRow: GetArraysRow['matrix'] = pg.must(pg.array(pg.int4Type, [null]))
 void nullRow

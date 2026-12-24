@@ -28,6 +28,11 @@ import type { OutputCheckCases } from '../../query/check-cases.js'
 import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
 import { renderTypescriptColumns } from './columns.js'
+import {
+  declaredElementTypes,
+  elementTypeName,
+  renderTypescriptElementTypes,
+} from './element-types.js'
 import { renderTypescriptZodSchemas } from './zod.js'
 import { shareSchemaCheckHelpers } from './schema-check-helpers.js'
 import {
@@ -157,7 +162,9 @@ export function renderTypescriptSchemaArtifacts(
       diagnostics: [{ code: 'invalid-type-mapping', severity: 'error', message: error.message }],
     }
   }
+  const elementTypes = declaredElementTypes(catalog)
   const schemaNames = new Set([
+    ...elementTypes.map((item) => item.schema),
     ...catalog.tables.filter((item) => item.relkind !== 'S').map((item) => item.schema),
     ...catalog.views.map((item) => item.schema),
     ...catalog.materializedViews.map((item) => item.schema),
@@ -286,6 +293,29 @@ export function renderTypescriptSchemaArtifacts(
             storedSemantics: (column) => storedColumnSemantics(column, catalog),
           })
         : ''
+      const ownElementTypes = elementTypes.filter((item) => item.schema === schema)
+      assertUniqueNames(ownElementTypes, schema, 'type')
+      const native: TypescriptTypeContext = {
+        nativeModuleSpecifier: (sourceSchema, kind) =>
+          sourceSchema === schema
+            ? `./${kind === 'domain' ? 'domains' : 'enums'}.js`
+            : `../${schemaDirectory(sourceSchema)}/${kind === 'domain' ? 'domains' : 'enums'}.js`,
+      }
+      const typesFile = renderTypescriptElementTypes(
+        schema,
+        elementTypes,
+        catalog,
+        config,
+        native,
+        (other) => `../${schemaDirectory(other)}/types.js`,
+        new Map(
+          (checks.evaluated ?? []).flatMap((item) =>
+            item.kind === 'domain' && item.schema === schema
+              ? [[item.name, item.settings.length > 0] as const]
+              : [],
+          ),
+        ),
+      )
       const files: [string, string][] = [
         ['tables.ts', withTypescriptValueTypes(tableFile)],
         ['enums.ts', enumFile],
@@ -297,6 +327,7 @@ export function renderTypescriptSchemaArtifacts(
             catalog,
           ),
         ],
+        ['types.ts', withTypescriptValueTypes(typesFile)],
         ['checks.ts', checks.checks],
         ['zod.ts', withTypescriptValueTypes(zodFile)],
       ]
@@ -310,6 +341,10 @@ export function renderTypescriptSchemaArtifacts(
           ...enums.map((item) => ({ source: `enum ${schema}.${item.name}`, item })),
           ...domains.map((item) => ({ source: `domain ${schema}.${item.name}`, item })),
         ].map(({ source, item }) => ({ source, generated: typeName(item.name) })),
+        ownElementTypes.map((item) => ({
+          source: `type ${schema}.${item.name}`,
+          generated: elementTypeName(item.name),
+        })),
         checks.generated ?? [],
       )
       for (const [name, content] of exported) {
@@ -793,7 +828,7 @@ const union = (members: readonly ts.TypeNode[]): ts.TypeNode =>
       : factory.createUnionTypeNode(members)
 
 // The modules of a schema that hold values, which its index exports beside the others' types.
-const valueFiles = new Set(['columns.ts', 'checks.ts', 'zod.ts'])
+const valueFiles = new Set(['columns.ts', 'types.ts', 'checks.ts', 'zod.ts'])
 
 class GeneratedNameCollisionError extends Error {}
 
@@ -868,15 +903,18 @@ const assertTypescriptSchemaNames = (
   schema: string,
   files: readonly (readonly [string, string])[],
   objects: readonly { source: string; generated: string }[],
+  elementTypes: readonly { source: string; generated: string }[],
   checks: readonly { source: string; generated: string }[],
 ): [string, string[]][] => {
   const objectSources = new Map(objects.map((item) => [item.generated, item.source]))
+  const elementSources = new Map(elementTypes.map((item) => [item.generated, item.source]))
   const owned = new Map<string, string[]>()
   for (const { source, generated } of checks)
     owned.set(generated, [...(owned.get(generated) ?? []), source])
   const typeFiles = new Set(['tables.ts', 'enums.ts', 'domains.ts'])
   const sourceOf = (file: string, name: string): string =>
     (typeFiles.has(file) ? objectSources.get(name) : undefined) ??
+    (file === 'types.ts' ? elementSources.get(name) : undefined) ??
     (file === 'checks.ts' ? owned.get(name)?.[0] : undefined) ??
     (file === 'checks.ts' ? 'the CHECK runtime' : `pgsid's ${file}`)
   const collision = (first: string, second: string, name: string, where: string) =>

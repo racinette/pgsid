@@ -100,7 +100,7 @@ export function resolveTypescriptValueType(
   return null
 }
 
-const directColumn = (value: ValueLineage): DatabaseColumn | null =>
+export const directColumn = (value: ValueLineage): DatabaseColumn | null =>
   value.kind === 'column'
     ? value.column
     : value.kind === 'row-absence'

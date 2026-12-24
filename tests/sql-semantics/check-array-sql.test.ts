@@ -26,6 +26,7 @@ import { evaluating, malformedInput } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { expectRefusedAsServer, publicSystemConstructors } from './public-value-constructors.js'
+import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
 
 it('binds public arrays, metadata and owned composition through Rust, Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -301,7 +302,7 @@ evaluatePublicFamily2Checks(nested)
         }),
       ).toEqual({ count: True })
       const result = generated[`evaluatePublicFamily${family}Checks`]({
-        value: [null, null],
+        value: arrayOf([null, null]),
         expected_count: 2,
       })
       expect(result).toHaveLength(1)
@@ -407,7 +408,7 @@ evaluatePublicFamily2Checks(nested)
           const cells = (elements as readonly { kind: string; value?: number }[]).map((cell) =>
             cell.kind === 'Null' ? null : cell.value!,
           )
-          const list = dimensions.length ? cells : []
+          const list = arrayOf(dimensions.length ? cells : [])
           for (const result of generated.evaluatePublicArrayMetadataChecks({
             ...row,
             value: list,
@@ -522,7 +523,7 @@ evaluatePublicFamily2Checks(nested)
       generated
         .evaluatePublicArrayMetadataChecks({
           value: undefined,
-          fallback: [null, null],
+          fallback: arrayOf([null, null]),
           bypass: true,
           expected_count: 2,
         })
@@ -540,7 +541,9 @@ evaluatePublicFamily2Checks(nested)
       [null, { ok: true, value: false }],
       [[], { ok: true, value: true }],
     ] as const)
-      expect(generated.evaluatePublicNullArraysChecks({ value })[0].result).toEqual(expected)
+      expect(generated.evaluatePublicNullArraysChecks(arraysOf({ value }))[0].result).toEqual(
+        expected,
+      )
     expect(generated.evaluatePublicNullArraysChecks({ value: undefined })[0].result).toMatchObject({
       ok: false,
       error: { kind: 'database' },
@@ -577,8 +580,10 @@ evaluatePublicFamily2Checks(nested)
     const { jsonpath } = await publicSystemConstructors()
     await expectRefusedAsServer(pg, 'jsonpath', jsonpath, [''])
     expect(
-      generated.evaluatePublicFamily40Checks({ value: [jsonpath('$.a')], expected_count: 1 })[0]
-        .result,
+      generated.evaluatePublicFamily40Checks({
+        value: arrayOf([jsonpath('$.a')]),
+        expected_count: 1,
+      })[0].result,
     ).toEqual(
       (await serverCheckResults(pg, 'family_40', { value: '{$.a}', expected_count: '1' }))['count'],
     )
@@ -586,9 +591,9 @@ evaluatePublicFamily2Checks(nested)
       `{value:=checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:checkruntime.ArrayPayload{ElementType:"pg_catalog.jsonpath",ElementKind:40,Dimensions:[]checkruntime.ArrayDimension{{Lower:1,Length:1}},Elements:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementJsonpathStoredText,JsonpathStoredText:"$.a"}}}};result:=func() []checkEvaluation {r, e := evaluatePublicFamily40Checks(publicFamily40CheckInput{Value:checkKnownValue(value),ExpectedCount:checkKnownValue(int32(1))}); if e != nil {panic(e)}; return r}()[0];if !resultDecided(result) || !resultValid(result) || !resultTrue(result) {t.Fatal("stored JSONPath array",result)}}`,
     )
     // A fractional element is no number a driver sends as an integer.
-    expect(module.evaluatePublicFamily2Checks({ value: [1.5], expected_count: 1 })).toEqual(
-      malformedInput('value'),
-    )
+    expect(
+      module.evaluatePublicFamily2Checks({ value: arrayOf([1.5]), expected_count: 1 }),
+    ).toEqual(malformedInput('value'))
     const invalid = [
       {},
       1,
@@ -616,11 +621,11 @@ evaluatePublicFamily2Checks(nested)
     ]
     for (const value of invalid)
       expect(
-        () => generated.evaluatePublicFamily2Checks({ value, expected_count: 1 }),
+        () => generated.evaluatePublicFamily2Checks(arraysOf({ value, expected_count: 1 })),
         JSON.stringify(value, (_key, item) => (typeof item === 'bigint' ? `${item}n` : item)),
       ).toThrow(TypeError)
     // Structure no array can have: an upper bound past the integer limit, or a shape that does
-    // not match its cells. Nested lists that do not match are malformed array input instead.
+    // not match its cells.
     for (const shape of [
       {
         dimensions: [{ lower: 2147483647, length: 2 }],
@@ -640,32 +645,32 @@ evaluatePublicFamily2Checks(nested)
           expected_count: 1,
         }),
       ).toThrow(TypeError)
-    // The column declares one dimension, so a nested list is one int4 element: a type error.
-    for (const value of [[[1, 2], [3]], [[1], 2], [[1, null]]])
+    // An array of another number of dimensions than the column declares is a type error, as a list is.
+    for (const value of [[1], arrayOf([[1, 2]], 2), arrayOf([[1, null]])])
       expect(
         () => generated.evaluatePublicFamily2Checks({ value, expected_count: 1 }),
         JSON.stringify(value),
       ).toThrow(TypeError)
-    // Under two declared dimensions, sub-arrays that do not match are malformed array input as
-    // the server reads them, and a level that is not a list is a type error.
     const twoDimensional = evaluating(
       await import(pathToFileURL(join(root, 'js/typed/checks.js')).href),
     )
     for (const [value, text] of [
-      [[[1, 2], [3]], '{{1,2},{3}}'],
       [[[1, null]], '{{1,NULL}}'],
       [[[1], [2]], '{{1},{2}}'],
       [[], '{}'],
     ] as const)
       expect(
-        twoDimensional.evaluatePublicFamily2Checks({ value, expected_count: 2 })[0].result,
+        twoDimensional.evaluatePublicFamily2Checks({
+          value: arrayOf(value, 2),
+          expected_count: 2,
+        })[0].result,
         text,
       ).toEqual(
         await serverCheckResults(pg, 'family_2', { value: text, expected_count: '2' }).then(
           (results) => results['count'],
         ),
       )
-    for (const value of [[[1], 2], [1], [[[1]]]])
+    for (const value of [[[1]], arrayOf([1]), arrayOf([[[1]]], 3)])
       expect(
         () => twoDimensional.evaluatePublicFamily2Checks({ value, expected_count: 1 }),
         JSON.stringify(value),

@@ -35,6 +35,7 @@ import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtu
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 import { evaluating } from './check-evaluations.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('attaches compiled enum definitions before public range, multirange and recursive array validation in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -146,16 +147,15 @@ it('attaches compiled enum definitions before public range, multirange and recur
     const map = (row: unknown): Record<string, Result> =>
       Object.fromEntries(
         (
-          generated.evaluatePublicEnumPayloadsChecks(row) as {
+          generated.evaluatePublicEnumPayloadsChecks(listedArraysOf(row, ['m'])) as {
             constraint: string
             result: Result
           }[]
         ).map((c) => [c.constraint, c.result]),
       )
     // Public bounds are labels, so the compiled label order decides every comparison and nothing
-    // in the value can name another order. A public array always starts at 1, and the array of the
-    // array domain declares one dimension, so a nested list in it is one stage_history element,
-    // which the server text quotes.
+    // in the value can name another order. Arrays are written as lists here, and an array in
+    // another is one stage_history element, which the server text quotes.
     const span = (lower: string, upper: string) => ({
       empty: false,
       lower: { value: lower, inclusive: true },

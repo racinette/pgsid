@@ -482,6 +482,75 @@ pub fn array_dimensions_valid(dimensions: Vec<ArrayDimension>, cells: usize) -> 
     count == (cells as i32) as i64
 }
 
+const ARRAY_PARTS_MISMATCH: u32 = 3452619;
+
+// The refusal of dimensions and an element count an array is built from, or true where they make
+// one. The size and the bounds are refused as the server refuses them, a count that is not the
+// product of the lengths as a program's fault, which the server has no error for.
+pub fn array_parts_refusal(dimensions: Vec<ArrayDimension>, cells: i32) -> BoolValue {
+    if dimensions.len() > 6 {
+        return BoolValue::Error(sql_error_with_i64(
+            SQL_ERROR_PROGRAM_LIMIT,
+            "number of array dimensions (",
+            (dimensions.len() as i32) as i64,
+            ") exceeds the maximum allowed (6)",
+        ));
+    };
+    let mut count: i64 = 0i64;
+    if dimensions.len() > 0 {
+        count = 1i64;
+    };
+    let mut position: usize = 0;
+    while position < dimensions.len() {
+        let dimension = dimensions[position];
+        let length = dimension.length as i64;
+        if length < 0i64 || (length > 0i64 && count > 2147483647i64 / length) {
+            return array_size_refusal();
+        };
+        count = count * length;
+        position += 1;
+    }
+    if count > 134217727i64 {
+        return array_size_refusal();
+    };
+    position = 0;
+    while position < dimensions.len() {
+        let dimension = dimensions[position];
+        let lower = dimension.lower as i64;
+        if lower + (dimension.length as i64) > 2147483647i64 {
+            return BoolValue::Error(sql_error_with_i64(
+                SQL_ERROR_PROGRAM_LIMIT,
+                "array lower bound is too large: ",
+                lower,
+                "",
+            ));
+        };
+        position += 1;
+    }
+    if count != cells as i64 {
+        return BoolValue::Error(make_sql_error_message(
+            ARRAY_PARTS_MISMATCH,
+            "the number of array elements is not the product of the lengths of its dimensions",
+        ));
+    };
+    BoolValue::Value(true)
+}
+
+fn array_size_refusal() -> BoolValue {
+    BoolValue::Error(make_sql_error_message(
+        SQL_ERROR_PROGRAM_LIMIT,
+        "array size exceeds the maximum allowed (134217727)",
+    ))
+}
+
+// The refusal of a nested list whose sub-lists differ in length, as `ARRAY[...]` refuses one.
+pub fn array_nesting_refusal() -> BoolValue {
+    BoolValue::Error(make_sql_error_message(
+        SQL_ERROR_ARRAY_SUBSCRIPT,
+        "multidimensional arrays must have array expressions with matching dimensions",
+    ))
+}
+
 pub fn make_array_value(input: ArrayPayload) -> ArrayValue {
     let unresolved_flavor: i32 = 0;
     let mut elements = input.elements;

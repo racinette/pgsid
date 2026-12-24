@@ -1,4 +1,4 @@
-import { aclitemNull, makeTextValue, type AclitemValue } from './evaluator/checkruntime/values.js'
+import { makeTextValue, type AclitemValue } from './evaluator/checkruntime/values.js'
 import { aclitemFromTextEncoding } from './evaluator/pg_catalog/aclitem.js'
 import { Aclitem, aclitemHeld, aclitemOfText } from './aclitem.js'
 import { encodeInvalid, encodeText, plainValue } from './codecs.js'

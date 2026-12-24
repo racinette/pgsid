@@ -26,6 +26,7 @@ import {
   placeTypescriptRuntime,
   typescriptRuntimeModule,
 } from '../support/typescript-runtime.js'
+import { arraysOf } from '../support/typescript-arrays.js'
 
 // json and jsonb values in the three targets against the server: what a text makes, which documents
 // are equal, and values exchanged alone and in each container with servers of the encodings UTF8 and
@@ -841,7 +842,7 @@ import type { AddEventParams } from './generated/ts/types/held/AddEvent.js'
 const settings = { serverEncoding: pg.must(known.serverEncoding('UTF8')) }
 const j = pg.must(pg.parseJson(settings, '1'))
 const b = pg.must(pg.parseJsonb(settings, '1'))
-export const right: Pick<InsertHeldParams, 'j' | 'b' | 'js' | 'bs'> = { j, b, js: [j, null], bs: [b] }
+export const right: Pick<InsertHeldParams, 'j' | 'b' | 'js' | 'bs'> = { j, b, js: pg.must(pg.array(pg.jsonType, [j, null])), bs: pg.must(pg.array(pg.jsonbType, [b])) }
 export const none = [pg.nullJson, pg.nullJsonb]
 export const same: boolean = pg.jsonbEquals(b, b) && b.isIdentical(b) && j.isIdentical(j)
 export const key: string = pg.jsonbKey(b)
@@ -961,26 +962,29 @@ describe.each([
       b: runtimePg.Jsonb
       d: runtimePg.Jsonb
       box: { x: runtimePg.Jsonb; y: runtimePg.Json }
-      js: (runtimePg.Json | null)[]
-      bs: (runtimePg.Jsonb | null)[]
-      boxes: { x: runtimePg.Jsonb; y: runtimePg.Json }[]
-      ds: (runtimePg.Jsonb | null)[]
+      js: runtimePg.PgArray<runtimePg.Json, 1>
+      bs: runtimePg.PgArray<runtimePg.Jsonb, 1>
+      boxes: runtimePg.PgArray<{ x: runtimePg.Jsonb; y: runtimePg.Json }, 1>
+      ds: runtimePg.PgArray<runtimePg.Jsonb, 1>
     }
     for (const [at, text] of roundTexts.entries()) {
       const [j, b] = [json(text, encoding), jsonb(text, encoding)]
       const box = { x: b, y: j }
-      const row = { j, b, d: b, box, js: [null, j], bs: [null, b], boxes: [box], ds: [null, b] }
+      const row = arraysOf({
+        ...{ j, b, d: b, box },
+        ...{ js: [null, j], bs: [null, b], boxes: [box], ds: [null, b] },
+      })
       must(await query['insertHeld']!(connection, { n: 10 + at, ...row }))
       const back = must(await query['getHeld']!(connection, { n: 10 + at })) as Row
-      for (const value of [back.j, back.box.y, back.js[1]!, back.boxes[0]!.y])
+      for (const value of [back.j, back.box.y, back.js.at(2)!, back.boxes.at(1)!.y])
         expect(value.isIdentical(j), text).toBe(true)
       for (const value of [
         back.b,
         back.d,
         back.box.x,
-        back.bs[1]!,
-        back.boxes[0]!.x,
-        back.ds[1]!,
+        back.bs.at(2)!,
+        back.boxes.at(1)!.x,
+        back.ds.at(2)!,
       ]) {
         expect(value.isIdentical(b), text).toBe(true)
         expect(made.jsonbEquals(value, b)).toBe(true)

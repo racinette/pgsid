@@ -19,6 +19,7 @@ import * as pg from '@pgsid/runtime/pg'
 import type { GetEventTypesRow } from './generated/typescript/types/queries/events/GetEventTypes.js'
 import type { GetBillingEventRow } from './generated/typescript/types/queries/events/GetBillingEvent.js'
 import type { Events as BillingEvents } from './generated/typescript/types/schema/billing/tables.js'
+import { eventStateType } from './generated/typescript/types/schema/public/types.js'
 import type { PublicEventIdCheckInput } from './generated/typescript/types/schema/public/checks.js'
 
 declare function expectType<T>(value: T): void
@@ -43,13 +44,19 @@ else expectType<'validation' | 'sql' | 'driver' | 'conversion'>(fetched.error.ki
 
 declare const types: GetEventTypesRow
 expectType<DefaultEventId | null>(types.default_id)
-expectType<(EventState | null)[] | null>(types.states)
-expectType<(number | null)[]>(types.numbers)
-const nullableMembers: GetEventTypesRow['numbers'] = [pg.must(pg.int4(1)).value, null]
+expectType<pg.PgArray<EventState, 1> | null>(types.states)
+expectType<pg.PgArray<pg.Int4, 1>>(types.numbers)
+expectType<(number | null)[]>(types.numbers.toList())
+const nullableMembers: GetEventTypesRow['numbers'] = pg.must(pg.array(pg.int4Type, [1, null]))
 void nullableMembers
+const labels: GetEventTypesRow['states'] = pg.must(pg.array(eventStateType, ['ready']))
+void labels
 // @ts-expect-error Array member types remain constrained.
-const wrongMembers: GetEventTypesRow['numbers'] = ['bad']
+const wrongMembers = pg.array(pg.int4Type, ['bad'])
 void wrongMembers
+// @ts-expect-error A list is no array.
+const list: GetEventTypesRow['numbers'] = [1]
+void list
 
 type IsNever = [DefaultEventId] extends [never] ? true : false
 const inhabitable: IsNever = false

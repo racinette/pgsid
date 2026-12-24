@@ -2,15 +2,9 @@
 import type * as _PgsidPg from "@pgsid/runtime/pg";
 export type InsertArraysParams = {
     "id": _PgsidPg.Int4 | _PgsidPg.Typed<"int4", _PgsidPg.Int4>;
-    "ordinary": readonly (_PgsidPg.Int4 | null)[];
-    "matrix": readonly (readonly (_PgsidPg.Int4 | null)[])[];
-    "flexible": {
-        readonly dimensions: 1;
-        readonly elements: readonly (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: readonly (readonly (_PgsidPg.Int4 | null)[])[];
-    };
-    "owners": readonly (readonly (import("../../schema/public/domains.js").UserId | null)[])[];
+    "ordinary": _PgsidPg.PgArray<_PgsidPg.Int4, 1>;
+    "matrix": _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "flexible": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "owners": _PgsidPg.PgArray<import("../../schema/public/domains.js").UserId, 2>;
 };
 export type InsertArraysRow = Record<string, never>;

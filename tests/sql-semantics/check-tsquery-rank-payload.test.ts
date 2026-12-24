@@ -37,6 +37,7 @@ import {
 } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('ranks owned vectors and binary-origin queries with public weight arrays, metadata independence and native Float4 behavior', async () => {
   const pg = await PGlite.create(),
@@ -647,7 +648,7 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
     const evaluate = (row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         api
-          .evaluatePublicVectorRowsChecks(values(row))
+          .evaluatePublicVectorRowsChecks(listedArraysOf(values(row)))
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     const columnTypes: Record<string, string> = {
@@ -702,8 +703,8 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
         () => true,
         () => false,
       ))
-    // A real array's public value is a list of numbers indexed from one, as the column declares
-    // one dimension; weights with other lower bounds or more dimensions go to the evaluator
+    // A real array is written here as a list of numbers, which makes one indexed from one, of the
+    // one dimension the column declares; weights with other lower bounds or more dimensions go to the evaluator
     // directly.
     const publicWeights = (payload: Input) => {
       if (payload.kind === 'Null') return null

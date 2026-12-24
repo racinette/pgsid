@@ -2,10 +2,11 @@
 import type { SharedDimensionsParams } from "../../../types/queries/arrays/SharedDimensions.js";
 export type { SharedDimensionsParams } from "../../../types/queries/arrays/SharedDimensions.js";
 import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidArrayCodec from "@pgsid/runtime/internal/array-codec";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const sharedDimensionsSql = "INSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nVALUES (1, ARRAY[1], $1, $1, ARRAY[1]::user_id[]);";
 export async function sharedDimensions(db: pgsid.Connection, params: SharedDimensionsParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const input1 = _pgsidCodecs.encodeArray(params["shared"], _pgsidCodecs.encodeInt4, ",", [2], "shared");
+    const input1 = _pgsidArrayCodec.encodeArray(params["shared"], _pgsidCodecs.encodeInt4, [2], "shared", db.settings);
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const result = await pgsid.queryResult(db, sharedDimensionsSql, [input1]);

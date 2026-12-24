@@ -18,6 +18,7 @@ import { evaluating } from './check-evaluations.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('validates public XML arrays and record fields while preserving storage, output, partial states and owned snapshots', async () => {
   const pg = await PGlite.create(),
@@ -87,7 +88,12 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
     const evaluate = (xs: unknown, r: unknown, expected: string | null, bypass = false) =>
       Object.fromEntries(
         generated
-          .evaluatePublicXmlContainerPayloadsChecks({ xs, r, expected, bypass })
+          .evaluatePublicXmlContainerPayloadsChecks({
+            xs: listedArraysOf(xs),
+            r: listedArraysOf(r),
+            expected,
+            bypass,
+          })
           .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
       )
     const raw = '<?xml version="1.0"?><r/>',

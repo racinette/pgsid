@@ -40,6 +40,7 @@ import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-re
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { madeWithin, publicSystemConstructors } from './public-value-constructors.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('preserves ACL arrays, generic equality and hashing, privilege containment, shape errors and obsolete update behavior in every target', async () => {
   const pg = await PGlite.create(),
@@ -463,7 +464,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
       evaluate = (row: unknown): Record<string, unknown> =>
         Object.fromEntries(
           api
-            .evaluatePublicOwnedAclsChecks(madeWithin(aclitem)(row))
+            .evaluatePublicOwnedAclsChecks(listedArraysOf(madeWithin(aclitem)(row)))
             .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
         )
     // An aclitem holds the server's text, whose role names only the deployment resolves, so
@@ -495,7 +496,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
     })
     for (const name of Object.keys(forms))
       if (decided(named[name] as CheckResult)) expect(named[name], name).toEqual(namedServer[name])
-    // The column declares one dimension, so a nested list is one aclitem element, and no aclitem's
+    // A list in an array is one of its elements, and no aclitem's
     // public value is a list.
     for (const items of [
       [1],

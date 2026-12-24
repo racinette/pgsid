@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { arraysOf } from '../support/typescript-arrays.js'
 
 // The server reads every parameter, in order, before the statement runs: exec_bind_message
 // converts its text from the client's encoding (pg_client_to_server, refusing a NUL byte or bytes
@@ -458,7 +459,9 @@ it('fails a parameter the server refuses reading it as that parameter, in parame
     const names = named[query]
     const result = (await runtime[query]!(
       counting,
-      ...(names ? [Object.fromEntries(names.map((name, at) => [name, params[at]]))] : params),
+      ...(names
+        ? [arraysOf(Object.fromEntries(names.map((name, at) => [name, params[at]])))]
+        : params),
     )) as
       | { ok: true }
       | {

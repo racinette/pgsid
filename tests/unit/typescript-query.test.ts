@@ -117,7 +117,7 @@ const column = (name: string, type: string) => ({
 })
 
 describe('renderTypescriptQueryArtifacts', () => {
-  it('takes readonly array parameters and types a row without columns as an empty record', () => {
+  it('takes array parameters and types a row without columns as an empty record', () => {
     const rendered = renderTypescriptQueryArtifacts(
       [
         analysis({
@@ -137,7 +137,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(rendered.diagnostics).toEqual([])
     const types = compact(rendered.types!)
     expect(types).toContain(
-      'export type TouchParams = { "ids": readonly (_PgsidPg.Int8 | null)[] | null; };',
+      'export type TouchParams = { "ids": _PgsidPg.PgArray<_PgsidPg.Int8, 1> | null; };',
     )
     expect(types).toContain('export type TouchRow = Record<string, never>;')
   })

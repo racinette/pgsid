@@ -5,6 +5,7 @@ import { generatedHeaderLine } from '../../generated-header.js'
 import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
 import type { DescribedType } from '../../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
+import type { ColumnCollation } from '../../shared/column-collations.js'
 import { rangeSubtype } from '../../shared/range-subtype.js'
 import { splitQualifiedName } from '../../../catalog/qualified-name.js'
 
@@ -15,6 +16,12 @@ export type TypescriptCodec =
   | {
       kind: 'array'
       element: TypescriptCodec
+      // The element type's SQL name.
+      type: string
+      // Whether the elements are text, whose encoding and collation the array carries, and the
+      // collation of an output, where it is known.
+      text: boolean
+      collation?: ColumnCollation
       delimiter: string
       // The dimension counts the value may have, ascending, and where they were declared.
       dimensions: readonly number[]
@@ -413,6 +420,13 @@ export function typescriptDomainBase(type: string, catalog: CatalogSnapshot | un
   }
 }
 
+const textTypes = new Set(['text', 'varchar', 'character varying', 'bpchar', 'character', 'name'])
+
+const arrayLeaf = (type: string, catalog: CatalogSnapshot | undefined): string => {
+  const base = typescriptDomainBase(type, catalog)
+  return base.endsWith('[]') ? arrayLeaf(base.slice(0, -2), catalog) : typescriptBuiltinName(base)
+}
+
 // The wire value follows the type the server reports, which for a domain is its base type and for
 // an enum is its label.
 export function typescriptCodec(
@@ -422,10 +436,14 @@ export function typescriptCodec(
 ): TypescriptCodec {
   if (type.endsWith('[]')) {
     const element = type.slice(0, -2)
+    const base = typescriptBuiltinName(typescriptDomainBase(element, catalog))
     return {
       kind: 'array',
       element: typescriptCodec(element, catalog, seen),
-      delimiter: typescriptBuiltinName(element) === 'box' ? ';' : ',',
+      type: typescriptBuiltinName(element),
+      text: textTypes.has(base),
+      // A domain, and an array type, has the delimiter of the type it is made of.
+      delimiter: arrayLeaf(element, catalog) === 'box' ? ';' : ',',
       dimensions: [1],
       setting: 'the default of one array dimension',
     }
@@ -491,19 +509,9 @@ export function typescriptArrayDimensions(
 // An empty range is a value without points, unlike SQL NULL, and a null bound is unbounded.
 const grouped = (type: string): string => (/[|&]/u.test(type) ? `(${type})` : type)
 
-// One declared dimension count is a plain nested list; several are told apart by their count.
-export function typescriptArrayType(element: string, dimensions: readonly number[]): string {
-  const nested = (depth: number) => {
-    let type = `${grouped(element)} | null`
-    for (let index = 0; index < depth; index++) type = `(${type})[]`
-    return type
-  }
-  return dimensions.length === 1
-    ? nested(dimensions[0]!)
-    : dimensions
-        .map((depth) => `{ readonly dimensions: ${depth}; readonly elements: ${nested(depth)} }`)
-        .join(' | ')
-}
+// An array has one class for each declared dimension count, which its `dimensionCount` tells.
+export const typescriptArrayType = (element: string, dimensions: readonly number[]): string =>
+  dimensions.map((count) => `_PgsidPg.PgArray<${element}, ${count}>`).join(' | ')
 
 export function typescriptCodecType(codec: TypescriptCodec): string {
   if (codec.kind === 'scalar') return typescriptScalarTypes[codec.name]

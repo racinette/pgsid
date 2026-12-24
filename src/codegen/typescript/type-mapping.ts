@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, EnumInfo } from '../../catalog/types.js'
-import { factory, intersectionType, parseType, nullableType, unionType } from './ast.js'
+import { factory, intersectionType, parseType, unionType } from './ast.js'
 import { typescriptTypeFromJsonSchema } from './json-schema.js'
 import type { TypescriptJsonSchemaTypes } from './json-schema-types.js'
 import { arrayDimensionsMapping, assertArrayDimensions } from '../shared/array-dimensions.js'
@@ -213,46 +213,19 @@ const arrayReference = (
   array
     ? {
         ...resolved,
-        type: (() => {
-          // One declared dimension count is a plain nested list; several are told apart by their
-          // count, since nesting alone cannot tell a dimension from an element that is a list.
-          const counts = [
-            ...new Set(typeof dimensions === 'number' ? [dimensions] : dimensions),
-          ].sort((left, right) => left - right)
-          const nested = (depth: number) => {
-            let type = nullableType(resolved.type, false)
-            for (let index = 0; index < depth; index++)
-              type = factory.createArrayTypeNode(parenthesized(type))
-            return type
-          }
-          return counts.length === 1
-            ? nested(counts[0]!)
-            : unionType(
-                counts.map((depth) =>
-                  factory.createTypeLiteralNode([
-                    factory.createPropertySignature(
-                      [factory.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
-                      'dimensions',
-                      undefined,
-                      factory.createLiteralTypeNode(factory.createNumericLiteral(depth)),
-                    ),
-                    factory.createPropertySignature(
-                      [factory.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
-                      'elements',
-                      undefined,
-                      nested(depth),
-                    ),
-                  ]),
-                ),
-              )
-        })(),
+        // A union of the class at each declared dimension count, which `dimensionCount` tells apart.
+        type: unionType(
+          [...new Set(typeof dimensions === 'number' ? [dimensions] : dimensions)]
+            .sort((left, right) => left - right)
+            .map((count) =>
+              factory.createTypeReferenceNode(
+                factory.createQualifiedName(factory.createIdentifier('_PgsidPg'), 'PgArray'),
+                [resolved.type, factory.createLiteralTypeNode(factory.createNumericLiteral(count))],
+              ),
+            ),
+        ),
       }
     : resolved
-
-const parenthesized = (type: ts.TypeNode): ts.TypeNode =>
-  ts.isUnionTypeNode(type) || ts.isIntersectionTypeNode(type)
-    ? factory.createParenthesizedType(type)
-    : type
 
 export const typeName = (name: string): string => {
   const words = name.split(/[^A-Za-z0-9]+/u).filter(Boolean)

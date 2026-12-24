@@ -185,7 +185,8 @@ describe('the modules of the package that need no evaluation', () => {
   it.each([
     ['queryable.js', ['queryable.js']],
     ['codecs.js', ['codecs.js', 'queryable.js']],
-    ['parameter-parts.js', ['parameter-parts.js']],
+    ['array-codec.js', ['array-codec.js', 'array.js', 'codecs.js', 'queryable.js']],
+    ['parameter-parts.js', ['array.js', 'parameter-parts.js']],
     ['check-refinements.js', ['check-refinements.js']],
   ])('%s loads no module of the evaluator', (entry, expected) => {
     expect(loaded(join(built, entry)).runtime).toEqual(expected)
@@ -298,6 +299,31 @@ describe("a schema's constants of its columns", () => {
     )
     expect(one).toContain('display_name')
     expect(one).not.toContain('en_US.utf8')
+  })
+})
+
+describe("a schema's constants of its types", () => {
+  it('are dropped by a bundler where a program names none, and each apart from the others', () => {
+    const index = JSON.stringify('./types/schema/public/types.js')
+    const unused = bundled('unused-types', `import * as all from ${index}\nconsole.log('done')\n`)
+    expect(unused).toContain('done')
+    expect(unused.length).toBeLessThan(200)
+    const one = bundled(
+      'one-type',
+      `import { eventStateType } from ${index}\nconsole.log(eventStateType.check('ready', {}).ok)\n`,
+    )
+    expect(one).toContain('in-progress')
+    expect(one).not.toContain('event_id')
+    expect(one).not.toMatch(/evaluator\/pg_catalog/u)
+  })
+
+  it('load of the package the element types they are made of', () => {
+    const { runtime } = loaded(join(built, 'pg/element-types/integers.js'))
+    expect(runtime.filter((path) => path.startsWith('pg/element-types/'))).toEqual([
+      'pg/element-types/integers.js',
+      'pg/element-types/reading.js',
+    ])
+    expect(runtime).not.toContain('pg/array.js')
   })
 })
 

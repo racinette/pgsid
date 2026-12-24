@@ -3,12 +3,6 @@ import type * as _PgsidPg from "@pgsid/runtime/pg";
 export type GetViewParams = readonly [
 ];
 export type GetViewRow = {
-    "matrix": (_PgsidPg.Int4 | null)[][];
-    "flexible": {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    };
+    "matrix": _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "flexible": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
 };

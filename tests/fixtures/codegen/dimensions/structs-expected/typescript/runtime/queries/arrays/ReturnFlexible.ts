@@ -2,10 +2,11 @@
 import type { ReturnFlexibleParams, ReturnFlexibleRow } from "../../../types/queries/arrays/ReturnFlexible.js";
 export type { ReturnFlexibleParams, ReturnFlexibleRow } from "../../../types/queries/arrays/ReturnFlexible.js";
 import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidArrayCodec from "@pgsid/runtime/internal/array-codec";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const returnFlexibleSql = "UPDATE arrays SET flexible = $1 WHERE id = $2 RETURNING flexible;";
 export async function returnFlexible(db: pgsid.Connection, params: ReturnFlexibleParams): globalThis.Promise<pgsid.Result<ReturnFlexibleRow | undefined, pgsid.QueryError>> {
-    const input1 = _pgsidCodecs.encodeArray(params["flexible"], _pgsidCodecs.encodeInt4, ",", [1, 2], "flexible");
+    const input1 = _pgsidArrayCodec.encodeArray(params["flexible"], _pgsidCodecs.encodeInt4, [1, 2], "flexible", db.settings);
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const input2 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");
@@ -19,6 +20,6 @@ export async function returnFlexible(db: pgsid.Connection, params: ReturnFlexibl
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "flexible": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt4, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
+    const row = { "flexible": _pgsidArrayCodec.decodeArray(values[0], "int4", _pgsidCodecs.decodeInt4, [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
     return { ok: true, value: row as ReturnFlexibleRow };
 }

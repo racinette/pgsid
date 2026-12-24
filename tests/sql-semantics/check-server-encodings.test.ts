@@ -19,6 +19,7 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { evaluating } from './check-evaluations.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 const run = promisify(execFile)
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
@@ -173,7 +174,7 @@ it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
         const results = generated.evaluatePublicEncNotesChecks({
           t: value,
           n: value,
-          ts: ['ok', value],
+          ts: arrayOf(['ok', value]),
         }) as Evaluation[]
         for (const check of results) {
           const key = `${label} ${name} ${check.constraint}`

@@ -35,6 +35,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { publicSystemConstructors } from './public-value-constructors.js'
+import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
 
 it('decodes complete profile words before validating caller hints in public range, multirange and nested arrays', async () => {
   const pg = await PGlite.create(),
@@ -151,6 +152,21 @@ it('decodes complete profile words before validating caller hints in public rang
         lower: { value: lowerText, inclusive: true },
         upper: { value: upperText, inclusive: true },
       }
+      // Arrays of the row's lists, but for the lists of ranges that are multiranges.
+      const evaluate = (row: Record<string, unknown>) =>
+        generated[`evaluatePublicWordBatches${i}Checks`](
+          arraysOf(
+            {
+              ...row,
+              histories: Array.isArray(row['histories'])
+                ? row['histories'].map((item: unknown) =>
+                    Array.isArray(item) ? arrayOf(item) : item,
+                  )
+                : row['histories'],
+            },
+            { chosen_pack: 0 },
+          ),
+        )
       for (const bypass of [false, true]) {
         const row = {
           items: [chosen, null],
@@ -166,7 +182,7 @@ it('decodes complete profile words before validating caller hints in public rang
             `${p.name} ${JSON.stringify(row)}`,
             Object.fromEntries(
               (
-                generated[`evaluatePublicWordBatches${i}Checks`](row) as {
+                evaluate(row) as {
                   constraint: string
                   result: unknown
                 }[]
@@ -193,7 +209,7 @@ it('decodes complete profile words before validating caller hints in public rang
       ] as const)
         expect(
           () =>
-            generated[`evaluatePublicWordBatches${i}Checks`]({
+            evaluate({
               items: null,
               chosen: null,
               packs: null,
@@ -225,7 +241,7 @@ it('decodes complete profile words before validating caller hints in public rang
         ] as const)
           expect(
             () =>
-              generated[`evaluatePublicWordBatches${i}Checks`]({
+              evaluate({
                 items: null,
                 chosen: null,
                 packs: null,
@@ -240,7 +256,7 @@ it('decodes complete profile words before validating caller hints in public rang
       // converted yet leaves the whole array undecided instead.
       expectUndecidedOrRejected(
         () =>
-          generated[`evaluatePublicWordBatches${i}Checks`]({
+          evaluate({
             items: null,
             chosen: null,
             packs: [chosen],

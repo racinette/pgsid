@@ -11,6 +11,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { arrayOf, arraysOf, listedArraysOf } from '../support/typescript-arrays.js'
 
 const run = promisify(execFile)
 
@@ -391,7 +392,15 @@ describe('elements of a domain whose chain applies a type modifier', () => {
     for (const item of cases) {
       const expected = await server(item.text, item.table)
       const validation = checks[`validatePublic${typeName(item.table ?? 'coded')}Checks`]!(
-        numerics(item.row) as object,
+        arraysOf(
+          Object.fromEntries(
+            Object.entries(numerics(item.row) as object).map(([name, value]: [string, unknown]) => [
+              name,
+              name === 'grid' ? value : listedArraysOf(value),
+            ]),
+          ),
+          { grid: 2 },
+        ),
       )
       if (expected === null) {
         expect(validation, item.label).toEqual({ ok: true, value: undefined })
@@ -432,11 +441,11 @@ describe('elements of a domain whose chain applies a type modifier', () => {
     }
     for (const [params, text] of [
       [
-        { id: 1, codes: ['abcd'], stricts: null },
+        { id: 1, codes: arrayOf(['abcd']), stricts: null },
         { id: '1', codes: '{abcd}' },
       ],
       [
-        { id: -1, codes: ['ok'], stricts: ['ok'] },
+        { id: -1, codes: arrayOf(['ok']), stricts: arrayOf(['ok']) },
         { id: '-1', codes: '{ok}', stricts: '{ok}' },
       ],
     ] as const) {
@@ -490,13 +499,16 @@ describe('elements of a domain whose chain applies a type modifier', () => {
         'written',
       )
       sent = 0
-      const result = await insertWritten(queryable, {
-        id: params.id,
-        vs: params.vs ?? null,
-        ns: params.ns?.map((text) => numeric(text)) ?? null,
-        codes: params.codes ?? null,
-        s: params.s ?? null,
-      })
+      const result = await insertWritten(
+        queryable,
+        arraysOf({
+          id: params.id,
+          vs: params.vs ?? null,
+          ns: params.ns?.map((text) => numeric(text)) ?? null,
+          codes: params.codes ?? null,
+          s: params.s ?? null,
+        }),
+      )
       if (ok) {
         expect(expected, label).toBeNull()
         expect(sent, label).toBe(1)

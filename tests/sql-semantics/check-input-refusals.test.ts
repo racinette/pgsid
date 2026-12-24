@@ -16,6 +16,7 @@ import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 type Evaluation = {
   constraint: string
@@ -137,7 +138,7 @@ it('refuses text holding a NUL byte as the server does in every target, where th
         const results = generated.evaluatePublicNulTextChecks({
           t: value,
           n: value,
-          ts: ['ok', value],
+          ts: arrayOf(['ok', value]),
         }) as Evaluation[]
         for (const check of results) {
           typescript[`${label} ${name} ${check.constraint}`] = check.result

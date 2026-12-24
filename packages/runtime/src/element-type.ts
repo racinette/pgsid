@@ -1,0 +1,102 @@
+import type { ArrayElementCodec } from './array.js'
+import type { ArrayElement } from './evaluator/checkruntime/values.js'
+import type { Collation } from './pg/collation.js'
+import type { Result, SqlError } from './queryable.js'
+import type { ServerEncoding, Settings } from './settings.js'
+
+// What a container is told of the type of its elements: one constant for each type, which holds what a
+// container does with an element and loads nothing of another type.
+
+/**
+ * The type of a container's elements. `Given` is what a constructor takes for an element, such as a plain
+ * number for an int4, and `T` the element it holds.
+ */
+export interface ElementType<T, Given = T> extends Omit<ArrayElementCodec, 'read'> {
+  /** The type's identity and its family, as the evaluator names them. */
+  readonly identity: string
+  readonly family: number
+  /** The element of a value given for one, or the server's error refusing it. */
+  readonly check: (value: Given, settings: Settings) => Result<T, SqlError>
+  /** The element of a text, read as the type's own reader reads it. */
+  readonly parse: (text: string, settings: Settings) => Result<T, SqlError>
+  /** The server's error refusing a NULL element, where the type is a domain that has one. */
+  readonly checkNull?: (settings: Settings) => SqlError | undefined
+  /** Whether a constructor takes the element's own value as a list, which then nests nothing. */
+  readonly listed?: true
+  // The element's type, which tells the types of two elements apart at compile time.
+  readonly element?: T
+}
+
+/** The type of elements that have PostgreSQL's equality. */
+export interface EqualElementType<T, Given = T> extends ElementType<T, Given> {
+  /** The evaluator's form of an element. */
+  readonly wrap: (value: T) => ArrayElement
+  readonly equals: (left: T, right: T) => boolean
+  readonly key: (value: T) => string
+}
+
+/** The type of elements that have PostgreSQL's order too. */
+export interface OrderedElementType<T, Given = T> extends EqualElementType<T, Given> {
+  readonly compare: (left: T, right: T, collation: Collation | undefined) => number
+}
+
+/** A type of text, whose elements' encoding and collation their container carries. */
+export interface TextElementType<T extends string = string> extends OrderedElementType<T, string> {
+  readonly collated: true
+  /** The collation the type's values have where none is given. */
+  readonly collation: Collation
+}
+
+/** What a container of text carries. */
+export interface CarriedText {
+  readonly encoding: ServerEncoding
+  readonly collation: Collation
+}
+
+/** The methods a value's class has where its type has the operators. */
+interface Equal<T> {
+  equals(other: T): boolean
+  key(): string
+}
+interface Ordered<T> extends Equal<T> {
+  compare(other: T): number
+}
+
+type Parts<T> = Pick<ElementType<T>, 'identity' | 'family' | 'parse'> &
+  Partial<Pick<ElementType<T>, 'delimiter' | 'session' | 'print'>> & {
+    readonly type: string
+    readonly is: (value: unknown) => boolean
+  }
+
+type EqualParts<T> = Parts<T> & Pick<EqualElementType<T>, 'wrap'>
+
+/** The element type of a class whose values are valid as they are. */
+export const valueElementType = <T>({ is, ...parts }: Parts<T>): ElementType<T> => ({
+  delimiter: ',',
+  session: false,
+  ...parts,
+  check: (value) => {
+    if (!is(value))
+      throw new TypeError('An element of ' + parts.type + '[] is a value of that type')
+    return { ok: true, value }
+  },
+})
+
+/** The same of a class whose values are equal by its method. */
+export const equalElementType = <T extends Equal<T>>({
+  wrap,
+  ...parts
+}: EqualParts<T>): EqualElementType<T> => ({
+  ...valueElementType(parts),
+  wrap,
+  equals: (left, right) => left.equals(right),
+  key: (value) => value.key(),
+})
+
+/** The same of a class whose values its method orders. */
+export const orderedElementType = <T extends Ordered<T>>(
+  parts: EqualParts<T>,
+): OrderedElementType<T> => ({
+  ...equalElementType(parts),
+  compare: (left, right) => left.compare(right),
+})

@@ -141,6 +141,12 @@ export const typescriptSettingReaders = (
   }
 }
 
+/**
+ * In a checks module, the settings of the function that names it, or undefined where it takes none, which
+ * `withSettingsParameter` puts in its place.
+ */
+export const heldSettings = 'checkRustHeldSettings'
+
 /** The readers of a checks module, whose functions `withSettingsParameter` gives the settings. */
 export const checksSettingReaders = typescriptSettingReaders(
   () => factory.createIdentifier(parameterName),
@@ -221,11 +227,12 @@ export function withSettingsParameter(
   }
   const takes = (name: string): boolean =>
     functions.has(name) && (reads.get(name)!.size > 0 || always?.(name) === true)
-  if (![...functions.keys()].some(takes))
-    return { imports: [], statements: [...statements], settings: new Map() }
   const settings = () => factory.createIdentifier(parameterName)
   let context!: ts.TransformationContext
+  let taking = false
   const visit = (node: ts.Node): ts.Node => {
+    if (ts.isIdentifier(node) && node.text === heldSettings)
+      return taking ? settings() : factory.createIdentifier('undefined')
     if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
@@ -277,8 +284,21 @@ export function withSettingsParameter(
           if (!ts.isFunctionDeclaration(statement) || !statement.name || !statement.body)
             return statement
           const name = statement.name.text
+          taking = takes(name)
           const body = ts.visitNode(statement.body, visit) as ts.Block
-          if (!takes(name)) return statement
+          if (!taking)
+            return body === statement.body
+              ? statement
+              : factory.updateFunctionDeclaration(
+                  statement,
+                  statement.modifiers,
+                  statement.asteriskToken,
+                  statement.name,
+                  statement.typeParameters,
+                  statement.parameters,
+                  statement.type,
+                  body,
+                )
           return factory.updateFunctionDeclaration(
             statement,
             statement.modifiers,
@@ -307,7 +327,7 @@ export function withSettingsParameter(
   const namespace = [...reads.values()].some((names) => names.size > 0)
   return {
     imports: [
-      typescriptSettingsImport(),
+      ...([...functions.keys()].some(takes) ? [typescriptSettingsImport()] : []),
       ...(namespace
         ? [
             factory.createImportDeclaration(

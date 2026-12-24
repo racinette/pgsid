@@ -19,6 +19,7 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { evaluated, evaluating } from './check-evaluations.js'
 import { publicSystemConstructors } from './public-value-constructors.js'
+import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
 
 const run = promisify(execFile)
 
@@ -157,9 +158,12 @@ it('tells an unsupported read from one the database decides in TypeScript', asyn
   const generated = evaluating(await typescriptChecks())
   const evaluate = (row: object) =>
     Object.fromEntries(
-      (generated.evaluatePublicKindsChecks(row) as { constraint: string; result: unknown }[]).map(
-        (item) => [item.constraint, item.result],
-      ),
+      (
+        generated.evaluatePublicKindsChecks(arraysOf(row)) as {
+          constraint: string
+          result: unknown
+        }[]
+      ).map((item) => [item.constraint, item.result]),
     )
   expect(evaluate({ codes: ['ab'], moods: ['calm'], n: 1 })).toEqual({
     codes_present: unsupported,
@@ -200,7 +204,7 @@ void failures
         item.result,
       ]),
     )
-  expect(results('evaluatePublicKindsChecks', { moods: ['calm'] }).n_positive).toEqual({
+  expect(results('evaluatePublicKindsChecks', { moods: arrayOf(['calm']) }).n_positive).toEqual({
     ok: false,
     error: omitted,
   })
@@ -833,7 +837,7 @@ it.skipIf(!cargoAvailable)(
     const typescript = (evaluate: string) =>
       rows.map((row) =>
         (
-          evaluated(generated[evaluate](row)) as {
+          evaluated(generated[evaluate](arraysOf(row))) as {
             owner: string
             constraint: string
             result: ShownResult

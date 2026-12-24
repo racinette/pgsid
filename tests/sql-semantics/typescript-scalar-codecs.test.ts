@@ -11,6 +11,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { publicValueConstructors, type PublicJson } from './public-value-constructors.js'
+import { arraysOf, listsOf } from '../support/typescript-arrays.js'
 
 const schema = `CREATE TABLE shapes (
   id integer PRIMARY KEY, spot point, edge line, piece lseg, frame box, route path, area polygon,
@@ -49,7 +50,7 @@ const opaque = [
 ] as const
 const named = (row: Record<string, unknown>) => ({
   ...row,
-  spots: (row['spots'] as (object | null)[]).map((spot) => spot && String(spot)),
+  spots: (listsOf(row['spots']) as (object | null)[]).map((spot) => spot && String(spot)),
   ...Object.fromEntries(
     opaque.map((name) => {
       const value = row[name] as object | null
@@ -222,7 +223,7 @@ export async function usage() {
     const sent = rows()
     await db.exec('BEGIN')
     try {
-      for (const row of sent) await runtime['insertShape']!(queryable, row)
+      for (const row of sent) await runtime['insertShape']!(queryable, arraysOf(row))
       const texts: (string | null)[] = []
       for (const { document, ...row } of sent) {
         const { document: read, ...rest } = (await runtime['getShape']!(queryable, {
@@ -277,7 +278,11 @@ export async function usage() {
       ['search', made.tsvector('cat')],
     ] as const)
       await expect(
-        runtime['insertShape']!(queryable, { ...rows()[1], id: 9, [column]: value }),
+        runtime['insertShape']!(queryable, {
+          ...arraysOf(rows()[1]!),
+          id: 9,
+          [column]: value,
+        }),
       ).rejects.toThrow(new RegExp(`Parameter ${column} holds a malformed`, 'u'))
   })
 })

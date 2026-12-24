@@ -4,22 +4,10 @@ export type GetArraysParams = {
     "id": _PgsidPg.Int4 | _PgsidPg.Typed<"int4", _PgsidPg.Int4> | null | _PgsidPg.Typed<"int4", null>;
 };
 export type GetArraysRow = {
-    "ordinary": (_PgsidPg.Int4 | null)[];
-    "matrix": (_PgsidPg.Int4 | null)[][];
-    "cube": (_PgsidPg.Int4 | null)[][][] | null;
-    "flexible": {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    };
-    "optional_flexible": {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    } | null;
-    "owners": (import("../../schema/public/domains.js").UserId | null)[][];
+    "ordinary": _PgsidPg.PgArray<_PgsidPg.Int4, 1>;
+    "matrix": _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "cube": _PgsidPg.PgArray<_PgsidPg.Int4, 3> | null;
+    "flexible": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "optional_flexible": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2> | null;
+    "owners": _PgsidPg.PgArray<import("../../schema/public/domains.js").UserId, 2>;
 };

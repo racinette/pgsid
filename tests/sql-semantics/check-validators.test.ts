@@ -9,6 +9,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { evaluating } from './check-evaluations.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // Names that sort against declaration order: the server checks a table's CHECKs by name and a
 // domain's base domain first, after the columns' domains in column order. An XPath number's text
@@ -288,14 +289,16 @@ describe('generated CHECK validators', () => {
         .map(({ constraint, result }) => [constraint, result.error!.kind]),
     )
     expect(undecided).toEqual({ x_half: 'database', d_divisor: 'sql' })
-    expect(checks.evaluatePublicCodedChecks({ codes: ['ab'] })).toMatchObject([
+    expect(checks.evaluatePublicCodedChecks({ codes: arrayOf(['ab']) })).toMatchObject([
       {
         constraint: 'x_codes',
         read: 'codes',
         result: { ok: false, error: { kind: 'unsupported' } },
       },
     ])
-    expect(checks.validatePublicLedgerChecks({ ...complete, codes: ['ab'], amount: -3 })).toEqual({
+    expect(
+      checks.validatePublicLedgerChecks({ ...complete, codes: arrayOf(['ab']), amount: -3 }),
+    ).toEqual({
       ok: false,
       error: {
         kind: 'violation',

@@ -27,6 +27,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 const input = (value: string | number | boolean | null) =>
   value === null ? { kind: 'Null' as const } : { kind: 'Value' as const, value }
@@ -259,7 +260,7 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
       evaluate = (row: unknown) =>
         Object.fromEntries(
           (
-            generated.evaluatePublicBundlesChecks(row) as {
+            generated.evaluatePublicBundlesChecks(listedArraysOf(row)) as {
               constraint: string
               result: CheckResult
             }[]

@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { acceptedNumeric } from './query-results.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // zod v4 schemas of table shapes: fields accept what the generated queries send, and CHECKs
 // apply as a refinement on whichever shape the caller picks.
@@ -116,7 +117,7 @@ sql:
     kind: 'paid',
     paid_at: date('2024-01-01'),
     amount: numeric('12.50'),
-    tags: ['a', null],
+    tags: arrayOf(['a', null]),
     tier: 'gold',
     score: 3,
   }
@@ -155,7 +156,8 @@ describe('zod v4 table schemas', () => {
       ['paid_at', '2024/01/01'],
       // A date is taken only as the date module's value, not as its text.
       ['paid_at', '2024-01-01'],
-      ['tags', [['nested']]],
+      ['tags', ['a']],
+      ['tags', arrayOf([['nested']], 2)],
       ['tier', 'bronze'],
       ['score', 0],
       ['total', 1],
@@ -188,11 +190,9 @@ describe('zod v4 table schemas', () => {
           `INSERT INTO payments (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')})`,
           columns.map((key) => {
             const value = (row as Record<string, unknown>)[key]
-            return Array.isArray(value)
-              ? `{${value.map((item) => item ?? 'NULL').join(',')}}`
-              : key === 'amount' || (key === 'paid_at' && value !== null)
-                ? String(value)
-                : value
+            return key === 'tags' || key === 'amount' || (key === 'paid_at' && value !== null)
+              ? String(value)
+              : value
           }),
         ),
       ).rejects.toThrow(

@@ -52,7 +52,7 @@ describe('array dimensions', () => {
     },
   )
 
-  it('wraps only the nullable SQL element, and has no TypeScript element type mappings', () => {
+  it('types an array by each count declared, and has no TypeScript element type mappings', () => {
     const type = resolveTypescriptPgType(
       'integer[]',
       config,
@@ -61,15 +61,14 @@ describe('array dimensions', () => {
       undefined,
       [1, 2],
     ).type
-    // Several counts are told apart by the count, since nesting cannot tell a dimension from a list.
     expect(printNode(type).replace(/\s+/gu, ' ')).toBe(
-      '{ readonly dimensions: 1; readonly elements: (_PgsidPg.Int4 | null)[]; } | { readonly dimensions: 2; readonly elements: (_PgsidPg.Int4 | null)[][]; }',
+      '_PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>',
     )
     expect(
       printNode(
         resolveTypescriptPgType('integer[]', config, undefined, undefined, undefined, 2).type,
       ),
-    ).toBe('(_PgsidPg.Int4 | null)[][]')
+    ).toBe('_PgsidPg.PgArray<_PgsidPg.Int4, 2>')
     // TypeScript owns every value representation, so an element can no longer be remapped.
     expect(() =>
       parseConfigString(

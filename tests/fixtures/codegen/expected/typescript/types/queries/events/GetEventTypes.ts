@@ -7,6 +7,6 @@ export type GetEventTypesRow = {
     "id": import("../../schema/public/domains.js").EventId;
     "default_id": import("../../schema/public/domains.js").DefaultEventId | null;
     "state": import("../../schema/public/enums.js").EventState;
-    "states": (import("../../schema/public/enums.js").EventState | null)[] | null;
-    "numbers": (_PgsidPg.Int4 | null)[];
+    "states": _PgsidPg.PgArray<import("../../schema/public/enums.js").EventState, 1> | null;
+    "numbers": _PgsidPg.PgArray<_PgsidPg.Int4, 1>;
 };

@@ -19,6 +19,7 @@ import {
   typescriptSettings,
   type ServerSettings,
 } from '../support/expression-settings.js'
+import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
 
 // Every expression is generated twice: as an expression function the generated code evaluates,
 // and as a query PostgreSQL answers. Both return the same public value through the same codecs,
@@ -334,7 +335,15 @@ const actual = (name: string, args: unknown[]): string => {
 }
 
 describe('expression functions in TypeScript', () => {
-  const cases = (): [string, unknown[]][] => [
+  // An argument's lists are the arrays it is given.
+  const cases = (): [string, unknown[]][] =>
+    listed().map(([name, args]) => [
+      name,
+      args.map((arg) =>
+        arg !== null && typeof arg === 'object' ? arraysOf(arg, { grid: 2 }) : arg,
+      ),
+    ])
+  const listed = (): [string, unknown[]][] => [
     ['Discounted', [{ price: numeric('100'), rate: numeric('0.15') }]],
     ['Discounted', [{ price: numeric('19.99'), rate: null }]],
     ['Rounded', [{ amount: numeric('2.675'), places: 2 }]],
@@ -488,8 +497,8 @@ describe('expression functions in TypeScript', () => {
       ],
     ],
     ['Extended', [{ grid: [[1, 2, 3]] }]],
-    ['Either', [{ items: { dimensions: 1, elements: [1, 2] } }]],
-    ['Either', [{ items: { dimensions: 2, elements: [[1], [2]] } }]],
+    ['Either', [{ items: arrayOf([1, 2]) }]],
+    ['Either', [{ items: arrayOf([[1], [2]], 2) }]],
     ['Ranged', [{ n: 3, m: 5 }]],
     ['Ranged', [{ n: 7, m: 5 }]],
     ['Ranged', [{ n: 3, m: null }]],
@@ -735,8 +744,8 @@ void numeric
   })
   it('drops sort keys pinned by a WHERE equality as PostgreSQL does', async () => {
     // With x = 1 in WHERE, PostgreSQL marks ORDER BY x redundant and stops at the first row.
-    expect(actual('Pinned', [{ items: [1, 0] }])).toEqual(
-      await expected('Pinned', [{ items: [1, 0] }]),
+    expect(actual('Pinned', [{ items: arrayOf([1, 0]) }])).toEqual(
+      await expected('Pinned', [{ items: arrayOf([1, 0]) }]),
     )
   })
   it('throws for a value the evaluator does not compute, saying so', async () => {
@@ -789,8 +798,8 @@ void numeric
   })
   it('keeps the first row when a WHERE equality makes DISTINCT constant', async () => {
     // With x = 1 in WHERE, PostgreSQL's planner proves DISTINCT x constant and stops at the first row.
-    expect(actual('Equated', [{ items: [1, 0] }])).toEqual(
-      await expected('Equated', [{ items: [1, 0] }]),
+    expect(actual('Equated', [{ items: arrayOf([1, 0]) }])).toEqual(
+      await expected('Equated', [{ items: arrayOf([1, 0]) }]),
     )
   })
 })

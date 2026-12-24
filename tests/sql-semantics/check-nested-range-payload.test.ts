@@ -35,6 +35,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('injects compiled nested range contexts before public ownership validation without retaining deployment enum OIDs', async () => {
   const pg = await PGlite.create(),
@@ -159,15 +160,14 @@ it('injects compiled nested range contexts before public ownership validation wi
     const map = (row: unknown): Record<string, Result> =>
       Object.fromEntries(
         (
-          generated.evaluatePublicArrayPayloadsChecks(row) as {
+          generated.evaluatePublicArrayPayloadsChecks(listedArraysOf(row, ['m'])) as {
             constraint: string
             result: Result
           }[]
         ).map((c) => [c.constraint, c.result]),
       )
     // Public bounds are ranges of labels, so the compiled definitions decide every comparison and
-    // nothing in the value can name another. A public array always starts at 1, and an array of
-    // the array domain cannot nest its elements in a public value: nested lists are dimensions.
+    // nothing in the value can name another. Arrays are written as lists here.
     const span = (lower: unknown, upper: unknown, upperInclusive = true) => ({
       empty: false,
       lower: lower === null ? null : { value: lower, inclusive: true },

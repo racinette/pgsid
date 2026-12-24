@@ -4,5 +4,5 @@ export type GetEventStatesParams = {
     "id": _PgsidPg.Int8 | _PgsidPg.Typed<"int8", _PgsidPg.Int8> | null | _PgsidPg.Typed<"int8", null>;
 };
 export type GetEventStatesRow = {
-    "states": (import("../../schema/public/enums.js").EventState | null)[] | null;
+    "states": _PgsidPg.PgArray<import("../../schema/public/enums.js").EventState, 1> | null;
 };

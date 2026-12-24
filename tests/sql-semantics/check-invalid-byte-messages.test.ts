@@ -21,6 +21,7 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { publicSystemConstructors } from './public-value-constructors.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // Each column reads text through textrecv, as a parameter sent in binary is read: on its own, as
 // an array's element and as a record's field.
@@ -180,7 +181,7 @@ it('gives the server message for a refused text in TypeScript', async () => {
       t: text,
       n: text,
       r: refcursor(text),
-      ts: ['ok', text],
+      ts: arrayOf(['ok', text]),
       p: { n: 1, t: text },
       j: null,
     }) as {

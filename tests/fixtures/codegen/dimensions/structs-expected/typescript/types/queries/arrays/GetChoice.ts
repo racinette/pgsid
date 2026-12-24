@@ -3,11 +3,5 @@ import type * as _PgsidPg from "@pgsid/runtime/pg";
 export type GetChoiceParams = readonly [
 ];
 export type GetChoiceRow = {
-    "mixed": {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    };
+    "mixed": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
 };

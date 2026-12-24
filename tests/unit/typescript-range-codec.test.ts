@@ -20,8 +20,8 @@ afterAll(async () => {
   await pg.close()
 })
 
-// The catalog names an array subtype by its internal name (pg_catalog._int4); its bounds are lists.
-it('reads the bounds of a range over an array as lists', () => {
+// The catalog names an array subtype by its internal name (pg_catalog._int4); its bounds are arrays.
+it('reads the bounds of a range over an array as arrays', () => {
   for (const type of ['public.int_span', 'public.int_span_multirange', 'public.ints_span']) {
     const codec = typescriptCodec(type, catalog)
     expect(codec.kind, type).not.toBe('scalar')
@@ -30,7 +30,7 @@ it('reads the bounds of a range over an array as lists', () => {
     )
   }
   expect(typescriptCodecType(typescriptCodec('public.int_span', catalog))).toContain(
-    'lower: { readonly value: (_PgsidPg.Int4 | null)[]; readonly inclusive: boolean } | null',
+    'lower: { readonly value: _PgsidPg.PgArray<_PgsidPg.Int4, 1>; readonly inclusive: boolean } | null',
   )
 })
 
@@ -44,16 +44,10 @@ it('reads the bounds of a range over int2vector with its own codec', () => {
 })
 
 it('rejects text that is not array output rather than reading past its end', async () => {
-  const { decodeArray } = (await import(typescriptRuntimeModule('codecs'))) as {
-    decodeArray: (
-      value: string | null,
-      element: (item: string | null) => unknown,
-      delimiter: string,
-      dimensions: readonly number[],
-      setting: string,
-    ) => unknown
-  }
-  const read = (text: string) => decodeArray(text, (item) => item, ',', [1], 'test')
+  const { decodeArray } = (await import(
+    typescriptRuntimeModule('array-codec')
+  )) as typeof import('../../packages/runtime/src/array-codec.js')
+  const read = (text: string) => decodeArray(text, 'text', (item) => item, [1], 'test')!.toList()
   expect(read('{1,NULL,"a,b"}')).toEqual(['1', null, 'a,b'])
   expect(read('{}')).toEqual([])
   for (const text of ['1 3', '', '{1,2', '{"a', '{"a"x}', '[1:2]=1,2'])

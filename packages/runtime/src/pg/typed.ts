@@ -1,4 +1,4 @@
-import type { SqlError } from '../queryable.js'
+import type { Result, SqlError } from '../queryable.js'
 
 // A native type's brand is one property, valued with the SQL type's name, which no value holds: a
 // branded value is the primitive itself at run time. Its key is a name rather than a symbol, so that
@@ -56,3 +56,7 @@ export const typedResult = <Name extends string, V>(
   make: (value: V) => Typed<Name, V>,
 ): TypedResult<Name, V> =>
   'error' in read ? { ok: false, error: read.error } : { ok: true, value: make(read.value) }
+
+// The plain value of what a native type's constructor read, which a container holds for an element.
+export const plainResult = <V>(read: TypedResult<string, V>): Result<V, SqlError> =>
+  read.ok ? { ok: true, value: read.value.value } : read

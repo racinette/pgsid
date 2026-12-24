@@ -2,6 +2,7 @@
 import type { GetArraysParams, GetArraysRow } from "../../../types/queries/arrays/GetArrays.js";
 export type { GetArraysParams, GetArraysRow } from "../../../types/queries/arrays/GetArrays.js";
 import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidArrayCodec from "@pgsid/runtime/internal/array-codec";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getArraysSql = "SELECT ordinary, matrix, cube, flexible, optional_flexible, owners FROM arrays WHERE id = $1;";
 export async function getArrays(db: pgsid.Connection, params: GetArraysParams): globalThis.Promise<pgsid.Result<GetArraysRow | undefined, pgsid.QueryError>> {
@@ -21,6 +22,6 @@ export async function getArrays(db: pgsid.Connection, params: GetArraysParams): 
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "ordinary": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt4, ",", [1], "the default of one array dimension"), "matrix": _pgsidCodecs.decodeArray(values[1], _pgsidCodecs.decodeInt4, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "cube": _pgsidCodecs.decodeArray(values[2], _pgsidCodecs.decodeInt4, ",", [3], "sql.codegen.typescript.mappings.column[\"public.arrays.cube\"].dimensions"), "flexible": _pgsidCodecs.decodeArray(values[3], _pgsidCodecs.decodeInt4, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions"), "optional_flexible": _pgsidCodecs.decodeArray(values[4], _pgsidCodecs.decodeInt4, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions"), "owners": _pgsidCodecs.decodeArray(values[5], _pgsidCodecs.decodeInt4, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.owners\"].dimensions") };
+    const row = { "ordinary": _pgsidArrayCodec.decodeArray(values[0], "int4", _pgsidCodecs.decodeInt4, [1], "the default of one array dimension"), "matrix": _pgsidArrayCodec.decodeArray(values[1], "int4", _pgsidCodecs.decodeInt4, [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "cube": _pgsidArrayCodec.decodeArray(values[2], "int4", _pgsidCodecs.decodeInt4, [3], "sql.codegen.typescript.mappings.column[\"public.arrays.cube\"].dimensions"), "flexible": _pgsidArrayCodec.decodeArray(values[3], "int4", _pgsidCodecs.decodeInt4, [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions"), "optional_flexible": _pgsidArrayCodec.decodeArray(values[4], "int4", _pgsidCodecs.decodeInt4, [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions"), "owners": _pgsidArrayCodec.decodeArray(values[5], "public.user_id", _pgsidCodecs.decodeInt4, [2], "sql.codegen.typescript.mappings.column[\"public.arrays.owners\"].dimensions") };
     return { ok: true, value: row as GetArraysRow };
 }

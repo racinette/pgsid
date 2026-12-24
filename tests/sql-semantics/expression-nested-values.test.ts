@@ -17,6 +17,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { listsOf } from '../support/typescript-arrays.js'
 
 const run = promisify(execFile)
 
@@ -175,9 +176,9 @@ it('reads the NULLs inside a returned value in TypeScript, as the server answers
       lower(name)
     ] as (db: unknown, params: object) => Promise<{ ok: boolean; value?: { value: unknown } }>
     const answer = await query(queryable, params[name]!)
-    expect(answer, name).toEqual({ ok: true, value: { value: answers[name] } })
+    expect(listsOf(answer), name).toEqual({ ok: true, value: { value: answers[name] } })
     const given = name === 'Moods' ? [known, params[name]!] : [params[name]!]
-    expect(expression(...given), name).toEqual({ ok: true, value: answers[name] })
+    expect(listsOf(expression(...given)), name).toEqual({ ok: true, value: answers[name] })
   }
   for (const [name, { text }] of Object.entries(typedNulls)) {
     const expression = (
@@ -190,22 +191,26 @@ it('reads the NULLs inside a returned value in TypeScript, as the server answers
       const answer = await query(queryable, { n, v: text })
       expect(answer.ok, name).toBe(true)
       expect(answer.value!.value === null, name).toBe(n === 0)
-      expect(expression(known, { n, v: text }), name).toEqual({
+      expect(listsOf(expression(known, { n, v: text })), name).toEqual({
         ok: true,
-        value: answer.value!.value,
+        value: listsOf(answer.value!.value),
       })
     }
   }
   await writeFile(
     join(root, 'usage.ts'),
-    `import type { HeldValue } from './generated/expressions/types/values/Held.js'
+    `import * as pg from '@pgsid/runtime/pg'
+import type { HeldValue } from './generated/expressions/types/values/Held.js'
 import type { ListedValue } from './generated/expressions/types/values/Listed.js'
 import type { MoodsValue } from './generated/expressions/types/values/Moods.js'
 import type { PairsValue } from './generated/expressions/types/values/Pairs.js'
-const held: HeldValue = { pairs: [{ left_side: null, right_side: null }, null], moods: [null] }
-const listed: ListedValue = [null]
-const moods: MoodsValue = [null]
-const pairs: PairsValue = [null]
+type Pair = { left_side: pg.Int4 | null; right_side: string | null }
+const pair = pg.compositeType<Pair>('pair', () => ({ left_side: pg.int4Type, right_side: pg.textType }))
+const mood = pg.enumType('mood', ['calm', 'loud'])
+const moods: MoodsValue = pg.must(pg.array(mood, [null]))
+const pairs: PairsValue = pg.must(pg.array(pair, [{ left_side: null, right_side: null }, null]))
+const held: HeldValue = { pairs, moods }
+const listed: ListedValue = pg.must(pg.array(pg.int4Type, [null]))
 void [held, listed, moods, pairs]
 `,
   )

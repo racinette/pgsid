@@ -18,6 +18,7 @@ import {
   typescriptSettings,
   type ServerSettings,
 } from '../support/expression-settings.js'
+import { arrayOf, listsOf } from '../support/typescript-arrays.js'
 
 // An expression function's dates, timestamps, instants and intervals are handed across as the values they are:
 // each target answers what the server computes with no setting given, where none decides the
@@ -264,7 +265,7 @@ it('answers in TypeScript with the values as they are', async () => {
       calls['Due']!(settings, { at: near }),
       calls['Bounded']!(settings, { at: near }),
       calls['Several']!(settings, { a: later, b: earlier }),
-      calls['Days']!(settings, { days: [date, null, pg.dateInfinity] }),
+      calls['Days']!(settings, { days: arrayOf([date, null, pg.dateInfinity]) }),
       calls['Period']!(settings, { a: near, b: later }),
       calls['Periods']!(settings, { spans: [bounds(earlier, near)] }),
       calls['Visited']!(settings, { day: date, local: reading, at: near, note: 'noted' }),
@@ -273,13 +274,13 @@ it('answers in TypeScript with the values as they are', async () => {
       { ok: true, value: calls['Lasting']!(settings, { span: pg.intervalInfinity }) } as const,
       calls['Longer']!(settings, { span: lasting }),
       calls['Brief']!(settings, { span: lasting }),
-      calls['Lengths']!(settings, { spans: [lasting, null, pg.intervalNegInfinity] }),
+      calls['Lengths']!(settings, { spans: arrayOf([lasting, null, pg.intervalNegInfinity]) }),
       calls['Stayed']!(settings, { span: lasting, note: 'noted' }),
       calls['Reread']!(settings, { text: `${span},P1M` }),
     ]
-    expect(results.map((result) => (result.ok ? shown(result.value) : result.error))).toEqual(
-      answers,
-    )
+    expect(
+      results.map((result) => (result.ok ? shown(listsOf(result.value)) : result.error)),
+    ).toEqual(answers)
     expect(calls['Same']!(settings, { at: null })).toEqual({ ok: true, value: null })
     expect(calls['Bounded']!(settings, { at: instant(beyond) })).toMatchObject({
       ok: false,
@@ -368,7 +369,7 @@ it('answers in TypeScript with the values as they are', async () => {
       ['Longer', { span: lasting }],
     ] as const)
       expect(passed(name, params), name).toEqual([0, 0, 0])
-    const [encoded, padded, read] = passed('Days', { days: [date] })
+    const [encoded, padded, read] = passed('Days', { days: arrayOf([date]) })
     expect(encoded).toBeGreaterThan(0)
     expect(padded).toBeGreaterThan(0)
     expect(read).toBeGreaterThan(0)

@@ -4,7 +4,8 @@ import type { JsonSchemaAlternative, JsonSchemaLineage } from '../shared/json-sc
 import { createTypescriptJsonSchemaGraphs } from './jsonschemas.js'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
-import { interpretValueLineage } from '../../query/value-lineage.js'
+import { interpretValueLineage, type ValueLineage } from '../../query/value-lineage.js'
+import { columnCollation, type ColumnCollation } from '../shared/column-collations.js'
 import {
   planArrayDimensionInputs,
   assertDeclaredDimensionTargets,
@@ -77,7 +78,11 @@ import {
   typeName,
   type TypescriptTypeContext,
 } from './type-mapping.js'
-import { resolveTypescriptValueType, type ResolvedTypescriptValueType } from './value-type.js'
+import {
+  directColumn,
+  resolveTypescriptValueType,
+  type ResolvedTypescriptValueType,
+} from './value-type.js'
 
 export type TypescriptQueryDiagnosticCode =
   | 'duplicate-output-name'
@@ -616,22 +621,25 @@ const renderQuery = (
   const outputLineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
   const outputCodecs = outputNames.map((name, index) => ({
     name,
-    codec: typescriptArrayDimensions(
-      typescriptCodec(outputTypes?.[index] ?? 'text', options.catalog),
-      entryDimensions(
-        definition,
-        { column: name },
-        outputTypes?.[index],
-        outputLineage?.[index],
-        dimensionMappings,
-      )?.dimensions,
-      entryDimensionsSetting(
-        definition,
-        { column: name },
-        outputLineage?.[index],
-        'typescript',
-        dimensionMappings,
+    codec: collatedArray(
+      typescriptArrayDimensions(
+        typescriptCodec(outputTypes?.[index] ?? 'text', options.catalog),
+        entryDimensions(
+          definition,
+          { column: name },
+          outputTypes?.[index],
+          outputLineage?.[index],
+          dimensionMappings,
+        )?.dimensions,
+        entryDimensionsSetting(
+          definition,
+          { column: name },
+          outputLineage?.[index],
+          'typescript',
+          dimensionMappings,
+        ),
       ),
+      columnCollationOf(outputLineage?.[index], options.catalog),
     ),
   }))
   if (options.emitRuntime !== false)
@@ -1150,40 +1158,13 @@ const positionalTypes = (
   return Array.from({ length }, () => 'unknown')
 }
 
-// A query only reads the arrays it is given, so a parameter accepts a readonly one.
-const readonlyArrays = (type: ts.TypeNode): ts.TypeNode => {
-  if (ts.isArrayTypeNode(type))
-    return factory.createTypeOperatorNode(
-      ts.SyntaxKind.ReadonlyKeyword,
-      factory.createArrayTypeNode(readonlyArrays(type.elementType)),
-    )
-  if (ts.isParenthesizedTypeNode(type))
-    return factory.createParenthesizedType(readonlyArrays(type.type))
-  if (ts.isUnionTypeNode(type)) return factory.createUnionTypeNode(type.types.map(readonlyArrays))
-  if (ts.isTypeLiteralNode(type))
-    return factory.createTypeLiteralNode(
-      type.members.map((member) =>
-        ts.isPropertySignature(member) && member.type
-          ? factory.createPropertySignature(
-              member.modifiers,
-              member.name,
-              member.questionToken,
-              readonlyArrays(member.type),
-            )
-          : member,
-      ),
-    )
-  return type
-}
-
 const renderParams = (
   queryName: string,
   analysis: QueryAnalysisItem,
-  written: readonly ts.TypeNode[],
+  types: readonly ts.TypeNode[],
   bases: readonly ts.TypeNode[],
   caseGroups: NonNullable<QueryAnalysisItem['contract']['outputCases']>['groups'],
 ): ts.TypeAliasDeclaration => {
-  const types = written.map(readonlyArrays)
   const named = analysis.query.definition.parameters
   let flat: ts.TypeNode
   let groups: ts.TypeNode[]
@@ -2376,6 +2357,30 @@ const codecFunction = (
   )
 }
 
+// The collation of an output that is a column, and nothing for any other.
+const columnCollationOf = (
+  value: ValueLineage | undefined,
+  catalog: CatalogSnapshot | undefined,
+): ColumnCollation | null => {
+  const column = value && directColumn(value)
+  if (!column || !catalog) return null
+  const info = [...catalog.tables, ...catalog.views, ...catalog.materializedViews]
+    .find((item) => item.schema === column.schema && item.name === column.relation)
+    ?.columns.find((item) => item.name === column.column)
+  return info ? columnCollation(info, catalog) : null
+}
+
+const collatedArray = (
+  codec: TypescriptCodec,
+  collation: ColumnCollation | null,
+): TypescriptCodec =>
+  codec.kind === 'array' && codec.text && collation ? { ...codec, collation } : codec
+
+const dimensionCounts = (dimensions: readonly number[]): ts.Expression =>
+  factory.createArrayLiteralExpression(
+    dimensions.map((count) => factory.createNumericLiteral(count)),
+  )
+
 const codecArguments = (
   codec: TypescriptCodec,
   direction: 'decode' | 'encode',
@@ -2397,15 +2402,7 @@ const codecArguments = (
         ]
       : [
           codecFunction(codec.element, direction, settings, carried),
-          ...(codec.kind === 'array'
-            ? [
-                factory.createStringLiteral(codec.delimiter),
-                factory.createArrayLiteralExpression(
-                  codec.dimensions.map((depth) => factory.createNumericLiteral(depth)),
-                ),
-                ...(direction === 'decode' ? [factory.createStringLiteral(codec.setting)] : []),
-              ]
-            : []),
+          ...(codec.kind === 'array' ? [dimensionCounts(codec.dimensions)] : []),
         ]
 
 // Whether a parameter or an output of the query holds money, alone or in a type built from it.
@@ -2448,6 +2445,7 @@ export const decodeExpression = (
   settings?: () => ts.Expression,
   carried: (() => ts.Expression) | undefined = settings,
 ): ts.Expression => {
+  if (codec.kind === 'array') return decodeArrayExpression(codec, value, settings, carried)
   const style = settings && codecStyle(codec)
   return factory.createCallExpression(
     factory.createIdentifier(codecName(codec, 'decode')),
@@ -2465,6 +2463,91 @@ export const decodeExpression = (
   )
 }
 
+// The printer of an element whose value has no text of its own.
+const elementPrinter = (element: TypescriptCodec): string | undefined => {
+  switch (element.kind) {
+    case 'scalar':
+      return element.name === 'Float'
+        ? 'printFloat8'
+        : element.name === 'Float4'
+          ? 'printFloat4'
+          : undefined
+    case 'composite':
+      return 'printComposite'
+    case 'range':
+      return 'printRange'
+    case 'multirange':
+      return 'printMultirange'
+    case 'array':
+      return undefined
+  }
+}
+
+// How the array's elements are read where it is not as the text of a type no setting changes.
+const arrayReading = (
+  codec: Extract<TypescriptCodec, { kind: 'array' }>,
+  settings: (() => ts.Expression) | undefined,
+): ts.Expression[] => {
+  const { element } = codec
+  const print = elementPrinter(element)
+  const entries: ts.PropertyAssignment[] = [
+    ...(codec.delimiter === ','
+      ? []
+      : [
+          factory.createPropertyAssignment(
+            'delimiter',
+            factory.createStringLiteral(codec.delimiter),
+          ),
+        ]),
+    ...(readsStyle(element)
+      ? [
+          factory.createPropertyAssignment('session', factory.createTrue()),
+          ...(settings ? [factory.createPropertyAssignment('eager', factory.createTrue())] : []),
+        ]
+      : []),
+    ...(print ? [factory.createPropertyAssignment('print', factory.createIdentifier(print))] : []),
+  ]
+  return entries.length ? [factory.createObjectLiteralExpression(entries)] : []
+}
+
+const collationParts = (collation: ColumnCollation): ts.Expression => {
+  const { name, deterministic } =
+    typeof collation === 'string' ? { name: collation, deterministic: true } : collation
+  const boolean = (value: boolean) => (value ? factory.createTrue() : factory.createFalse())
+  return factory.createObjectLiteralExpression([
+    factory.createPropertyAssignment('name', factory.createStringLiteral(name)),
+    factory.createPropertyAssignment('isDefault', boolean(collation === 'default')),
+    factory.createPropertyAssignment('deterministic', boolean(deterministic)),
+  ])
+}
+
+// An array keeps the server's text, whose elements are read when one is asked for. One of text
+// carries its elements' encoding and collation.
+const decodeArrayExpression = (
+  codec: Extract<TypescriptCodec, { kind: 'array' }>,
+  value: ts.Expression,
+  settings: (() => ts.Expression) | undefined,
+  carried: (() => ts.Expression) | undefined,
+): ts.Expression => {
+  const shape = [dimensionCounts(codec.dimensions), factory.createStringLiteral(codec.setting)]
+  const type = factory.createStringLiteral(codec.type)
+  return codec.text
+    ? factory.createCallExpression(factory.createIdentifier('decodeTextArray'), undefined, [
+        value,
+        type,
+        ...shape,
+        ...(carried ? [carried()] : codec.collation ? [factory.createIdentifier('undefined')] : []),
+        ...(codec.collation ? [collationParts(codec.collation)] : []),
+      ])
+    : factory.createCallExpression(factory.createIdentifier('decodeArray'), undefined, [
+        value,
+        type,
+        codecFunction(codec.element, 'decode', settings, carried),
+        ...shape,
+        ...arrayReading(codec, settings),
+      ])
+}
+
 // Whether a codec's encoder may refuse a value its type allows.
 export const encodeRefuses = (codec: TypescriptCodec): boolean =>
   typescriptRuntimeHelperRefuses(codecName(codec, 'encode'))
@@ -2480,7 +2563,7 @@ export const encodeExpression = (
     value,
     ...codecArguments(codec, 'encode', settings),
     name,
-    ...(settings && writesStyle(codec) ? [settings()] : []),
+    ...(settings && (codec.kind === 'array' || writesStyle(codec)) ? [settings()] : []),
   ])
 
 const validatorStatements = (

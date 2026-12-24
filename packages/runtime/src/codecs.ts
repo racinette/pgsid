@@ -315,7 +315,13 @@ export function encodeComposite(
   name: string,
 ): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
-  if (typeof value !== 'object' || Array.isArray(value)) return encodeInvalid(name, 'composite')
+  // A list, an array or another value of the package is no object of fields.
+  if (
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    typeof Reflect.get(value, 'isIdentical') === 'function'
+  )
+    return encodeInvalid(name, 'composite')
   const parts: string[] = []
   for (const [field, element] of fields) {
     const text = element((value as Record<string, unknown>)[field], name)
@@ -463,105 +469,4 @@ export function decodedRow<Row>(read: () => Row): Result<Row, ConversionError> {
     if (error instanceof ConversionError) return { ok: false, error }
     throw error
   }
-}
-// An array has the dimension counts its type declares, never ones inferred from nesting: each
-// declared level is a list, and an element that is itself a list stays one element.
-export function arrayDimensionError(
-  depth: number,
-  dimensions: readonly number[],
-  setting: string,
-): never {
-  throw new Error(
-    'The server returned an array of ' +
-      depth +
-      ' dimensions where ' +
-      setting +
-      ' allows ' +
-      dimensions.join(' or '),
-  )
-}
-export function decodeArray(
-  value: string | null,
-  element: (item: string | null) => unknown,
-  delimiter: string,
-  dimensions: readonly number[],
-  setting: string,
-): unknown {
-  if (value === null) return null
-  // The server's array output; anything else means the codec does not fit the column.
-  const malformed = (): never => {
-    throw new TypeError('Malformed array text: ' + JSON.stringify(value))
-  }
-  let index = value.startsWith('[') ? value.indexOf('=') + 1 : 0
-  if (value[index] !== '{') malformed()
-  let depth = 0
-  while (value[index + depth] === '{') depth++
-  if (value[index + depth] === '}' && depth === 1) depth = 0
-  if (depth && !dimensions.includes(depth)) arrayDimensionError(depth, dimensions, setting)
-  const list = (): unknown[] => {
-    index++
-    const items: unknown[] = []
-    if (value[index] === '}') {
-      index++
-      return items
-    }
-    for (;;) {
-      if (value[index] === '{') items.push(list())
-      else if (value[index] === '"') {
-        let text = ''
-        for (index++; value[index] !== '"'; index++) {
-          if (index >= value.length) malformed()
-          text += value[index] === '\\' ? value[++index] : value[index]
-        }
-        index++
-        items.push(element(text))
-      } else {
-        const start = index
-        while (value[index] !== delimiter && value[index] !== '}')
-          if (++index > value.length) malformed()
-        const text = value.slice(start, index)
-        items.push(element(text === 'NULL' ? null : text))
-      }
-      if (value[index] !== delimiter && value[index] !== '}') malformed()
-      if (value[index++] === '}') return items
-    }
-  }
-  const elements = list()
-  return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements }
-}
-export function encodeArray(
-  value: unknown,
-  element: (item: unknown, name: string) => string | null | { readonly refused: string },
-  delimiter: string,
-  dimensions: readonly number[],
-  name: string,
-): string | null | { readonly refused: string } {
-  if (value === null || value === undefined) return null
-  let depth = dimensions[0]!
-  if (dimensions.length > 1) {
-    if (
-      !value ||
-      typeof value !== 'object' ||
-      !('dimensions' in value) ||
-      !('elements' in value) ||
-      typeof value.dimensions !== 'number' ||
-      !dimensions.includes(value.dimensions)
-    )
-      return encodeInvalid(name, 'array')
-    depth = value.dimensions
-    value = value.elements
-  }
-  const list = (items: unknown, level: number): string | { readonly refused: string } => {
-    if (!Array.isArray(items)) return encodeInvalid(name, 'array')
-    const parts: string[] = []
-    for (const item of items) {
-      const text = level > 1 ? list(item, level - 1) : item === null ? null : element(item, name)
-      if (text !== null && typeof text !== 'string') return text
-      parts.push(
-        level > 1 ? text! : text === null ? 'NULL' : '"' + text.replace(/[\\"]/gu, '\\$&') + '"',
-      )
-    }
-    return '{' + parts.join(delimiter) + '}'
-  }
-  return list(value, depth)
 }

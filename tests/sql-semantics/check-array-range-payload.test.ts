@@ -41,6 +41,7 @@ import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtu
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('injects compiled array-bound contexts before public range, multirange and recursive array validation in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -163,7 +164,7 @@ it('injects compiled array-bound contexts before public range, multirange and re
     const map = (row: unknown) =>
       Object.fromEntries(
         (
-          generated.evaluatePublicArrayPayloadsChecks(row) as {
+          generated.evaluatePublicArrayPayloadsChecks(listedArraysOf(row, ['m'])) as {
             constraint: string
             result: Result
           }[]

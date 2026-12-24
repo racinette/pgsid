@@ -25,6 +25,7 @@ import { domainElementType } from '../../src/sql-semantics/expressions.js'
 import { arrayIdentityPlan } from '../../src/codegen/shared/check-array-types.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { evaluating } from './check-evaluations.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('validates nested domain array identities and owned payloads in public Go and TypeScript inputs', async () => {
   const pg = await PGlite.create()
@@ -138,7 +139,11 @@ it('validates nested domain array identities and owned payloads in public Go and
     }
     type Result = CheckResult
     const evaluate = (groups: unknown, extra: Record<string, unknown> = {}) =>
-      generated.evaluatePublicNestedPlansChecks({ ...row, groups, ...extra }) as {
+      generated.evaluatePublicNestedPlansChecks({
+        ...row,
+        groups: listedArraysOf(groups),
+        ...extra,
+      }) as {
         constraint: string
         result: Result
       }[]
@@ -153,8 +158,8 @@ it('validates nested domain array identities and owned payloads in public Go and
       expect(result.result).toMatchObject({ ok: false, error: { kind: 'database' } })
     for (const result of evaluate(undefined, { bypass: true }))
       expect(result.result).toMatchObject({ ok: true, value: true })
-    // The column declares one dimension, so each element of the outer list is one group, itself a
-    // list, and the server reads each as quoted array text with the domain's check applied.
+    // Each element of the outer array is one group, itself an array, both written as lists here,
+    // and the server reads each as quoted array text with the domain's check applied.
     const mismatches: ReturnType<typeof differingChecks> = []
     for (const [groups, text, extra] of [
       [
@@ -328,8 +333,8 @@ it('validates nested domain array identities and owned payloads in public Go and
       kind: 'Array',
       value: cycle,
     } as unknown as (typeof cycle.elements)[number]
-    expect(() => evaluate(cycle)).toThrow(TypeError)
-    expect(() => evaluate({ kind: 'Value', value: cycle })).toThrow(TypeError)
+    expect(() => evaluate(null, { groups: cycle })).toThrow(TypeError)
+    expect(() => evaluate(null, { groups: { kind: 'Value', value: cycle } })).toThrow(TypeError)
     expect(storedOrRejected(() => stored(cycle))).toBeUndefined()
     await writeGoModule(root, 'nestedinput')
     await writeFile(

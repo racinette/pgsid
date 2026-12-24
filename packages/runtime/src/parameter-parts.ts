@@ -1,3 +1,5 @@
+import { arrayParts, PgArray } from './array.js'
+
 export type ParameterPartFailure =
   | {
       readonly kind: 'sql'
@@ -97,51 +99,12 @@ export function checkParameterParts(value: unknown, part: ParameterPart): Parame
     }
     case 'array': {
       if (value === null || value === undefined) return undefined
-      let depth = part.dimensions[0]!
-      let items: unknown = value
-      if (part.dimensions.length > 1) {
-        if (
-          !items ||
-          typeof items !== 'object' ||
-          !('dimensions' in items) ||
-          !('elements' in items) ||
-          typeof items.dimensions !== 'number'
-        )
-          return 'undecided'
-        depth = items.dimensions
-        items = items.elements
+      if (!(value instanceof PgArray)) return 'undecided'
+      for (const item of arrayParts(value).elements) {
+        const outcome = checkParameterParts(item, part.element)
+        if (outcome !== undefined && outcome !== 'undecided') return outcome
       }
-      if (!Array.isArray(items)) return 'undecided'
-      if (items.length === 0) return undefined
-      if (depth > 6) return 'undecided'
-      const lengths: number[] = []
-      const measure = (list: unknown, level: number): boolean => {
-        if (!Array.isArray(list)) return false
-        const at = depth - level
-        if (lengths.length === at) lengths.push(list.length)
-        else if (lengths[at] !== list.length) return false
-        if (level === 1) return list.length > 0
-        if (list.length === 0) return false
-        for (const sub of list) if (!measure(sub, level - 1)) return false
-        return true
-      }
-      if (!measure(items, depth)) return 'undecided'
-      let total = 1
-      for (const length of lengths) {
-        total *= length
-        if (total > 134217727) return 'undecided'
-      }
-      const walk = (list: readonly unknown[], level: number): ParameterPartOutcome => {
-        for (const item of list) {
-          const outcome =
-            level > 1
-              ? walk(item as readonly unknown[], level - 1)
-              : checkParameterParts(item, part.element)
-          if (outcome !== undefined && outcome !== 'undecided') return outcome
-        }
-        return undefined
-      }
-      return walk(items, depth)
+      return undefined
     }
     case 'record': {
       if (value === null || value === undefined) return undefined

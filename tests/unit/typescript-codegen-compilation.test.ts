@@ -298,8 +298,8 @@ describe('generated TypeScript project', () => {
       export const id: pg.Int8 & {readonly __brand: 'public.event_id'} = row.id;
       export const child: (pg.Int8 & {readonly __brand: 'public.child_id'}) | null = row.child;
       export const state: 'ready' | 'done' = row.state;
-      export const numbers: GetEventRow['numbers'] = [pg.must(pg.int4(1)).value, null];
-      // @ts-expect-error An int4 element is its type's value, not a bare number.
+      export const numbers: GetEventRow['numbers'] = pg.must(pg.array(pg.int4Type, [1, null]));
+      // @ts-expect-error An array is made by its constructor, not a list.
       export const bareNumbers: GetEventRow['numbers'] = [1, null];
       export const container: pg.Jsonb<Document> = row.payload;
       export const decoded: {readonly ok: true; readonly value: Document} | {readonly ok: false; readonly error: Error} = row.payload.value();

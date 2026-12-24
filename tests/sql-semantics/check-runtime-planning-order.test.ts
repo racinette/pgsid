@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 const run = promisify(execFile)
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
@@ -193,11 +194,11 @@ sql:
     }
 
     // Array of domain d_plan: z_plan precedes NOT NULL on [null] and reading on ['a\0b'].
-    expect(tsChecks.validatePublicTArrChecks!({ items: [null] })).toEqual({
+    expect(tsChecks.validatePublicTArrChecks!({ items: arrayOf([null]) })).toEqual({
       ok: true,
       value: undefined,
     })
-    expect(tsChecks.validatePublicTArrChecks!({ items: ['a\x00b'] })).toEqual({
+    expect(tsChecks.validatePublicTArrChecks!({ items: arrayOf(['a\x00b']) })).toEqual({
       ok: true,
       value: undefined,
     })

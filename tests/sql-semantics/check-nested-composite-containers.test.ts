@@ -29,6 +29,7 @@ import { internalCheckRows, storedOrRejected } from '../support/check-entries.js
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 const schema = `CREATE TYPE leaf AS(n int2,label varchar(3) COLLATE "C");
 CREATE DOMAIN approved AS leaf CHECK((VALUE).n>0);
@@ -326,7 +327,10 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE length(a::text)>2 END));
     })
     const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href)),
       evaluate = (a: unknown, bypass = false) =>
-        generated.evaluatePublicBundlesChecks({ a, bypass }) as {
+        generated.evaluatePublicBundlesChecks({
+          a: listedArraysOf(a),
+          bypass,
+        }) as {
           constraint: string
           result: CheckResult
         }[]
@@ -362,8 +366,8 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE length(a::text)>2 END));
         ],
       },
     }
-    // The column declares one dimension, so each element of the outer list is one batch, itself a
-    // list of records; nesting never adds a dimension.
+    // Each element of the outer array is one batch, itself an array of records. Both are written as
+    // lists here.
     const mismatches: ReturnType<typeof differingChecks> = []
     for (const [a, text] of [
       [[[{ n: 2, label: 'abc' }]], '{"{\\"(2,abc)\\"}"}'],

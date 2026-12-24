@@ -27,6 +27,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { arrayOf, listedArraysOf } from '../support/typescript-arrays.js'
 
 const outcome = (value: boolean | null): Outcome => ({
   kind: value === null ? 'Null' : value ? 'True' : 'False',
@@ -464,7 +465,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
       evaluate = (row: unknown) =>
         Object.fromEntries(
           (
-            generated.evaluatePublicBundlesChecks(row) as {
+            generated.evaluatePublicBundlesChecks(listedArraysOf(row)) as {
               constraint: string
               result: CheckResult
             }[]
@@ -556,7 +557,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
       { n: 2, phase: 'z', label: '\ud800' },
     ])
       expect(
-        module.evaluatePublicBundlesChecks({ a: [leaf], bypass: false }),
+        module.evaluatePublicBundlesChecks({ a: arrayOf([leaf]), bypass: false }),
         JSON.stringify(leaf),
       ).toEqual(malformedInput('a'))
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused,
@@ -579,7 +580,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
           error: expect.objectContaining({ kind: 'database' }),
         })
     expect(() => evaluate({ a: '{"(2,z,hi)"}', bypass: false })).toThrow(TypeError)
-    // The column declares one dimension, so a nested list is one record element: a type error.
+    // A list in an array is one of its elements, here no record: a type error.
     expect(() => evaluate({ a: [publicGood], bypass: false })).toThrow(TypeError)
     // Stored records go to the evaluator entries directly: a field whose value is unknown and an
     // ordinal outside the captured labels.

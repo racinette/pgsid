@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // Public composites are objects of their fields in attribute order; queries send a missing field
 // as NULL. Each field converts as its own type does, ranges and arrays inside included.
@@ -25,12 +26,13 @@ CREATE TABLE notes (
   amounts numeric(4,1)[] CONSTRAINT first_amount CHECK (amounts[1] < 100)
 );
 `
-// A numeric is written here as { numeric: text } and sent as the numeric module's value.
+// A numeric is written here as { numeric: text } and sent as the numeric module's value, and an
+// array as its list.
 const n = (text: string) => ({ numeric: text })
 let numeric: (value: string) => unknown
 const send = (value: unknown): unknown =>
   Array.isArray(value)
-    ? value.map(send)
+    ? arrayOf(value.map(send))
     : value && typeof value === 'object'
       ? 'numeric' in value && typeof value.numeric === 'string'
         ? numeric(value.numeric)
@@ -127,7 +129,7 @@ sql:
             runtime: generated/runtime
 `,
   )
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({ baseDirectory: root, settings: { arrayNulls: true } })
   expect(built.state.diagnostics).toEqual([])
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote

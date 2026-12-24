@@ -322,12 +322,14 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
     expect(field(tables, 'export type Date', 'd')).toBe('"d": _PgsidPg.Date;')
     expect(field(tables, 'export type Text', 't')).toBe('"t": string;')
     expect(field(tables, 'export type Int4', 'i')).toBe('"i": _PgsidPg.Int4;')
-    expect(field(tables, 'export type Uses', 'ds')).toBe('"ds": (_PgsidPg.Date | null)[];')
+    expect(field(tables, 'export type Uses', 'ds')).toBe(
+      '"ds": _PgsidPg.PgArray<_PgsidPg.Date, 1>;',
+    )
     expect(field(tables, 'export type Uses', 'rowd')).toBe('"rowd": {')
     const query = await read('tsq/q/Q.ts')
     for (const [name, type] of [
       ['d', '_PgsidPg.Date'],
-      ['ds', '(_PgsidPg.Date | null)[]'],
+      ['ds', '_PgsidPg.PgArray<_PgsidPg.Date, 1>'],
       ['t', 'string'],
       ['i', '_PgsidPg.Int4'],
       ['n', '_PgsidPg.Int8'],

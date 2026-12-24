@@ -15,6 +15,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { writeGoCheckValues } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 const run = promisify(execFile)
 
@@ -95,7 +96,12 @@ it('lets a defect raised inside a CHECK evaluation reach the caller in every tar
     const raising = () => {
       throw defect
     }
-    const element = () => Object.defineProperty([0], 0, { get: raising, enumerable: true })
+    const element = () => {
+      const elements = [0]
+      const array = arrayOf(elements)
+      Object.defineProperty(elements, 0, { get: raising, enumerable: true })
+      return array
+    }
     const rows: Record<string, object> = {
       scalar: Object.defineProperty({}, 'n', { get: raising, enumerable: true }),
       'array element': { ns: element() },

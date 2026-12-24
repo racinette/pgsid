@@ -59,6 +59,7 @@ import { internalCheckRows, storedOrRejected } from '../support/check-entries.js
 import { evaluating } from './check-evaluations.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 const packet = 'artifacts/goal-checks/tsvector-public-ranges-active'
 const context = {
@@ -409,12 +410,12 @@ it('validates public tsvector range, array, record and nested range inputs with 
     const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href))
     const evaluate = (family: number, row: unknown): Record<string, unknown> =>
       Object.fromEntries(
-        api[`evaluatePublicOwnedRange${family}Checks`](row).map(
+        api[`evaluatePublicOwnedRange${family}Checks`](listedArraysOf(row, ['m', 'members'])).map(
           (c: { constraint: string; result: unknown }) => [c.constraint, c.result],
         ),
       )
     // Public ranges hold their subtype's public values: a tsvector, lists of it, records of it and
-    // ranges of it. Public lists start at 1, so these rows hold the stored items from 1.
+    // ranges of it. The arrays here start at 1, so these rows hold the stored items from 1.
     const { tsvector } = await publicValueConstructors()
     const documents = (value: unknown): unknown =>
       typeof value === 'string'

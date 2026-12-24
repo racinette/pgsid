@@ -45,6 +45,7 @@ import {
   withValues,
 } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
+import { arrayOf, listedArraysOf } from '../support/typescript-arrays.js'
 
 it('validates owned tsvector arrays and record fields through native INSERTs and public Go and TypeScript inputs', async () => {
   const pg = await PGlite.create(),
@@ -305,7 +306,7 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
     const evaluate = (row: unknown): Record<string, unknown> =>
       Object.fromEntries(
         api
-          .evaluatePublicOwnedVectorsChecks(values(row))
+          .evaluatePublicOwnedVectorsChecks(listedArraysOf(values(row)))
           .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
       )
     // Public tsvectors are the server's text, so each public row decides what PostgreSQL decides.
@@ -406,7 +407,10 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
       expect(() => evaluate({ ...cases[0]!.public, items: [bad] }), String(bad)).toThrow(TypeError)
     // A plain text is no value of the type.
     expect(() =>
-      api.evaluatePublicOwnedVectorsChecks({ ...values(cases[0]!.public), items: ['a'] }),
+      api.evaluatePublicOwnedVectorsChecks({
+        ...(listedArraysOf(values(cases[0]!.public)) as object),
+        items: arrayOf(['a']),
+      }),
     ).toThrow(TypeError)
     // UTF-8, which drivers send text in, has no lone surrogate, so no value is made of one.
     expect(() => tsvector('\ud800')).toThrow('invalid byte sequence for encoding "UTF8"')

@@ -11,6 +11,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { publicValueConstructors, type PublicJson } from './public-value-constructors.js'
+import { arraysOf, listsOf } from '../support/typescript-arrays.js'
 
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
 CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
@@ -287,11 +288,12 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
     const sent = values()
     await db.exec('BEGIN')
     try {
-      for (const value of sent) await runtime['insertWire']!(queryable, value)
+      for (const value of sent)
+        await runtime['insertWire']!(queryable, arraysOf(value, { grid: 2 }))
       const texts: (string | null)[][] = []
       for (const value of sent) {
         const { document, binary_document, ...rest } = stored(value)
-        const read = (await runtime['getWire']!(queryable, { id: value.id })) as {
+        const read = listsOf(await runtime['getWire']!(queryable, { id: value.id })) as {
           document: Json | null
           binary_document: Json | null
           exact: { toString(): string }
@@ -368,7 +370,11 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
       ['binary_document', { text: '[]' }],
     ] as const)
       await expect(
-        runtime['insertWire']!(queryable, { ...values()[1], id: 10, [column]: value }),
+        runtime['insertWire']!(queryable, {
+          ...arraysOf(values()[1]!),
+          id: 10,
+          [column]: value,
+        }),
       ).rejects.toThrow(new RegExp(`Parameter ${column} holds a malformed`))
   })
 

@@ -38,17 +38,16 @@ dimension annotation cannot accompany a JSON Schema mapping. Go also accepts
 type overrides: an element type mapping keeps the annotation, while a column
 type override or a complete array type override conflicts with it.
 
-Fixed depths produce nested arrays or slices. A depth is never inferred from
-how a value nests: below its declared levels a list is one element, which is
-how an array holds elements that are lists themselves, such as values of a
-domain over an array, multiranges or JSON arrays.
+In TypeScript an array is a value of one class, typed by its elements and by its
+number of dimensions, and several allowed depths make a union of the class at
+each. Its elements may themselves be arrays, as those of a domain over an array,
+which are no further dimension. Generated queries read any lower bounds and send
+them back. A depth the column does not declare fails to read, with an error
+naming the setting to change, and an array of such a depth is refused as a
+parameter and by a CHECK's validator.
 
-TypeScript represents several allowed depths as a union tagged by the depth,
-`{ dimensions: 1; elements: … } | { dimensions: 2; elements: … }`. Generated
-TypeScript queries send exactly the declared levels and read results by the
-depth the server returns; a depth the column does not declare fails with an
-error naming the setting to change. CHECK validators and query prevalidation
-read arrays by the same declared depths.
+In Go a fixed depth produces nested slices. A depth is never inferred from how a
+value nests: below its declared levels a slice is one element.
 
 Go represents an explicit list of depths with flat elements and dimension
 metadata, retaining custom lower bounds. Generated Go executors check those
@@ -63,7 +62,6 @@ Unknown transformations fall back to the described PostgreSQL type with the
 default depth.
 
 SQL NULL remains distinct from an empty array. An empty array has no
-dimensions; TypeScript reads it as `[]`, or with the lowest declared depth when
-several are allowed. Go accepts empty arrays with zero dimensions for every
+dimensions, in TypeScript whatever its column declares. Go accepts empty arrays with zero dimensions for every
 allowed depth. Element nullability applies to
 scalar members rather than intermediate slices.

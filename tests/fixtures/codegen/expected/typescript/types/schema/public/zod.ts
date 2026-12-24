@@ -4,6 +4,7 @@ import { z } from "zod/v4";
 import type { InferInsert, InferSelect, InferUpdate } from "../helpers.js";
 import type * as tables from "./tables.js";
 import { evaluatePublicEventsConstraints, evaluatePublicDefaultEventIdDomainConstraints, evaluatePublicEventIdDomainConstraints } from "./checks.js";
+import * as _pgsidArrayCodec from "@pgsid/runtime/internal/array-codec";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 import * as _pgsidJsonCodec from "@pgsid/runtime/internal/json-codec";
@@ -24,7 +25,7 @@ export const eventsSelectSchema = z.object({
     "default_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["default_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "default_id")) && _pgsidCheckRefinements.pgsidDomain((row: never) => evaluatePublicDefaultEventIdDomainConstraints({}, row), value)), { error: "Expected a public.default_event_id value" }),
     "account_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["account_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "account_id")), { error: "Expected a bigint value" }).nullable(),
     "state": z.enum(["ready", "in-progress", "done"]),
-    "states": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a public.event_state[] value" }).nullable(),
+    "states": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidArrayCodec.encodeArray(value, _pgsidCodecs.encodeText, [1], "states")), { error: "Expected a public.event_state[] value" }).nullable(),
     "payload": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidJsonCodec.encodeJsonb(value, "payload")), { error: "Expected a jsonb value" }),
     "audit": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["audit"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidJsonCodec.encodeJsonb(value, "audit")), { error: "Expected a jsonb value" }).nullable(),
     "metadata": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["source", _pgsidCodecs.encodeText], ["confidence", _pgsidNumericCodec.encodeNumeric]], "metadata")), { error: "Expected a public.event_metadata value" }).nullable(),
@@ -36,7 +37,7 @@ export const eventsInsertSchema = z.object({
     "default_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["default_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "default_id")) && _pgsidCheckRefinements.pgsidDomain((row: never) => evaluatePublicDefaultEventIdDomainConstraints({}, row), value)), { error: "Expected a public.default_event_id value" }).optional(),
     "account_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["account_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "account_id")), { error: "Expected a bigint value" }).nullable().optional(),
     "state": z.enum(["ready", "in-progress", "done"]).optional(),
-    "states": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a public.event_state[] value" }).nullable().optional(),
+    "states": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidArrayCodec.encodeArray(value, _pgsidCodecs.encodeText, [1], "states")), { error: "Expected a public.event_state[] value" }).nullable().optional(),
     "payload": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidJsonCodec.encodeJsonb(value, "payload")), { error: "Expected a jsonb value" }),
     "audit": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["audit"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidJsonCodec.encodeJsonb(value, "audit")), { error: "Expected a jsonb value" }).nullable().optional(),
     "metadata": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["source", _pgsidCodecs.encodeText], ["confidence", _pgsidNumericCodec.encodeNumeric]], "metadata")), { error: "Expected a public.event_metadata value" }).nullable().optional(),
@@ -48,7 +49,7 @@ export const eventsUpdateSchema = z.object({
     "default_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["default_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "default_id")) && _pgsidCheckRefinements.pgsidDomain((row: never) => evaluatePublicDefaultEventIdDomainConstraints({}, row), value)), { error: "Expected a public.default_event_id value" }).optional(),
     "account_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["account_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "account_id")), { error: "Expected a bigint value" }).nullable().optional(),
     "state": z.enum(["ready", "in-progress", "done"]).optional(),
-    "states": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a public.event_state[] value" }).nullable().optional(),
+    "states": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidArrayCodec.encodeArray(value, _pgsidCodecs.encodeText, [1], "states")), { error: "Expected a public.event_state[] value" }).nullable().optional(),
     "payload": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidJsonCodec.encodeJsonb(value, "payload")), { error: "Expected a jsonb value" }).optional(),
     "audit": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["audit"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidJsonCodec.encodeJsonb(value, "audit")), { error: "Expected a jsonb value" }).nullable().optional(),
     "metadata": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["source", _pgsidCodecs.encodeText], ["confidence", _pgsidNumericCodec.encodeNumeric]], "metadata")), { error: "Expected a public.event_metadata value" }).nullable().optional(),
@@ -61,19 +62,19 @@ export const labelsSelectSchema = z.object({
     "title": z.string().regex(/^[^\uD800-\uDFFF]*$/u),
     "sorted": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
     "slug": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
-    "aliases": z.custom<globalThis.NonNullable<InferSelect<tables.Labels>["aliases"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "aliases")), { error: "Expected a text[] value" }).nullable()
+    "aliases": z.custom<globalThis.NonNullable<InferSelect<tables.Labels>["aliases"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidArrayCodec.encodeArray(value, _pgsidCodecs.encodeText, [1], "aliases")), { error: "Expected a text[] value" }).nullable()
 });
 export const labelsInsertSchema = z.object({
     "code": z.string().regex(/^[^\uD800-\uDFFF]*$/u),
     "title": z.string().regex(/^[^\uD800-\uDFFF]*$/u),
     "sorted": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
     "slug": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
-    "aliases": z.custom<globalThis.NonNullable<InferInsert<tables.Labels>["aliases"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "aliases")), { error: "Expected a text[] value" }).nullable().optional()
+    "aliases": z.custom<globalThis.NonNullable<InferInsert<tables.Labels>["aliases"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidArrayCodec.encodeArray(value, _pgsidCodecs.encodeText, [1], "aliases")), { error: "Expected a text[] value" }).nullable().optional()
 });
 export const labelsUpdateSchema = z.object({
     "code": z.string().regex(/^[^\uD800-\uDFFF]*$/u).optional(),
     "title": z.string().regex(/^[^\uD800-\uDFFF]*$/u).optional(),
     "sorted": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
     "slug": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
-    "aliases": z.custom<globalThis.NonNullable<InferUpdate<tables.Labels>["aliases"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "aliases")), { error: "Expected a text[] value" }).nullable().optional()
+    "aliases": z.custom<globalThis.NonNullable<InferUpdate<tables.Labels>["aliases"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidArrayCodec.encodeArray(value, _pgsidCodecs.encodeText, [1], "aliases")), { error: "Expected a text[] value" }).nullable().optional()
 });

@@ -31,6 +31,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
 
 it('uses portable captured profiles in public custom range and multirange adapters across independent catalogs', async () => {
   const pg = await PGlite.create(),
@@ -211,6 +212,24 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
       mismatches.push(...differingChecks(`${table} ${show(row)}`, local, server))
       expect(row).toEqual(before)
     }
+    // The checks of the tables with arrays, given arrays of a row's lists, but for the lists of ranges
+    // that are multiranges.
+    const textChecks = (row: object) =>
+      generated.evaluatePublicCustomTextPayloadsChecks(arraysOf(row, { m: 0 }))
+    const arrayChecks = (row: { readonly histories?: unknown }) =>
+      generated.evaluatePublicCustomArrayPayloadsChecks(
+        arraysOf(
+          {
+            ...row,
+            histories: Array.isArray(row.histories)
+              ? row.histories.map((item: unknown) => (Array.isArray(item) ? arrayOf(item) : item))
+              : row.histories,
+          },
+          { expected_pack: 0 },
+        ),
+      )
+    const multiArrayChecks = (row: object) =>
+      generated.evaluatePublicCustomMultiArrayPayloadsChecks(arraysOf(row, { head: 0 }))
     const span = (lower: unknown, upper: unknown) => ({
       empty: false,
       lower: lower === null ? null : { value: lower, inclusive: true },
@@ -276,24 +295,17 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
       items: '{"[a,z]",NULL,"[é,漢]"}',
       bypass: 'false',
     }
+    await compare('custom_text_payloads', textChecks, textRow, textText)
     await compare(
       'custom_text_payloads',
-      generated.evaluatePublicCustomTextPayloadsChecks,
-      textRow,
-      textText,
-    )
-    await compare(
-      'custom_text_payloads',
-      generated.evaluatePublicCustomTextPayloadsChecks,
+      textChecks,
       { ...textRow, v: textRow.w, w: textRow.v },
       { ...textText, v: textText.w, w: textText.v },
       // Sending non-ASCII text converts it to the client's encoding, a session setting.
       ['sent_text'],
     )
     for (const bypass of [false, true])
-      expect(() =>
-        generated.evaluatePublicCustomTextPayloadsChecks({ ...textRow, v: span(1, 'z'), bypass }),
-      ).toThrow(TypeError)
+      expect(() => textChecks({ ...textRow, v: span(1, 'z'), bypass })).toThrow(TypeError)
     // A stored array starting at -2, under any support, goes to the evaluator entries directly.
     for (const support of [
       undefined,
@@ -376,13 +388,13 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     ] as const)
       await compare(
         'custom_array_payloads',
-        generated.evaluatePublicCustomArrayPayloadsChecks,
+        arrayChecks,
         { ...arraysRow, histories },
         { ...arraysText, histories: text },
       )
     await compare(
       'custom_array_payloads',
-      generated.evaluatePublicCustomArrayPayloadsChecks,
+      arrayChecks,
       { ...arraysRow, windows: [w, v], typed: [w], expected_pack: [w] },
       { ...arraysText, windows: '{"[3,4]","[1,2]"}', typed: '{"[3,4]"}', expected_pack: '{[3,4]}' },
     )
@@ -442,7 +454,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     ] as const)
       await compare(
         'custom_multi_array_payloads',
-        generated.evaluatePublicCustomMultiArrayPayloadsChecks,
+        multiArrayChecks,
         { ...multiRow, windows },
         { windows: text, head: '{[1,2]}', bypass: 'false' },
       )
@@ -451,9 +463,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
       [v, v, w],
       [[null], [null], [null]],
     ])
-      expect(() =>
-        generated.evaluatePublicCustomMultiArrayPayloadsChecks({ ...multiRow, windows }),
-      ).toThrow(TypeError)
+      expect(() => multiArrayChecks({ ...multiRow, windows })).toThrow(TypeError)
     for (const support of [undefined, { comparison: 99, canonical: 99 }]) {
       const set = (...members: RangeInputPayload[]) => {
         const value = packPayload('integer_set', ...members)

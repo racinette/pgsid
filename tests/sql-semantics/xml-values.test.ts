@@ -26,6 +26,7 @@ import {
   placeTypescriptRuntime,
   typescriptRuntimeModule,
 } from '../support/typescript-runtime.js'
+import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
 
 // xml values in the three targets against the server: what a text makes, values exchanged with a
 // server of the encoding UTF8 and one of LATIN1, and what a session of each xmloption takes. Each
@@ -868,10 +869,11 @@ sql:
         ...(option ? { xmlOption: must(settings.xmlOption(option)) } : {}),
       }
       const body = content(text)
-      const evaluated = checks.evaluatePublicDirectChecks(under_, {
+      const row = arraysOf({
         ...{ body, page: body, box: { x: body }, many: [null, body] },
         ...{ boxes: [{ x: body }], pages: [body] },
-      }) as {
+      })
+      const evaluated = checks.evaluatePublicDirectChecks(under_, row) as {
         value: {
           constraint: string
           result:
@@ -1133,7 +1135,7 @@ import { settings as known } from '@pgsid/runtime'
 import type { InsertHeldParams } from './generated/ts/types/held/InsertHeld.js'
 const settings = { serverEncoding: pg.must(known.serverEncoding('UTF8')) }
 const body = pg.must(pg.xmlContent(settings, 'a<b/>'))
-export const right: Pick<InsertHeldParams, 'body' | 'many'> = { body, many: [body, null] }
+export const right: Pick<InsertHeldParams, 'body' | 'many'> = { body, many: pg.must(pg.array(pg.xmlType, [body, null])) }
 export const none = pg.nullXml
 export const whole: boolean = pg.xmlIsDocument(body)
 // @ts-expect-error the value itself holds nothing that parses
@@ -1295,11 +1297,11 @@ describe.each([
       body: runtimePg.Xml
       page: runtimePg.Xml
       box: { x: runtimePg.Xml }
-      many: (runtimePg.Xml | null)[]
+      many: runtimePg.PgArray<runtimePg.Xml, 1>
     }
     let connection = await session()
     const row = ok(await query['getHeld']!(connection, { n: 1 })) as Row
-    for (const value of [row.body, row.page, row.box.x, row.many[1]!]) {
+    for (const value of [row.body, row.page, row.box.x, row.many.at(2)!]) {
       expect(shown(value)).toBe('true|<a>é</a>')
       expect(value.isIdentical(content('<a>é</a>'))).toBe(true)
     }
@@ -1307,12 +1309,12 @@ describe.each([
     await same(10)
     const empty = Object.fromEntries(columns.map((name) => [name, null]))
     for (const [at, text] of roundTexts.entries()) {
-      const many = roundTexts.slice(0, at + 1).map(content)
+      const many = arrayOf(roundTexts.slice(0, at + 1).map(content))
       ok(
         await query['insertHeld']!(connection, { n: 20 + at, ...empty, body: content(text), many }),
       )
       const back = ok(await query['getHeld']!(connection, { n: 20 + at })) as Row
-      expect([String(back.body), String(back.many[at])]).toEqual([
+      expect([String(back.body), String(back.many.at(at + 1))]).toEqual([
         String(content(text)),
         String(content(text)),
       ])
@@ -1321,7 +1323,10 @@ describe.each([
     await stored(20)
     for (const [at, text] of allTexts.entries()) {
       const [body, box] = [content(text), { x: content(text) }]
-      const row = { body, page: body, box, many: [null, body], boxes: [box], pages: [body] }
+      const row = arraysOf({
+        ...{ body, page: body, box },
+        ...{ many: [null, body], boxes: [box], pages: [body] },
+      })
       ok(await query['insertDirect']!(connection, { n: 100 + at, ...row }))
     }
     await direct(100, allTexts)
@@ -1367,12 +1372,12 @@ describe.each([
         [{ body: content(libraryText) }, 1, taken ? null : refusal()],
         [{ page: content(libraryText) }, 1, taken ? null : refusal()],
         ...marked(refusal()),
-        [{ many: [null, whole, parts] }, 1, refusal()],
-        [{ body: whole, page: whole, box: { x: whole }, many: [null, whole] }, 1, null],
+        [{ many: arrayOf([null, whole, parts]) }, 1, refusal()],
+        [{ body: whole, page: whole, box: { x: whole }, many: arrayOf([null, whole]) }, 1, null],
       ])
       sent = 0
       expect(
-        await query['countHeld']!(connection, { n: 1, body: whole, many: [parts] }),
+        await query['countHeld']!(connection, { n: 1, body: whole, many: arrayOf([parts]) }),
       ).toMatchObject({ ok: false, error: { code: '2200M' } })
       expect(sent).toBe(1)
     } finally {

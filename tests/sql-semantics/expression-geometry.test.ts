@@ -10,6 +10,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { buildTypescriptRuntime } from '../support/typescript-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { publicValueConstructors } from './public-value-constructors.js'
+import { arraysOf, listsOf } from '../support/typescript-arrays.js'
 
 // Expression functions that take and answer geometric values, alone and in arrays, a record and a
 // domain: they answer what the server does, with the values as they are, so only a function whose
@@ -164,11 +165,11 @@ it('answers in TypeScript with the values as they are', async () => {
     const module = (await import(path)) as Record<string, (...args: object[]) => unknown>
     const called = module[name[0]!.toLowerCase() + name.slice(1)]!
     const call = (params: object) => (settled ? called({}, params) : called(params))
-    const answer = call({ v: typescript(make) }) as
+    const answer = call(arraysOf({ v: typescript(make) })) as
       { ok: true; value: unknown } | { ok: false; error: { code: string } }
     const failing = answer !== null && Object.hasOwn(answer, 'ok')
     if (sure) expect(failing, name).toBe(false)
-    const value: unknown = !failing ? answer : answer.ok ? answer.value : answer.error.code
+    const value = listsOf(!failing ? answer : answer.ok ? answer.value : answer.error.code)
     expect(Array.isArray(value) ? value.join(' ') : String(value), name).toBe(answers[index])
     const none = call({ v: null })
     expect(failing ? none : { ok: true, value: none }, name).toMatchObject({

@@ -29,6 +29,7 @@ import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { arrayOf, listedArraysOf } from '../support/typescript-arrays.js'
 
 it('validates range array and domain-cell profiles before copying public inputs, independently of deployment OIDs', async () => {
   const pg = await PGlite.create(),
@@ -150,8 +151,7 @@ it('validates range array and domain-cell profiles before copying public inputs,
         metadata.subtype,
         String.fromCharCode(head.elementKind),
       ])
-      // Public ranges hold their subtype's public values; nested lists are dimensions, so an
-      // array of the array domain has no public value with elements.
+      // Public ranges hold their subtype's public values.
       const bound = (value: string): unknown =>
         metadata.subtype === 'pg_catalog.int4'
           ? Number(value)
@@ -181,9 +181,9 @@ it('validates range array and domain-cell profiles before copying public inputs,
       ) =>
         Object.fromEntries(
           generated['evaluatePublicRangeArrayPayload' + i + 'Checks']({
-            spans: value,
-            domains: domain,
-            histories: nested,
+            spans: listedArraysOf(value),
+            domains: listedArraysOf(domain),
+            histories: listedArraysOf(nested),
             head: publicHead,
             bypass,
           }).map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
@@ -284,8 +284,8 @@ it('validates range array and domain-cell profiles before copying public inputs,
       if (typeof publicHead.lower.value === 'number')
         expect(
           module['evaluatePublicRangeArrayPayload' + i + 'Checks']({
-            spans: fractional,
-            domains: publicSpans,
+            spans: arrayOf(fractional),
+            domains: arrayOf(publicSpans),
             histories: null,
             head: publicHead,
             bypass: true,

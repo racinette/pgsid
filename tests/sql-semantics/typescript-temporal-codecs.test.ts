@@ -10,6 +10,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { publicValueConstructors } from './public-value-constructors.js'
+import { arrayOf, listsOf } from '../support/typescript-arrays.js'
 
 const { date, time, timetz, timestamp, timestamptz, interval } = await publicValueConstructors()
 // The counts that stand for infinity.
@@ -46,7 +47,7 @@ const cases: {
       clock: time(1n),
       zoned: timetz(47_655_000_001n, 19_815),
       span: interval(14, -3, 14_706_000_007n),
-      instants: [timestamptz(-1n), null, timestamptz('infinity')],
+      instants: arrayOf([timestamptz(-1n), null, timestamptz('infinity')]),
     },
     day: '2026-11-07',
     span: '1 year 2 mons -3 days +04:05:06.000007',
@@ -63,7 +64,7 @@ const cases: {
       clock: time(86_400_000_000n),
       zoned: timetz(0n, -57_540),
       span: interval(0, 0, -9_223_372_036_854_775_807n),
-      instants: [],
+      instants: arrayOf([]),
     },
     day: '4714-11-24 BC',
     span: '-2562047788:00:54.775807',
@@ -97,7 +98,7 @@ const cases: {
       clock: time(0n),
       zoned: timetz(86_400_000_000n, 0),
       span: interval(0, 0, 0n),
-      instants: [timestamptz(1_793_000_000_000_000n)],
+      instants: arrayOf([timestamptz(1_793_000_000_000_000n)]),
     },
     day: '0001-02-29 BC',
     span: '00:00:00',
@@ -130,9 +131,11 @@ const shown = (value: unknown): unknown =>
     ? value.map(shown)
     : value === null || typeof value !== 'object'
       ? value
-      : value.constructor === Object
-        ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, shown(item)]))
-        : `${value.constructor.name} ${String(value)}`
+      : value.constructor.name === 'PgArray'
+        ? shown(listsOf(value))
+        : value.constructor === Object
+          ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, shown(item)]))
+          : `${value.constructor.name} ${String(value)}`
 
 let root: string
 let db: PGlite

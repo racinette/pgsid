@@ -7,6 +7,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { malformedInput } from './check-evaluations.js'
 import { typescriptSettings } from '../support/expression-settings.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // A value its TypeScript type allows that no driver sends, such as a fractional integer, a lone
 // surrogate in text, is returned as an error, as a Go value its type
@@ -144,7 +145,7 @@ describe('the schema-level CHECK API', () => {
     const checks = await load()
     for (const [input, value] of [
       ['label', 'a\ud800'],
-      ['counts', [1, 2.5]],
+      ['counts', arrayOf([1, 2.5])],
       ['amount', 1.5],
     ] as const) {
       expect(checks['evaluatePublicItemsChecks']!({ [input]: value }), input).toEqual(
@@ -179,7 +180,7 @@ describe('the schema-level CHECK API', () => {
     const checks = await load()
     const evaluated = checks['evaluatePublicItemsChecks']!({
       amount: 0,
-      cells: [1],
+      cells: arrayOf([1]),
       body: await json({ size: 1 }),
     }) as { ok: true; value: { owner: string; constraint: string; result: unknown }[] }
     expect(evaluated.value.map(({ owner, constraint }) => `${owner} ${constraint}`)).toEqual([
@@ -232,7 +233,7 @@ describe('generated queries', () => {
         id: 1,
         label: 'a\ud800',
         amount: 1,
-        cells: [1],
+        cells: arrayOf([1]),
         body: await json({ size: 1 }),
       }),
     ).toEqual({
@@ -277,9 +278,9 @@ describe('generated queries', () => {
       )) as { insertItem: Query }
       const sized = await json({ size: 1 })
       for (const [params, domain, constraint] of [
-        [{ amount: 0, cells: [1], body: sized }, 'positive', 'positive_value'],
-        [{ amount: 1, cells: [], body: sized }, 'grid', 'grid_filled'],
-        [{ amount: 1, cells: [1], body: await json({}) }, 'doc', 'doc_sized'],
+        [{ amount: 0, cells: arrayOf([1]), body: sized }, 'positive', 'positive_value'],
+        [{ amount: 1, cells: arrayOf([]), body: sized }, 'grid', 'grid_filled'],
+        [{ amount: 1, cells: arrayOf([1]), body: await json({}) }, 'doc', 'doc_sized'],
       ] as const) {
         const local = counted()
         expect(
@@ -299,7 +300,7 @@ describe('generated queries', () => {
         await expect(
           db.query(
             'INSERT INTO items (id, label, amount, cells, body) VALUES ($1, $2, $3, $4, $5)',
-            [1, 'a', params.amount, `{${params.cells.join(',')}}`, String(params.body)],
+            [1, 'a', params.amount, String(params.cells), String(params.body)],
           ),
         ).rejects.toMatchObject({ code: '23514', constraint })
         await db.exec('ROLLBACK')
@@ -307,7 +308,13 @@ describe('generated queries', () => {
       // The row's area, which the statement leaves NULL, fails the table's check named first.
       const rejected = counted()
       expect(
-        await insertItem(rejected.db, { id: 1, label: 'a', amount: 1, cells: [1], body: sized }),
+        await insertItem(rejected.db, {
+          id: 1,
+          label: 'a',
+          amount: 1,
+          cells: arrayOf([1]),
+          body: sized,
+        }),
       ).toEqual({
         ok: false,
         error: expect.objectContaining({ kind: 'sql', code: '23514', constraint: 'drawn' }),
@@ -332,7 +339,13 @@ describe('generated queries', () => {
       ...(await import(join(root, 'generated/runtime/items/InsertItem.ts'))),
       ...(await import(join(root, 'generated/runtime/items/InsertDay.ts'))),
     } as Record<string, { safeParse(value: unknown): { success: boolean } }>
-    const item = { id: 1, label: 'a', amount: 1, cells: [1], body: await json({ size: 1 }) }
+    const item = {
+      id: 1,
+      label: 'a',
+      amount: 1,
+      cells: arrayOf([1]),
+      body: await json({ size: 1 }),
+    }
     expect(schemas['insertItemParamsSchema']!.safeParse(item).success).toBe(true)
     expect(
       schemas['insertItemParamsSchema']!.safeParse({ ...item, label: 'a\ud800' }).success,

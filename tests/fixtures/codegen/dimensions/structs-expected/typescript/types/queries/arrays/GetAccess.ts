@@ -5,12 +5,6 @@ export type GetAccessParams = readonly [
 export type GetAccessRow = {
     "element": _PgsidPg.Int4 | null;
     "incomplete": _PgsidPg.Int4 | null;
-    "sliced": (_PgsidPg.Int4 | null)[][];
-    "flexible_slice": {
-        readonly dimensions: 1;
-        readonly elements: (_PgsidPg.Int4 | null)[];
-    } | {
-        readonly dimensions: 2;
-        readonly elements: (_PgsidPg.Int4 | null)[][];
-    };
+    "sliced": _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
+    "flexible_slice": _PgsidPg.PgArray<_PgsidPg.Int4, 1> | _PgsidPg.PgArray<_PgsidPg.Int4, 2>;
 };

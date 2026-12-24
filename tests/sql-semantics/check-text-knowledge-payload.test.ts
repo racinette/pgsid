@@ -20,6 +20,7 @@ import {
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('validates partial text cells in public arrays and nested records', async () => {
   const pg = await PGlite.create(),
@@ -86,7 +87,8 @@ it('validates partial text cells in public arrays and nested records', async () 
       constraint: string
       result: CheckResult
     }
-    const evaluate = (row: object) => generated.evaluatePublicTextKnowledgeChecks(row) as Result[]
+    const evaluate = (row: object) =>
+      generated.evaluatePublicTextKnowledgeChecks(listedArraysOf(row)) as Result[]
     const quoted = (value: string) => `"${value.replace(/["\\]/gu, (c) => '\\' + c)}"`
     // Public text is the whole value, so each cell decides what PostgreSQL decides for it.
     const mismatches: ReturnType<typeof differingChecks> = []

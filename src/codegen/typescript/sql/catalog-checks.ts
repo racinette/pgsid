@@ -86,7 +86,7 @@ import {
   synthesizedStatements,
 } from '../ast.js'
 import { renderTypescriptEvaluations } from '../evaluator.js'
-import { checksSettingReaders, withSettingsParameter } from '../setting-parameter.js'
+import { checksSettingReaders, heldSettings, withSettingsParameter } from '../setting-parameter.js'
 import { typescriptEvaluatorModule, typescriptRuntimeHelpersModule } from '../runtime-package.js'
 import { typeName } from '../type-mapping.js'
 import { typescriptSqlRuntime } from './runtime.js'
@@ -562,6 +562,14 @@ export function renderTypescriptSchemaCheckArtifacts(
   // Each converter takes a public value, never undefined, and its name for errors, and returns the
   // value or a read fault. Converters are generated once per type and recurse through containers
   // to their scalar elements.
+  // The converters whose value holds one of a domain, or may, while a type that holds itself is read:
+  // its checks may answer otherwise the next time.
+  const domainReaders = new Set<string>()
+  const building: string[] = []
+  const readsDomain = (): void => {
+    const name = building.at(-1)
+    if (name !== undefined) domainReaders.add(name)
+  }
   const defineConverter = (
     key: string,
     prefix: string,
@@ -569,7 +577,10 @@ export function renderTypescriptSchemaCheckArtifacts(
     build: () => ts.ConciseBody | string,
   ): string => {
     const existing = converters.get(key)
-    if (existing) return existing.name
+    if (existing) {
+      if (!existing.statement || domainReaders.has(existing.name)) readsDomain()
+      return existing.name
+    }
     // Named by what it reads, so every module reading that type names its reader alike, and
     // modules may share one; within a module two readers never take one name.
     const taken = new Set([...converters.values()].map((converter) => converter.name))
@@ -577,7 +588,10 @@ export function renderTypescriptSchemaCheckArtifacts(
     for (let attempt = 1; taken.has(name); attempt++) name = converterName(prefix, key, attempt)
     converters.set(key, { name })
     generatedConverters.add(name)
+    building.push(name)
     const body = build()
+    building.pop()
+    if (domainReaders.has(name)) readsDomain()
     // A shared helper stands in for a type the conversion cannot decide yet.
     if (typeof body === 'string') {
       generatedConverters.delete(name)
@@ -782,6 +796,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       'checkRustDomain',
       'ArrayElement',
       () => {
+        readsDomain()
         const chain = domainChain(domain)
         const group = groups.find(
           (item) =>
@@ -909,15 +924,19 @@ export function renderTypescriptSchemaCheckArtifacts(
       'ArrayValue',
       () => {
         const element = arrayLikeElementType(type)!
-        if (undecided(elementConverter(element, typeMod))) return 'checkRustUnsupportedArray'
+        const reader = elementConverter(element, typeMod)
+        if (undecided(reader)) return 'checkRustUnsupportedArray'
         const steps = readSteps()
         const array = helperCall('checkRustPublicArray', [
           identifier('value'),
           identifier('name'),
           factory.createStringLiteral(arrayElementIdentity(element)),
           numberLiteral(arrayElementFamily(element)!),
-          identifier(elementConverter(element, typeMod)),
+          identifier(reader),
           factory.createArrayLiteralExpression(dimensions.map(numberLiteral)),
+          ...(domainReaders.has(reader)
+            ? []
+            : [factory.createStringLiteral(reader), identifier(heldSettings)]),
         ])
         // Composite elements are checked against their type plan, as stored composites are.
         return compositeProfile(element)
@@ -2284,6 +2303,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustSnapshots',
         '_checkRustRefcursorCodec',
         '_checkRustVectors',
+        '_checkRustArrays',
         '_checkRustOidAliases',
       ].includes(node.expression.text)
     )
@@ -2743,6 +2763,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustChar', typescriptRuntimeHelpersModule('char-codec')],
               ['_checkRustSnapshots', typescriptRuntimeHelpersModule('snapshot-codec')],
               ['_checkRustRefcursorCodec', typescriptRuntimeHelpersModule('refcursor-codec')],
+              ['_checkRustArrays', typescriptRuntimeHelpersModule('array-codec')],
               ['_checkRustVectors', typescriptRuntimeHelpersModule('vector-codec')],
               ['_checkRustOidAliases', typescriptRuntimeHelpersModule('oid-alias-codec')],
             ] as const
@@ -3166,7 +3187,7 @@ function checkRustUnsupportedElement(): _checkRust.ArrayElement {
   return { kind: 'Unimplemented' }
 }
 function checkRustUnsupportedArray(value: unknown, name: string): _checkRust.ArrayValue {
-  return Array.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
+  return _checkRustArrays.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
 function checkRustUnsupportedRange(value: unknown, name: string): _checkRust.RangeValue {
   return value !== null && typeof value === 'object' ? { kind: 'Unimplemented' } : checkRustInvalid(name)
@@ -3183,9 +3204,10 @@ function checkRustCompositeColumn(row: object, name: string, convert: (value: un
   if (value === null) return _checkRust.compositeNull()
   return convert(value, name)
 }
-// A composite is an object of its fields in attribute order; queries send a missing field as NULL.
+// A composite is an object of its fields in attribute order, and no list, array or other value of the
+// package; queries send a missing field as NULL.
 function checkRustPublicComposite(value: unknown, name: string, typeName: string, fields: readonly string[], convert: readonly ((value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault)[]): _checkRust.CompositeValue | CheckReadFault {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return checkRustInvalid(name)
+  if (!value || typeof value !== 'object' || Array.isArray(value) || typeof Reflect.get(value, 'isIdentical') === 'function') return checkRustInvalid(name)
   let composite = _checkRust.makeCompositeFields(typeName)
   const parts = checkRustParts(name)
   fields.forEach((field, index) => {
@@ -3200,36 +3222,20 @@ function checkRustArrayColumn(row: object, name: string, convert: (value: unknow
   if (value === null) return _checkRust.arrayNull()
   return convert(value, name)
 }
-// An array has the dimension counts its column declares, each level a list, and array_in's rules
-// apply: sub-arrays must match and an array without elements has no dimensions. Below the declared
-// levels a list is one element, as when the element type is itself a list.
-function checkRustPublicArray(value: unknown, name: string, elementType: string, kind: number, element: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, dimensions: readonly number[]): _checkRust.ArrayValue | CheckReadFault {
-  let depth = dimensions[0]!
-  if (dimensions.length > 1) {
-    if (!value || typeof value !== 'object' || !('dimensions' in value) || !('elements' in value) || typeof value.dimensions !== 'number' || !dimensions.includes(value.dimensions)) return checkRustInvalid(name)
-    depth = value.dimensions
-    value = value.elements
+// An array has one of the dimension counts its column declares, or none. The evaluator's form of it
+// is made once for each reader of its elements, under the settings they were read under.
+function checkRustPublicArray(value: unknown, name: string, elementType: string, kind: number, element: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, dimensions: readonly number[], held?: string, settings?: unknown): _checkRust.ArrayValue | CheckReadFault {
+  if (!_checkRustArrays.isArray(value) || (value.dimensionCount !== 0 && !dimensions.includes(value.dimensionCount))) return checkRustInvalid(name)
+  const make = (): { form: _checkRust.ArrayValue | CheckReadFault; kept: boolean } => {
+    const array = _checkRustArrays.arrayPartsOf(value)
+    const parts = checkRustParts(name)
+    let args = _checkRust.makeArrayArguments(elementType, kind)
+    for (const { lower, length } of array.dimensions) args = _checkRust.appendArrayDimension(args, lower, length)
+    for (const cell of array.elements) args = _checkRust.appendArrayArgument(args, parts.read(element(cell, name)))
+    const fault = parts.done()
+    return fault ? { form: fault, kept: false } : { form: _checkRust.finishArrayArguments(args), kept: true }
   }
-  const lengths: number[] = []
-  const cells: unknown[] = []
-  const parts = checkRustParts(name)
-  const walk = (items: unknown, level: number): void => {
-    if (!Array.isArray(items)) return checkRustInvalid(name)
-    if (lengths.length === level) lengths.push(items.length)
-    else if (lengths[level] !== items.length) parts.fail(checkRustSqlFault('22P02', 'malformed array literal'))
-    for (const item of items) {
-      if (level + 1 < depth) walk(item, level + 1)
-      else cells.push(item)
-    }
-  }
-  walk(value, 0)
-  let args = _checkRust.makeArrayArguments(elementType, kind)
-  if (cells.length) for (const length of lengths) args = _checkRust.appendArrayDimension(args, 1, length)
-  for (const cell of cells) {
-    if (cell === undefined) return checkRustInvalid(name)
-    args = _checkRust.appendArrayArgument(args, parts.read(element(cell, name)))
-  }
-  return parts.done() ?? _checkRust.finishArrayArguments(args)
+  return held === undefined ? make().form : _checkRustArrays.arrayForm(value, held, settings, make)
 }
 function checkRustXid8(row: object, name: string): _checkRust.Xid8Value | CheckReadFault {
   const value = checkRustPlain(Reflect.get(row, name))

@@ -35,6 +35,18 @@
       "types": "./dist/pg/must.d.ts",
       "default": "./dist/pg/must.js"
     },
+    "./pg/array": {
+      "types": "./dist/pg/array.d.ts",
+      "default": "./dist/pg/array.js"
+    },
+    "./pg/element-types": {
+      "types": "./dist/pg/element-types.d.ts",
+      "default": "./dist/pg/element-types.js"
+    },
+    "./pg/element-types/*": {
+      "types": "./dist/pg/element-types/*.d.ts",
+      "default": "./dist/pg/element-types/*.js"
+    },
     "./pg/boolean": {
       "types": "./dist/pg/boolean.d.ts",
       "default": "./dist/pg/boolean.js"

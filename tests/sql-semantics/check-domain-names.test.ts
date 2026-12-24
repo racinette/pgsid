@@ -9,6 +9,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // A domain violation names the domain as format_type_be prints it: unqualified where the session's
 // search path shows the domain (TypeIsVisible), qualified where the path leaves it out, or where a
@@ -281,7 +282,7 @@ sql:
       a: null,
       c: null,
       d: null,
-      codes: ['long'],
+      codes: arrayOf(['long']),
     }).error
     // An element's domain fails the table's check that reads the array: the validator names the
     // domain as data, as the server names it in its error.
@@ -449,7 +450,7 @@ sql:
       a: null,
       c: null,
       d: null,
-      codes: ['long'],
+      codes: arrayOf(['long']),
     }).error
     expect(element?.kind).toBe('violation')
     tsMessages['element'] =
@@ -487,7 +488,7 @@ sql:
         level: (await insertItem(queryable, { c: 0, d: null })).error?.message,
         int4: (await insertItem(queryable, { c: null, d: 0 })).error?.message,
         reqNull: (await insertBag(queryable, { req: null, items: null })).error?.message,
-        bagElement: (await insertBag(queryable, { req: 'ok', items: [0] })).error?.message,
+        bagElement: (await insertBag(queryable, { req: 'ok', items: arrayOf([0]) })).error?.message,
       },
     ]).toEqual([
       0,

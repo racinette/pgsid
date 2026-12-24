@@ -188,8 +188,8 @@ describe('reconcileProjectBuild', () => {
     const types = (state: typeof flat.state) =>
       state.artifacts['/generated/arrays/Grid.ts']!.content
     expect(types(declared.state)).not.toEqual(types(flat.state))
-    expect(types(declared.state)).toContain('(_PgsidPg.Int8 | null)[][]')
-    expect(types(flat.state)).not.toContain('(_PgsidPg.Int8 | null)[][]')
+    expect(types(declared.state)).toContain('_PgsidPg.PgArray<_PgsidPg.Int8, 2>')
+    expect(types(flat.state)).not.toContain('_PgsidPg.PgArray<_PgsidPg.Int8, 2>')
   })
 
   it('splits bundles for both targets and removes renamed queries without affecting another bundle', async () => {

@@ -13,6 +13,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { arrayOf, listsOf } from '../support/typescript-arrays.js'
 
 // The uuid of each target in generated code against the server: a uuid column, a nullable one, an
 // array of uuids with a NULL element, a domain over uuid and a record with a uuid field are written
@@ -322,7 +323,7 @@ sql:
   )
   await writeGoModule(root, 'example.com/pgsid-uuid-values')
   await writeRustCrate(root, 'pgsid-uuid-values')
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({ baseDirectory: root, settings: { arrayNulls: true } })
   expect(built.state.diagnostics).toEqual([])
   db = await PGlite.create()
   await db.exec(schema)
@@ -350,9 +351,11 @@ const texts = (value: unknown): unknown =>
     ? value
     : Array.isArray(value)
       ? value.map(texts)
-      : value.constructor === Object
-        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, texts(item)]))
-        : `${value.constructor.name} ${String(value)}`
+      : value.constructor.name === 'PgArray'
+        ? texts(listsOf(value))
+        : value.constructor === Object
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, texts(item)]))
+          : `${value.constructor.name} ${String(value)}`
 
 it('writes, reads, checks and generates uuids in TypeScript as the server does', async () => {
   const { uuid, uuidV4, uuidV7 } = (await import(typescriptRuntimeModule('pg/uuid'))) as UuidModule
@@ -370,7 +373,7 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
       n: 1,
       id: must(uuid(zero)),
       maybe: null,
-      ids: [must(uuid(ones)), null],
+      ids: arrayOf([must(uuid(ones)), null]),
       owner: must(uuid(sample)),
       pair: { id: made.value.made, label: 'x' },
     },
@@ -378,7 +381,7 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
       n: 2,
       id: must(uuid(ones)),
       maybe: must(uuid(sample)),
-      ids: [],
+      ids: arrayOf([]),
       owner: null,
       pair: { id: null, label: null },
     },
@@ -399,7 +402,7 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
   // A nullable uuid column is the uuid or null, and an array's element too.
   const types = await readFile(join(root, 'generated/ts/types/things/GetThing.ts'), 'utf8')
   expect(types).toContain('"maybe": _PgsidPg.Uuid | null;')
-  expect(types).toContain('"ids": (_PgsidPg.Uuid | null)[] | null;')
+  expect(types).toContain('"ids": _PgsidPg.PgArray<_PgsidPg.Uuid, 1> | null;')
 
   // A CHECK over uuids decides as the server does on insert, and the query sends nothing it
   // refuses.

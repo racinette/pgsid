@@ -39,6 +39,7 @@ import { publicSystemConstructors, publicValueConstructors } from './public-valu
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { arraysOf } from '../support/typescript-arrays.js'
 
 // A deep copy that keeps a value of a class of its own as its text.
 const snapshot = (value: unknown): unknown =>
@@ -320,7 +321,8 @@ it('validates public scalar range payloads, compiled support and snapshots indep
           items: rangeArrayText([first, null, last]),
           bypass: 'false',
         },
-        evaluate = generated[`evaluatePublicScalarPayload${index}Checks`]
+        evaluate = (row: object) =>
+          generated[`evaluatePublicScalarPayload${index}Checks`](arraysOf(row, { m: 0 }))
       const compare = async (row: typeof publicRow, text: typeof publicText) => {
         const shown = `${backend.type} ${JSON.stringify(row, (_key, item) =>
           typeof item === 'bigint' ? `${item}n` : item instanceof Uint8Array ? [...item] : item,

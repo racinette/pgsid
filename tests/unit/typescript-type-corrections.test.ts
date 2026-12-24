@@ -15,9 +15,9 @@ const config = parseConfigString(
   'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript: {}',
 )
 
-// Generated types name the runtime's native number types through this namespace import.
+// Generated types name the runtime's types of values through this namespace import.
 const nativeTypes = fileURLToPath(
-  new URL('../../packages/runtime/src/pg/typed.js', import.meta.url),
+  new URL('../../packages/runtime/src/pg/index.js', import.meta.url),
 )
 
 const errors = (source: string) => {
@@ -48,14 +48,16 @@ const errors = (source: string) => {
 }
 
 describe('TypeScript type correctness', () => {
-  it('allows SQL NULL array elements without making the whole array nullable', () => {
+  it('types an array by its elements alone, and is not NULL where it is one', () => {
     const type = printNode(resolveTypescriptPgType('int4[]', config).type)
-    // An integer is the runtime's native number of its type; a bare number is not one.
-    expect(
-      errors(
-        `type Values = ${type}; declare const one: _PgsidPg.Int4; const values: Values = [one, null];`,
-      ),
-    ).toEqual([])
+    const made = (list: string) =>
+      errors(`type Values = ${type};
+declare const array: typeof import(${JSON.stringify(nativeTypes)}).array;
+declare const int4Type: typeof import(${JSON.stringify(nativeTypes)}).int4Type;
+const made = array(int4Type, ${list});
+if (made.ok) { const values: Values = made.value; void values }`)
+    expect(made('[1, null]')).toEqual([])
+    expect(made('[[1, null]]')).not.toEqual([])
     expect(errors(`type Values = ${type}; const values: Values = [1, null];`)).not.toEqual([])
     expect(errors(`type Values = ${type}; const values: Values = null;`)).not.toEqual([])
   })

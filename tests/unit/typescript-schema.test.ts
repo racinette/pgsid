@@ -129,11 +129,13 @@ describe('renderTypescriptSchemaArtifacts', () => {
       '/generated/jsonschemas/EventPayload.ts',
       '/generated/jsonschemas/index.ts',
       '/generated/billing/domains.ts',
+      '/generated/billing/types.ts',
       '/generated/billing/index.ts',
       '/generated/public/tables.ts',
       '/generated/public/enums.ts',
       '/generated/public/domains.ts',
       '/generated/public/columns.ts',
+      '/generated/public/types.ts',
       '/generated/public/checks.ts',
       '/generated/public/index.ts',
       '/generated/pgsid/check-runtime.ts',
@@ -176,7 +178,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
     expect(tables).toContain('"default_id"?: import("./domains.js").DefaultEventId;')
     expect(tables).toContain('"state"?: import("./enums.js").EventState;')
     expect(tables).toContain(
-      '"invoice_ids"?: (import("../billing/domains.js").InvoiceId | null)[] | null;',
+      '"invoice_ids"?: _PgsidPg.PgArray<import("../billing/domains.js").InvoiceId, 1> | null;',
     )
     expect(tables.match(/"normalized"/gu)).toHaveLength(1)
     expect(tables.match(/"id"/gu)).toHaveLength(2)

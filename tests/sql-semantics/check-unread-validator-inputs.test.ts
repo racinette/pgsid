@@ -11,6 +11,7 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 const schema = `CREATE DOMAIN dpos AS integer CONSTRAINT dpos_pos CHECK (VALUE > 0);
 CREATE DOMAIN nn_int AS integer NOT NULL;
@@ -330,10 +331,10 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
     nulByte,
   )
 
-  expect(fmt(checks['validatePublicUnreadContainerChecks']!({ xs: [1, -1], k: -1 }))).toBe(
+  expect(fmt(checks['validatePublicUnreadContainerChecks']!({ xs: arrayOf([1, -1]), k: -1 }))).toBe(
     domainPos,
   )
-  expect(fmt(checks['validatePublicUnreadContainerChecks']!({ xs: [1, 2], k: -1 }))).toBe(
+  expect(fmt(checks['validatePublicUnreadContainerChecks']!({ xs: arrayOf([1, 2]), k: -1 }))).toBe(
     kPos('unread_container'),
   )
 

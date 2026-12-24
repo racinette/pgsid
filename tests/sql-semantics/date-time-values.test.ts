@@ -13,6 +13,7 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { arrayOf, listsOf } from '../support/typescript-arrays.js'
 
 // The date, time and timetz of each target in generated code against the server: columns, nullable
 // columns, arrays with a NULL element, a range, a multirange, a domain and a record of them are
@@ -494,9 +495,11 @@ const shown = (value: unknown): unknown =>
     ? value
     : Array.isArray(value)
       ? value.map(shown)
-      : value.constructor === Object
-        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shown(item)]))
-        : `${value.constructor.name} ${String(value)}`
+      : value.constructor.name === 'PgArray'
+        ? shown(listsOf(value))
+        : value.constructor === Object
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shown(item)]))
+          : `${value.constructor.name} ${String(value)}`
 const unset = {
   until: null,
   clock: null,
@@ -534,9 +537,9 @@ it('writes, reads and checks the values in TypeScript as the server does', async
       until: pg.dateInfinity,
       clock,
       zoned,
-      days: [day(-43, 3, 15), null, pg.dateNegInfinity],
-      clocks: [pg.must(pg.time(24)), null],
-      zones: [zoned, null],
+      days: arrayOf([day(-43, 3, 15), null, pg.dateNegInfinity]),
+      clocks: arrayOf([pg.must(pg.time(24)), null]),
+      zones: arrayOf([zoned, null]),
       span: quarter,
       spans: [quarter],
       office: day(2026, 12, 21),
@@ -551,7 +554,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   }
   const types = await readFile(join(root, 'generated/ts/types/plans/GetPlan.ts'), 'utf8')
   expect(types).toContain('"until": _PgsidPg.Date | null;')
-  expect(types).toContain('"clocks": (_PgsidPg.Time | null)[] | null;')
+  expect(types).toContain('"clocks": _PgsidPg.PgArray<_PgsidPg.Time, 1> | null;')
   expect(types).toContain('"zoned": _PgsidPg.Timetz | null;')
 
   for (const row of echoes) {
@@ -591,7 +594,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   }
   // An array's element, a range's bound and a record's field reach the checks as they are.
   for (const [column, value, constraint] of [
-    ['days', [day(3000, 1, 1)], 'plans_first'],
+    ['days', arrayOf([day(3000, 1, 1)]), 'plans_first'],
     ['span', { ...quarter, lower: { value: day(1999, 1, 1), inclusive: true } }, 'plans_modern'],
     ['shift', { day: null, opens: pg.must(pg.time(5)), closes: null }, 'plans_opens'],
   ] as const)
@@ -627,7 +630,7 @@ it('reads a date the server holds and refuses in TypeScript, and names the style
   }
   for (const change of [
     { day: held },
-    { days: [null, held] },
+    { days: arrayOf([null, held]) },
     { span: quarter },
     { spans: [quarter] },
     { office: held },
@@ -667,7 +670,7 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
     until: pg.must(pg.date(2026, 12, 19)),
     clock: pg.must(pg.time(9)),
     zoned: pg.must(pg.timetz(9, 0, 0, 0, 0)),
-    days: [pg.must(pg.date(2026, 1, 1))],
+    days: arrayOf([pg.must(pg.date(2026, 1, 1))]),
   }
   const values = [row.day, row.clock, row.zoned]
   const names = ['toString', 'toJSON', 'key', 'ymd', 'fields', Symbol.toPrimitive]

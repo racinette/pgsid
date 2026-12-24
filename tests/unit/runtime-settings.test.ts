@@ -595,6 +595,7 @@ describe("the packages' state", () => {
     }
     expect(typescript).toEqual({
       'aclitem.ts': ['heldBy', 'made'],
+      'array.ts': ['heldBy', 'made'],
       'bits.ts': ['bitPayloadOf', 'bitMade', 'varbitPayloadOf', 'varbitMade'],
       'box.ts': ['made'],
       'char.ts': ['made'],

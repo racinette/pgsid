@@ -11,6 +11,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { arrayOf, arraysOf, listsOf } from '../support/typescript-arrays.js'
 
 const schema = `CREATE TYPE textrange AS RANGE (subtype = text, collation = "C");
 CREATE TYPE floatrange AS RANGE (subtype = float8);
@@ -100,6 +101,8 @@ const rows = () => [
     list: null,
   },
 ]
+const arrays = <Row extends object>(row: Row): Row =>
+  arraysOf(row, { smalls: 0, instants: 0, wordsets: 0 })
 // A numeric, a date and a timestamp have no fields of their own to compare, so each is compared by
 // its class and text.
 const comparable = (value: unknown): unknown =>
@@ -188,7 +191,7 @@ const int4 = (value: number) => pg.must(pg.int4(value)).value
 expectType<Range<pg.Int4> | null>(row.small)
 expectType<Range<pg.Int8> | null>(row.wide)
 expectType<Range<pg.Int4>[] | null>(row.smalls)
-expectType<(Range<pg.Int4> | null)[] | null>(row.list)
+expectType<pg.PgArray<Range<pg.Int4>, 1> | null>(row.list)
 const small: GetSpanRow['small'] = {} as Range<pg.Int4> | null
 const open: GetSpanRow['small'] = { empty: false, lower: null, upper: { value: int4(2), inclusive: false } }
 // @ts-expect-error A bound of an int4 range is an int4, not a bare number.
@@ -222,9 +225,9 @@ void [small, open, bareNumber, inclusive, bare, flat]
       const queryable = await connected(connect())
       await db.exec('BEGIN')
       try {
-        for (const row of rows()) await runtime['insertSpan']!(queryable, row)
+        for (const row of rows()) await runtime['insertSpan']!(queryable, arrays(row))
         for (const row of rows())
-          expect(comparable(await runtime['getSpan']!(queryable, { id: row.id }))).toEqual(
+          expect(comparable(listsOf(await runtime['getSpan']!(queryable, { id: row.id })))).toEqual(
             comparable(row),
           )
         expect(
@@ -267,7 +270,7 @@ void [small, open, bareNumber, inclusive, bare, flat]
       ['small', { empty: false, lower: { value: 1 }, upper: null }],
       ['small', { empty: false, lower: { value: 1, inclusive: 'true' }, upper: null }],
       ['smalls', [span(1, 2), { empty: false, lower: { value: 3, inclusive: true }, upper: 4 }]],
-      ['list', [span(1, 2), { empty: false, lower: 1, upper: null }]],
+      ['list', arrayOf([span(1, 2), { empty: false, lower: 1, upper: null }])],
       ['small', span(1.5, 2)],
       ['wide', span(1, 2)],
       ['smalls', span(1, 2)],

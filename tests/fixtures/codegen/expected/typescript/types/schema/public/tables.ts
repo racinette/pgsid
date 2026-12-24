@@ -14,7 +14,7 @@ export type Events = helpers.TableTypes<{
     "default_id": import("./domains.js").DefaultEventId;
     "account_id": _PgsidPg.Int8 | null;
     "state": import("./enums.js").EventState;
-    "states": (import("./enums.js").EventState | null)[] | null;
+    "states": _PgsidPg.PgArray<import("./enums.js").EventState, 1> | null;
     "payload": _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventPayload>;
     "audit": _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventAudit> | null;
     "metadata": {
@@ -28,7 +28,7 @@ export type Events = helpers.TableTypes<{
     "default_id"?: import("./domains.js").DefaultEventId;
     "account_id"?: _PgsidPg.Int8 | null;
     "state"?: import("./enums.js").EventState;
-    "states"?: (import("./enums.js").EventState | null)[] | null;
+    "states"?: _PgsidPg.PgArray<import("./enums.js").EventState, 1> | null;
     "payload": _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventPayload>;
     "audit"?: _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventAudit> | null;
     "metadata"?: {
@@ -42,7 +42,7 @@ export type Events = helpers.TableTypes<{
     "default_id"?: import("./domains.js").DefaultEventId;
     "account_id"?: _PgsidPg.Int8 | null;
     "state"?: import("./enums.js").EventState;
-    "states"?: (import("./enums.js").EventState | null)[] | null;
+    "states"?: _PgsidPg.PgArray<import("./enums.js").EventState, 1> | null;
     "payload"?: _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventPayload>;
     "audit"?: _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventAudit> | null;
     "metadata"?: {
@@ -57,19 +57,19 @@ export type Labels = helpers.TableTypes<{
     "title": string;
     "sorted": string | null;
     "slug": string | null;
-    "aliases": (string | null)[] | null;
+    "aliases": _PgsidPg.PgArray<string, 1> | null;
 }, {
     "code": string;
     "title": string;
     "sorted"?: string | null;
     "slug"?: string | null;
-    "aliases"?: (string | null)[] | null;
+    "aliases"?: _PgsidPg.PgArray<string, 1> | null;
 }, {
     "code"?: string;
     "title"?: string;
     "sorted"?: string | null;
     "slug"?: string | null;
-    "aliases"?: (string | null)[] | null;
+    "aliases"?: _PgsidPg.PgArray<string, 1> | null;
 }>;
 export type EventDetails = helpers.TableTypes<{
     "id": import("./domains.js").EventId;

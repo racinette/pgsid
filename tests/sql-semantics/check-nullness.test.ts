@@ -23,6 +23,7 @@ import { internalCheckRows, type InternalCheckRows } from '../support/check-entr
 import { publicValueConstructors, type PublicNumeric } from './public-value-constructors.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { arraysOf } from '../support/typescript-arrays.js'
 
 const run = promisify(execFile)
 const portableItems = (value: unknown) =>
@@ -232,9 +233,8 @@ describe('CHECK input nullness', () => {
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    evaluate = evaluating(
-      await import(pathToFileURL(join(directory, 'js/checks.js')).href),
-    ).evaluatePublicNullInputsChecks
+    const generated = evaluating(await import(pathToFileURL(join(directory, 'js/checks.js')).href))
+    evaluate = (row) => generated.evaluatePublicNullInputsChecks(arraysOf(row))
     runtime = await import(pathToFileURL(join(directory, 'js/checks-rust/checks.js')).href)
     internal = internalCheckRows(ts.checks, runtime)
     ;({ numeric, uuid, date, time, timetz, timestamp, timestamptz, interval } =

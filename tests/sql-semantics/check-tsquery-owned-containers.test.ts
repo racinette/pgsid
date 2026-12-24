@@ -44,6 +44,7 @@ import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-re
 import { evaluating } from './check-evaluations.js'
 import { publicValueConstructors, withValues } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
+import { arrayOf, listedArraysOf } from '../support/typescript-arrays.js'
 
 it('validates owned tsquery arrays and record fields through native INSERTs and public Go and TypeScript inputs', async () => {
   const pg = await PGlite.create(),
@@ -274,11 +275,11 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
     const evaluate = (row: Record<string, unknown>): Record<string, unknown> =>
       Object.fromEntries(
         api
-          .evaluatePublicOwnedVectorsChecks(values(row))
+          .evaluatePublicOwnedVectorsChecks(listedArraysOf(values(row)))
           .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
       )
-    // Public tsqueries are the server's text, in lists that start at 1 with the one dimension the
-    // columns declare; each row decides as the server does with the same values. A sample with
+    // Public tsqueries are the server's text, in arrays that start at 1 with the one dimension
+    // the columns declare; each row decides as the server does with the same values. A sample with
     // more dimensions goes to the evaluator entries below.
     const mismatches: ReturnType<typeof differingChecks> = []
     for (const s of samples)
@@ -330,8 +331,8 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
     // A plain text is no value of the type.
     expect(() =>
       api.evaluatePublicOwnedVectorsChecks({
-        items: ['a'],
-        reference: [],
+        items: arrayOf(['a']),
+        reference: arrayOf([]),
         needle: null,
         bypass: false,
         bundle: null,

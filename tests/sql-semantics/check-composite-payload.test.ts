@@ -34,6 +34,7 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
 import { rustEntrySettings } from '../../tools/check-rust/parity.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 type Cell =
   | RangeInputCell
@@ -320,7 +321,7 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
     const evaluate = (row: unknown) =>
       Object.fromEntries(
         (
-          generated.evaluatePublicRecordsChecks(row) as {
+          generated.evaluatePublicRecordsChecks(listedArraysOf(row)) as {
             constraint: string
             result: CheckResult
           }[]

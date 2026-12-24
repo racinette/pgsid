@@ -19,6 +19,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // Money amounts in generated code against two servers: one whose monetary locale is C, whose text
 // the evaluator reads, and one with a locale it does not implement, where the text of an amount is
@@ -515,7 +516,7 @@ describe.each([
       n: 301,
       amount: money(largest),
       floor_amount: money(smallest),
-      amounts: [money(smallest), null, money(largest)],
+      amounts: arrayOf([money(smallest), null, money(largest)]),
       price: { label: 'two', price: money(smallest) },
       cost: money(largest),
       span: {

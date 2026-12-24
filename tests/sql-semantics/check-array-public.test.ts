@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
+import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
-// Public arrays are nested lists, one level per declared dimension (grid declares two), sent as
-// array text, so array_in's rules decide their shape; each element converts as its own type does
-// and the evaluator's array builder assembles them.
+// A public array has as many dimensions as its column declares (grid declares two) and is sent as
+// array text; each element converts as its own type does and the evaluator's array builder
+// assembles them.
 const schema = `CREATE TYPE mood AS ENUM ('low', 'mid', 'high');
 CREATE TABLE notes (
   id integer PRIMARY KEY,
@@ -44,7 +45,9 @@ const span = (lower: unknown, upper: unknown, lowerInclusive = true, upperInclus
   upper: upper === null ? null : { value: upper, inclusive: upperInclusive },
 })
 const deep = (depth: number): unknown => (depth === 0 ? 1 : [deep(depth - 1)])
-// Each case sets one column; the others stay NULL, so only that column's CHECK can decide.
+const arrays = <Row extends object>(row: Row): Row => arraysOf(row, { grid: 2 })
+// Each case sets one column; the others stay NULL, so only that column's CHECK can decide. The array of a
+// list has the dimensions its column declares.
 const cases: Partial<Record<(typeof columns)[number], unknown>>[] = [
   { counts: [1, 2, 3] },
   { counts: [1, 2, 3, 4] },
@@ -52,9 +55,7 @@ const cases: Partial<Record<(typeof columns)[number], unknown>>[] = [
   { counts: [1, null, 3, null] },
   // Below its declared dimension a list is an element, which an integer cannot be.
   { counts: [[1, 2]] },
-  { grid: [[1, 2], [3]] },
-  { grid: [[1, 2], 3] },
-  { grid: deep(7) },
+  { grid: arrayOf(deep(6) as unknown[], 6) },
   {
     grid: [
       [1, 2],
@@ -68,7 +69,7 @@ const cases: Partial<Record<(typeof columns)[number], unknown>>[] = [
     ],
   },
   { grid: [[null, 1]] },
-  { grid: [1, 2] },
+  { grid: arrayOf([1, 2]) },
   { tags: ['a', 'x'] },
   { tags: ['a', 'b'] },
   { tags: ['a', null] },
@@ -87,9 +88,16 @@ const cases: Partial<Record<(typeof columns)[number], unknown>>[] = [
   { ratios: [0.4999999999] },
   { ratios: [1e39] },
   { labels: ['a'] },
-  { labels: [['a'], ['b', 'c']] },
+  { labels: arrayOf([['a'], ['b']], 2) },
   { grid: [[], []] },
 ]
+
+const runtime = (await import(
+  typescriptRuntimeModule('pg/index')
+)) as typeof import('../../packages/runtime/src/pg/index.js')
+const internal = (await import(
+  typescriptRuntimeModule('array')
+)) as typeof import('../../packages/runtime/src/array.js')
 
 let root: string
 let db: PGlite
@@ -159,7 +167,7 @@ describe('CHECKs on public TypeScript arrays', () => {
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
     for (const [index, change] of cases.entries()) {
-      const params = { id: index + 1, ...empty, ...change }
+      const params = { id: index + 1, ...empty, ...arrays(change) }
       let calls = 0
       const counted = {
         queryText: (sql: string, values: readonly (string | null)[]) => {
@@ -173,23 +181,51 @@ describe('CHECKs on public TypeScript arrays', () => {
       await db.exec('BEGIN')
       const server = await outcome(() => insertNote(text, params))
       await db.exec('ROLLBACK')
-      const shown = JSON.stringify(change)
+      const shown = `${index} ${JSON.stringify(change)}`
       expect({ shown, local }).toEqual({ shown, local: server })
       if (calls === 0) decided++
       else expect({ shown, calls }).toEqual({ shown, calls: 1 })
     }
-    // CHECK violations, ragged arrays and reversed range elements are decided before the server.
+    // CHECK violations and reversed range elements are decided before the server.
     expect(decided).toBeGreaterThanOrEqual(10)
+  })
+
+  it('reads the elements of an array once, however often it is checked', () => {
+    const value = arrayOf([1, 2, 3]) as never
+    const { dimensions, elements } = internal.arrayParts(value)
+    let read = 0
+    const watched = internal.arrayOfParts(internal.arrayCodec(value), {
+      dimensions,
+      elements: new Proxy(elements as unknown[], {
+        get: (target, name, receiver) => {
+          if (name === '0') read++
+          return Reflect.get(target, name, receiver) as unknown
+        },
+      }),
+    })
+    for (let run = 0; run < 2; run++) checks.evaluatePublicNotesChecks({ counts: watched })
+    expect(read).toBe(1)
   })
 
   it('takes only public arrays in the schema-level CHECK API', () => {
     const result = (row: object, constraint: string) =>
-      checks.evaluatePublicNotesChecks(row).find((check) => check.constraint === constraint)!.result
+      checks
+        .evaluatePublicNotesChecks(arrays(row))
+        .find((check) => check.constraint === constraint)!.result
     expect(result({ counts: [1, 2, 3, 4] }, 'few_counts')).toEqual({ ok: true, value: false })
-    expect(result({ grid: [[1, 2], [3]] }, 'corner_one')).toMatchObject({
-      ok: false,
-      error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
-    })
+    // A lower bound is the array's own, and none is counted from 1.
+    const pg = runtime
+    const shifted = pg.must(
+      pg.arrayOf(
+        pg.int4Type,
+        [
+          { lower: 0, length: 2 },
+          { lower: 1, length: 1 },
+        ],
+        [5, 1],
+      ),
+    )
+    expect(result({ grid: shifted }, 'corner_one')).toEqual({ ok: true, value: true })
     // A NULL test reads the value as any other read does.
     expect(result({ labels: null }, 'unlabeled')).toEqual({ ok: true, value: true })
     expect(result({ labels: ['a'] }, 'unlabeled')).toEqual({ ok: true, value: false })
@@ -201,18 +237,20 @@ describe('CHECKs on public TypeScript arrays', () => {
     })
     for (const mood of [5, { kind: 'Null' }])
       expect(() => result({ mood }, 'moodless'), String(mood)).toThrow(TypeError)
-    for (const labels of ['a', [1], { kind: 'Null' }, [['a'], ['b', 'c']]])
+    for (const labels of ['a', [1], { kind: 'Null' }, arrayOf([['a'], ['b']], 2)])
       expect(() => result({ labels }, 'unlabeled'), String(labels)).toThrow(TypeError)
     for (const counts of [
       1,
       '{1,2}',
-      [[1, 2], [3]],
+      arrayOf([[1, 2]], 2),
       [1n],
       [undefined],
       { kind: 'Value', value: { elementType: 'pg_catalog.int4', elements: [] } },
     ])
       expect(() => result({ counts }, 'few_counts'), String(counts)).toThrow(TypeError)
     // A fraction is a number no driver sends as an integer, so nothing reaches the server.
-    expect(generated.evaluatePublicNotesChecks({ counts: [1.5] })).toEqual(malformedInput('counts'))
+    expect(generated.evaluatePublicNotesChecks(arrays({ counts: [1.5] }))).toEqual(
+      malformedInput('counts'),
+    )
   })
 })

@@ -1,11 +1,14 @@
 // The helpers generated modules call, all of them. A generated module imports the module that
 // declares what it calls, not this one, which loads the modules of the opaque types and with
 // them part of the evaluator.
+export * from './array-codec.js'
 export * from './bits-codec.js'
 export * from './check-refinements.js'
 export * from './codecs.js'
+export * from './container-text.js'
 export * from './date-codec.js'
 export * from './expression.js'
+export * from './float-text.js'
 export * from './geometry-codec.js'
 export * from './interval-codec.js'
 export * from './macaddr-codec.js'

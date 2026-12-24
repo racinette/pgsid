@@ -15,6 +15,7 @@ import { timestamptzModule } from '../support/timestamptz-module.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { arrayOf, listsOf } from '../support/typescript-arrays.js'
 
 // The timestamp and timestamptz of each target in generated code against the server: columns,
 // nullable columns, arrays with a NULL element, ranges, a multirange, a domain and a record of them
@@ -503,9 +504,11 @@ const shown = (value: unknown): unknown =>
     ? value
     : Array.isArray(value)
       ? value.map(shown)
-      : value.constructor === Object
-        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shown(item)]))
-        : `${value.constructor.name} ${String(value)}`
+      : value.constructor.name === 'PgArray'
+        ? shown(listsOf(value))
+        : value.constructor === Object
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shown(item)]))
+          : `${value.constructor.name} ${String(value)}`
 const unset = Object.fromEntries(columns.slice(2).map((column) => [column, null]))
 const outcome = (result: Result) =>
   result.ok ? 'stored' : `${result.error.code} ${result.error.constraint ?? ''}`
@@ -539,8 +542,8 @@ it('writes, reads and checks the values in TypeScript as the server does', async
       opened: seen,
       closed: timestamptzInfinity,
       planned,
-      instants: [seen, null, timestamptzNegInfinity],
-      locals: [planned, null, timestampInfinity],
+      instants: arrayOf([seen, null, timestamptzNegInfinity]),
+      locals: arrayOf([planned, null, timestampInfinity]),
       span,
       spans: [span],
       plan: { empty: false, lower: { value: planned, inclusive: false }, upper: null },
@@ -563,7 +566,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   const types = await readFile(join(root, 'generated/ts/types/stays/GetStay.ts'), 'utf8')
   expect(types).toContain('"closed": _PgsidPg.Timestamptz | null;')
   expect(types).toContain('"planned": _PgsidPg.Timestamp | null;')
-  expect(types).toContain('"instants": (_PgsidPg.Timestamptz | null)[] | null;')
+  expect(types).toContain('"instants": _PgsidPg.PgArray<_PgsidPg.Timestamptz, 1> | null;')
 
   for (const { text, server: serverText, zoned, zonedServer, epoch } of moments) {
     const values = { planned: must(parseTimestamp(text)), seen: must(parseTimestamptz(zoned)) }
@@ -592,7 +595,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   // An array's element, a range's bound and a record's field reach the checks as they are.
   const early = must(parseTimestamptz('1999-01-01T00:00:00Z'))
   for (const [change, constraint] of [
-    [{ instants: [must(parseTimestamptz('3000-01-01T00:00:00Z'))] }, 'stays_first'],
+    [{ instants: arrayOf([must(parseTimestamptz('3000-01-01T00:00:00Z'))]) }, 'stays_first'],
     [{ span: { ...span, lower: { value: early, inclusive: true } } }, 'stays_span'],
     [{ visit: { seen: null, planned: must(timestamp(1999, 1, 1)) } }, 'stays_visit'],
   ] as const)
@@ -623,8 +626,8 @@ it('reads a moment the server holds and refuses in TypeScript, and names the sty
   for (const change of [
     { opened: seen },
     { planned },
-    { instants: [null, seen] },
-    { locals: [planned] },
+    { instants: arrayOf([null, seen]) },
+    { locals: arrayOf([planned]) },
     { span },
     { spans: [span] },
     { plan: { ...span, lower: { value: planned, inclusive: true } } },
@@ -668,7 +671,7 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
     opened: instant,
     closed: must(parseTimestamptz('2026-12-19T00:00:00Z')),
     planned: reading,
-    instants: [instant],
+    instants: arrayOf([instant]),
     span,
     visit: { seen: instant, planned: reading },
   }

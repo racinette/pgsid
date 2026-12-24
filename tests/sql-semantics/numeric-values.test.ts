@@ -14,6 +14,7 @@ import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { arrayOf, listsOf } from '../support/typescript-arrays.js'
 
 // The numeric of each target in generated code against the server: numeric columns with a type
 // modifier and without one, a nullable one, an array of numerics with a NULL element, a domain over
@@ -348,7 +349,7 @@ sql:
   )
   await writeGoModule(root, 'example.com/pgsid-numeric-values')
   await writeRustCrate(root, 'pgsid-numeric-values')
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({ baseDirectory: root, settings: { arrayNulls: true } })
   expect(built.state.diagnostics).toEqual([])
   db = await PGlite.create()
   await db.exec(schema)
@@ -376,9 +377,11 @@ const texts = (value: unknown): unknown =>
     ? value
     : Array.isArray(value)
       ? value.map(texts)
-      : value.constructor === Object
-        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, texts(item)]))
-        : `${value.constructor.name} ${String(value)}`
+      : value.constructor.name === 'PgArray'
+        ? texts(listsOf(value))
+        : value.constructor === Object
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, texts(item)]))
+          : `${value.constructor.name} ${String(value)}`
 
 it('writes, reads and checks numerics in TypeScript as the server does', async () => {
   const { numeric } = (await import(typescriptRuntimeModule('pg/numeric'))) as {
@@ -412,7 +415,7 @@ it('writes, reads and checks numerics in TypeScript as the server does', async (
     exact: number('-10000.50'),
     maybe: number('1e131071'),
     scaled: number('1.005'),
-    list: [number('0.00'), null, number('NaN')],
+    list: arrayOf([number('0.00'), null, number('NaN')]),
     cost: number('3'),
     entry: { amount: number('1.50'), label: 'x' },
     span: span('-1.50', '2.0'),
@@ -435,7 +438,7 @@ it('writes, reads and checks numerics in TypeScript as the server does', async (
   // A nullable numeric column is the numeric or null, and an array's element too.
   const types = await readFile(join(root, 'generated/ts/types/sales/InsertSale.ts'), 'utf8')
   expect(types).toContain('"maybe": _PgsidPg.Numeric | null;')
-  expect(types).toContain('"list": (_PgsidPg.Numeric | null)[] | null;')
+  expect(types).toContain('"list": _PgsidPg.PgArray<_PgsidPg.Numeric, 1> | null;')
 
   const cases: [column: string, value: unknown, sql: string][] = [
     ['scaled', number('99.994'), '99.994'],
@@ -443,8 +446,8 @@ it('writes, reads and checks numerics in TypeScript as the server does', async (
     ['scaled', number('1234.5'), '1234.5'],
     ['scaled', number('NaN'), "'NaN'"],
     ['maybe', number('1.00'), '1.00'],
-    ['list', [number('999.99')], "'{999.99}'"],
-    ['list', [number('1e3')], "'{1000}'"],
+    ['list', arrayOf([number('999.99')]), "'{999.99}'"],
+    ['list', arrayOf([number('1e3')]), "'{1000}'"],
     ['cost', number('-0.004'), '-0.004'],
     ['cost', number('-0.005'), '-0.005'],
     ['entry', { amount: number('1000'), label: null }, 'ROW(1000, NULL)'],

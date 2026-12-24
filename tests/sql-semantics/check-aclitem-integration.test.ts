@@ -40,6 +40,7 @@ import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-re
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { madeWithin, publicSystemConstructors } from './public-value-constructors.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 
 it('preserves ordered ACL domain casts, array element checks, NULL rules and lazy branches in every target', async () => {
   const pg = await PGlite.create(),
@@ -426,7 +427,7 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
       evaluate = (row: unknown): Record<string, unknown> =>
         Object.fromEntries(
           api
-            .evaluatePublicAclNestedChecks(madeWithin(aclitem)(row))
+            .evaluatePublicAclNestedChecks(listedArraysOf(madeWithin(aclitem)(row)))
             .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
         )
     // An ACL item holds its text, which reads without the role catalog only for a

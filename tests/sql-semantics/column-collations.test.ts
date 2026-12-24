@@ -143,7 +143,7 @@ import type { Early, Labels } from './generated/schema/public/index.js'
 export const said = (settings: Settings) => ({
   rows: ${JSON.stringify(texts)}.map((text) => {
     const row = {
-      c: text, p: text, d: text, e: text, n: text, dc: text, dd: text, a: [text],
+      c: text, p: text, d: text, e: text, n: text, dc: text, dd: text, a: pg.must(pg.array(settings, pg.textType, [text])),
       f: { c: text, p: text, e: text },
     } as unknown as Labels['select']
     const said: Record<string, string> = {}

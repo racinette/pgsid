@@ -337,7 +337,7 @@ export async function declareGenerated(
         typescript.set(path, declareTypescriptQueries(source, declared))
         continue
       }
-      if (source.includes('_CheckSettings') || /\bevaluate[A-Z]\w*\(/u.test(source))
+      if (source.includes('_CheckSettings') || /(?:\b|_)evaluate[A-Z]\w*\(/u.test(source))
         typescript.set(path, source)
       continue
     }

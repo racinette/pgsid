@@ -22,6 +22,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // tsvector and tsquery values in the three targets against the server: what a text makes, how
 // vectors compare, and values exchanged with a server of the encoding UTF8 and one of LATIN1. Each
@@ -971,7 +972,7 @@ describe.each([
     const connection = await connected(drivers.fromPg(client))
     const insert = (n: number, text: string) => {
       const value = must(made.parseTsquery(under(encoding), text))
-      return query['insertTree']!(connection, { n, search: value, queries: [value] })
+      return query['insertTree']!(connection, { n, search: value, queries: arrayOf([value]) })
     }
     for (const [at, text] of grouped.entries())
       expect(await insert(1000 + at, text), text).toMatchObject({ ok: true })
@@ -1014,15 +1015,15 @@ describe.each([
       search: runtimePg.Tsquery
       doc: runtimePg.Tsvector
       both_of: { v: runtimePg.Tsvector; q: runtimePg.Tsquery }
-      many: (runtimePg.Tsvector | null)[]
-      queries: runtimePg.Tsquery[]
+      many: runtimePg.PgArray<runtimePg.Tsvector, 1>
+      queries: runtimePg.PgArray<runtimePg.Tsquery, 1>
     }
-    for (const value of [row.words, row.doc, row.both_of.v, row.many[1]!]) {
+    for (const value of [row.words, row.doc, row.both_of.v, row.many.at(2)!]) {
       expect(String(value)).toBe("'a':2A 'é':1")
       if (utf8) expect(parts(value)).toBe('2 a@2A é@1D')
       else expect(() => value.lexemes()).toThrow(unanswered('tsvector', encoding))
     }
-    for (const value of [row.search, row.both_of.q, row.queries[0]!]) {
+    for (const value of [row.search, row.both_of.q, row.queries.at(1)!]) {
       expect(String(value)).toBe("'é' & 'b'")
       if (utf8) expect(tree(value.root())).toBe('and(term(é,),term(b,))')
       else expect(() => value.root()).toThrow(unanswered('tsquery', encoding))
@@ -1038,7 +1039,7 @@ describe.each([
       [14, { search: must(made.parseTsquery(under(encoding), 'a&b&c')) }, 0, 'small_search'],
       // Text beyond ASCII on a server the evaluator does not read it for is left to that server.
       [15, { words: vector('é b c') }, utf8 ? 0 : 1, 'few_words'],
-      [16, { many: [long, null] }, 1, undefined],
+      [16, { many: arrayOf([long, null]) }, 1, undefined],
     ] as const) {
       sent = 0
       const result = await query['insertHeld']!(counted, { n, ...empty, ...change })

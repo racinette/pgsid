@@ -14,6 +14,7 @@ import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { arrayOf, listsOf } from '../support/typescript-arrays.js'
 
 // The interval of each target in generated code against the server: columns, nullable columns,
 // arrays with a NULL element, a range, a domain and a record of it are written and read back with
@@ -447,9 +448,11 @@ const shown = (value: unknown): unknown =>
     ? value
     : Array.isArray(value)
       ? value.map(shown)
-      : value.constructor === Object
-        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shown(item)]))
-        : `${value.constructor.name} ${String(value)}`
+      : value.constructor.name === 'PgArray'
+        ? shown(listsOf(value))
+        : value.constructor === Object
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shown(item)]))
+          : `${value.constructor.name} ${String(value)}`
 const unset = Object.fromEntries(columns.slice(2).map((column) => [column, null]))
 const outcome = (result: Result) =>
   result.ok ? 'stored' : `${result.error.code} ${result.error.constraint ?? ''}`
@@ -471,7 +474,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
       n: 1,
       span,
       rest: intervalInfinity,
-      spans: [back, null, intervalNegInfinity],
+      spans: arrayOf([back, null, intervalNegInfinity]),
       period: {
         empty: false,
         lower: { value: back, inclusive: true },
@@ -491,7 +494,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   }
   const types = await readFile(join(root, 'generated/ts/types/trips/GetTrip.ts'), 'utf8')
   expect(types).toContain('"span": _PgsidPg.Interval;')
-  expect(types).toContain('"spans": (_PgsidPg.Interval | null)[] | null;')
+  expect(types).toContain('"spans": _PgsidPg.PgArray<_PgsidPg.Interval, 1> | null;')
 
   for (const [index, { months, days, microseconds, text, key }] of values.entries()) {
     const value = must(intervalOf(Number(months), Number(days), BigInt(microseconds)))
@@ -528,7 +531,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   }
   // An array's element and a record's field reach the checks as they are.
   for (const [change, constraint] of [
-    [{ spans: [must(interval({ months: 1, days: 1 }))] }, 'trips_first'],
+    [{ spans: arrayOf([must(interval({ months: 1, days: 1 }))]) }, 'trips_first'],
     [{ leg: { span: must(interval({ microseconds: -1n })), note: null } }, 'trips_leg'],
   ] as const)
     expect(
@@ -551,7 +554,7 @@ it('fails by its name a style no codec reads, of a column, an array and a record
       n: 90,
       ...unset,
       span,
-      spans: [must(interval({ days: 3, hours: 1 }))],
+      spans: arrayOf([must(interval({ days: 3, hours: 1 }))]),
       leg: { span, note: null },
     }),
   ).toEqual({ ok: true, value: undefined })
@@ -577,7 +580,7 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
     n: 1,
     span,
     rest: must(interval({ days: 29 })),
-    spans: [span],
+    spans: arrayOf([span]),
     leg: { span, note: null },
   }
   const prototype = Object.getPrototypeOf(span) as object

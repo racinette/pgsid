@@ -12,6 +12,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
+import { arrayOf } from '../support/typescript-arrays.js'
 
 // Every parameter no check reads is still read by the server before any check runs. Valid unread
 // parameters must not leave a later check undecided (the failing row is rejected unsent); invalid
@@ -896,7 +897,10 @@ it('decides unread numeric, temporal, geometric, json, network and container par
         return baseQueryable.queryText(sql, values)
       },
     }
-    const result = await mod[c.fn]!(countingDb, { [c.key]: c.arg, x: -1 })
+    const result = await mod[c.fn]!(countingDb, {
+      [c.key]: Array.isArray(c.arg) && c.key !== 'imr' ? arrayOf(c.arg) : c.arg,
+      x: -1,
+    })
     expect(result.ok, `TS ${c.name}`).toBe(false)
     expect(describeTs(result.error), `TS ${c.name}`).toBe(describeTs(serverErr))
     expect(sent, `TS ${c.name} sent`).toBe(0)
