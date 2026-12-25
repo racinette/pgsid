@@ -10,7 +10,7 @@ import { must } from '../../packages/runtime/src/pg/must.js'
 import { servePglite } from '../support/pglite-server.js'
 import { goAlike } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -301,6 +301,7 @@ use db::pgsid::*;
 use db::public::*;
 use pgsid::{Date, Settings, Time, Timetz};
 
+${rustDecoded}
 fn code(result: &Result<u64, tokio_postgres::Error>) -> Option<String> {
     result.as_ref().err().map(|error| error.code().unwrap_or_else(|| panic!("{error}")).code().to_owned())
 }
@@ -337,8 +338,8 @@ async fn main() {
         zones: Some(PgArray::new(vec![Some(zoned), None]).unwrap()),
         span: Some(quarter.clone()),
         spans: Some(DateMultirange::new(vec![quarter])),
-        office: Some(Workday(day(2026, 12, 21))),
-        shift: Some(Shift::new(Some(day(2026, 12, 21)), Some(clock), Some(zoned))),
+        office: Some(Workday::new(&Settings::default(), day(2026, 12, 21)).unwrap()),
+        shift: Some(Shift::new(ShiftFields { day: Some(day(2026, 12, 21)), opens: Some(clock), closes: Some(zoned) })),
         ..plan(501, day(2026, 12, 21))
     };
     for row in [full, plan(502, Date::NEG_INFINITY)] {
@@ -380,7 +381,7 @@ async fn main() {
             "until" => row.until = Some(Date::parse(text).unwrap()),
             "clock" => row.clock = Some(Time::parse(text).unwrap()),
             "zoned" => row.zoned = Some(Timetz::parse(text).unwrap()),
-            _ => row.office = Some(Workday(Date::parse(text).unwrap())),
+            _ => row.office = Some(unchecked(postgres_types::Type::DATE, Date::parse(text).unwrap())),
         }
         let evaluations = PlansCheckInput::from(&row).evaluate(&Settings::default());
         let local = validate_checks("plans", evaluations.clone()).err().map(|error| error.sqlstate().to_owned());

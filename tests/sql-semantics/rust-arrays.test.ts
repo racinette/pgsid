@@ -13,7 +13,7 @@ import {
   arraySchema as schema,
   thingColumns,
 } from '../support/array-project.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // Arrays with the dimension counts their columns declare: stored as arrays of that many dimensions, read
@@ -27,7 +27,7 @@ use db::pgsid::{
     Array1Or2, ArrayDimension, ArrayNulls, Bound, Box as PgBox, Client, Int2vector, Int4Multirange, Int4Range, Json, Jsonb, Numeric, Date, Aclitem,
     OrderedElement, ParsedElement, PgArray, Point, Settings, SqlError, Regclass,
 };
-use db::public::{Corner, Digit, Grids, Held, Label, Level, Little, Pair, Positive, Size, Span, Tags, Things};
+use db::public::{Corner, Digit, Grids, Held, Label, Level, Little, Pair, PairFields, Positive, Size, Span, Tags, Things};
 use queries::arrays::{bound, grid, regrid, BoundParams, GridParams, RegridParams};
 
 type Failures = Vec<String>;
@@ -107,28 +107,29 @@ async fn grids(failures: &mut Failures, client: &Client<Db>, settings: &Settings
     check(failures, "undeclared", cause.as_str(), "array has 1 dimensions, but the column's dimensions mapping declares [2]");
 }
 
+${rustDecoded}
 fn numeric(text: &str) -> Numeric {
     Numeric::parse(text).unwrap()
 }
-fn label(text: &str) -> Option<Label> {
-    Some(Label(text.to_owned()))
+fn label(settings: &Settings, text: &str) -> Option<Label> {
+    Some(Label::new(settings, text.to_owned()).unwrap())
 }
 
 async fn things(failures: &mut Failures, client: &Client<Db>, settings: &Settings) {
     let words = |list: &[&str]| PgArray::text_with_collation(settings, list.iter().map(|word| Some((*word).to_owned())).collect(), &db::pgsid::Collation::C).unwrap();
-    let corner = |x: f64| Some(Corner(PgBox::new(Point::new(x, x), Point::new(0.0, 0.0))));
+    let corner = |x: f64| Some(Corner::new(PgBox::new(Point::new(x, x), Point::new(0.0, 0.0))));
     let row = Things {
         id: 1,
         levels: Some(PgArray::new(vec![Some(Level::High), None, Some(Level::AB)]).unwrap()),
-        digits: Some(PgArray::try_from(vec![Digit(Positive(1)), Digit(Positive(9))]).unwrap()),
+        digits: Some(PgArray::try_from(vec![Digit::new(1).unwrap(), Digit::new(9).unwrap()]).unwrap()),
         sizes: Some(PgArray::text(settings, vec![Some(Size::Small), None]).unwrap()),
-        labels: Some(PgArray::text(settings, vec![label("NULL"), label("é"), label("a,b")]).unwrap()),
+        labels: Some(PgArray::text(settings, vec![label(settings, "NULL"), label(settings, "é"), label(settings, "a,b")]).unwrap()),
         corners: Some(PgArray::new(vec![corner(1.0), None, corner(2.0)]).unwrap()),
-        tag: Some(Tags(words(&["x", "y z"]))),
+        tag: Some(Tags::new(words(&["x", "y z"]))),
         pairs: Some(
             PgArray::new(vec![
-                Some(Pair::new(settings, Some(Digit(Positive(3))), Some("a (b), \\"c\\"".to_owned()), Some(words(&["w"]))).unwrap()),
-                Some(Pair::new(settings, Some(Digit(Positive(4))), None, None).unwrap()),
+                Some(Pair::new(settings, PairFields { n: Some(Digit::new(3).unwrap()), a_word: Some("a (b), \\"c\\"".to_owned()), words: Some(words(&["w"])) }).unwrap()),
+                Some(Pair::new(settings, PairFields { n: Some(Digit::new(4).unwrap()), a_word: None, words: None }).unwrap()),
                 None,
             ])
             .unwrap(),
@@ -176,7 +177,7 @@ async fn things(failures: &mut Failures, client: &Client<Db>, settings: &Setting
         ($row:expr) => {
             [
                 $row.levels.as_ref().unwrap().to_string(), $row.digits.as_ref().unwrap().to_string(), $row.sizes.as_ref().unwrap().to_string(),
-                $row.labels.as_ref().unwrap().to_string(), $row.corners.as_ref().unwrap().to_string(), $row.tag.as_ref().unwrap().0.to_string(),
+                $row.labels.as_ref().unwrap().to_string(), $row.corners.as_ref().unwrap().to_string(), $row.tag.as_ref().unwrap().to_string(),
                 $row.pairs.as_ref().unwrap().to_string(), $row.spans.as_ref().unwrap().to_string(), $row.multi.as_ref().unwrap().to_string(),
                 $row.names.as_ref().unwrap().to_string(), $row.padded.as_ref().unwrap().to_string(), $row.dates.as_ref().unwrap().to_string(),
                 $row.documents.as_ref().unwrap().to_string(), $row.numbers.as_ref().unwrap().to_string(),
@@ -193,7 +194,7 @@ async fn things(failures: &mut Failures, client: &Client<Db>, settings: &Setting
     // The fields of a composite have the collations of their columns, and the domain its own.
     let pairs = read.pairs.unwrap().to_list();
     check(failures, "a field", &pairs[0].as_ref().unwrap().words().cloned(), &Some(words(&["w"])));
-    check(failures, "a domain", read.tag.as_ref().unwrap().0 < words(&["y"]), true);
+    check(failures, "a domain", **read.tag.as_ref().unwrap() < words(&["y"]), true);
 }
 
 // What the server says of the text of an array, and what is said of it here.
@@ -277,7 +278,7 @@ async fn elements(failures: &mut Failures, client: &Client<Db>, settings: &Setti
 async fn bounds(failures: &mut Failures, client: &Client<Db>, settings: &Settings) {
     let counts = |lower| Some(PgArray::of(vec![ArrayDimension::new(lower, 1)], some(&[5])).unwrap());
     let words = |list: &[&str]| Some(PgArray::varchar(settings, list.iter().map(|word| Some((*word).to_owned())).collect()).unwrap());
-    let mut row = BoundParams { id: 1, counts: counts(0), words: words(&["b"]), level: Some(PgArray::try_from(vec![Positive(1)]).unwrap()) };
+    let mut row = BoundParams { id: 1, counts: counts(0), words: words(&["b"]), level: Some(PgArray::try_from(vec![Positive::new(1).unwrap()]).unwrap()) };
     check(failures, "a bounded row", bound(client, &row).await.is_ok(), true);
     row.id = 2;
     let cases = [
@@ -285,7 +286,6 @@ async fn bounds(failures: &mut Failures, client: &Client<Db>, settings: &Setting
         ("short", BoundParams { words: words(&["d"]), ..row.clone() }),
         ("short", BoundParams { words: words(&["a", "b", "c"]), ..row.clone() }),
         ("22001", BoundParams { words: words(&["abcd"]), ..row.clone() }),
-        ("above", BoundParams { level: Some(PgArray::try_from(vec![Positive(0)]).unwrap()), ..row.clone() }),
     ];
     for (name, params) in cases {
         let here = bound(client, &params).await.unwrap_err();
@@ -300,6 +300,12 @@ async fn bounds(failures: &mut Failures, client: &Client<Db>, settings: &Setting
         };
         failures.push(format!("{name} was left to the server"));
     }
+    // A value a domain refuses is refused before an array holds it, as the server refuses the array.
+    let sent = PgArray::<Positive, 1>::try_from(vec![sent_integer(0)]).unwrap();
+    let server = client.execute("INSERT INTO bounded (id, level) VALUES (3, $1)", &[&sent]).await.unwrap_err();
+    let server = server.as_db_error().map(|error| (error.code().code().to_owned(), error.message().to_owned()));
+    let here = Positive::new(0).map_err(|error| (error.code().to_owned(), error.message().to_owned())).err();
+    check(failures, "above", here, server);
 }
 
 #[tokio::main]

@@ -105,7 +105,7 @@ const cases: Case[] = [
     text: { arr: '{-1}' },
     row: { arr: [-1] },
     go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue(elements([]OuterD{-1}))})',
-    rust: 'PlannedArraysCheckInput { arr: CheckValue::Value(PgArray::new(vec![Some(OuterD(BaseD(-1)))]).unwrap()) }.validate()',
+    rust: 'refused(OuterD::new(-1))',
   },
   {
     label: 'empty array',
@@ -121,7 +121,7 @@ const cases: Case[] = [
     text: { p: '(-1,1)' },
     row: { p: { x: -1, y: 1 } },
     go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(MustNewPair(pgsid.Settings{}, pgsid.NullFromPtr(ptr(OuterD(-1))), pgsid.NullFromPtr(ptr(int32(1)))))})',
-    rust: 'PlannedRecordsCheckInput { p: CheckValue::Value(Pair::new(&Settings::default(), Some(OuterD(BaseD(-1))), Some(1)).unwrap()) }.validate()',
+    rust: 'refused(OuterD::new(-1))',
   },
   {
     label: 'record with a NULL field',
@@ -129,7 +129,7 @@ const cases: Case[] = [
     text: { p: '(,1)' },
     row: { p: { x: null, y: 1 } },
     go: 'refused(NewPair(pgsid.Settings{}, pgsid.Null[OuterD]{}, pgsid.NullFromPtr(ptr(int32(1)))))',
-    rust: 'refused(Pair::new(&Settings::default(), None, Some(1)))',
+    rust: 'refused(Pair::new(&Settings::default(), PairFields { x: None, y: Some(1) }))',
   },
   // A slice of values holds no NULL element.
   {
@@ -145,7 +145,7 @@ const cases: Case[] = [
     text: { arr: '{1}' },
     row: { arr: [1] },
     go: 'ValidatePublicPlannedStrictChecks(PublicPlannedStrictCheckInput{Arr: pgsid.KnownCheckValue(elements([]StrictD{1}))})',
-    rust: 'PlannedStrictCheckInput { arr: CheckValue::Value(PgArray::new(vec![Some(StrictD(1))]).unwrap()) }.validate()',
+    rust: 'refused(StrictD::new(1))',
   },
   {
     label: 'array read from text',
@@ -203,7 +203,7 @@ const cases: Case[] = [
     text: { id: '1', odd: '0' },
     row: { id: 1, odd: 0 },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(0))})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(0)), ..Default::default() }.validate()',
+    rust: 'refused(OddDom::new(0))',
   },
   {
     label: 'domain array',
@@ -211,7 +211,7 @@ const cases: Case[] = [
     text: { id: '1', odd: '1', odds: '{0}' },
     row: { id: 1, odd: 1, odds: [0] },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Odds: pgsid.KnownCheckValue(elements([]OddDom{0}))})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), odds: CheckValue::Value(PgArray::new(vec![Some(OddDom(0))]).unwrap()), ..Default::default() }.validate()',
+    rust: 'refused(OddDom::new(0))',
   },
   {
     label: 'domain field',
@@ -219,7 +219,7 @@ const cases: Case[] = [
     text: { id: '1', odd: '1', op: '(0,1)' },
     row: { id: 1, odd: 1, op: { x: 0, y: 1 } },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Op: pgsid.KnownCheckValue(MustNewOddPair(pgsid.NullFromPtr(ptr(OddDom(0))), pgsid.NullFromPtr(ptr(int32(1)))))})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), op: CheckValue::Value(OddPair::new(Some(OddDom(0)), Some(1)).unwrap()), ..Default::default() }.validate()',
+    rust: 'refused(OddDom::new(0))',
   },
   {
     label: 'NULL in an array of a NOT NULL keyword domain',
@@ -234,7 +234,7 @@ const cases: Case[] = [
     text: { id: '1', odd: '1', pick: '(,1)' },
     row: { id: 1, odd: 1, pick: { x: null, y: 1 } },
     go: 'refused(NewPicked(pgsid.Null[SelectValue]{}, pgsid.NullFromPtr(ptr(int32(1)))))',
-    rust: 'refused(Picked::new(None, Some(1)))',
+    rust: 'refused(Picked::new(PickedFields { x: None, y: Some(1) }))',
   },
   {
     label: 'domain range bound',
@@ -250,7 +250,7 @@ const cases: Case[] = [
       },
     },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Span: pgsid.KnownCheckValue(MustNewOddRange(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3))))})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), span: CheckValue::Value(OddRange::new(Bound::Included(OddDom(0)), Bound::Excluded(OddDom(3))).unwrap()), ..Default::default() }.validate()',
+    rust: 'refused(OddDom::new(0))',
   },
   {
     label: 'domain multirange bound',
@@ -268,21 +268,21 @@ const cases: Case[] = [
       ],
     },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Spans: pgsid.KnownCheckValue(NewOddMultirange([]OddRange{MustNewOddRange(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))}))})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), spans: CheckValue::Value(OddMultirange::new(vec![OddRange::new(Bound::Included(OddDom(0)), Bound::Excluded(OddDom(3))).unwrap()])), ..Default::default() }.validate()',
+    rust: 'refused(OddDom::new(0))',
   },
   {
     label: 'domain column of a schema that needs quoting',
     table: 'coded',
     text: { id: '1', code: '0' },
     row: { id: 1, code: 0 },
-    rust: 'CodedCheckInput { id: CheckValue::Value(1), code: CheckValue::Value(db::other_s::Code(0)) }.validate()',
+    rust: 'refused(db::other_s::Code::new(0))',
   },
   {
     label: 'domain value of a domain itself',
     table: 'odd_values',
     text: { odd: '0' },
     row: { odd: 0 },
-    rust: 'OddDom(0).validate_checks()',
+    rust: 'refused(OddDom::new(0))',
   },
 ]
 

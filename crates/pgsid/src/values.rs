@@ -11,6 +11,8 @@ pub mod composite;
 mod connection;
 mod date;
 #[doc(hidden)]
+pub mod domain;
+#[doc(hidden)]
 pub mod element;
 #[doc(hidden)]
 pub mod enumeration;
@@ -55,7 +57,7 @@ mod xml;
 pub use aclitem::Aclitem;
 pub use array::{ArrayDimension, DimensionError, PgArray};
 pub use bits::{Bit, Varbit};
-pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, DomainRejection, SqlError};
+pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, SqlError};
 pub use client::{AsClient, Client, Resolved, ToStatement, Transact, TypeCache};
 pub use clock::{Time, TimeFields, Timetz, TimetzFields};
 pub use collation::Collation;
@@ -102,7 +104,7 @@ pub use vectors::{Int2vector, Oidvector};
 pub use version::{version_is, VERSION};
 pub use xml::Xml;
 
-/// The type a domain is declared over, which its newtype reads and writes; any other type itself.
+/// The type a domain is declared over, which its type reads and writes; any other type itself.
 pub fn domain_base(ty: &postgres_types::Type) -> &postgres_types::Type {
     match ty.kind() {
         postgres_types::Kind::Domain(base) => base,

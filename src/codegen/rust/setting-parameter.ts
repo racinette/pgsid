@@ -147,40 +147,79 @@ const readingHelpers: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Which generated functions read a setting, itself or through another. Every function that others
+ * Which settings generated functions read, themselves or through another. Every function that others
  * generated call takes the settings; one a project calls takes them only where it reads one, which
  * is known once every function is generated.
  */
 export class RustSettingReads {
-  readonly #direct = new Set<string>()
+  readonly #direct = new Map<string, Set<string>>()
   readonly #calls = new Map<string, Set<string>>()
   readonly #open: {
-    name: string
     called: string
+    takes: () => boolean
     parameters: unknown[]
     body: RustStatement[]
   }[] = []
 
+  #module = ''
+
+  /** Enters the module of a schema, whose types' names those recorded from here on are. */
+  enter(module: string): void {
+    this.#module = module
+  }
+
+  #qualified(name: string): string {
+    return /^part_\d+$/u.test(name) ? name : `${this.#module}::${name}`
+  }
+
   /** Records what a function's body reads: a converter by its name, a type's checks by the type's. */
-  record(name: string, body: unknown): void {
+  record(of: string, body: unknown): void {
+    const name = this.#qualified(of)
     const calls = this.#calls.get(name) ?? new Set()
     this.#calls.set(name, calls)
+    const direct = this.#direct.get(name) ?? new Set()
+    this.#direct.set(name, direct)
     mentions(body, (path) => {
       const last = path.at(-1)!
-      if (path.includes(readersModule) || readingHelpers.has(last)) this.#direct.add(name)
+      if (path.includes(readersModule)) direct.add(last)
+      else if (readingHelpers.has(last)) direct.add('server_encoding')
       else if (/^part_\d+$/u.test(last)) calls.add(last)
-      else if (last === 'check_constraints' || last === 'decide_checks')
-        calls.add(path.at(-2)! === 'Self' ? name : path.at(-2)!)
+      else if (last === 'check_constraints')
+        calls.add(
+          path.at(-2)! === 'Self'
+            ? name
+            : path.length > 2
+              ? path.slice(-3, -1).join('::')
+              : this.#qualified(path[0]!),
+        )
       return false
     })
   }
 
-  /** A function a project calls, which loses the settings where nothing of `name` reads one. */
+  // The settings a function reads, by the names of their readers; `quoteAllIdentifiers` where it
+  // writes a name.
+  #settings(name: string, seen: Set<string> = new Set()): ReadonlySet<string> {
+    if (seen.has(name)) return new Set()
+    seen.add(name)
+    return new Set([
+      ...[...(this.#direct.get(name) ?? [])].map((reader) =>
+        reader === 'message_name' ? 'quoteAllIdentifiers' : reader,
+      ),
+      ...[...(this.#calls.get(name) ?? [])].flatMap((called) => [...this.#settings(called, seen)]),
+    ])
+  }
+
+  /**
+   * A function a project calls, which loses the settings where `takes` says so of those `name` reads,
+   * once every function is recorded: where it reads none, unless told.
+   */
   public<Item extends { name: string; parameters: unknown[]; body: RustStatement[] }>(
     name: string,
     item: Item,
+    takes: (settings: readonly string[]) => boolean = (settings) => settings.length > 0,
   ): Item {
     this.record(name, item.body)
+    const recorded = this.#qualified(name)
     const settled = {
       ...item,
       parameters: [
@@ -189,8 +228,8 @@ export class RustSettingReads {
       ],
     }
     this.#open.push({
-      name,
       called: item.name,
+      takes: () => takes([...this.#settings(recorded)]),
       parameters: settled.parameters,
       body: settled.body,
     })
@@ -199,16 +238,7 @@ export class RustSettingReads {
 
   /** Decides which of those take the settings, before any is printed. */
   settle(): void {
-    const reads = new Set(this.#direct)
-    for (let grown = true; grown;) {
-      grown = false
-      for (const [name, calls] of this.#calls)
-        if (!reads.has(name) && [...calls].some((item) => reads.has(item))) {
-          reads.add(name)
-          grown = true
-        }
-    }
-    const without = this.#open.filter(({ name }) => !reads.has(name))
+    const without = this.#open.filter(({ takes }) => !takes())
     const called = new Set(without.map((item) => item.called))
     for (const { parameters, body } of without) {
       parameters.shift()

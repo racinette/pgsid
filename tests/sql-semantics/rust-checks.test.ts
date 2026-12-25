@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 const schema = `CREATE DOMAIN positive AS int CHECK (VALUE > 0);
@@ -69,15 +69,16 @@ use db::public::*;
 
 const COLUMNS: &str = "id, qty, price, name, kind, label, note, at, stamp, span, ratio, flag, feeling, host, doc, big, spot, ident, bytes";
 
+${rustDecoded}
 fn base(id: i32) -> Items {
     Items {
         id,
-        qty: Some(Small(Positive(10))),
+        qty: Some(Small::new(10).unwrap()),
         price: Some(Numeric::parse("1.50").unwrap()),
         name: Some("abc".to_owned()),
         kind: ItemsKind::Y,
         label: Some(Code::A),
-        note: Some(Present("n".to_owned())),
+        note: Some(Present::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "n".to_owned()).unwrap()),
         at: Some(Date::new(2020, 1, 2).unwrap()),
         stamp: Some(Timestamptz::parse("2026-05-06T07:08:09Z").unwrap()),
         span: Some(Interval::of(0, 1, 0)),
@@ -100,8 +101,8 @@ async fn main() {
     tokio::spawn(async move { connection.await.unwrap() });
     let cases: Vec<(&str, Items)> = vec![
         ("valid", base(1)),
-        ("domain of a domain", Items { qty: Some(Small(Positive(0))), ..base(2) }),
-        ("outer domain", Items { qty: Some(Small(Positive(5000))), ..base(3) }),
+        ("domain of a domain", Items { qty: Some(sent_integer(0)), ..base(2) }),
+        ("outer domain", Items { qty: Some(sent_integer(5000)), ..base(3) }),
         ("NULL domain value", Items { note: None, ..base(4) }),
         ("negative price", Items { price: Some(Numeric::parse("-1").unwrap()), ..base(5) }),
         ("price beyond its precision", Items { price: Some(Numeric::parse("12345.5").unwrap()), ..base(6) }),
@@ -121,8 +122,8 @@ async fn main() {
         ("distant spot", Items { spot: Some(Point::new(20.0, 0.0)), ..base(20) }),
         ("zero uuid", Items { ident: Some(Uuid::from_bytes([0; 16])), ..base(21) }),
         ("long bytes", Items { bytes: Some(vec![0; 4]), ..base(22) }),
-        ("flag off, few", Items { flag: Some(false), qty: Some(Small(Positive(3))), ..base(23) }),
-        ("flag NULL, few", Items { flag: None, qty: Some(Small(Positive(3))), ..base(24) }),
+        ("flag off, few", Items { flag: Some(false), qty: Some(Small::new(3).unwrap()), ..base(23) }),
+        ("flag NULL, few", Items { flag: None, qty: Some(Small::new(3).unwrap()), ..base(24) }),
         ("no name, kind y", Items { name: None, ..base(25) }),
         ("no name, kind x", Items { name: None, kind: ItemsKind::X, ..base(26) }),
         ("all NULL", Items { qty: None, price: None, name: None, label: None, at: None, stamp: None, span: None, ratio: None, flag: None, feeling: None, host: None, doc: None, big: None, spot: None, ident: None, bytes: None, kind: ItemsKind::X, ..base(27) }),
@@ -158,14 +159,14 @@ async fn main() {
     }
     let day = |year, month, date| Date::new(year, month, date).unwrap();
     let utf8 = &::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() };
-    let made = |n: i32, label: &str, p: i32| Pair::new(utf8, Some(n), Some(label.to_owned()), Some(Positive(p)));
+    let made = |n: i32, label: &str, p: i32| Pair::new(utf8, PairFields { n: Some(n), label: Some(label.to_owned()), p: Some(Positive::new(p).unwrap()) });
     let pair = |n: i32, label: &str, p: i32| made(n, label, p).unwrap();
     let full = |id: i32| Boxes {
         id,
         nums: Some(PgArray::new(vec![Some(1), None]).unwrap()),
         grid: Some(PgArray::new(vec![vec![Some(1), Some(2)], vec![Some(3), Some(4)]]).unwrap()),
         either: Some(Array1Or2::D1(PgArray::new(vec![Some(1)]).unwrap())),
-        pos: Some(PgArray::new(vec![Some(Positive(2)), None]).unwrap()),
+        pos: Some(PgArray::new(vec![Some(Positive::new(2).unwrap()), None]).unwrap()),
         span: Some(Int4Range::new(Bound::Included(1), Bound::Excluded(5)).unwrap()),
         days: Some(DateRange::new(Bound::Included(day(2020, 1, 1)), Bound::Unbounded).unwrap()),
         many: Some(Int4Multirange::new(vec![Int4Range::new(Bound::Included(1), Bound::Excluded(3)).unwrap()])),
@@ -181,17 +182,14 @@ async fn main() {
         ("long array", Boxes { nums: Some(PgArray::new(vec![Some(1); 4]).unwrap()), ..full(2) }),
         ("empty array", Boxes { nums: Some(PgArray::new(vec![]).unwrap()), ..full(3) }),
         ("two dimensions declared either way", Boxes { either: Some(Array1Or2::D2(PgArray::new(vec![vec![Some(1)], vec![Some(2)], vec![Some(3)]]).unwrap())), ..full(4) }),
-        ("domain element outside its CHECK", Boxes { pos: Some(PgArray::new(vec![Some(Positive(0))]).unwrap()), ..full(5) }),
         ("empty range", Boxes { span: Some(Int4Range::new(Bound::Included(3), Bound::Excluded(3)).unwrap()), ..full(6) }),
         ("explicitly empty range", Boxes { span: Some(Int4Range::EMPTY), ..full(7) }),
         ("early days", Boxes { days: Some(DateRange::new(Bound::Excluded(day(1999, 12, 31)), Bound::Unbounded).unwrap()), ..full(9) }),
         ("canonical lower bound", Boxes { days: Some(DateRange::new(Bound::Excluded(day(2000, 1, 1)), Bound::Unbounded).unwrap()), ..full(10) }),
         ("empty multirange", Boxes { many: Some(Int4Multirange::new(vec![Int4Range::EMPTY])), ..full(11) }),
-        ("domain field outside its CHECK", Boxes { couple: Some(pair(1, "a", 0)), ..full(13) }),
         ("non-positive record", Boxes { couple: Some(pair(0, "a", 1)), ..full(14) }),
-        ("NULL record field", Boxes { couple: Some(Pair::new(utf8, None, None, None).unwrap()), ..full(15) }),
+        ("NULL record field", Boxes { couple: Some(Pair::new(utf8, PairFields { n: None, label: None, p: None }).unwrap()), ..full(15) }),
         ("many records", Boxes { couples: Some(PgArray::new(vec![None, None, None]).unwrap()), ..full(16) }),
-        ("domain field in an array of records", Boxes { couples: Some(PgArray::new(vec![Some(pair(1, "a", -1))]).unwrap()), ..full(17) }),
         ("sad first", Boxes { moods: Some(PgArray::new(vec![Some(Mood::Sad), Some(Mood::Ok)]).unwrap()), ..full(18) }),
         ("vector from zero", Boxes { vec: Some(::pgsid::Int2vector::new(vec![0, 1])), ..full(19) }),
         ("element beyond its length", Boxes { labels: Some(PgArray::varchar(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some("abc".to_owned())]).unwrap()), ..full(20) }),
@@ -203,6 +201,12 @@ async fn main() {
         ("SELECT '[5,1]'::int4range", Int4Range::new(Bound::Included(5), Bound::Included(1)).err()),
         ("SELECT '[2,1]'::floatrange", Floatrange::new(Bound::Included(2.0), Bound::Included(1.0)).err()),
         ("SELECT '(1,abcd,1)'::pair", made(1, "abcd", 1).err()),
+        // A value its domain refuses is refused before an array or a record holds it.
+        ("SELECT 0::small", Small::new(0).err()),
+        ("SELECT 5000::small", Small::new(5000).err()),
+        ("SELECT '{0}'::positive[]", Positive::new(0).err()),
+        ("SELECT '(1,a,0)'::pair", Positive::new(0).err()),
+        ("SELECT ARRAY['(1,a,-1)']::pair[]", Positive::new(-1).err()),
     ];
     for (sql, refused) in refusals {
         let server = client.simple_query(sql).await.unwrap_err();
@@ -243,7 +247,7 @@ async fn main() {
         eprintln!("partial input evaluated as {partial:?}");
         failures += 1;
     }
-    if Small(Positive(0)).validate_checks().map_err(|error| error.sqlstate().to_owned()) != Err("23514".to_owned()) {
+    if sent_integer::<Small>(0).validate_checks().map_err(|error| error.sqlstate().to_owned()) != Err("23514".to_owned()) {
         eprintln!("a domain value outside its CHECKs validated");
         failures += 1;
     }

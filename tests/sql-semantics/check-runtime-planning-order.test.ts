@@ -8,7 +8,7 @@ import { expect, it } from 'vitest'
 import { buildProject } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { arrayOf } from '../support/typescript-arrays.js'
 import { goSettings } from '../support/expression-settings.js'
 
@@ -367,14 +367,13 @@ func TestRuntimePlan(t *testing.T) {
         `mod db;
 use db::pgsid::*;
 use db::public::*;
-
+${rustDecoded}
 fn desc(evals: &[CheckEvaluation]) -> String {
     evals
         .iter()
         .map(|e| match &e.result {
             Ok(_) => format!("{}:ok", e.constraint),
             Err(CheckFailure::Sql(err)) => format!("{}:sql:{}", e.constraint, err.code()),
-            Err(CheckFailure::Rejected(rejection)) => format!("{}:sql:{}", e.constraint, rejection.sql_error().code()),
             Err(CheckFailure::Database { .. }) => format!("{}:database", e.constraint),
             Err(CheckFailure::Unsupported { .. }) => format!("{}:unsupported", e.constraint),
         })
@@ -400,7 +399,7 @@ fn main() {
 
     let d_null = DPlan::check_value(CheckValue::Null);
     println!("d_null_first {}", desc(&d_null).split(',').next().unwrap());
-    let d_nul_val = DPlan("a\\0b".to_owned());
+    let d_nul_val = sent_text::<DPlan>("a\\0b");
     println!("d_nul_first {}", desc(&d_nul_val.evaluate_checks()).split(',').next().unwrap());
     println!("d_nul_valid {}", d_nul_val.validate_checks().is_ok());
 

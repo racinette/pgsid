@@ -31,8 +31,8 @@ exclude the upper one, other types keep the bounds as given, and a range that no
 value is in is the empty range, which each type also has as a constant. A lower
 bound above the upper one, and a rewrite past the subtype's last value, are
 refused with the SQLSTATE and message the server gives. Nothing else of a bound
-is checked, since it is already a value of its type: a domain's constraints are
-left to a CHECK and to the server.
+is checked, since it is already a value of its type, one of a domain by the
+domain's constructor or the server.
 
 A multirange is made of a vector of ranges, which it holds sorted and without
 the empty ones, joined where two overlap or touch. That cannot fail, so the
@@ -94,6 +94,5 @@ alone, so one is sent and read through the generated client.
 
 A CHECK reads the range's own bounds. The evaluator's form is made of them once
 and kept with the value for the settings it was read under, so checking a value
-again converts nothing, unless its subtype is a domain, whose constraints are
-evaluated each time. A range type whose order is not implemented leaves such a
+again converts nothing. A range type whose order is not implemented leaves such a
 CHECK to the database.

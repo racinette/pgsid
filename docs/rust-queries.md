@@ -120,20 +120,20 @@ let span = Spans::from_row(&client, &rows[0]).await?;
 A function writing rows reads its parameters and checks those rows before it
 sends the statement, in the order the server meets them, whatever its command.
 The server reads every parameter by its type's input before it runs the
-statement, so each is read that way in turn, whether the statement writes it
-to a column or only filters by it: a parameter of a domain with CHECKs through
-the domain's checks, any other through the reader the schema tree holds for its
-type, which reads a value as a CHECK input reads a column of that type, an
-array whatever its depth. A domain constraint that refuses a part of a
-parameter as it is read fails as that constraint, and any other refusal as the
-parameter, named as the query names it or, where it is positional, as the
-server does. A type no value of whose Rust type the input refuses is not read,
-and a parameter of a type the evaluator does not read is undecided wherever it
-holds a value. Each row then meets its table's constraints, each value it is
-given read through its column's type modifier, told which columns the
-statement leaves to the database that are never NULL and which an UPDATE
-keeps. Once a step is undecided the server decides the rest, and the statement
-is sent.
+statement, so each is read that way in turn, whether the statement writes it to
+a column or only filters by it: a NULL for a parameter of a domain through the
+domain's NOT NULL and the checks that see one, a value of a domain not at all,
+since its constructor or the server made it, and any other through the reader
+the schema tree holds for its type, which reads a value as a CHECK input reads a
+column of that type, an array whatever its depth. A refusal fails as the
+parameter, named as the query names it or, where it is positional, as the server
+does. A type no value of whose Rust type the input refuses is not read, and a
+parameter of a type the evaluator does not read is undecided wherever it holds a
+value. Each row then meets its table's constraints, each value it is given read
+through its column's type modifier and none of a domain checked against it, told
+which columns the statement leaves to the database that are never NULL and which
+an UPDATE keeps. Once a step is undecided the server decides the rest, and the
+statement is sent.
 
 ## Parameter and column types
 

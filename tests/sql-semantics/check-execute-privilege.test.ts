@@ -10,7 +10,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { serverCheckGroups } from '../../src/codegen/shared/check-inputs.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { evaluating } from './check-evaluations.js'
 
@@ -285,7 +285,7 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
 
 use db::pgsid::*;
 use db::public::*;
-
+${rustDecoded}
 fn main() {
     let inherited = |n| InheritedCheckInput { n: CheckValue::Value(n) }.validate();
     assert!(matches!(inherited(500), Err(CheckError::Violation { constraint: "b_small", .. })));
@@ -299,7 +299,7 @@ fn main() {
     assert!(matches!(own(500), Err(CheckError::Violation { constraint: "b_small", .. })));
     assert!(matches!(own(0), Err(CheckError::Violation { constraint: "a_rejects", .. })));
     assert!(own(5).is_ok());
-    let domained = |n, d| DomainedCheckInput { n: CheckValue::Value(n), d: CheckValue::Value(Small(d)) }.validate();
+    let domained = |n, d| DomainedCheckInput { n: CheckValue::Value(n), d: CheckValue::Value(sent_integer(d)) }.validate();
     let domain = domained(0, 500);
     assert!(
         matches!(domain, Err(CheckError::DomainViolation { constraint: "small_abs", .. })),
@@ -307,6 +307,8 @@ fn main() {
     );
     assert!(matches!(domained(0, 5), Err(CheckError::Violation { constraint: "a_rejects", .. })));
     assert!(domained(1, -5).is_ok());
+    let made = Small::new(500).unwrap_err();
+    assert_eq!((made.code(), made.message()), ("23514", "value for domain small violates check constraint \\"small_abs\\""));
     println!("ok");
 }
 `,

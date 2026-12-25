@@ -10,7 +10,7 @@ import {
   serverCheckGroups,
 } from './check-inputs.js'
 import { domainChainTypeMod } from './check-type-modifiers.js'
-import { builtinTypeName, domainChain, typeModifiers } from './type-operators.js'
+import { builtinTypeName, domainChain, typeModifiers, type TypeRules } from './type-operators.js'
 
 // What a domain's constructor is, decided once for every language. A language renders the domain's checks first,
 // which tells it the settings they read and those it has no translation of, and asks here whether the domain has a
@@ -61,15 +61,19 @@ export const domainModifier = (
   return typeMod >= 0 && typeModifiers.has(type) ? { type, typeMod } : null
 }
 
-/** The constructor of a domain. */
+/** The constructor of a domain, `textArrays` as the target's type rules have it. */
 export function domainConstructor(
   domain: DomainInfo,
   catalog: Pick<CatalogSnapshot, 'domains'>,
   checks: RenderedDomainChecks,
+  textArrays: TypeRules['textArrays'] = 'own',
 ): DomainConstructor {
   const modifier = domainModifier(domain, catalog)
-  // The server cuts a name to its limit on an identifier's bytes.
-  const cuts = builtinTypeName(domainChain(domain, catalog).at(-1)!.baseTypeName) === 'name'
+  const bottom = domainChain(domain, catalog).at(-1)!.baseTypeName
+  // The server cuts a name to its limit on an identifier's bytes, and so the elements of an array given as one of
+  // another text type.
+  const cuts =
+    builtinTypeName(textArrays === 'any' ? bottom.replace(/(?:\[\])+$/u, '') : bottom) === 'name'
   return {
     constructed: checks.untranslated.length === 0,
     refuses: modifier !== null || cuts || checks.translated > 0,

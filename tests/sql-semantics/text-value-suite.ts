@@ -9,7 +9,7 @@ import { must } from '../../packages/runtime/src/pg/must.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { goAlike } from '../support/go-arrays.js'
@@ -304,6 +304,14 @@ ${family.judged
 `
 }
 
+// A judged value as Rust gives it; a value of a domain is one a server sent, since its constructor refuses some.
+const judgedRust = (family: TextValueFamily, column: string, type: string, text: string) => {
+  const value = `pgsid::${type}::parse(${rustQuoted(text)}).unwrap()`
+  return family.columns[column]!.domain
+    ? `unchecked(postgres_types::Type::${type.toUpperCase()}, ${value})`
+    : value
+}
+
 const rustSource = (family: TextValueFamily, oracles: readonly Oracle[]): string => {
   const names = Object.keys(family.columns)
   const { identical } = family
@@ -321,6 +329,7 @@ use std::hash::{Hash, Hasher};
 
 const COLUMNS: &str = "${['n', ...names].join(', ')}";
 
+${rustDecoded}
 fn code(result: &Result<u64, tokio_postgres::Error>) -> Option<String> {
     result.as_ref().err().map(|error| error.code().unwrap_or_else(|| panic!("{error}")).code().to_owned())
 }
@@ -422,7 +431,7 @@ ${
     .map(
       ([column, type, text], index) => `    {
         let mut row = bare(${600 + index});
-        row.${column} = Some(${family.columns[column]!.domain ?? ''}(pgsid::${type}::parse(${rustQuoted(text)}).unwrap()));
+        row.${column} = Some(${judgedRust(family, column, type, text)});
         let (local, stored) = (evaluated(&row), insert(&client, &row).await);
         if local != code(&stored) {
             eprintln!("${column} ${text.replace(/[{}]/gu, '$&$&')}: evaluated {local:?}, the server answered {stored:?}");

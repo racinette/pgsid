@@ -1,4 +1,4 @@
-import type { CatalogSnapshot, ColumnInfo, TableInfo } from '../../catalog/types.js'
+import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import { domainCheckLiterals, tableColumnCases } from '../../query/check-cases.js'
@@ -11,6 +11,7 @@ import {
   planArrayDimensionInputs,
   resolveArrayDimensions,
 } from '../shared/array-dimensions.js'
+import { domainNull } from '../shared/domain-constructors.js'
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import {
   checkParameterTypes,
@@ -867,7 +868,7 @@ const checkInputs = (
 }
 
 // The checks a write makes before it sends its statement, in the order the server meets them:
-// each parameter read in order by its type's input, a domain's through the domain's, then each row
+// each parameter read in order by its type's input, a domain asked of a NULL alone, then each row
 // the statement writes against its table's constraints. Each is a step of the statement's reading,
 // which rejects the statement where it is decided to fail and leaves every step after it to the
 // server where it is undecided.
@@ -897,25 +898,13 @@ function writeChecks(
   // A parameter as an input of `type` takes it: its value, or its value or NULL; none where the
   // parameter has another type.
   // A value the input owns is the parameter's copy where its type is `Copy`, else its clone.
-  const given = (
-    number: number,
-    type: RustType,
-    borrowed: boolean,
-    copy = false,
-  ): RustExpression | null => {
+  const given = (number: number, type: RustType, copy: boolean): RustExpression | null => {
     const item = parameters[number - 1]
     if (!item) return null
     const owned = copy ? parameter(number) : rust.method(parameter(number), 'clone')
-    if (printed(item.type) === printed(type))
-      return rust.call(
-        pgsid('CheckValue', 'Value'),
-        borrowed ? rust.ref_(parameter(number)) : owned,
-      )
+    if (printed(item.type) === printed(type)) return rust.call(pgsid('CheckValue', 'Value'), owned)
     if (printed(item.type) === printed(rust.option(type)))
-      return rust.call(
-        pgsid('CheckValue', 'from'),
-        borrowed ? rust.method(parameter(number), 'as_ref') : owned,
-      )
+      return rust.call(pgsid('CheckValue', 'from'), owned)
     return null
   }
   const optional = (number: number) => {
@@ -945,7 +934,7 @@ function writeChecks(
   ) =>
     columns.flatMap(({ name: column, parameter: number }) => {
       const type = input.column(column)
-      const value = type && given(number, type, false, input.copy(column))
+      const value = type && given(number, type, input.copy(column))
       return value ? [{ column, parameter: number, value }] : []
     })
   const inputOf = (input: CheckInput, fields: { name: string; value: RustExpression }[]) => ({
@@ -956,8 +945,20 @@ function writeChecks(
       ? { base: rust.call(rust.stdValue('Default', 'default')) }
       : {}),
   })
-  // A parameter of a domain with CHECKs, read through the domain's input, which checks it.
-  const domainReads = new Map(
+  const refuseNull = (number: number, domain: DomainInfo): RustExpression =>
+    rust.call(
+      pgsid('refuse_domain_null'),
+      rust.method(parameter(number), 'is_none'),
+      rust.string(`${domain.schema}.${domain.name}`),
+      rustMessageName(
+        `domain ${domainMessageName(domain)} does not allow null values`,
+        `domain ${domainMessageName(domain, true)} does not allow null values`,
+        connectionSettings(),
+      ),
+    )
+  // What a NULL given for a parameter of a domain with CHECKs meets. Any other value of the domain is
+  // one its constructor or the server made.
+  const domainNulls = new Map(
     parameters.flatMap((_, index) => {
       const number = index + 1
       const { domain, checked } = parameterDomainConstraints(
@@ -965,33 +966,39 @@ function writeChecks(
         analysis.description?.types,
         catalog.domains,
       )
-      if (!domain || !checked) return []
-      const type = rustDeclaredType(domain.schema, domain.name, context) as {
-        kind: 'path'
-        path: string[]
-      }
-      const value = given(number, type, true)
-      return value
-        ? [
-            [
-              number,
-              rust.call(
-                pgsid('read_domain_parameter'),
-                rust.string(name(number)),
-                rustMessageName(
-                  domainMessageName(domain),
-                  domainMessageName(domain, true),
-                  connectionSettings(),
+      if (!domain || !checked || !optional(number)) return []
+      const answer = domainNull(domain, catalog)
+      if (answer === 'accepts') return []
+      if (answer === 'refuses') return [[number, refuseNull(number, domain)] as const]
+      const type = rustDeclaredType(domain.schema, domain.name, context) as { path: string[] }
+      return [
+        [
+          number,
+          rust.call(
+            pgsid('read_domain_parameter'),
+            rust.string(name(number)),
+            rustMessageName(
+              domainMessageName(domain),
+              domainMessageName(domain, true),
+              connectionSettings(),
+            ),
+            {
+              kind: 'if',
+              condition: rust.method(parameter(number), 'is_none'),
+              then: [
+                rust.return(
+                  rust.call(
+                    rust.expressionPath(...type.path, 'check_constraints'),
+                    connectionSettings(),
+                    pgsid('CheckValue', 'Null'),
+                  ),
                 ),
-                rust.call(
-                  rust.expressionPath(...type.path, 'check_constraints'),
-                  connectionSettings(),
-                  value,
-                ),
-              ),
-            ] as const,
-          ]
-        : []
+              ],
+              else: [rust.return(rust.call(rust.stdValue('Vec', 'new')))],
+            } satisfies RustExpression,
+          ),
+        ] as const,
+      ]
     }),
   )
   // A parameter read by its type's input, through the reader the schema holds for the type.
@@ -1004,9 +1011,9 @@ function writeChecks(
         ? rust.call(pgsid('CheckValue', 'from'), rust.method(parameter(number), 'as_ref'))
         : rust.call(pgsid('CheckValue', 'Value'), rust.ref_(parameter(number))),
     )
-  // The last parameter a check runs after: every one where a row is checked, else the last
-  // parameter read as a domain.
-  const last = tablePlans.length ? parameters.length : Math.max(0, ...domainReads.keys())
+  // The last parameter a check runs after: every one where a row is checked, else the last whose
+  // NULL a domain is asked of.
+  const last = tablePlans.length ? parameters.length : Math.max(0, ...domainNulls.keys())
   const tableRead = new Set(
     tablePlans.flatMap(({ plan }) => plan.columns.map(({ parameter: number }) => number)),
   )
@@ -1018,13 +1025,11 @@ function writeChecks(
       analysis.description?.types,
       catalog.domains,
     )
-    const domainStep = domainReads.get(number)
-    if (domainStep) {
-      steps.push(domainStep)
+    if (domain && checked) {
+      const step = domainNulls.get(number)
+      if (step) steps.push(step)
       continue
     }
-    // A domain parameter whose checks are not run here is skipped so later checks still run.
-    if (domain && checked) continue
     const type = { typeName: parameterTypes[number - 1] ?? 'unknown', typeOid: oid ?? 0 }
     const reading =
       oid === undefined ? ({ kind: 'unread' } as const) : rustParameterReading(type, catalog)
@@ -1038,19 +1043,7 @@ function writeChecks(
       steps.push(typeRead(number, type.typeOid, xmlUnread ? rustXmlUnrefused(settings) : settings))
     } else if (reading.kind !== 'infallible' && !unrefused)
       steps.push(rust.call(pgsid('given_parameter'), set(number)))
-    if (domain && notNull && optional(number))
-      steps.push(
-        rust.call(
-          pgsid('refuse_domain_null'),
-          rust.method(parameter(number), 'is_none'),
-          rust.string(`${domain.schema}.${domain.name}`),
-          rustMessageName(
-            `domain ${domainMessageName(domain)} does not allow null values`,
-            `domain ${domainMessageName(domain, true)} does not allow null values`,
-            connectionSettings(),
-          ),
-        ),
-      )
+    if (domain && notNull && optional(number)) steps.push(refuseNull(number, domain))
   }
   // Then each row against its table's constraints, a column given a value, NULL where the
   // statement writes NULL, or, where a NOT NULL constraint reads only whether it is NULL, NULL or

@@ -16,7 +16,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { buildProject } from '../support/declared-settings.js'
 import { goElements } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { evaluated, evaluating } from './check-evaluations.js'
 import { publicSystemConstructors } from './public-value-constructors.js'
@@ -503,19 +503,30 @@ const shownResult = (result: ShownResult): string =>
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
 const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
 
+// A domain's check of a call no target answers for leaves it without a constructor, which Rust reports.
+const unmadeCode = expect.objectContaining({
+  target: 'rust',
+  diagnostic: expect.objectContaining({
+    code: 'unchecked-domain',
+    severity: 'info',
+    message: expect.stringContaining(
+      'Domain public.code has no constructor, since its check "code_words"',
+    ),
+  }),
+})
+
 // Each check's result: its value, or undecided for the database, with what it waits on and why,
 // or unsupported, with why.
 const main = `mod db;
 
 use db::pgsid::*;
 use db::public::*;
-
+${rustDecoded}
 fn show(evaluations: Vec<CheckEvaluation>) {
     for evaluation in evaluations {
         let shown = match evaluation.result {
             Ok(value) => format!("{value:?}"),
             Err(CheckFailure::Sql(error)) => format!("error {}", error.code()),
-            Err(CheckFailure::Rejected(rejection)) => format!("error {}", rejection.sql_error().code()),
             Err(CheckFailure::Database { waits, reason }) => format!("database {waits:?} {reason}"),
             Err(CheckFailure::Unsupported { reason }) => format!("unsupported {reason}"),
         };
@@ -529,7 +540,6 @@ fn show_owned(evaluations: Vec<CheckEvaluation>) {
         let shown = match evaluation.result {
             Ok(value) => format!("{value:?}"),
             Err(CheckFailure::Sql(error)) => format!("error {}", error.code()),
-            Err(CheckFailure::Rejected(rejection)) => format!("error {}", rejection.sql_error().code()),
             Err(CheckFailure::Database { waits, reason }) => format!("database {waits:?} {reason}"),
             Err(CheckFailure::Unsupported { reason }) => format!("unsupported {reason}"),
         };
@@ -540,15 +550,15 @@ fn show_owned(evaluations: Vec<CheckEvaluation>) {
 fn main() {
     show_owned(
         SizedCheckInput {
-            a: CheckValue::Value(Tiny(Small(7))),
-            b: CheckValue::Value(Small(3)),
+            a: CheckValue::Value(sent_integer(7)),
+            b: CheckValue::Value(Small::new(3).unwrap()),
             c: CheckValue::Omitted,
         }
         .evaluate(),
     );
     show(
         KindsCheckInput {
-            codes: CheckValue::Value(PgArray::text(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some(Code("ab".to_owned()))]).unwrap()),
+            codes: CheckValue::Value(PgArray::text(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some(sent_text::<Code>("ab"))]).unwrap()),
             moods: CheckValue::Value(PgArray::new(vec![Some(Mood::Calm)]).unwrap()),
             n: CheckValue::Omitted,
         }
@@ -580,7 +590,7 @@ it.skipIf(!cargoAvailable)(
       'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n',
     )
     const built = await buildProject({ baseDirectory: root, settings: { serverEncoding: 'UTF8' } })
-    expect(built.state.diagnostics).toEqual([])
+    expect(built.state.diagnostics).toEqual([unmadeCode])
     await writeFile(join(root, 'src', 'main.rs'), main)
     const result = await run(cargo, ['run', '--offline', '--quiet'], {
       cwd: root,
@@ -610,7 +620,8 @@ it.skipIf(!cargoAvailable)(
     // declare, whether the server computes it while planning or for the row.
     expect(result.stdout.trim().split('\n')).toEqual([
       ...sized,
-      'codes_present unsupported The evaluator does not read the value given for codes.',
+      // An element of a domain is read as a value of the type beneath.
+      'codes_present Some(true)',
       'moods_present Some(true)',
       `n_positive database [] ${omitted.message}`,
       `planned_third database ${JSON.stringify(thirdDigits.waits)} ${thirdDigits.message}`,
@@ -704,10 +715,10 @@ const measuredRust = (rows: readonly Measured[]): string => {
         : `CheckValue::Value(${made(value)})`
   const calls = rows.map(
     ({ a, label, marks, b, c }) => `    show(MeasuredCheckInput {
-        a: ${given(a, (value) => `Tiny(Small(${value}))`)},
-        label: ${given(label, (value) => `Tag(${JSON.stringify(value)}.to_owned())`)},
-        marks: ${given(marks, (value) => `PgArray::new(vec![${value.map((mark) => `Some(Small(${mark}))`).join(', ')}]).unwrap()`)},
-        b: ${given(b, (value) => `Small(${value})`)},
+        a: ${given(a, (value) => `sent_integer(${value})`)},
+        label: ${given(label, (value) => `sent_text(${JSON.stringify(value)})`)},
+        marks: ${given(marks, (value) => `PgArray::new(vec![${value.map((mark) => `Some(sent_integer::<Small>(${mark}))`).join(', ')}]).unwrap()`)},
+        b: ${given(b, (value) => `sent_integer(${value})`)},
         c: ${given(c, String)},
     }.evaluate());
     println!();`,
@@ -719,6 +730,7 @@ const measuredRust = (rows: readonly Measured[]): string => {
 use db::pgsid::*;
 use db::public::*;
 
+${rustDecoded}
 ${owned}
 fn main() {
 ${calls.join('\n')}
@@ -814,7 +826,7 @@ it.skipIf(!cargoAvailable)(
       'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n    go:\n      schema: { outDir: schema }\n',
     )
     const built = await buildProject({ baseDirectory: root, settings: { serverEncoding: 'UTF8' } })
-    expect(built.state.diagnostics).toEqual([])
+    expect(built.state.diagnostics).toEqual([unmadeCode])
     const rows = measured.map(({ row }) => row)
     await writeFile(join(root, 'src', 'main.rs'), measuredRust(rows))
     await mkdir(join(root, 'show'))
@@ -859,7 +871,15 @@ it.skipIf(!cargoAvailable)(
       await lists(cargo, ['run', '--offline', '--quiet'], {
         CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target'),
       }),
-    ).toEqual(expected)
+      // An element of a domain is one its constructor or the server made, which Rust checks no more.
+    ).toEqual(
+      expected.map((list) => {
+        const refused = 'public.measured marks_present error 23514'
+        return list.some((item) => item === refused)
+          ? [...list.filter((item) => item !== refused), 'public.measured marks_present Some(true)']
+          : list
+      }),
+    )
   },
   1_000_000,
 )

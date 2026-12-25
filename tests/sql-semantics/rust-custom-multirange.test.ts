@@ -45,7 +45,7 @@ use std::ops::Bound;
 
 use pgsid::Settings;
 use db::pgsid::{Client, TypeCache};
-use db::public::{CalmSpans, Floatmultirange, Floatrange, Mood, Moodmultirange, Moodrange, Spanned, Spans};
+use db::public::{CalmSpans, Floatmultirange, Floatrange, Mood, Moodmultirange, Moodrange, Spanned, SpannedFields, Spans};
 use queries::spans as q;
 
 fn span(lower: Bound<f64>, upper: Bound<f64>) -> Floatrange {
@@ -81,15 +81,15 @@ async fn main() {
         f: Some(f.clone()),
         m: Some(m.clone()),
         fs: Some(::pgsid::PgArray::new(vec![Some(f.clone()), None, Some(Floatmultirange::new(vec![]))]).unwrap()),
-        s: Some(Spanned::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(f.clone()), Some("x".to_owned())).unwrap()),
-        d: Some(CalmSpans(f.clone())),
+        s: Some(Spanned::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, SpannedFields { f: Some(f.clone()), label: Some("x".to_owned()) }).unwrap()),
+        d: Some(CalmSpans::new(f.clone()).unwrap()),
     };
     let echoed = |row: q::EchoRow| {
         assert_eq!(row.f, Some(sorted.clone()));
         assert_eq!(row.ft.as_deref(), Some("{(,1],[5.5,9]}"));
         assert_eq!(row.m, Some(m.clone()));
         assert_eq!(row.fs.map(|fs| fs.to_list()), Some(vec![Some(sorted.clone()), None, Some(Floatmultirange::new(vec![]))]));
-        assert_eq!(row.s, Some(Spanned::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(sorted.clone()), Some("x".to_owned())).unwrap()));
+        assert_eq!(row.s, Some(Spanned::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, SpannedFields { f: Some(sorted.clone()), label: Some("x".to_owned()) }).unwrap()));
         assert_eq!(row.d, Some(sorted.clone()));
         assert_eq!(row.dt.as_deref(), Some("{(,1],[5.5,9]}"));
     };

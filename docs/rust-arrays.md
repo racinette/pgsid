@@ -48,8 +48,8 @@ An array of text is made by constructors of its own, one for each text type,
 which take the settings. It holds the server's encoding and one collation for
 all its elements, the database's default unless another is given, and refuses a
 string the server's encoding cannot hold. A domain over text brings its own text
-type and collation. A type modifier of a column or a domain is not applied: the
-server applies it, and so does a CHECK.
+type and collation. A column's type modifier is not applied: the server applies
+it, and so does a CHECK.
 
 ## Comparing arrays
 
@@ -77,5 +77,6 @@ one element type is sent only to a parameter of that type.
 
 A CHECK reads the array's own dimensions and elements. The evaluator's form of
 an array is made once and kept with the value for the settings it was read
-under, so checking a value again converts nothing, unless its elements hold a
-domain's, whose constraints are evaluated each time.
+under, so checking a value again converts nothing. A value of a domain within it
+is one its constructor or the server made, and its constraints are not evaluated
+again.

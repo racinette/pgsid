@@ -53,30 +53,37 @@ export const assertUniqueRustNames = (
 
 /**
  * What a composite type's struct names, by its fields' names: the part that is no field, and for each field
- * its own, its accessor and the constructor's parameter. An accessor has its field's name whatever a trait of
- * the type has, but one of the type's own functions, and the parameter its field's but the settings': each
- * then ends in `_value`, and in an underscore more for as long as another field has that name.
+ * its own and its accessor. An accessor has its field's name whatever a trait of the type has, but one of the
+ * type's own functions: it then ends in `_value`, and in an underscore more for as long as another field has
+ * that name.
  */
 export function rustCompositeNames(names: readonly string[]): {
   readonly held: string
   readonly fields: readonly {
     readonly field: string
     readonly accessor: string
-    readonly parameter: string
   }[]
 } {
   const fields = names.map(rustFieldName)
   const free = (name: string): string => (fields.includes(name) ? free(`${name}_`) : name)
-  const beside = (field: string, ...taken: string[]): string =>
-    taken.includes(field) ? free(`${field}_value`) : field
   return {
     held: free('held'),
     fields: fields.map((field) => ({
       field,
-      accessor: beside(field, 'new', 'parse'),
-      parameter: beside(field, 'settings'),
+      accessor: ['new', 'parse', 'into_fields'].includes(field) ? free(`${field}_value`) : field,
     })),
   }
+}
+
+/**
+ * The name of a composite type's struct of fields, which no object of the database gives: an underscore ends it for
+ * as long as another type of the module has it. `taken` then holds it too.
+ */
+export const rustFieldsName = (type: string, taken: Set<string>): string => {
+  let name = `${type}Fields`
+  while (taken.has(name)) name += '_'
+  taken.add(name)
+  return name
 }
 
 // A name unique among others generated in one scope, numbered after the first where none of them has the number.

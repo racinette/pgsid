@@ -8,7 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { z } from 'zod/v4'
 import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -82,15 +82,14 @@ sql:
   await writeGoModule(root, 'example.com/pgsid-check-first-failure')
   await writeRustCrate(join(root, 'rust'), 'pgsid-check-first-failure')
   const built = await buildProject({ baseDirectory: root, settings: { clientEncoding: 'UTF8' } })
-  // The check left to the server is reported.
-  expect(built.state.diagnostics.map(({ diagnostic }) => diagnostic)).toEqual([
-    expect.objectContaining({
-      code: 'unchecked-domain',
-      severity: 'info',
-      message:
-        'Domain public.dyn has no constructor, since its check "dyn_not_user" is left to the server: only the database or the session decides it. A query can make its value by a cast, such as $1::text::public.dyn',
-    }),
-  ])
+  // The check left to the server is reported for each of the targets whose domains have constructors.
+  const left = expect.objectContaining({
+    code: 'unchecked-domain',
+    severity: 'info',
+    message:
+      'Domain public.dyn has no constructor, since its check "dyn_not_user" is left to the server: only the database or the session decides it. A query can make its value by a cast, such as $1::text::public.dyn',
+  })
+  expect(built.state.diagnostics.map(({ diagnostic }) => diagnostic)).toEqual([left, left])
   db = new PGlite()
   await db.exec(schema)
 }, 600_000)
@@ -402,12 +401,12 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
 
 use db::pgsid::*;
 use db::public::*;
-
+${rustDecoded}
 fn main() {
     // A check reading only the session's state reads no column here; skipping it reports b_positive.
     let undecided = WCheckInput { n: CheckValue::Value(0), ..Default::default() }.validate();
     assert!(matches!(undecided, Err(CheckError::Violation { constraint: "b_positive", .. })), "a false check after an undecided one: {undecided:?}");
-    let domain = DwCheckInput { d: CheckValue::Value(Dyn("postgres".to_owned())), n: CheckValue::Value(0) }.validate();
+    let domain = DwCheckInput { d: CheckValue::Value(sent_text::<Dyn>("postgres")), n: CheckValue::Value(0) }.validate();
     assert!(matches!(domain, Err(CheckError::Violation { constraint: "dw_positive", .. })), "a table check after an undecided domain check: {domain:?}");
     let users = UsersCheckInput { age: CheckValue::Value(12), ..Default::default() }.validate();
     assert!(matches!(users, Err(CheckError::Violation { constraint: "b_age_adult", .. })), "a false check after an omitted NOT NULL column: {users:?}");

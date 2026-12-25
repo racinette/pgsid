@@ -315,7 +315,7 @@ const cases: [string, Parameter[]][] = [
   ['Parsed', ['forty-two']],
   ['Parsed', ['99999999999']],
   ['Checked', ['5']],
-  ['Checked', [{ rust: 'Some(db::public::Positive(-5))' }]],
+  ['Checked', [{ rust: 'Some(decoded(Type::INT4, &(-5i32).to_be_bytes()))' }]],
   ['Later', ['2024-02-28', '2']],
   ['Later', ['infinity', '2']],
   ['Clock', ['23:00:00']],
@@ -428,11 +428,11 @@ const cases: [string, Parameter[]][] = [
   ['Guarded', ['1']],
   ['Fallback', ['5']],
   ['Unread', ['5']],
-  ['Unread', [{ rust: 'Some(db::public::Positive(-5))' }]],
+  ['Unread', [{ rust: 'Some(decoded(Type::INT4, &(-5i32).to_be_bytes()))' }]],
   ['Unplanned', ['5']],
   ['Pinned', ['{1,0}']],
   ['Equated', ['{1,0}']],
-  ['Unplanned', [{ rust: 'Some(db::public::Positive(-5))' }]],
+  ['Unplanned', [{ rust: 'Some(decoded(Type::INT4, &(-5i32).to_be_bytes()))' }]],
   ['FoldedWhen', ['1', '2']],
   ['FoldedWhen', ['1', '3']],
   ['FoldedWhen', ['-1', '2']],
@@ -441,7 +441,7 @@ const cases: [string, Parameter[]][] = [
   ['PairAnd', ['{1,2}']],
   ['PairAnd', ['{1,NULL}']],
   ['AboveAnd', ['2']],
-  ['AboveAnd', [{ rust: 'Some(db::public::Positive(-1))' }]],
+  ['AboveAnd', [{ rust: 'Some(decoded(Type::INT4, &(-1i32).to_be_bytes()))' }]],
   ['Truthy', ['t']],
   ['Truthy', ['f']],
   ['Truthy', [null]],
@@ -456,7 +456,7 @@ const cases: [string, Parameter[]][] = [
   ['Calmed', ['{loud,calm}']],
   ['Calmed', ['{loud,NULL}']],
   ['Kept', ['calm']],
-  ['Kept', [{ rust: 'Some(db::public::CalmMood(db::public::Mood::Loud))' }]],
+  ['Kept', [{ rust: 'Some(decoded(Type::TEXT, b"loud"))' }]],
   ['Moody', ['(loud,1)']],
   ['Moody', ['(,1)']],
   ['Whole', ['(calm,2)']],
@@ -564,7 +564,7 @@ const cases: [string, Parameter[]][] = [
     'PositiveSpan',
     [
       {
-        rust: 'db::public::Positiverange::new(db::pgsid::Bound::Included(db::public::PositiveFloat(-1.0)), db::pgsid::Bound::Unbounded).ok()',
+        rust: 'db::public::Positiverange::new(db::pgsid::Bound::Included(decoded(Type::FLOAT8, &(-1f64).to_be_bytes())), db::pgsid::Bound::Unbounded).ok()',
       },
     ],
   ],
@@ -586,7 +586,7 @@ const cases: [string, Parameter[]][] = [
     'Positives',
     [
       {
-        rust: 'db::pgsid::PgArray::new(vec![Some(db::public::Positive(1)), None, Some(db::public::Positive(-2))]).ok()',
+        rust: 'db::pgsid::PgArray::new(vec![Some(db::public::Positive::new(1).unwrap()), None, Some(decoded(Type::INT4, &(-2i32).to_be_bytes()))]).ok()',
       },
     ],
   ],
@@ -614,7 +614,7 @@ const cases: [string, Parameter[]][] = [
     'Nested',
     [
       {
-        rust: 'Some(db::public::Nest::new(None, None, None, received(&[Some("long")])))',
+        rust: 'Some(db::public::Nest::new(db::public::NestFields { p: None, items: None, span: None, tags: received(&[Some("long")]) }))',
       },
     ],
   ],
@@ -628,18 +628,15 @@ const cases: [string, Parameter[]][] = [
   ['TypeIds', ['23 4294967295']],
   ['Txids', ['{10:20:12}']],
   ['Relations', ['{pg_class,NULL}']],
-  ['Unplannable', [{ rust: 'Some(db::public::Unplannable("abc".to_owned()))' }]],
-  ['Unplannable', [{ rust: 'Some(db::public::Unplannable("a\\0".to_owned()))' }]],
+  ['Unplannable', [{ rust: 'Some(decoded(Type::TEXT, b"abc"))' }]],
+  ['Unplannable', [{ rust: 'Some(decoded(Type::TEXT, b"a\\0"))' }]],
   ['Unplannable', [{ rust: 'None' }]],
   ['Unplannables', [{ rust: 'received(&[Some("a\\0")])' }]],
   ['Unplannables', [{ rust: 'received(&[None])' }]],
   ['Unplannables', [{ rust: 'received(&[])' }]],
   [
     'UnplannableSecond',
-    [
-      { rust: 'Some("a\\0".to_owned())' },
-      { rust: 'Some(db::public::Unplannable("ok".to_owned()))' },
-    ],
+    [{ rust: 'Some("a\\0".to_owned())' }, { rust: 'Some(decoded(Type::TEXT, b"ok"))' }],
   ],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
@@ -833,6 +830,11 @@ fn received<V: FromSqlOwned + CarriesSettings>(texts: &[Option<&str>]) -> Option
     Some(pgsid::server_encoding::carried(&pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() }, value))
 }
 
+// A value of a domain as a server would send it, which its constructor may refuse.
+fn decoded<V: FromSqlOwned>(ty: Type, raw: &[u8]) -> V {
+    V::from_sql(&ty, raw).unwrap()
+}
+
 // A range or multirange as a server would send it, of bounds no constructor takes.
 fn received_range<V: FromSqlOwned>(ty: Type, raw: &[u8]) -> V {
     V::from_sql(&ty, raw).unwrap()
@@ -935,14 +937,20 @@ async fn main() {
     assert_eq!(pos, Some(true));
     let q_err = e::quotient(&e::QuotientParams { a: Some(1), b: Some(0) }).unwrap_err();
     assert!(matches!(q_err, e::QuotientError::Sql { code: e::QuotientSqlCode::Code22012, .. }));
+    // The values of domains the sweep decodes are refused as they are made.
+    refused(&client, db::public::Positive::new(-5), "SELECT '-5'::positive", &mut failures).await;
+    refused(&client, db::public::CalmMood::new(db::public::Mood::Loud), "SELECT 'loud'::calm_mood", &mut failures).await;
+    refused(&client, db::public::PositiveFloat::new(-1.0), "SELECT '-1'::positive_float", &mut failures).await;
+    refused(&client, db::public::ShortText::new(&settings, "toolong".to_owned()), "SELECT 'toolong'::short_text", &mut failures).await;
+    refused(&client, db::public::Unplannable::new("abc".to_owned()), "SELECT 'abc'::unplannable", &mut failures).await;
     // The composites of the sweep whose fields the server refuses are refused as they are made.
     let bits = |bits: &[bool]| (db::pgsid::Bit::from_bools(bits).ok(), db::pgsid::Varbit::from_bools(bits).ok());
-    let nul = db::public::Pair::new(&settings, Some(5), Some("a\\0b".to_owned())).unwrap_err();
+    let nul = db::public::Pair::new(&settings, db::public::PairFields { left_side: Some(5), right_side: Some("a\\0b".to_owned()) }).unwrap_err();
     assert_eq!((nul.code(), nul.message()), ("22021", "invalid byte sequence for encoding \\"UTF8\\": 0x00"));
-    let long = db::public::Tagged::new(&settings, Some("abcd".to_owned()), Some(1));
+    let long = db::public::Tagged::new(&settings, db::public::TaggedFields { code: Some("abcd".to_owned()), n: Some(1) });
     refused(&client, long, "SELECT '(abcd,1)'::tagged", &mut failures).await;
-    refused(&client, db::public::Flagged::new(bits(&[true, false]).0, None), "SELECT '(10,)'::flagged", &mut failures).await;
-    refused(&client, db::public::Flagged::new(None, bits(&[true, false, true]).1), "SELECT '(,101)'::flagged", &mut failures).await;
+    refused(&client, db::public::Flagged::new(db::public::FlaggedFields { f: bits(&[true, false]).0, v: None }), "SELECT '(10,)'::flagged", &mut failures).await;
+    refused(&client, db::public::Flagged::new(db::public::FlaggedFields { f: None, v: bits(&[true, false, true]).1 }), "SELECT '(,101)'::flagged", &mut failures).await;
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
 ${cases.map(([name, parameters]) => block(name, parameters, `compare(&client, NAME, SQL, &[SENT], CALL, ${unequal.has(name) ? 'shown' : encoded.has(name) ? 'alike' : 'PartialEq::eq'}, &mut failures, &mut outcomes).await;`)).join('\n')}
 ${undecided.map(([name, parameters]) => block(name, parameters, 'unanswered(NAME, FUNCTION, || drop(CALL), &mut failures);')).join('\n')}

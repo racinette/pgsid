@@ -116,7 +116,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use db::other::Within;
 use db::public::{
     Documentrange, Floatrange, Int4r2, Int4r2Multirange, KindsCheckInput, Listrange, Loose, Mood, Moodmultirange, Moodrange, OpenDays, Ordered, OrderedCheckInput,
-    Span, Tag, Tagrange, TextmultirangeC, TextmultirangeU, TextrangeC, TextrangeD, TextrangeU, Withins,
+    Span, SpanFields, Tag, Tagrange, TextmultirangeC, TextmultirangeU, TextrangeC, TextrangeD, TextrangeU, Withins,
 };
 use pgsid::{
     Bound, CarriesSettings, CheckFailure, Client, Collation, DateRange, EqualElement, Int4Multirange, Int4Range, Int8Range, NumMultirange,
@@ -288,7 +288,7 @@ async fn holds_every_subtype(client: &Db) {
     let settings = client.settings();
     let text = |text: &str| Some(PgArray::<String, 1>::text(settings, vec![Some(text.to_owned())]).unwrap());
     let moods = Moodrange::new(Bound::Included(Mood::Sad), Bound::Included(Mood::Happy)).unwrap();
-    let tags = Tagrange::with_settings(settings, Bound::Included(Tag("a".to_owned())), Bound::Excluded(Tag("c".to_owned()))).unwrap();
+    let tags = Tagrange::with_settings(settings, Bound::Included(Tag::new(settings, "a".to_owned()).unwrap()), Bound::Excluded(Tag::new(settings, "c".to_owned()).unwrap())).unwrap();
     // The bounds are arrays of the default collation, ordered under the range type's.
     let lists = Listrange::with_settings(settings, Bound::Included(text("B").unwrap()), Bound::Excluded(text("a").unwrap())).unwrap();
     let within = Within::new(Bound::Excluded(Moodrange::EMPTY), Bound::Included(moods.clone())).unwrap();
@@ -301,8 +301,8 @@ async fn holds_every_subtype(client: &Db) {
         documents: Some(Documentrange::parse_with_settings(settings, r#"["{""é"": 1}",)"#).unwrap()),
         within: Some(within.clone()),
         withins: Some(Withins::new(vec![within.clone()])),
-        days: Some(OpenDays(days.clone())),
-        span: Some(Span::new(Some(days.clone()), Some(Moodmultirange::new(vec![moods.clone()])))),
+        days: Some(OpenDays::new(days.clone()).unwrap()),
+        span: Some(Span::new(SpanFields { days: Some(days.clone()), moods: Some(Moodmultirange::new(vec![moods.clone()])) })),
     };
     q::insert_kinds(client, &sent).await.unwrap();
     let back = q::get_kinds(client, &q::GetKindsParams { id: Some(1) }).await.unwrap().unwrap();

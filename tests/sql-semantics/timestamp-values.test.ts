@@ -10,7 +10,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { goAlike } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { timestamptzModule } from '../support/timestamptz-module.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -328,6 +328,7 @@ use pgsid::{Settings, Timestamp, Timestamptz};
 
 const COLUMNS: &str = "${columns.join(', ')}";
 
+${rustDecoded}
 fn code(result: &Result<u64, tokio_postgres::Error>) -> Option<String> {
     result.as_ref().err().map(|error| error.code().unwrap_or_else(|| panic!("{error}")).code().to_owned())
 }
@@ -366,8 +367,8 @@ async fn main() {
         span: Some(span.clone()),
         spans: Some(TstzMultirange::new(vec![span])),
         plan: Some(TsRange::new(Bound::Excluded(local), Bound::Unbounded).unwrap()),
-        first: Some(Modern(seen)),
-        visit: Some(Visit::new(Some(seen), Some(Timestamp::new(2026, 12, 20, 9, 30, 0, 1).unwrap()))),
+        first: Some(Modern::new(seen).unwrap()),
+        visit: Some(Visit::new(VisitFields { seen: Some(seen), planned: Some(Timestamp::new(2026, 12, 20, 9, 30, 0, 1).unwrap()) })),
         ..stay(501, seen)
     };
     for row in [full, stay(502, Timestamptz::NEG_INFINITY)] {
@@ -402,7 +403,7 @@ async fn main() {
         match column {
             "closed" => row.closed = Some(Timestamptz::parse(text).unwrap()),
             "planned" => row.planned = Some(Timestamp::parse(text).unwrap()),
-            _ => row.first = Some(Modern(Timestamptz::parse(text).unwrap())),
+            _ => row.first = Some(unchecked(postgres_types::Type::TIMESTAMPTZ, Timestamptz::parse(text).unwrap())),
         }
         let (local, stored) = (evaluated(&row), insert(&client, &row).await);
         if local != code(&stored) {

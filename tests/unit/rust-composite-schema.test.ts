@@ -68,7 +68,7 @@ fn main() {
 
     // Round-trip binary encoding/decoding (including NULL field).
     let settings = pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() };
-    let original = db::alpha::Pair::new(&settings, Some(42), None).unwrap();
+    let original = db::alpha::Pair::new(&settings, db::alpha::PairFields { left_side: Some(42), right_side: None }).unwrap();
     let mut buf = BytesMut::new();
     original.to_sql_checked(&ty_alpha, &mut buf).unwrap();
     let decoded = db::alpha::Pair::from_sql(&ty_alpha, &buf).unwrap();

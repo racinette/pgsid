@@ -158,7 +158,7 @@ CREATE TABLE held (
     },
     kept: {
       ...column('Point', '(1,2)'),
-      rust: 'Near(Point::new(1.0, 2.0))',
+      rust: 'Near::new(Point::new(1.0, 2.0)).unwrap()',
       domain: 'Near',
     },
     drawing: {
@@ -172,8 +172,8 @@ CREATE TABLE held (
           area: read('Polygon', '((1,2))')(pg),
           ring: read('Circle', '1,2,3')(pg),
         }),
-      go: 'public.Drawing{Spot: some(pgsid.NewPoint(1, 2)), Edge: some(pgsid.MustNewLine(1, 2, 3)), Piece: some(pgsid.NewLseg(pgsid.NewPoint(1, 2), pgsid.NewPoint(3, 4))), Frame: some(pgsid.MustParseBox("1,2,3,4")), Route: some(pgsid.MustNewPath([]pgsid.Point{pgsid.NewPoint(1, 2)}, true)), Area: some(pgsid.MustNewPolygon([]pgsid.Point{pgsid.NewPoint(1, 2)})), Ring: some(pgsid.MustNewCircle(pgsid.NewPoint(1, 2), 3))}',
-      rust: 'Drawing { spot: Some(Point::new(1.0, 2.0)), edge: Some(Line::new(1.0, 2.0, 3.0).unwrap()), piece: Some(Lseg::new(Point::new(1.0, 2.0), Point::new(3.0, 4.0))), frame: Some(pgsid::Box::parse("1,2,3,4").unwrap()), route: Some(Path::new(vec![Point::new(1.0, 2.0)], true).unwrap()), area: Some(Polygon::new(vec![Point::new(1.0, 2.0)]).unwrap()), ring: Some(Circle::new(Point::new(1.0, 2.0), 3.0).unwrap()) }',
+      go: 'public.NewDrawing(some(pgsid.NewPoint(1, 2)), some(pgsid.MustNewLine(1, 2, 3)), some(pgsid.NewLseg(pgsid.NewPoint(1, 2), pgsid.NewPoint(3, 4))), some(pgsid.MustParseBox("1,2,3,4")), some(pgsid.MustNewPath([]pgsid.Point{pgsid.NewPoint(1, 2)}, true)), some(pgsid.MustNewPolygon([]pgsid.Point{pgsid.NewPoint(1, 2)})), some(pgsid.MustNewCircle(pgsid.NewPoint(1, 2), 3)))',
+      rust: 'Drawing::new(DrawingFields { spot: Some(Point::new(1.0, 2.0)), edge: Some(Line::new(1.0, 2.0, 3.0).unwrap()), piece: Some(Lseg::new(Point::new(1.0, 2.0), Point::new(3.0, 4.0))), frame: Some(pgsid::Box::parse("1,2,3,4").unwrap()), route: Some(Path::new(vec![Point::new(1.0, 2.0)], true).unwrap()), area: Some(Polygon::new(vec![Point::new(1.0, 2.0)]).unwrap()), ring: Some(Circle::new(Point::new(1.0, 2.0), 3.0).unwrap()) })',
     },
   },
   judged: [

@@ -54,15 +54,17 @@ panics.
 A PostgreSQL enum is a Rust enum with one variant for each label, matched to the
 server's type by its schema and name, whatever labels the type has there. A
 composite type is a struct made by its constructor and read by accessors. A
-domain is a newtype over its base type. The server describes a parameter as the
-domain but a result column as its base type, so the newtype accepts either; a
-domain declared over another domain wraps that domain's newtype.
+domain is a struct around a value of its base type, made by a constructor that
+checks what the server would and usable as the base wherever a reference to one
+is taken. The server describes a parameter as the domain but a result column as
+its base type, so it is read and sent as either; a domain declared over another
+holds a value of that one.
 
 ## Literal sets
 
 A text or integer column whose stored rows' CHECKs admit only some literals is
 an enum of them, named after its table and column, and a domain whose CHECKs
-admit only some literals is an enum instead of a newtype. Each variant holds one
+admit only some literals is an enum instead. Each variant holds one
 admitted value, which it reads and writes as the base type, and a value outside
 the set fails to read rather than become a variant no CHECK allows.
 

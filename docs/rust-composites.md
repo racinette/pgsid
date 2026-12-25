@@ -14,16 +14,21 @@ and none of the relation's constraints, so every field of it may be `None`.
 
 ## Making a composite
 
-The constructor takes the fields in the order the type has them, all of them and
-each an option. It brings each to the form the server stores: text wider than
+The constructor takes the fields by name, in a struct of its own that is named
+after the type with `Fields` behind. All of them are given, each an option, and
+one left out does not compile. A type without fields has a constructor without
+them. The constructor brings each to the form the server stores: text wider than
 its field's limit and a number past its precision are refused, a fraction is
 rounded to the field's scale, text of a fixed width is padded, and so are the
 elements of an array. A NULL for a field of a domain is checked against the
 domain's constraints. The refusal is the SQLSTATE and message the server gives,
 returned as an error, and the fields are read in order.
 
-A value of a domain is a value of its type and is not checked again. It can hold
-what the domain's constraints refuse, which a CHECK finds, and the server.
+A value of a domain is one its constructor or the server made, and is not checked
+again.
+
+The way back takes a value apart into the same struct, each field as the value
+holds it. Changing one and making the value anew is how a composite is changed.
 
 Where no field can be refused, the constructor returns the value itself. That is
 so of fields without a modifier, a constrained domain or text, whatever arrays,
@@ -44,9 +49,11 @@ What cannot be decided under the settings given panics as unanswered.
 
 A field may have any name a column may, and its accessor has the same name in
 Rust's spelling. The one exception is a name that a function of the type itself
-has, which are the constructor and the reader: such an accessor ends in
-`_value`. A keyword is written as a raw identifier, and one that cannot be, such
-as `self`, ends in `_value` too.
+has, which are the constructor, the reader and the way back to the fields: such
+an accessor ends in `_value`. A keyword is written as a raw identifier, and one that cannot be, such
+as `self`, ends in `_value` too. The struct of the fields does not have the
+first exception. Where its own name is that of another type of the schema, it
+ends in an underscore.
 
 A field named as an operation of every value, such as `clone` or `to_string`,
 keeps its name, and a call on the value gives the field. The operation is
@@ -100,5 +107,4 @@ server alone.
 
 A CHECK reads the fields the value holds, already under their type modifiers.
 The evaluator's form is made of them once and kept with the value for the
-settings it was read under, so checking a value again converts nothing, unless a
-field is of a domain, whose constraints are evaluated each time.
+settings it was read under, so checking a value again converts nothing.

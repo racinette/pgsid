@@ -80,47 +80,13 @@ pub(crate) fn refusal(error: crate::evaluator::checkruntime::SqlError) -> SqlErr
     }
 }
 
-/// A domain's constraint refusing a part of a value, such as an array's element or a record's
-/// field, as the server reads the part as that domain: `domain` as the server's message names it,
-/// `owner` the domain declaring the constraint, qualified.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DomainRejection {
-    /// A CHECK false for the part.
-    Check { domain: &'static str, owner: &'static str, constraint: &'static str },
-    /// NULL in a part whose domain, or one beneath it, is NOT NULL.
-    NotNull { domain: &'static str, owner: &'static str },
-}
-
-impl DomainRejection {
-    /// The error the server raises: its SQLSTATE and message.
-    pub fn sql_error(&self) -> SqlError {
-        match self {
-            Self::Check { domain, constraint, .. } => SqlError::new(
-                "23514".to_owned(),
-                format!("value for domain {domain} violates check constraint \"{constraint}\""),
-            ),
-            Self::NotNull { domain, .. } => {
-                SqlError::new("23502".to_owned(), format!("domain {domain} does not allow null values"))
-            }
-        }
-    }
-    /// The rejection as a value's or row's validation reports it.
-    pub fn check_error(&self) -> CheckError {
-        match *self {
-            Self::Check { domain, owner, constraint } => CheckError::DomainViolation { domain, owner, constraint },
-            Self::NotNull { owner, .. } => CheckError::NotNull { owner, column: None, error: self.sql_error() },
-        }
-    }
-}
-
 /// Why a CHECK has no value here: the error the server raises evaluating it, or reading a value it
-/// reads, where a domain's constraint refuses a part of that value; undecided because only the
-/// database decides it, saying why and naming the settings it waits on, if any; or undecided
-/// because the evaluator does not support what the check reaches, saying what.
+/// reads; undecided because only the database decides it, saying why and naming the settings it
+/// waits on, if any; or undecided because the evaluator does not support what the check reaches,
+/// saying what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckFailure {
     Sql(SqlError),
-    Rejected(DomainRejection),
     Database { waits: Vec<String>, reason: String },
     Unsupported { reason: String },
 }
@@ -129,7 +95,6 @@ impl fmt::Display for CheckFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Sql(error) => error.fmt(formatter),
-            Self::Rejected(rejection) => rejection.sql_error().fmt(formatter),
             Self::Database { waits, reason } if waits.is_empty() => write!(formatter, "pgsid: {reason}"),
             Self::Database { waits, reason } => write!(formatter, "pgsid: {reason} (waits on {})", waits.join(", ")),
             Self::Unsupported { reason } => write!(formatter, "pgsid: {reason}"),
@@ -243,7 +208,6 @@ fn first_failure(
                     None => CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error },
                 })
             }
-            Err(CheckFailure::Rejected(rejection)) => return Err(rejection.check_error()),
             Err(_) | Ok(_) => {}
         }
     }

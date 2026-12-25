@@ -572,24 +572,23 @@ sql:
 use db::app;
 use db::pgsid::*;
 use db::public;
+use tokio_postgres::types::{FromSqlOwned, Type};
+
+fn decoded<T: FromSqlOwned>(ty: &Type, raw: &[u8]) -> T {
+    T::from_sql(ty, raw).unwrap()
+}
 
 fn main() {
-    let public_code = public::Code("long".into()).validate_checks().unwrap_err();
-    let app_code = app::Code("long".into()).validate_checks().unwrap_err();
-    let level = app::Level(0).validate_checks().unwrap_err();
-    let int4 = public::Int4(0).validate_checks().unwrap_err();
-    let element = match (public::ItemsCheckInput {
-        a: CheckValue::Null,
-        c: CheckValue::Null,
-        d: CheckValue::Null,
-        codes: CheckValue::Value(PgArray::varchar(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some(public::Code("long".into()))]).unwrap()),
-    })
-    .validate()
-    .unwrap_err()
-    {
-        CheckError::Evaluation { error, .. } => error.message().to_owned(),
-        other => other.to_string(),
-    };
+    let settings = &::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), quote_all_identifiers: Some(::pgsid::QuoteAllIdentifiers::new(true)), ..Default::default() };
+    // The checks of values a server sent, which decoding does not evaluate.
+    let public_code = decoded::<public::Code>(&Type::TEXT, b"long").validate_checks().unwrap_err();
+    let app_code = decoded::<app::Code>(&Type::TEXT, b"long").validate_checks().unwrap_err();
+    let level = decoded::<app::Level>(&Type::INT4, &[0; 4]).validate_checks().unwrap_err();
+    let int4 = decoded::<public::Int4>(&Type::INT4, &[0; 4]).validate_checks().unwrap_err();
+    println!("madePublicCode\\t{}", public::Code::new(settings, "long".into()).unwrap_err().message());
+    println!("madeAppCode\\t{}", app::Code::new(settings, "long".into()).unwrap_err().message());
+    println!("madeLevel\\t{}", app::Level::new(0).unwrap_err().message());
+    println!("madeInt4\\t{}", public::Int4::new(0).unwrap_err().message());
     let req_null = public::BagsCheckInput {
         req: CheckValue::Null,
         ..Default::default()
@@ -600,7 +599,6 @@ fn main() {
     println!("appCode\\t{app_code}");
     println!("level\\t{level}");
     println!("int4\\t{int4}");
-    println!("element\\t{element}");
     println!("reqNull\\t{req_null}");
 }
 `,
@@ -624,7 +622,12 @@ fn main() {
       appCode: server['appCode'],
       level: server['level'],
       int4: server['int4'],
-      element: server['element'],
+      // A value is refused as it is made, before an array holds it.
+      madePublicCode: server['element'],
+      madeAppCode: server['appCode'],
+      // A constructor of a domain whose checks read no setting takes none, and writes the names unquoted.
+      madeLevel: server['level']!.replace('"app"."level"', 'app.level'),
+      madeInt4: server['int4']!.replace('"public"."int4"', 'public.int4'),
       reqNull: server['reqNull'],
     })
   } finally {

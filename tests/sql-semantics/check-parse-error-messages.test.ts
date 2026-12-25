@@ -8,7 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { domainMade } from '../support/typescript-domains.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // An error the server raises while it prepares a CHECK, before it computes any part of it, comes
@@ -218,7 +218,7 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
 
 use db::pgsid::*;
 use db::public::*;
-
+${rustDecoded}
 fn main() {
     let expect = |result: Result<(), CheckError>, code: &str, message: &str| {
         assert!(
@@ -227,7 +227,9 @@ fn main() {
         );
     };
     expect(FoldedCheckInput::default().validate(), "${code}", ${JSON.stringify(failure)});
-    expect(DomainedCheckInput { d: CheckValue::Value(Small(5)) }.validate(), "${code}", ${JSON.stringify(failure)});
+    let made = Small::new(5).unwrap_err();
+    assert_eq!((made.code(), made.message()), ("${code}", ${JSON.stringify(failure)}));
+    expect(DomainedCheckInput { d: CheckValue::Value(sent_integer(5)) }.validate(), "${code}", ${JSON.stringify(failure)});
     println!("ok");
 }
 `,

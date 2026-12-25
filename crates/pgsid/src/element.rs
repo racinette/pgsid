@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use postgres_types::{Kind, Type};
 
 use super::array::BoxError;
-use super::check::{refusal, CheckEvaluation, CheckFailure};
+use super::check::{refusal, CheckEvaluation, CheckFailure, CheckValue};
 use super::composite::FieldType;
 use super::evaluator::{checkruntime as runtime, pg_catalog as operations};
 use super::held::checked_text;
@@ -623,6 +623,16 @@ impl ParsedElement for String {
     }
 }
 
+/// What a domain answers for a NULL: that it takes one, that it refuses one as NOT NULL, which the server
+/// tests first, or what its checks give.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DomainNull {
+    Accepted,
+    Refused,
+    Evaluated,
+}
+
 /// What a project's enum or domain is an element through, for generated code: a domain through its
 /// base type, and an enum through its label.
 #[doc(hidden)]
@@ -636,12 +646,30 @@ pub trait Declared: Sized {
     fn domain_name(_: &Settings) -> &'static str {
         ""
     }
-    /// The refusal of a value by the constraints of a domain and of every domain it is over.
-    fn refused(&self, _: &Settings) -> Option<SqlError> {
-        None
+    /// What a domain answers for a NULL.
+    const NULL: DomainNull = DomainNull::Accepted;
+    /// Whether the server may fail as it plans a domain's checks, which it does before it reads a value.
+    const PLANNED: bool = false;
+    /// The results of a domain's constraints and of those of every domain it is over, in the order the server
+    /// meets them.
+    fn constraints(_: &Settings, _: CheckValue<&Self>) -> Vec<CheckEvaluation> {
+        Vec::new()
     }
-    fn null_refused(_: &Settings) -> Option<SqlError> {
-        None
+    /// The refusal of a value by those constraints. Panics where one that is undecided here comes first.
+    #[track_caller]
+    fn refused(&self, settings: &Settings) -> Option<SqlError> {
+        domain_refusal::<Self>(settings, CheckValue::Value(self))
+    }
+    #[track_caller]
+    fn null_refused(settings: &Settings) -> Option<SqlError> {
+        match Self::NULL {
+            DomainNull::Accepted => None,
+            DomainNull::Refused => Some(SqlError::new(
+                "23502".to_owned(),
+                format!("domain {} does not allow null values", Self::domain_name(settings)),
+            )),
+            DomainNull::Evaluated => domain_refusal::<Self>(settings, CheckValue::Null),
+        }
     }
     fn carry_declared(&mut self, _: &Settings) {}
     /// Cuts the string of a domain over name. An enum's literal is one a name holds whole.
@@ -728,7 +756,8 @@ impl<D: Declared<Base: OrderedElement>> OrderedElement for D {
 }
 impl<D: Declared<Base: ParsedElement>> ParsedElement for D {
     fn parse_element(settings: &Settings, text: &str) -> Result<Self, SqlError> {
-        let value = Self::parse_beneath(settings, text, D::domain_name(settings))?;
+        let value = Self::parse_beneath(settings, text, D::domain_name(settings))
+            .map_err(|error| planning_failure::<D>(settings).unwrap_or(error))?;
         value.refused(settings).map_or(Ok(value), Err)
     }
     fn parse_beneath(settings: &Settings, text: &str, domain: &'static str) -> Result<Self, SqlError> {
@@ -741,6 +770,12 @@ impl<D: Declared<Base: ParsedElement>> ParsedElement for D {
         }
         D::from_base(settings, base, domain)
     }
+}
+
+/// The value a domain's type holds, of the type the domain is over.
+#[doc(hidden)]
+pub fn beneath<D: std::ops::Deref<Target: Sized>>(value: &D) -> &D::Target {
+    value
 }
 
 // A part of a composite or a bound of a range as either is printed, in quotes where one of `special` or
@@ -764,28 +799,44 @@ pub(crate) fn identical_fields<T: Element>(left: &Option<T>, right: &Option<T>) 
     }
 }
 
-/// The error a domain's constraints refuse a value with, as `evaluations` has them in the order the
-/// domain's input meets them. Panics where one that is undecided here comes first.
-#[doc(hidden)]
+// The error a domain's constraints refuse a value with. Panics where one that is undecided here comes first.
 #[track_caller]
-pub fn domain_refusal(domain: &'static str, evaluations: Vec<CheckEvaluation>) -> Option<SqlError> {
-    for CheckEvaluation { constraint, result, .. } in evaluations {
+fn domain_refusal<D: Declared>(settings: &Settings, value: CheckValue<&D>) -> Option<SqlError> {
+    for CheckEvaluation { owner, constraint, result, column, .. } in D::constraints(settings, value) {
+        let undecided = |reason: &str, waits: &[&str]| {
+            let what = match column {
+                Some(_) => owner.to_owned(),
+                None => format!("the check \"{constraint}\" of {owner}"),
+            };
+            unanswered(&what, reason, waits, None)
+        };
         match result {
             Ok(Some(false)) => {
+                let domain = D::domain_name(settings);
                 return Some(SqlError::new(
                     "23514".to_owned(),
                     format!("value for domain {domain} violates check constraint \"{constraint}\""),
-                ))
+                ));
             }
             Err(CheckFailure::Sql(error)) => return Some(error),
-            Err(CheckFailure::Rejected(rejection)) => return Some(rejection.sql_error()),
             Err(CheckFailure::Database { waits, reason }) => {
-                let waits: Vec<&str> = waits.iter().map(String::as_str).collect();
-                unanswered(domain, &reason, &waits, None)
+                undecided(&reason, &waits.iter().map(String::as_str).collect::<Vec<_>>())
             }
-            Err(CheckFailure::Unsupported { reason }) => unanswered(domain, &reason, &[], None),
+            Err(CheckFailure::Unsupported { reason }) => undecided(&reason, &[]),
             Ok(_) => {}
         }
     }
     None
+}
+
+// The error the server raises planning a domain's checks, which it does before it reads a text that is no
+// value of the type beneath the domain.
+fn planning_failure<D: Declared>(settings: &Settings) -> Option<SqlError> {
+    if !D::PLANNED {
+        return None;
+    }
+    D::constraints(settings, CheckValue::Omitted).into_iter().find_map(|evaluation| match evaluation.result {
+        Err(CheckFailure::Sql(error)) => Some(error),
+        _ => None,
+    })
 }

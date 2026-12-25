@@ -8,7 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { z } from 'zod/v4'
 import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { domainMade } from '../support/typescript-domains.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -335,6 +335,7 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
 use db::pgsid::*;
 use db::public::*;
 
+${rustDecoded}
 fn main() {
     let key = |result: Result<(), CheckError>, owner: &str| {
         assert!(
@@ -343,16 +344,16 @@ fn main() {
         );
         assert_eq!(result.unwrap_err().to_string(), ${JSON.stringify(division)});
     };
-    key(EkCheckInput { a: CheckValue::Value(0), b: CheckValue::Null, d: CheckValue::Value(Dpos(5)) }.validate(), "public.ek");
-    key(EkCheckInput { a: CheckValue::Value(0), b: CheckValue::Value(50), d: CheckValue::Value(Dpos(5)) }.validate(), "public.ek");
+    key(EkCheckInput { a: CheckValue::Value(0), b: CheckValue::Null, d: CheckValue::Value(Dpos::new(5).unwrap()) }.validate(), "public.ek");
+    key(EkCheckInput { a: CheckValue::Value(0), b: CheckValue::Value(50), d: CheckValue::Value(Dpos::new(5).unwrap()) }.validate(), "public.ek");
     key(EoCheckInput { a: CheckValue::Value(0), b: CheckValue::Value(50) }.validate(), "public.eo");
     key(EnCheckInput { k: CheckValue::Value(1), v: CheckValue::Value(0) }.validate(), "public.en1");
     key(En1CheckInput { k: CheckValue::Value(En1K::N1), v: CheckValue::Value(0) }.validate(), "public.en1");
-    let domain = EkCheckInput { a: CheckValue::Value(0), b: CheckValue::Value(1), d: CheckValue::Value(Dpos(-1)) }.validate();
+    let domain = EkCheckInput { a: CheckValue::Value(0), b: CheckValue::Value(1), d: CheckValue::Value(sent_integer(-1)) }.validate();
     assert!(matches!(domain, Err(CheckError::DomainViolation { constraint: "dpos_positive", .. })), "{domain:?}");
-    let computed = EkCheckInput { a: CheckValue::Value(100), b: CheckValue::Value(50), d: CheckValue::Value(Dpos(5)) }.validate();
+    let computed = EkCheckInput { a: CheckValue::Value(100), b: CheckValue::Value(50), d: CheckValue::Value(Dpos::new(5).unwrap()) }.validate();
     assert!(matches!(computed, Err(CheckError::Violation { relation: Some("ek1"), constraint: "ek_small", .. })), "{computed:?}");
-    let null = EkCheckInput { a: CheckValue::Value(100), b: CheckValue::Null, d: CheckValue::Value(Dpos(5)) }.validate();
+    let null = EkCheckInput { a: CheckValue::Value(100), b: CheckValue::Null, d: CheckValue::Value(Dpos::new(5).unwrap()) }.validate();
     assert!(matches!(&null, Err(CheckError::NotNull { owner: "public.ek1", column: Some("b"), .. })), "{null:?}");
     println!("ok");
 }

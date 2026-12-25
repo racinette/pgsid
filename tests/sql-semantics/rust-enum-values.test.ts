@@ -160,7 +160,7 @@ fn row(client: &Db, id: i32, level: Option<app::Level>, odd: Option<app::Odd>) -
             span(Bound::Included(Low), Bound::Excluded(Mid)),
         ])),
         least: Some(app::Least::parse_element(settings, "high").unwrap()),
-        pair: Some(app::Pair::new(level, Some(PgArray::new(vec![Some(Mid)]).unwrap()))),
+        pair: Some(app::Pair::new(app::PairFields { one: level, many: Some(PgArray::new(vec![Some(Mid)]).unwrap()) })),
     }
 }
 
@@ -173,7 +173,7 @@ async fn gives_back_what_it_sent(client: &Db, case: &Case) {
         let back = q::get_held(client, &q::GetHeldParams { id: Some(id as i32) }).await.unwrap().unwrap();
         assert_eq!((back.level, back.odd, back.one, back.none, back.other), (sent.level, sent.odd, sent.one, None, sent.other));
         assert_eq!((back.levels, back.span, back.spans, back.pair), (sent.levels, sent.span, sent.spans, sent.pair));
-        assert_eq!(back.least.unwrap().0.key(), "high");
+        assert_eq!(back.least.unwrap().key(), "high");
     }
     // A range's bounds are ordered as the type orders them.
     let refused = app::LevelRange::new(Bound::Included(app::Level::High), Bound::Excluded(app::Level::Low)).unwrap_err();

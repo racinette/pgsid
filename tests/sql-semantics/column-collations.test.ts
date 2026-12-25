@@ -14,7 +14,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { connected } from '../support/connected.js'
 import { goDeclared, rustDeclaration, settingsOf } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 // One generated project's checks of text columns by the collation the catalog gives each operand,
@@ -312,10 +312,11 @@ it('decides in Rust what the settings and the columns tell', async () => {
     join(root, 'src/main.rs'),
     `mod db;
 mod bare {${rustDeclaration(unknown)}}
-use db::public::{ClashesCheckInput, Code, Early, Fields, Labels, LabelsCheckInput};
+use db::public::{ClashesCheckInput, Code, Early, Fields, FieldsFields, Labels, LabelsCheckInput};
 use pgsid::{CheckEvaluation, CheckFailure, CheckValue::Value, Collation, Settings, Text};
 use serde_json::json;
 ${rustDeclaration(known)}
+${rustDecoded}
 fn collation(settings: &Settings, given: &Collation) -> serde_json::Value {
     let value = Text::with_collation(settings, "x", given).unwrap();
     let of = value.collation();
@@ -339,13 +340,13 @@ fn said(settings: &Settings) -> serde_json::Value {
             let value = || text.to_owned();
             let row = LabelsCheckInput {
                 c: Value(value()), p: Value(value()), d: Value(value()), e: Value(value()), n: Value(value()),
-                dc: Value(Code(value())), dd: Value(Code(value())), a: Value(::pgsid::PgArray::text(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some(value())]).unwrap()),
-                f: Value(Fields::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(value()), Some(value()), Some(value())).unwrap()),
+                dc: Value(Code::new(value())), dd: Value(Code::new(value())), a: Value(::pgsid::PgArray::text(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some(value())]).unwrap()),
+                f: Value(Fields::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, FieldsFields { c: Some(value()), p: Some(value()), e: Some(value()) }).unwrap()),
             };
             row.evaluate(settings)
                 .iter()
                 .chain(&ClashesCheckInput { c: Value(value()), p: Value(value()) }.evaluate(settings))
-                .chain(&Early(value()).evaluate_checks(settings))
+                .chain(&sent_text::<Early>(text).evaluate_checks(settings))
                 .map(|check| (check.constraint.to_owned(), json!(result(check))))
                 .collect::<serde_json::Map<_, _>>()
         })

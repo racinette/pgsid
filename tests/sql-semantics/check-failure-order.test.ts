@@ -9,7 +9,7 @@ import { z } from 'zod/v4'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf } from '../support/typescript-arrays.js'
@@ -564,14 +564,14 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
 
 use db::pgsid::*;
 use db::public::*;
-
+${rustDecoded}
 fn main() {
-    let read = R1CheckInput { t: CheckValue::Value("a\\0b".to_owned()), d: CheckValue::Value(Dpos(-1)) }.validate();
+    let read = R1CheckInput { t: CheckValue::Value("a\\0b".to_owned()), d: CheckValue::Value(sent_integer::<Dpos>(-1)) }.validate();
     assert!(
         matches!(&read, Err(CheckError::Evaluation { error, .. }) if error.code() == "22021"),
         "a reading before a domain's check: {read:?}"
     );
-    let domain = R2CheckInput { d: CheckValue::Value(Dpos(-1)), t: CheckValue::Value("a\\0b".to_owned()) }.validate();
+    let domain = R2CheckInput { d: CheckValue::Value(sent_integer::<Dpos>(-1)), t: CheckValue::Value("a\\0b".to_owned()) }.validate();
     assert!(
         matches!(domain, Err(CheckError::DomainViolation { constraint: "dpos_positive", .. })),
         "a domain's check before a reading: {domain:?}"
@@ -610,6 +610,8 @@ fn main() {
     );
     let held = PnCheckInput { k: CheckValue::Value(2), v: CheckValue::Null }.validate();
     assert!(held.is_ok(), "a NULL the partition holds: {held:?}");
+    let made = Dpos::new(-1).unwrap_err();
+    assert_eq!((made.code(), made.message()), ("23514", "value for domain dpos violates check constraint \\"dpos_positive\\""));
     println!("ok");
 }
 `,
@@ -635,9 +637,9 @@ mod queries {
 }
 
 use db::pgsid::{CheckError, QueryError};
-use db::public::{Dnn, Dpos};
+use db::public::Dnn;
 use queries::rows::*;
-
+${rustDecoded}
 fn outcome<T>(result: Result<T, QueryError>) -> (bool, String) {
     match result {
         Ok(_) => (true, "accepted".to_owned()),
@@ -668,12 +670,15 @@ async fn main() {
     tokio::spawn(async move { connection.await.unwrap() });
     let mut client = db::pgsid::Client::connect(client, pgsid::Settings::default()).await.unwrap();
     client.batch_execute("INSERT INTO nn (a, k) VALUES (1, 5)").await.unwrap();
-    case!(client, "InsertR1", db => insert_r1(&db, &InsertR1Params { t: Some("a\\0b".to_owned()), d: Some(Dpos(-1)) }));
+    case!(client, "InsertR1", db => insert_r1(&db, &InsertR1Params { t: Some("a\\0b".to_owned()), d: Some(sent_integer(-1)) }));
     case!(client, "InsertPl", db => insert_pl(&db, &InsertPlParams { n: Some(0) }));
     case!(client, "InsertNn", db => insert_nn(&db, &InsertNnParams { a: 1, k: Some(0) }));
     case!(client, "InsertNnNull", db => insert_nn_null(&db, &InsertNnNullParams { k: Some(5) }));
     case!(client, "UpdateNn", db => update_nn(&db, &UpdateNnParams { k: Some(0), key: Some(1) }));
-    case!(client, "InsertDn", db => insert_dn(&db, &InsertDnParams { x: Dnn(200), k: Some(0) }));
+    case!(client, "InsertDn", db => insert_dn(&db, &InsertDnParams { x: Dnn::new(5).unwrap(), k: Some(0) }));
+    // A value the domain refuses is refused as it is made, and by the server where one is sent.
+    println!("Dnn::new\\tunsent\\t{}", Dnn::new(200).unwrap_err().message());
+    case!(client, "InsertDn 200", db => insert_dn(&db, &InsertDnParams { x: sent_integer(200), k: Some(5) }));
     case!(client, "InsertPn 1", db => insert_pn(&db, &InsertPnParams { k: Some(1), v: None }));
     case!(client, "InsertPn 2", db => insert_pn(&db, &InsertPnParams { k: Some(2), v: None }));
     case!(client, "InsertNnReturning 0", db => insert_nn_returning(&db, &InsertNnReturningParams { a: 1, k: Some(0) }));
@@ -682,7 +687,7 @@ async fn main() {
     case!(client, "UpdateNnReturning 5", db => update_nn_returning(&db, &UpdateNnReturningParams { k: Some(5), key: Some(1) }));
     case!(client, "UpdateNnRows 0", db => update_nn_rows(&db, &UpdateNnRowsParams { k: Some(0), key: Some(1) }));
     case!(client, "UpdateNnRows 5", db => update_nn_rows(&db, &UpdateNnRowsParams { k: Some(5), key: Some(1) }));
-    case!(client, "InsertR1Returning", db => insert_r1_returning(&db, &InsertR1ReturningParams { t: Some("a\\0b".to_owned()), d: Some(Dpos(-1)) }));
+    case!(client, "InsertR1Returning", db => insert_r1_returning(&db, &InsertR1ReturningParams { t: Some("a\\0b".to_owned()), d: Some(sent_integer(-1)) }));
     case!(client, "InsertPlReturning", db => insert_pl_returning(&db, &InsertPlReturningParams { n: Some(0) }));
     client.batch_execute("DELETE FROM nn").await.unwrap();
 }
@@ -717,7 +722,9 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
           ['InsertNnNull', 'unsent', nullA],
           // The columns an UPDATE keeps hold no NULL, as their NOT NULL constraints are validated.
           ['UpdateNn', 'unsent', kPos],
-          ['InsertDn', 'unsent', 'value for domain dnn violates check constraint "dnn_small"'],
+          ['InsertDn', 'unsent', 'new row for relation "dn" violates check constraint "k_pos"'],
+          ['Dnn::new', 'unsent', 'value for domain dnn violates check constraint "dnn_small"'],
+          ['InsertDn 200', 'sent', 'value for domain dnn violates check constraint "dnn_small"'],
           ['InsertPn 1', 'unsent', nullV],
           ['InsertPn 2', 'sent', 'accepted'],
           ['InsertNnReturning 0', 'unsent', kPos],

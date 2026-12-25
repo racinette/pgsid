@@ -77,7 +77,6 @@ pub fn read_domain_parameter(
     for CheckEvaluation { owner, constraint, result, read, column } in evaluations {
         match result {
             Ok(Some(false)) => return Err(QueryError::Check(CheckError::DomainViolation { domain, owner, constraint })),
-            Err(CheckFailure::Rejected(rejection)) => return Err(QueryError::Check(rejection.check_error())),
             Err(CheckFailure::Sql(error)) => {
                 return Err(match (read, column) {
                     (Some(_), _) => QueryError::Parameter { parameter, error },

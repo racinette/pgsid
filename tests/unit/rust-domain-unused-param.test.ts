@@ -38,12 +38,12 @@ sql:
         ),
       ).toEqual([])
       const generated = await readFile(join(root, 'src/db/public.rs'), 'utf8')
-      expect(generated).toContain('fn decide_checks(_settings: &::pgsid::Settings, _value: ')
+      expect(generated).toContain('fn check_constraints(_settings: &::pgsid::Settings, _value: ')
       await writeFile(
         join(root, 'src/main.rs'),
         `mod db;
 fn main() {
-    let ok = db::public::AlwaysOk(1);
+    let ok = db::public::AlwaysOk::new(1).unwrap();
     assert!(ok.validate_checks().is_ok());
 }
 `,

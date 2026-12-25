@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 const schema = `CREATE TYPE pay_kind AS ENUM ('paid', 'pending', 'refunded');
@@ -103,6 +103,7 @@ use db::pgsid::{Array1Or2, CheckError, CheckValue, Date, Numeric, QueryError};
 use db::public::{BasketsCheckInput, Dnn, Dpos, PayKind};
 use queries::groups::*;
 
+${rustDecoded}
 fn day(year: i32, month: i32, date: i32) -> Date {
     Date::new(year, month, date).unwrap()
 }
@@ -279,37 +280,34 @@ async fn main() {
         },
         Some("$2")
     );
-    // A domain's CHECK refusing an element of an array parameter as the server reads it is that
-    // constraint's failure, not the parameter's.
+    // A value the domain refuses is refused as it is made, before an array holds it, with the error the
+    // server gives for an array of one.
     let db = client.transaction().await.unwrap();
-    let counts = Some(::pgsid::PgArray::new(vec![Some(Dpos(2)), Some(Dpos(-1))]).unwrap());
+    let counts = Some(::pgsid::PgArray::new(vec![Some(Dpos::new(2).unwrap()), Some(sent_integer(-1))]).unwrap());
     let refused = match db.execute(FILL_BASKET_SQL, &[&counts, &5i32, &Some(1i32)]).await {
         Ok(_) => "accepted".to_owned(),
         Err(error) => error.as_db_error().map_or_else(|| error.to_string(), |db| db.message().to_owned()),
     };
     db.rollback().await.unwrap();
+    check!(failures, Dpos::new(-1).unwrap_err().message().to_owned(), refused.clone());
+    // One that is there all the same is not checked again: the row's own checks decide, or the server.
     check!(
         failures,
-        match fill_basket(&client, &FillBasketParams { counts, total: -1, id: Some(1) }).await {
-            Err(QueryError::Check(error @ CheckError::DomainViolation { owner: "public.dpos", constraint: "dpos_positive", .. })) => Some(error.to_string()),
-            _ => None,
-        },
-        Some(refused.clone())
+        rejection(fill_basket(&client, &FillBasketParams { counts: counts.clone(), total: -1, id: Some(1) }).await).is_some(),
+        true
     );
-    // So is one the row's own reading meets, in a value given to a CheckInput.
-    let basket = |counts: Vec<Option<Dpos>>| BasketsCheckInput {
-        counts: CheckValue::Value(::pgsid::PgArray::new(counts).unwrap()),
-        total: CheckValue::Value(-1),
-        ..Default::default()
-    };
+    let db = client.transaction().await.unwrap();
     check!(
         failures,
-        match basket(vec![Some(Dpos(-1))]).validate() {
-            Err(error @ CheckError::DomainViolation { owner: "public.dpos", constraint: "dpos_positive", .. }) => Some(error.to_string()),
+        match fill_basket(&db, &FillBasketParams { counts: counts.clone(), total: 5, id: Some(1) }).await {
+            Err(QueryError::Database(error)) => error.as_db_error().map(|error| error.message().to_owned()),
             other => Some(format!("{other:?}")),
         },
         Some(refused)
     );
+    db.rollback().await.unwrap();
+    let basket = BasketsCheckInput { counts: CheckValue::Value(counts.unwrap()), total: CheckValue::Value(-1), ..Default::default() };
+    check!(failures, matches!(basket.validate(), Err(CheckError::Violation { .. })), true);
     let db = client.transaction().await.unwrap();
     // A NULL its element's domain refuses is refused as the array is made.
     let marks: Vec<Option<Dnn>> = vec![None];

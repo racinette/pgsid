@@ -69,14 +69,18 @@ type Case = {
   rust?: string
   // The elements of an array Rust does not make, as the domain refuses one of them.
   refused?: string
+  // The value of a domain Rust does not make for the row, as its constructor refuses it.
+  unmade?: string
 }
 
 const goCode = (codes: readonly string[]) =>
   `elements([]Code{${codes.map((code) => JSON.stringify(code)).join(', ')}})`
+const rustMade = (domain: string, text: string) =>
+  `${domain}::new(declared_settings(), ${JSON.stringify(text)}.to_owned())`
 const rustCode = (code: string | null) =>
-  code === null ? 'None' : `Some(Code(${JSON.stringify(code)}.to_owned()))`
+  code === null ? 'None' : `Some(${rustMade('Code', code)}.unwrap())`
 const rustStrict = (code: string | null) =>
-  code === null ? 'None' : `Some(StrictCode(Code(${JSON.stringify(code)}.to_owned())))`
+  code === null ? 'None' : `Some(${rustMade('StrictCode', code)}.unwrap())`
 const typeName = (table: string) =>
   table.replace(/(?:^|_)([a-z])/gu, (_, letter: string) => letter.toUpperCase())
 
@@ -86,21 +90,21 @@ const cases: Case[] = [
     text: { id: '1', codes: '{abcd}' },
     row: { id: 1, codes: ['abcd'] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['abcd'])})`,
-    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(words(vec![${rustCode('abcd')}]))`,
+    unmade: rustMade('Code', 'abcd'),
   },
   {
     label: 'element cut to the modifier, then failing the domain CHECK',
     text: { id: '1', codes: '{"bad  "}' },
     row: { id: 1, codes: ['bad  '] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['bad  '])})`,
-    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(words(vec![${rustCode('bad  ')}]))`,
+    unmade: rustMade('Code', 'bad  '),
   },
   {
     label: 'element failing the domain CHECK',
     text: { id: '1', codes: '{ok,bad}' },
     row: { id: 1, codes: ['ok', 'bad'] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'bad'])})`,
-    rust: `id: CheckValue::Value(1), codes: CheckValue::Value(words(vec![${rustCode('ok')}, ${rustCode('bad')}]))`,
+    unmade: rustMade('Code', 'bad'),
   },
   // A slice of values holds no NULL element.
   {
@@ -114,7 +118,7 @@ const cases: Case[] = [
     text: { id: '1', stricts: '{abcd}' },
     row: { id: 1, stricts: ['abcd'] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"abcd"}))`,
-    rust: `id: CheckValue::Value(1), stricts: CheckValue::Value(words(vec![${rustStrict('abcd')}]))`,
+    unmade: rustMade('StrictCode', 'abcd'),
   },
   {
     label: 'valid arrays',
@@ -135,21 +139,21 @@ const cases: Case[] = [
     text: { id: '1', grid: '{{ok},{abcd}}' },
     row: { id: 1, grid: [['ok'], ['abcd']] },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Grid: pgsid.KnownCheckValue(pgsid.MustNewArray2WithSettings(elementSettings(), [][]pgsid.Null[Code]{elements([]Code{"ok"}).List(), elements([]Code{"abcd"}).List()}))`,
-    rust: `id: CheckValue::Value(1), grid: CheckValue::Value(words(vec![vec![${rustCode('ok')}], vec![${rustCode('abcd')}]]))`,
+    unmade: rustMade('Code', 'abcd'),
   },
   {
     label: 'record field too long',
     text: { id: '1', h: '(abcd,{})' },
     row: { id: 1, h: { c: 'abcd', cs: [] } },
     goRefused: `NewHolder(elementSettings(), pgsid.NullFromPtr(ptr(Code("abcd"))), array([]StrictCode{}))`,
-    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder::new(declared_settings(), ${rustCode('abcd')}, Some(words(vec![]))).unwrap())`,
+    unmade: rustMade('Code', 'abcd'),
   },
   {
     label: 'element of a record field failing the domain CHECK',
     text: { id: '1', h: '(ok,{bad})' },
     row: { id: 1, h: { c: 'ok', cs: ['bad'] } },
     go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(MustNewHolder(elementSettings(), pgsid.NullFromPtr(ptr(Code("ok"))), array([]StrictCode{"bad"})))`,
-    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder::new(declared_settings(), ${rustCode('ok')}, Some(words(vec![${rustStrict('bad')}]))).unwrap())`,
+    unmade: rustMade('StrictCode', 'bad'),
   },
   {
     label: 'NULL element inside an array of records',
@@ -162,7 +166,7 @@ const cases: Case[] = [
     text: { id: '-1', hs: '{"(ok,{ok})"}' },
     row: { id: -1, hs: [{ c: 'ok', cs: ['ok'] }] },
     go: `Id: pgsid.KnownCheckValue(int32(-1)), Hs: pgsid.KnownCheckValue(elements([]Holder{MustNewHolder(elementSettings(), pgsid.NullFromPtr(ptr(Code("ok"))), array([]StrictCode{"ok"}))}))`,
-    rust: `id: CheckValue::Value(-1), hs: CheckValue::Value(PgArray::new(vec![Some(Holder::new(declared_settings(), ${rustCode('ok')}, Some(words(vec![${rustStrict('ok')}]))).unwrap())]).unwrap())`,
+    rust: `id: CheckValue::Value(-1), hs: CheckValue::Value(PgArray::new(vec![Some(Holder::new(declared_settings(), HolderFields { c: ${rustCode('ok')}, cs: Some(words(vec![${rustStrict('ok')}])) }).unwrap())]).unwrap())`,
   },
   {
     label: 'range bound rounded by the modifier, then failing the domain CHECK',
@@ -176,7 +180,7 @@ const cases: Case[] = [
       },
     },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(MustNewAmountRange(pgsid.Inclusive(num("4.96")), pgsid.Exclusive(num("6"))))`,
-    rust: `id: CheckValue::Value(1), span: CheckValue::Value(AmountRange::new(Bound::Included(Amount(Numeric::parse("4.96").unwrap())), Bound::Excluded(Amount(Numeric::parse("6").unwrap()))).unwrap())`,
+    unmade: `Amount::new(Numeric::parse("4.96").unwrap())`,
   },
   {
     label: 'range bound beyond the modifier',
@@ -190,7 +194,7 @@ const cases: Case[] = [
       },
     },
     go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(MustNewAmountRange(pgsid.Inclusive(num("1000")), pgsid.Exclusive(num("2000"))))`,
-    rust: `id: CheckValue::Value(1), span: CheckValue::Value(AmountRange::new(Bound::Included(Amount(Numeric::parse("1000").unwrap())), Bound::Excluded(Amount(Numeric::parse("2000").unwrap()))).unwrap())`,
+    unmade: `Amount::new(Numeric::parse("1000").unwrap())`,
   },
   {
     label: 'column too long',
@@ -198,7 +202,7 @@ const cases: Case[] = [
     text: { id: '-1', c: 'abcd' },
     row: { id: -1, c: 'abcd' },
     go: `Id: pgsid.KnownCheckValue(int32(-1)), C: pgsid.KnownCheckValue(Code("abcd"))`,
-    rust: `id: CheckValue::Value(-1), c: CheckValue::Value(Code("abcd".to_owned()))`,
+    unmade: rustMade('Code', 'abcd'),
   },
   {
     label: 'valid column and another CHECK false',
@@ -206,7 +210,7 @@ const cases: Case[] = [
     text: { id: '-1', c: 'ok  ' },
     row: { id: -1, c: 'ok  ' },
     go: `Id: pgsid.KnownCheckValue(int32(-1)), C: pgsid.KnownCheckValue(Code("ok  "))`,
-    rust: `id: CheckValue::Value(-1), c: CheckValue::Value(Code("ok  ".to_owned()))`,
+    rust: `id: CheckValue::Value(-1), c: CheckValue::Value(${rustMade('Code', 'ok  ')}.unwrap())`,
   },
 ]
 
@@ -219,18 +223,19 @@ const readings: {
   parameter: string
   rust?: string
   refused?: string
+  unmade?: string
 }[] = [
   {
     label: 'parameter element too long',
     text: { codes: '{abcd}' },
     parameter: 'codes',
-    rust: `CheckValue::Value(&words::<_, 1>(vec![${rustCode('abcd')}]))`,
+    unmade: rustMade('Code', 'abcd'),
   },
   {
     label: 'parameter element failing the domain CHECK',
     text: { codes: '{bad}' },
     parameter: 'codes',
-    rust: `CheckValue::Value(&words::<_, 1>(vec![${rustCode('bad')}]))`,
+    unmade: rustMade('Code', 'bad'),
   },
   {
     label: 'parameter NULL element of a NOT NULL domain',
@@ -242,7 +247,7 @@ const readings: {
     label: 'parameter element too long for the domain beneath',
     text: { stricts: '{abcd}' },
     parameter: 'stricts',
-    rust: `CheckValue::Value(&words::<_, 1>(vec![${rustStrict('abcd')}]))`,
+    unmade: rustMade('StrictCode', 'abcd'),
   },
   {
     label: 'valid parameter',
@@ -255,14 +260,14 @@ const readings: {
     table: 'written',
     text: { s: 'abcd' },
     parameter: 's',
-    rust: 'CheckValue::Value(&Short("abcd".to_owned()))',
+    unmade: rustMade('Short', 'abcd'),
   },
   {
     label: 'parameter of a modifier domain cut to the modifier',
     table: 'written',
     text: { s: 'ok  ' },
     parameter: 's',
-    rust: 'CheckValue::Value(&Short("ok  ".to_owned()))',
+    rust: `CheckValue::Value(&${rustMade('Short', 'ok  ')}.unwrap())`,
   },
 ]
 
@@ -826,6 +831,9 @@ ${queryCases.map(([name, params]) => `\t\t{${JSON.stringify(name)}, InsertWritte
         ...[...cases, ...readings]
           .filter((item) => item.refused)
           .map((item) => `    refused(${JSON.stringify(item.label)}, vec![${item.refused}]);`),
+        ...[...cases, ...readings]
+          .filter((item) => item.unmade)
+          .map((item) => `    unmade(${JSON.stringify(item.label)}, ${item.unmade});`),
         ...cases
           .filter((item) => item.rust)
           .map(
@@ -867,6 +875,10 @@ where
 {
     PgArray::<T, D>::varchar(&declared_settings(), list).unwrap()
 }
+fn unmade<T: std::fmt::Debug>(label: &str, made: Result<T, SqlError>) {
+    let error = made.unwrap_err();
+    println!("case {label}: {} {}", error.code(), error.message());
+}
 fn refused(label: &str, list: Vec<Option<StrictCode>>) {
     let error = PgArray::<StrictCode, 1>::varchar(&declared_settings(), list).unwrap_err();
     println!("case {label}: {} {}", error.code(), error.message());
@@ -897,7 +909,7 @@ ${lines.join('\n')}
         throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
       })
       await expectShown(result.stdout, [
-        ...cases.filter((item) => item.rust ?? item.refused),
+        ...cases.filter((item) => item.rust ?? item.refused ?? item.unmade),
         ...readings.map((item) => ({ ...item, text: { id: '1', ...item.text } })),
       ])
     },

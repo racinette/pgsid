@@ -10,7 +10,7 @@ import { must } from '../../packages/runtime/src/pg/must.js'
 import { servePglite } from '../support/pglite-server.js'
 import { goAlike } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { connected } from '../support/connected.js'
@@ -277,6 +277,7 @@ use pgsid::{Interval, Settings};
 
 const COLUMNS: &str = "${columns.join(', ')}";
 
+${rustDecoded}
 fn code(result: &Result<u64, tokio_postgres::Error>) -> Option<String> {
     result.as_ref().err().map(|error| error.code().unwrap_or_else(|| panic!("{error}")).code().to_owned())
 }
@@ -310,8 +311,8 @@ async fn main() {
         rest: Some(Interval::INFINITY),
         spans: Some(PgArray::new(vec![Some(back), None, Some(Interval::NEG_INFINITY)]).unwrap()),
         period: Some(Spanrange::new(Bound::Included(back), Bound::Excluded(span)).unwrap()),
-        kept: Some(Brief(Interval::of(0, 30, 0))),
-        leg: Some(Leg::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(span), Some("slow".to_owned())).unwrap()),
+        kept: Some(Brief::new(Interval::of(0, 30, 0)).unwrap()),
+        leg: Some(Leg::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, LegFields { span: Some(span), note: Some("slow".to_owned()) }).unwrap()),
         ..trip(501, span)
     };
     for row in [full, trip(502, Interval::NEG_INFINITY)] {
@@ -346,7 +347,7 @@ async fn main() {
         let value = Interval::parse(text).unwrap();
         match column {
             "rest" => row.rest = Some(value),
-            _ => row.kept = Some(Brief(value)),
+            _ => row.kept = Some(unchecked(postgres_types::Type::INTERVAL, value)),
         }
         let (local, stored) = (evaluated(&row), insert(&client, &row).await);
         if local != code(&stored) {

@@ -9,7 +9,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { must } from '../../packages/runtime/src/pg/must.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { timestamptzModule } from '../support/timestamptz-module.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import {
@@ -610,6 +610,7 @@ use db::public::{Brief, Moment};
 use expressions::spans::*;
 use pgsid::{Bound, Date, Interval, Settings, Timestamp, Timestamptz, TstzMultirange, TstzRange};
 
+${rustDecoded}
 fn shown<T: std::fmt::Display>(value: Option<T>) -> String {
     value.map_or("null".to_owned(), |value| value.to_string())
 }
@@ -634,7 +635,7 @@ fn main() {
         println!("{}", shown(tomorrow(&TomorrowParams { day: Some(day) }).unwrap()));
         println!("{}", shown(later(&LaterParams { local: Some(local) }).unwrap()));
         println!("{}", shown(due(&settings, &DueParams { at: Some(at) }).unwrap()));
-        println!("{}", shown(bounded(&settings, &BoundedParams { at: Some(Moment(at)) }).unwrap()));
+        println!("{}", shown(bounded(&settings, &BoundedParams { at: Some(Moment::new(at).unwrap()) }).unwrap()));
         println!("{}", several(&SeveralParams { a: Some(far), b: Some(ancient) }).unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
         println!("{}", days(&DaysParams { days: Some(::pgsid::PgArray::new(vec![Some(day), None, Some(Date::INFINITY)]).unwrap()) }).unwrap().unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
         println!("{}", period(&self::period_of(at, far)));
@@ -645,14 +646,14 @@ fn main() {
         println!("{}", shown(self::lasting(&LastingParams { span: Some(lasting) }).unwrap()));
         println!("{}", shown(self::lasting(&LastingParams { span: Some(Interval::INFINITY) }).unwrap()));
         println!("{}", shown(longer(&LongerParams { span: Some(lasting) }).unwrap()));
-        println!("{}", shown(brief(&settings, &BriefParams { span: Some(Brief(lasting)) }).unwrap()));
+        println!("{}", shown(brief(&settings, &BriefParams { span: Some(Brief::new(lasting).unwrap()) }).unwrap()));
         println!("{}", lengths(&LengthsParams { spans: Some(::pgsid::PgArray::new(vec![Some(lasting), None, Some(Interval::NEG_INFINITY)]).unwrap()) }).unwrap().unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
         let stay = stayed(&settings, &StayedParams { span: Some(lasting), note: Some("noted".to_owned()) }).unwrap();
         println!("{} {}", shown(stay.span().copied()), shown(stay.note().cloned()));
         println!("{}", reread(&settings, &RereadParams { text: Some("${span},P1M".to_owned()) }).unwrap().unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
-        assert!(brief(&settings, &BriefParams { span: Some(Brief(Interval::of(1, 0, 1))) }).is_err());
+        assert!(brief(&settings, &BriefParams { span: Some(unchecked(postgres_types::Type::INTERVAL, Interval::of(1, 0, 1))) }).is_err());
         assert_eq!(same(&SameParams { at: None }).unwrap(), None);
-        assert!(bounded(&settings, &BoundedParams { at: Some(Moment(instant("${beyond}"))) }).is_err());
+        assert!(bounded(&settings, &BoundedParams { at: Some(unchecked(postgres_types::Type::TIMESTAMPTZ, instant("${beyond}"))) }).is_err());
         assert!(same(&SameParams { at: Some(pgsid::unwrap::timestamptz(9223371331200000000)) }).is_err());
     }
     assert_eq!(written(&styled, &WrittenParams { at: Some(at) }).unwrap().as_deref(), Some(${JSON.stringify(written)}));

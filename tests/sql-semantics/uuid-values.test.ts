@@ -10,7 +10,7 @@ import type { Result as MadeResult } from '../../packages/runtime/src/queryable.
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { arrayOf, listsOf } from '../support/typescript-arrays.js'
@@ -205,6 +205,7 @@ use db::pgsid::*;
 use db::public::*;
 use pgsid::{CheckValue, Uuid};
 
+${rustDecoded}
 fn server(result: Result<u64, tokio_postgres::Error>) -> String {
     match result {
         Ok(_) => "stored".to_owned(),
@@ -225,9 +226,9 @@ async fn main() {
     let sample = Uuid::parse("${sample}").unwrap();
     let utf8 = pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() };
     let rows = vec![
-        Things { n: 401, id: zero, maybe: None, ids: Some(::pgsid::PgArray::new(vec![Some(ones), None]).unwrap()), owner: Some(Ident(sample)), pair: Some(Tagged::new(&utf8, Some(made), Some("x".to_owned())).unwrap()) },
-        Things { n: 402, id: ones, maybe: Some(sample), ids: Some(::pgsid::PgArray::new(vec![]).unwrap()), owner: None, pair: Some(Tagged::new(&utf8, None, None).unwrap()) },
-        Things { n: 403, id: made, maybe: Some(zero), ids: None, owner: Some(Ident(Uuid::v7())), pair: None },
+        Things { n: 401, id: zero, maybe: None, ids: Some(::pgsid::PgArray::new(vec![Some(ones), None]).unwrap()), owner: Some(Ident::new(sample).unwrap()), pair: Some(Tagged::new(&utf8, TaggedFields { id: Some(made), label: Some("x".to_owned()) }).unwrap()) },
+        Things { n: 402, id: ones, maybe: Some(sample), ids: Some(::pgsid::PgArray::new(vec![]).unwrap()), owner: None, pair: Some(Tagged::new(&utf8, TaggedFields { id: None, label: None }).unwrap()) },
+        Things { n: 403, id: made, maybe: Some(zero), ids: None, owner: Some(Ident::new(Uuid::v7()).unwrap()), pair: None },
     ];
     for row in rows {
         client
@@ -249,8 +250,8 @@ async fn main() {
     let same = Uuid::v4();
     let cases = vec![
         (Things { n: 501, id: same, maybe: Some(same), ids: None, owner: None, pair: None }, "things"),
-        (Things { n: 502, id: same, maybe: None, ids: None, owner: Some(Ident(zero)), pair: None }, "things"),
-        (Things { n: 503, id: same, maybe: Some(Uuid::v7()), ids: None, owner: Some(Ident(same)), pair: None }, "things"),
+        (Things { n: 502, id: same, maybe: None, ids: None, owner: Some(unchecked(postgres_types::Type::UUID, zero)), pair: None }, "things"),
+        (Things { n: 503, id: same, maybe: Some(Uuid::v7()), ids: None, owner: Some(Ident::new(same).unwrap()), pair: None }, "things"),
     ];
     for (row, table) in cases {
         let evaluations = ThingsCheckInput::from(&row).evaluate();
@@ -489,7 +490,7 @@ it('reads the payload of a uuid in a CHECK, in each target, with no text between
   )
   expect(go).not.toContain('MakeUuidValue')
   const rust = await readFile(join(root, 'src/db/public.rs'), 'utf8')
-  expect(rust).toContain('::pgsid::wrap::uuid(&value.0)')
+  expect(rust).toContain('::pgsid::wrap::uuid(::pgsid::element::beneath(*value))')
   const rustChecks = await readFile(join(root, 'src/db/pgsid/checks.rs'), 'utf8')
   for (const source of [rust, rustChecks]) expect(source).not.toContain('make_uuid_value')
 })

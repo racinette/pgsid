@@ -135,15 +135,33 @@ const server = async (sql: string, params: readonly number[]): Promise<string | 
   }
 }
 
-const lowerFirst = (name: string) => name[0]!.toLowerCase() + name.slice(1)
-
 describe('domain parameter checks', () => {
   it("follow the server's order", async () => {
     for (const { sql, params, constraint } of cases)
       expect(await server(sql, Object.values(params)), sql).toBe(constraint)
   })
 
-  it('report the error the server reports first in TypeScript', async () => {
+  // A value of a domain has passed its checks, so no query is given one that fails them: its constructor
+  // refuses it, and the checks of the table are what is left to order.
+  it('refuse a value in the constructor of its domain in TypeScript', async () => {
+    const constructors = (await import(join(root, 'generated/schema/public/index.ts'))) as Record<
+      string,
+      (value: number) => {
+        ok: boolean
+        value?: number
+        error?: { code?: string; constraint?: string }
+      }
+    >
+    for (const { params, constraint } of cases) {
+      const refused = Object.entries(params)
+        .filter(([name]) => name !== 'c')
+        .map(([name, value]) => constructors[name.startsWith('a') ? 'da' : 'db']!(value))
+        .filter((made) => !made.ok)
+      expect(refused[0]?.error).toMatchObject({ code: '23514', constraint })
+    }
+  })
+
+  it("report the table's checks in the server's order in TypeScript", async () => {
     let calls = 0
     const queryable = {
       queryText: () => {
@@ -151,17 +169,22 @@ describe('domain parameter checks', () => {
         return Promise.resolve({ rows: [], fields: [] })
       },
     }
-    for (const { query, params, constraint } of cases) {
-      const module = (await import(join(root, `generated/runtime/pairs/${query}.ts`))) as Record<
-        string,
-        (
-          db: unknown,
-          params: Record<string, number>,
-        ) => Promise<{ ok: boolean; error?: { code?: string; constraint?: string } }>
-      >
-      const result = await module[lowerFirst(query)]!(queryable, params)
-      expect(result.ok, query).toBe(false)
-      expect(result.error, `${query} ${JSON.stringify(params)}`).toMatchObject({
+    const { insertChecked } = (await import(
+      join(root, 'generated/runtime/pairs/InsertChecked.ts')
+    )) as {
+      insertChecked: (
+        db: unknown,
+        params: Record<string, number>,
+      ) => Promise<{ ok: boolean; error?: { code?: string; constraint?: string } }>
+    }
+    for (const [params, constraint] of [
+      [{ b: 200, c: 0, a: 1 }, 't_b'],
+      [{ b: 1, c: 0, a: 1 }, 't_c'],
+    ] as const) {
+      expect(
+        await server('INSERT INTO pairs (b, c, a) VALUES ($1, $2, $3)', Object.values(params)),
+      ).toBe(constraint)
+      expect((await insertChecked(queryable, params)).error).toMatchObject({
         code: '23514',
         constraint,
       })

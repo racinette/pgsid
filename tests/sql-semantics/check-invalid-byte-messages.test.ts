@@ -328,7 +328,7 @@ fn main() {
             println!("{name}\\tts\\t{} {}", error.code(), error.message());
         }
         // Nor does a composite.
-        let pair = Pair::new(&settings, Some(1), Some(text.clone()));
+        let pair = Pair::new(&settings, PairFields { n: Some(1), t: Some(text.clone()) });
         if let Err(error) = &pair {
             println!("{name}\\tp\\t{} {}", error.code(), error.message());
         }

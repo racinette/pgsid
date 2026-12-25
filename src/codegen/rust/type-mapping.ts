@@ -11,7 +11,14 @@ import {
   type TypeRules,
 } from '../shared/type-operators.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
-import { isRustStd, printRustType, rust, type RustAttribute, type RustType } from './ast.js'
+import {
+  isRustStd,
+  printRustType,
+  rust,
+  type RustAttribute,
+  type RustExpression,
+  type RustType,
+} from './ast.js'
 import { rustFieldName, rustTypeName } from './names.js'
 
 // Where generated code stands relative to the generated module root, so that a type of another
@@ -164,7 +171,7 @@ export function rustTypeIsCopy(
 
 /**
  * Whether a type the schema modules declare derives `Copy`: an enum's, and a domain's that is an
- * enum of the literals its CHECKs admit, which `literalDomain` says.
+ * enum of the literals its CHECKs admit, which `literalDomain` says, or is over a type that does.
  */
 export const rustDeclaredCopy =
   (
@@ -176,11 +183,68 @@ export const rustDeclaredCopy =
     const printed = printRustType(type)
     const named = (item: { schema: string; name: string }) =>
       printRustType(rustDeclaredType(item.schema, item.name, context)) === printed
-    return (
-      catalog.enums.some(named) ||
-      catalog.domains.some((item) => named(item) && literalDomain(item))
-    )
+    if (catalog.enums.some(named)) return true
+    const domain = catalog.domains.find(named)
+    return domain !== undefined && rustDomainIsCopy(domain, catalog, literalDomain)
   }
+
+const rustDomainIsCopy = (
+  domain: DomainInfo,
+  catalog: CatalogSnapshot,
+  literalDomain: (domain: DomainInfo) => boolean,
+): boolean => {
+  const chain = domainChain(domain, catalog)
+  if (chain.some(literalDomain)) return true
+  const { baseTypeName, baseTypeOid } = chain.at(-1)!
+  return (
+    !baseTypeName.endsWith('[]') &&
+    (namedType(baseTypeName, catalog, baseTypeOid).enumeration !== undefined ||
+      rustTypeIsCopy(
+        resolveRustType(baseTypeName, catalog, { depth: 0 }, baseTypeOid),
+        rustRuntime,
+        () => false,
+      ))
+  )
+}
+
+// The built-in types whose Rust types have equality alone of Rust's comparisons, and are not serialized.
+const equalAlone: ReadonlySet<string> = new Set(['uuid', 'oid', 'xid', 'cid', 'xid8'])
+
+/** What a domain's type derives, and what else of the traits of the type beneath it `domain_type!` gives it. */
+export function rustDomainTraits(
+  domain: DomainInfo,
+  catalog: CatalogSnapshot,
+  literalDomain: (domain: DomainInfo) => boolean,
+): { readonly derived: readonly string[]; readonly forwarded: readonly string[] } {
+  const chain = domainChain(domain, catalog)
+  const shown = [
+    'Debug',
+    'Clone',
+    ...(rustDomainIsCopy(domain, catalog, literalDomain) ? ['Copy'] : []),
+  ]
+  if (chain.some(literalDomain))
+    return { derived: [...shown, 'PartialEq', 'Eq', 'Hash'], forwarded: [] }
+  const { baseTypeName, baseTypeOid } = chain.at(-1)!
+  const named = baseTypeName.endsWith('[]') ? null : namedType(baseTypeName, catalog, baseTypeOid)
+  const builtin = named?.builtin ? builtinTypeName(named.name) : null
+  if (builtin && equalAlone.has(builtin))
+    return { derived: [...shown, 'PartialEq'], forwarded: ['Display'] }
+  if (builtin === 'float4' || builtin === 'float8')
+    return { derived: [...shown, 'PartialEq', 'PartialOrd'], forwarded: ['Display', 'Serialize'] }
+  const operators = typeOperators(baseTypeName, { catalog })
+  return {
+    derived: [
+      ...shown,
+      ...(operators === 'none' ? [] : ['PartialEq', 'Eq', 'Hash']),
+      ...(operators === 'order' || operators === 'text' ? ['PartialOrd', 'Ord'] : []),
+    ],
+    forwarded: [
+      ...(builtin === 'bytea' ? [] : ['Display']),
+      'Serialize',
+      ...(operators === 'text' ? ['Text'] : []),
+    ],
+  }
+}
 
 const relative = (context: RustTypeContext, ...path: string[]): RustType =>
   rust.path(...rootPath(context), ...path)
@@ -604,6 +668,33 @@ export const rustDomainBase = (
   catalog: CatalogSnapshot,
   context: RustTypeContext,
 ): RustType => resolveRustType(domain.baseTypeName, catalog, context, domain.baseTypeOid)
+
+/**
+ * How a reference to a value of a domain gives one to the value beneath it: through the type of each domain it
+ * is over, down to the base type of the last or to a domain that is an enum of literals, which gives its value.
+ */
+export const rustDomainAccess =
+  (
+    domain: DomainInfo,
+    catalog: CatalogSnapshot,
+    literalDomain: (domain: DomainInfo) => boolean,
+  ): ((value: RustExpression) => RustExpression) =>
+  (value) => {
+    let inner = value
+    for (const layer of domainChain(domain, catalog)) {
+      if (literalDomain(layer)) {
+        const literal = rust.method(inner, 'value')
+        // A text literal's value is a reference already, an integer's the integer.
+        return isRustStd(rustDomainBase(layer, catalog, { depth: 0 }), 'String')
+          ? rust.reference(literal)
+          : literal
+      }
+      inner = rust.reference(
+        rust.call(rust.expressionPath(...rustRuntime, 'element', 'beneath'), inner),
+      )
+    }
+    return inner
+  }
 
 export const nullableRustType = (type: RustType, notNull: boolean): RustType =>
   notNull ? type : rust.option(type)

@@ -11,6 +11,7 @@ import { renderRustQueryModule, rustDimensionUnions, rustParameterReads } from '
 import { GeneratedRustNameCollisionError } from './names.js'
 import { renderRustSchemaArtifacts } from './schema.js'
 import { UnsupportedRustTypeError } from './type-mapping.js'
+import { uncheckedDomainMessage } from '../shared/domain-constructors.js'
 import { uncheckedRangeMessage, uncheckedRangeTypes } from '../shared/range-support.js'
 
 export interface CreateRustCodegenTargetOptions {
@@ -128,33 +129,42 @@ export function createRustCodegenTarget(
       ? {
           renderSchema(input): CodegenRenderResult {
             try {
+              const { artifacts, untranslated } = renderRustSchemaArtifacts(
+                input.catalog,
+                schemaOutDir,
+                config,
+                input.relations,
+                input.domains,
+                // Queries are rendered apart, so the project's module holds what they name.
+                queries
+                  ? { unions: rustDimensionUnions(config, input.declaredDimensions) }
+                  : undefined,
+                queries && Array.isArray(root)
+                  ? rustParameterReads(
+                      input.queries ?? [],
+                      input.catalog,
+                      config,
+                      root,
+                      options.checkCases,
+                    )
+                  : undefined,
+              )
               return {
-                artifacts: renderRustSchemaArtifacts(
-                  input.catalog,
-                  schemaOutDir,
-                  config,
-                  input.relations,
-                  input.domains,
-                  // Queries are rendered apart, so the project's module holds what they name.
-                  queries
-                    ? { unions: rustDimensionUnions(config, input.declaredDimensions) }
-                    : undefined,
-                  queries && Array.isArray(root)
-                    ? rustParameterReads(
-                        input.queries ?? [],
-                        input.catalog,
-                        config,
-                        root,
-                        options.checkCases,
-                      )
-                    : undefined,
-                ).map((artifact) => ({ ...artifact, kind: 'schema' })),
-                diagnostics: uncheckedRangeTypes(input.catalog).map((range) => ({
-                  code: 'unchecked-range-type',
-                  severity: 'info',
-                  queryId: '<schema>',
-                  message: uncheckedRangeMessage(range),
-                })),
+                artifacts: artifacts.map((artifact) => ({ ...artifact, kind: 'schema' })),
+                diagnostics: [
+                  ...uncheckedRangeTypes(input.catalog).map((range) => ({
+                    code: 'unchecked-range-type',
+                    severity: 'info' as const,
+                    queryId: '<schema>',
+                    message: uncheckedRangeMessage(range),
+                  })),
+                  ...untranslated.map(({ domain, check }) => ({
+                    code: 'unchecked-domain',
+                    severity: 'info' as const,
+                    queryId: '<schema>',
+                    message: uncheckedDomainMessage(domain, input.catalog, check),
+                  })),
+                ],
               }
             } catch (cause) {
               if (cause instanceof GeneratedRustNameCollisionError)

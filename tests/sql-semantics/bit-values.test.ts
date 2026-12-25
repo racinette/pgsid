@@ -87,7 +87,7 @@ CREATE TABLE held (
     kept: {
       typescript: (pg) => must(pg['varbit']!('01')),
       go: 'pgsid.MustParseVarbit("01")',
-      rust: 'Flags(Varbit::parse("01").unwrap())',
+      rust: 'Flags::new(Varbit::parse("01").unwrap()).unwrap()',
       domain: 'Flags',
     },
     mark: {
@@ -97,7 +97,7 @@ CREATE TABLE held (
           loose: must(pg['varbit']!('')),
         }),
       go: 'public.MustNewMark(some(pgsid.MustParseBit("101")), some(pgsid.MustParseVarbit("")))',
-      rust: 'Mark::new(Some(Bit::parse("101").unwrap()), Some(Varbit::parse("").unwrap())).unwrap()',
+      rust: 'Mark::new(MarkFields { mask: Some(Bit::parse("101").unwrap()), loose: Some(Varbit::parse("").unwrap()) }).unwrap()',
     },
   },
   judged: [

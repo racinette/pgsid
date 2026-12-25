@@ -21,6 +21,12 @@ import {
   serverCheckGroups,
 } from '../shared/check-inputs.js'
 import {
+  unlistedDomainChecks,
+  untranslatedReason,
+  type RenderedDomainChecks,
+} from '../shared/domain-constructors.js'
+import { domainChain } from '../shared/type-operators.js'
+import {
   rust,
   type RustExpression,
   type RustItem,
@@ -85,25 +91,11 @@ export function planRustChecks(
   catalog: CatalogSnapshot,
   literalDomain: (domain: DomainInfo) => boolean,
 ): RustCheckPlan {
-  let groups_: RustCheckPlan['groups'] = []
   const reads = new RustSettingReads()
   const containers = createRustCheckContainers({
     catalog,
     reads,
     literalDomain,
-    domainChecks: (domain) =>
-      groups_
-        .find(
-          ({ group }) =>
-            group.kind === 'domain' &&
-            group.source.schema === domain.schema &&
-            group.source.name === domain.name,
-        )
-        ?.group.checks.map(({ owner, plan }) => ({
-          owner,
-          plannedFirst: plannedFirst(plan),
-          dynamicPlan: hasRuntimePlanning(plan),
-        })),
     scalar: (type, rustType, base, values) => {
       const definition = type.startsWith('enum:')
         ? (JSON.parse(type.slice('enum:'.length)) as [string, string])
@@ -166,8 +158,8 @@ export function planRustChecks(
   )
   const { group: prepared, parts } = prepareCheckRustGroupParts(flat, {})
   let index = 0
-  groups_ = groups.map((group) => {
-    const planned = entries.get(group)!.map(({ owner, plan }) => ({
+  const planned = groups.map((group) => {
+    const items = entries.get(group)!.map(({ owner, plan }) => ({
       plan,
       check: {
         owner,
@@ -187,13 +179,13 @@ export function planRustChecks(
     }))
     return {
       group,
-      checks: planned.slice(0, group.checks.length).map(({ check }) => check),
-      routed: new Map(planned.map(({ plan, check }) => [plan, check] as const)),
+      checks: items.slice(0, group.checks.length).map(({ check }) => check),
+      routed: new Map(items.map(({ plan, check }) => [plan, check] as const)),
     }
   })
   return {
     reads,
-    groups: groups_,
+    groups: planned,
     containers,
     // The code reporting the checks' evaluations calls the module's helpers even where the
     // evaluator supports none of the checks.
@@ -213,8 +205,8 @@ export function planRustChecks(
 }
 
 /**
- * How the code reaches a column's or domain's base value from its public value: a domain newtype
- * holds its base, and an enum of a CHECK literal set gives its value.
+ * How the code reaches a column's or domain's base value from its public value: a domain's type
+ * dereferences to its base, and an enum of a CHECK literal set gives its value.
  */
 export type RustBaseAccess = (value: RustExpression) => RustExpression
 
@@ -660,10 +652,13 @@ export function rustInputReadings(
   return { container, read, fault }
 }
 
+/** Which of a domain's checks and of those it is over are evaluated here, and the others. */
+export type RustDomainChecks = Pick<RenderedDomainChecks, 'translated' | 'untranslated'>
+
 /**
  * The items evaluating one group's checks: for a table, a struct of the columns they read with
  * methods evaluating and validating them and a conversion from the table's row; for a domain,
- * methods on the domain's type.
+ * methods on the domain's type, with which checks they evaluate.
  */
 export function rustCheckItems(
   plan: RustCheckPlan['groups'][number] | undefined,
@@ -680,7 +675,7 @@ export function rustCheckItems(
         domains: readonly { column: string; type: RustType; domain: DomainInfo }[]
       }
     | { kind: 'domain'; domain: DomainInfo; type: string },
-): RustItem[] {
+): { items: RustItem[]; domain: RustDomainChecks | null } {
   const checks = plan?.checks ?? []
   const routing = plan?.group.routing
   const values = (...segments: string[]): RustType => rust.path(...subject.values, ...segments)
@@ -699,6 +694,8 @@ export function rustCheckItems(
       ? rust.ref_(rust.field(rust.ident('self'), owner.fields.get(name)!.field))
       : rust.ref_(rust.ident('value'))
   const { container, read, fault } = rustInputReadings(subject, field, owner.kind === 'domain')
+  // The checks that no translation evaluates, each with the reason where one is found.
+  const untranslated = new Map<(typeof checks)[number], string | undefined>()
   const evaluation = (check: (typeof checks)[number]): RustExpression => {
     const undecided = (reason: string): RustExpression =>
       rust.call(
@@ -712,7 +709,10 @@ export function rustCheckItems(
         rust.string(check.constraint),
         result,
       )
-    if (check.prepared.kind === 'unsupported') return evaluated(undecided(check.prepared.reason))
+    if (check.prepared.kind === 'unsupported') {
+      untranslated.set(check, check.prepared.reason)
+      return evaluated(undecided(check.prepared.reason))
+    }
     const statements: RustStatement[] = []
     const reads: RustExpression[] = []
     for (const input of check.prepared.inputs) {
@@ -724,10 +724,12 @@ export function rustCheckItems(
           )
         : input.rustType
       const value = read(input, valueType)
-      if (!value)
+      if (!value) {
+        untranslated.set(check, undefined)
         return evaluated(
           undecided(`Rust CHECK evaluation does not read values of type ${input.type}.`),
         )
+      }
       // A NULL test reads the value too: a value the server's input refuses fails the check.
       statements.push(
         rust.let(
@@ -1092,13 +1094,7 @@ export function rustCheckItems(
     // domain's NOT NULL constraint, whichever domain of its chain declares it, and the rest.
     const planned = (plan?.group.checks ?? []).findIndex((check) => !plannedFirst(check.plan))
     const leading = planned < 0 ? checks.length : planned
-    const chain: DomainInfo[] = []
-    for (
-      let layer: DomainInfo | undefined = owner.domain;
-      layer && !chain.includes(layer);
-      layer = subject.catalog.domains.find((item) => item.oid === layer!.baseTypeOid)
-    )
-      chain.push(layer)
+    const chain = domainChain(owner.domain, subject.catalog)
     const domainNotNull = chain.some((layer) => layer.notNull)
       ? [
           notNull(
@@ -1129,37 +1125,41 @@ export function rustCheckItems(
       pattern: rust.binding('value'),
       type: rust.generic([...subject.values, 'CheckValue'], rust.ref(rust.path('Self'))),
     }
-    const decideParameter = {
-      pattern: rust.binding(referencesIdentifier(decisions, 'value') ? 'value' : '_value'),
-      type: valueParameter.type,
-    }
     reads.record(ownerName, decisions)
-    return [
+    const left = checks.flatMap((check, index) => {
+      const { expression } = plan!.group.checks[index]!.plan
+      return untranslated.has(check) || expression.kind === 'uncertain'
+        ? [
+            {
+              constraint: check.constraint,
+              reason: untranslatedReason(expression, untranslated.get(check)),
+            },
+          ]
+        : []
+    })
+    const listed = new Set(
+      checks.map(({ owner: of, constraint }) => JSON.stringify([of, constraint])),
+    )
+    const items: RustItem[] = [
       {
         kind: 'impl',
         type: rust.path(owner.type),
         items: [
           {
             kind: 'fn',
-            name: 'decide_checks',
-            visibility: 'pub(crate)',
-            parameters: [rustSettingsParameter(decisions), decideParameter],
-            result: rust.vec(rust.path(...subject.checks, 'Decided')),
-            body: [rust.return(decisions)],
-          },
-          {
-            kind: 'fn',
             name: 'check_constraints',
             visibility: 'pub(crate)',
-            parameters: [rustSettingsParameter(rustSettings()), valueParameter],
-            result: rust.vec(evaluationType),
-            body: [
-              rust.return(
-                reported(
-                  rust.call(path('Self', 'decide_checks'), rustSettings(), rust.ident('value')),
+            parameters: [
+              rustSettingsParameter(decisions),
+              {
+                pattern: rust.binding(
+                  referencesIdentifier(decisions, 'value') ? 'value' : '_value',
                 ),
-              ),
+                type: valueParameter.type,
+              },
             ],
+            result: rust.vec(evaluationType),
+            body: [rust.return(reported(decisions))],
           },
           reads.public(owner.type, {
             kind: 'fn' as const,
@@ -1210,9 +1210,16 @@ export function rustCheckItems(
         ],
       },
     ]
+    return {
+      items,
+      domain: {
+        translated: checks.length - left.length,
+        untranslated: [...left, ...unlistedDomainChecks(chain, listed)],
+      },
+    }
   }
   const { table } = owner
-  if (!checks.length && !routing && !owner.domains.length) return []
+  if (!checks.length && !routing && !owner.domains.length) return { items: [], domain: null }
   // A row written through a partitioned table: where tuple routing sends it, and the checks it
   // meets there.
   const checksModule = (...segments: string[]) => path(...subject.checks, ...segments)
@@ -1542,12 +1549,18 @@ export function rustCheckItems(
         rust.string(item.column),
         rustMessageName(domainMessageName(item.domain), domainMessageName(item.domain, true)),
         rust.call(
-          path(...(item.type as { path: string[] }).path, 'check_constraints'),
-          rustSettings(),
-          rust.method(
-            rust.field(rust.ident('self'), owner.fields.get(item.column)!.field),
-            'as_ref',
-          ),
+          checksModule('domain_column'),
+          rust.method(rust.ident('filled'), 'is_some'),
+          field(item.column),
+          {
+            kind: 'closure' as const,
+            parameters: [{ pattern: rust.binding('value') }],
+            body: rust.call(
+              path(...(item.type as { path: string[] }).path, 'check_constraints'),
+              rustSettings(),
+              rust.ident('value'),
+            ),
+          },
         ),
       ],
     })),
@@ -1587,7 +1600,7 @@ export function rustCheckItems(
       )
     : baseRow
   reads.record(ownerName, [rowExpr, domainChecksBody, ...routeMethods.map(({ body }) => body)])
-  return [
+  const items: RustItem[] = [
     {
       kind: 'struct',
       name,
@@ -1659,7 +1672,7 @@ export function rustCheckItems(
           visibility: 'pub(crate)' as const,
           // Only a generated query that checks the rows it writes calls it.
           attributes: [{ path: 'allow', arguments: ['dead_code'] }],
-          doc: 'As `validate`, for a row a statement writes, which leaves `filled` to the database that never fills them with NULL and keeps `kept` unchanged, and whether the row is decided.',
+          doc: 'As `validate`, for a row a statement writes, which leaves `filled` to the database that never fills them with NULL and keeps `kept` unchanged, and whether the row is decided. A value of a domain is one its constructor or the server made, and is not checked again.',
           receiver: '&self' as const,
           parameters: [
             rustSettingsParameter(rustSettings()),
@@ -1722,6 +1735,7 @@ export function rustCheckItems(
       ],
     },
   ]
+  return { items, domain: null }
 }
 
 function referencesIdentifier(node: unknown, name: string): boolean {

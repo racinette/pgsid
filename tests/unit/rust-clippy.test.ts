@@ -33,9 +33,10 @@ it('copies, rather than clones, exactly the values types that derive Copy', asyn
           'TsqueryOperand',
           'TsvectorPosition',
           'ArrayDimension',
-          // Or what an array knows of its elements.
+          // Or what an array knows of its elements, or asks of a domain.
           'TextKind',
           'Compared',
+          'DomainNull',
         ].includes(match[2]!)
       )
         derived.add(match[2]!)

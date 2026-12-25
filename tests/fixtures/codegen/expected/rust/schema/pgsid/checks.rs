@@ -187,33 +187,13 @@ pub fn read<T, V>(value: &::pgsid::CheckValue<T>, omitted: V, null: V, read: imp
     }
 }
 
-/// A part of a domain type that the domain's NOT NULL constraint or one of its CHECKs rejects, which
-/// the server reports naming the domain the part is read as, qualified and quoted as its message
-/// prints it, and the CHECK. `owner` is the domain the constraint is read for, qualified: the
-/// part's own domain for NOT NULL, and the one declaring the CHECK.
-#[derive(Clone, Copy)]
-pub enum Rejection {
-    Null { domain: &'static str, owner: &'static str },
-    Check { domain: &'static str, owner: &'static str, constraint: &'static str },
-}
-
-fn domain_rejection(rejection: Rejection) -> ::pgsid::DomainRejection {
-    match rejection {
-        Rejection::Null { domain, owner } => ::pgsid::DomainRejection::NotNull { domain, owner },
-        Rejection::Check { domain, owner, constraint } => {
-            ::pgsid::DomainRejection::Check { domain, owner, constraint }
-        }
-    }
-}
-
 /// How a given value's reading fails every check that reads it, before any check runs: with the
-/// error the server's input raises or a domain's rejection of one of its parts, undecided as only
-/// the database decides it, or as the server encoding decides its text, the session's `xmloption` or
-/// the server's stack whether it takes it, or with a value the evaluator does not read.
+/// error the server's input raises, undecided as only the database decides it, or as the server
+/// encoding decides its text, the session's `xmloption` or the server's stack whether it takes it,
+/// or with a value the evaluator does not read.
 #[derive(Clone)]
 pub enum Fault {
     Error(SqlError),
-    Rejected(Rejection),
     Database,
     Encoding,
     XmlOption,
@@ -338,7 +318,6 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, ::p
         Fault::Error(error) => {
             ::pgsid::CheckFailure::Sql(::pgsid::SqlError::new(state_code(&error), sql_error_message(error).message))
         }
-        Fault::Rejected(rejection) => ::pgsid::CheckFailure::Rejected(domain_rejection(rejection)),
         Fault::Database => ::pgsid::CheckFailure::Database {
             waits: Vec::new(),
             reason: format!("How the server reads the value given for {input} depends on the database or the session."),
@@ -422,7 +401,7 @@ pub fn not_null<T>(
 // Whether a result is a value's reading, and one undecided here.
 fn reading_of(decided: &Decided) -> Option<bool> {
     match decided.decision {
-        Decision::Reading(_, Fault::Error(_) | Fault::Rejected(_)) => Some(false),
+        Decision::Reading(_, Fault::Error(_)) => Some(false),
         Decision::Reading(..) => Some(true),
         _ => None,
     }
@@ -446,6 +425,8 @@ pub fn domain_order(planned: usize, decided: Vec<Decided>) -> Vec<Decided> {
     }
     planning.into_iter().chain(undecided).chain(failed).chain(rest).collect()
 }
+
+const NOT_NULL_VIOLATION: u32 = 3505682;
 
 fn report(decided: Decided) -> ::pgsid::CheckEvaluation {
     let mut read = None;
@@ -482,6 +463,19 @@ pub fn reported(decided: Vec<Decided>) -> Vec<::pgsid::CheckEvaluation> {
     decided.into_iter().map(report).collect()
 }
 
+/// The results of a row's column of a domain. A value a query writes has none, since the domain's
+/// constructor or the server made it.
+pub fn domain_column<T>(
+    written: bool,
+    value: &::pgsid::CheckValue<T>,
+    constraints: impl FnOnce(::pgsid::CheckValue<&T>) -> Vec<::pgsid::CheckEvaluation>,
+) -> Vec<::pgsid::CheckEvaluation> {
+    match value {
+        ::pgsid::CheckValue::Value(_) if written => Vec::new(),
+        _ => constraints(value.as_ref()),
+    }
+}
+
 /// The results of the checks alone, NOT NULL constraints' aside.
 pub fn checks_alone(evaluations: Vec<::pgsid::CheckEvaluation>) -> Vec<::pgsid::CheckEvaluation> {
     evaluations.into_iter().filter(|evaluation| evaluation.column.is_none()).collect()
@@ -498,9 +492,8 @@ pub enum Routed {
 }
 
 /// A query's parameter read by its type's input, as the server reads every parameter before it runs
-/// the statement, `fault` telling how reading a given value fails: a domain constraint a part of it
-/// is read under refuses it, which is that constraint's failure; the input raises another error,
-/// which is the parameter's; or the reading is undecided here, `false`. A NULL is read.
+/// the statement, `fault` telling how reading a given value fails: the input raises an error, which
+/// is the parameter's, or the reading is undecided here, `false`. A NULL is read.
 pub fn parameter_reading<T>(
     parameter: &'static str,
     value: &::pgsid::CheckValue<T>,
@@ -513,9 +506,6 @@ pub fn parameter_reading<T>(
     match fault {
         None => Ok(true),
         Some(fault) => match reading_result(parameter, fault) {
-            Err(::pgsid::CheckFailure::Rejected(rejection)) => {
-                Err(::pgsid::QueryError::Check(rejection.check_error()))
-            }
             Err(::pgsid::CheckFailure::Sql(error)) => Err(::pgsid::QueryError::Parameter { parameter, error }),
             _ => Ok(false),
         },
@@ -555,7 +545,7 @@ pub fn unread_merge(unread: Vec<::pgsid::CheckEvaluation>, routed: Routed) -> Ro
             if unread.iter().any(|item| {
                 matches!(
                     item.result,
-                    Ok(Some(false)) | Err(::pgsid::CheckFailure::Sql(_) | ::pgsid::CheckFailure::Rejected(_))
+                    Ok(Some(false)) | Err(::pgsid::CheckFailure::Sql(_))
                 )
             }) {
                 Routed::Checks(None, unread)
@@ -589,7 +579,7 @@ fn row_met(
         evaluation.result.is_err() && evaluation.read.is_some_and(|read| domain || read == column)
     };
     let undecided = |evaluation: &::pgsid::CheckEvaluation| {
-        !matches!(evaluation.result, Err(::pgsid::CheckFailure::Sql(_) | ::pgsid::CheckFailure::Rejected(_)))
+        !matches!(evaluation.result, Err(::pgsid::CheckFailure::Sql(_)))
     };
     let mut met: Vec<Met> = Vec::new();
     for column in columns {
@@ -611,7 +601,7 @@ fn row_met(
         return if met.iter().any(|(item, _)| {
             matches!(
                 item.result,
-                Ok(Some(false)) | Err(::pgsid::CheckFailure::Sql(_) | ::pgsid::CheckFailure::Rejected(_))
+                Ok(Some(false)) | Err(::pgsid::CheckFailure::Sql(_))
             )
         }) {
             Ok((relation, met))
@@ -680,7 +670,6 @@ fn row_failure(
     for (evaluation, domain) in met {
         let ::pgsid::CheckEvaluation { owner, constraint, result, column, .. } = evaluation;
         match result {
-            Err(::pgsid::CheckFailure::Rejected(rejection)) => return Err(rejection.check_error()),
             Ok(Some(false)) => {
                 return Err(match domain {
                     Some(domain) => ::pgsid::CheckError::DomainViolation { domain, owner, constraint },
@@ -865,13 +854,12 @@ pub fn container_fault<V>(read: &Result<V, Fault>, value: impl FnOnce(&V) -> Opt
 }
 
 /// An array, its elements read as the element type's input reads them, and `made` applied to the whole.
-/// The array keeps what the converter `name` made of it, where `kept` says that a value alone decides
-/// how its elements read, and gives it again under the same settings.
+/// The array keeps what the converter `name` made of it, where every element is read, and gives it
+/// again under the same settings.
 pub fn array<A: ::pgsid::array::AnyArray>(
     settings: &::pgsid::Settings,
     value: &A,
     name: &'static str,
-    kept: bool,
     element_type: &str,
     kind: i32,
     convert: impl Fn(Option<&A::Item>) -> Result<ArrayElement, Fault>,
@@ -887,7 +875,7 @@ pub fn array<A: ::pgsid::array::AnyArray>(
         for item in array.elements() {
             arguments = append_array_argument(arguments, part(&mut parts, convert(item.as_ref())));
         }
-        (made(finish_array_arguments(arguments)), kept && parts.fault.is_none())
+        (made(finish_array_arguments(arguments)), parts.fault.is_none())
     });
     parts_read(&parts, || read)
 }
@@ -898,7 +886,6 @@ pub fn composite<C: ::pgsid::Composite>(
     settings: &::pgsid::Settings,
     value: &C,
     name: &'static str,
-    kept: bool,
     type_name: &str,
     fields: impl FnOnce() -> Vec<Result<ArrayElement, Fault>>,
     made: impl FnOnce(CompositeValue) -> CompositeValue,
@@ -909,70 +896,17 @@ pub fn composite<C: ::pgsid::Composite>(
         for field in fields() {
             composite = append_composite_field(composite, part(&mut parts, field));
         }
-        (made(composite), kept && parts.fault.is_none())
+        (made(composite), parts.fault.is_none())
     });
     parts_read(&parts, || read)
 }
 
-const NOT_NULL_VIOLATION: u32 = 3505682;
-
-/// A part of a domain type, read through the domain's input. The server plans the domain's CHECKs
-/// on its first read of a value of the domain, so the first `planned` checks, which may fail there,
-/// come before the base type's input; the domain's NOT NULL and its other CHECKs follow it, base
-/// domains first. A rejection names `domain`, the domain the part is read as.
-pub fn domain_cell(
-    base: Result<ArrayElement, Fault>,
-    domain: &'static str,
-    owner: &'static str,
-    null: bool,
-    not_null: bool,
-    decided: Vec<Decided>,
-    planned: usize,
-) -> Result<ArrayElement, Fault> {
-    let plan_count = if planned == usize::MAX {
-        decided.iter().take_while(|item| item.planned).count()
-    } else {
-        planned
-    };
-    first_rejection(domain, owner, &decided[..plan_count])?;
-    let base = base?;
-    if let ArrayElement::XmlNonNull(known) = &base {
-        return Err(xml_fault(known));
-    }
-    if matches!(base, ArrayElement::Error(_) | ArrayElement::Unknown | ArrayElement::Unimplemented) {
-        return Ok(base);
-    }
-    if null && not_null {
-        return Err(Fault::Rejected(Rejection::Null { domain, owner }));
-    }
-    first_rejection(domain, owner, &decided[plan_count..])?;
-    Ok(base)
-}
-
-/// The first of the checks that rejects the value or leaves it undecided, if any.
-fn first_rejection(domain: &'static str, owner: &'static str, decided: &[Decided]) -> Result<(), Fault> {
-    for item in decided {
-        match &item.decision {
-            Decision::True | Decision::Null => {}
-            Decision::False => {
-                return Err(Fault::Rejected(Rejection::Check { domain, owner: item.owner, constraint: item.constraint }))
-            }
-            Decision::Error(error) => return Err(Fault::Error(error.clone())),
-            Decision::Reading(_, fault) => return Err(fault.clone()),
-            Decision::NullRefused(_) => return Err(Fault::Rejected(Rejection::Null { domain, owner })),
-            Decision::Database { .. } => return Err(Fault::Database),
-            Decision::Unsupported(_) => return Err(Fault::Unsupported),
-        }
-    }
-    Ok(())
-}
-
-fn part_2(settings: &::pgsid::Settings, value: ::core::option::Option<&super::super::public::EventId>) -> ::core::result::Result<ArrayElement, Fault> {
-    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(::pgsid::wrap::int8(&value.0)))), ::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), "public.event_id", value.is_none(), true, super::super::public::EventId::decide_checks(settings, ::pgsid::CheckValue::from(value)), 0)
+fn part_2(_settings: &::pgsid::Settings, value: ::core::option::Option<&super::super::public::EventId>) -> ::core::result::Result<ArrayElement, Fault> {
+    cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(::pgsid::wrap::int8(::pgsid::element::beneath(value)))))
 }
 
 fn part_1(settings: &::pgsid::Settings, value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
-    composite(settings, value, "part_1", false, "billing.event_metadata", || vec![part_2(settings, super::super::billing::EventMetadata::event(value))], |composite| composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
+    composite(settings, value, "part_1", "billing.event_metadata", || vec![part_2(settings, super::super::billing::EventMetadata::event(value))], |composite| composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
         nodes: vec![CompositeTypeNode {
             type_name: "billing.event_metadata".to_owned(),
             kind: 44,
@@ -1015,7 +949,7 @@ fn part_5(_settings: &::pgsid::Settings, value: ::core::option::Option<&super::s
 }
 
 fn part_4(settings: &::pgsid::Settings, value: &impl ::pgsid::array::AnyArray<Item = super::super::public::EventState>) -> ::core::result::Result<ArrayValue, Fault> {
-    array(settings, value, "part_4", true, "enum:[\"public\",\"event_state\"]", 6, |value| part_5(settings, value), |array| array)
+    array(settings, value, "part_4", "enum:[\"public\",\"event_state\"]", 6, |value| part_5(settings, value), |array| array)
 }
 
 pub fn part_3(settings: &::pgsid::Settings, value: &impl ::pgsid::array::AnyArray<Item = super::super::public::EventState>) -> ::core::result::Result<ArrayValue, Fault> {
@@ -1031,7 +965,7 @@ fn part_9(_settings: &::pgsid::Settings, value: ::core::option::Option<&::pgsid:
 }
 
 fn part_7(settings: &::pgsid::Settings, value: &super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
-    composite(settings, value, "part_7", true, "public.event_metadata", || vec![part_8(settings, super::super::public::EventMetadata::source(value)), part_9(settings, super::super::public::EventMetadata::confidence(value))], |composite| composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
+    composite(settings, value, "part_7", "public.event_metadata", || vec![part_8(settings, super::super::public::EventMetadata::source(value)), part_9(settings, super::super::public::EventMetadata::confidence(value))], |composite| composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
         nodes: vec![CompositeTypeNode {
             type_name: "public.event_metadata".to_owned(),
             kind: 44,

@@ -32,7 +32,7 @@ mod queries {
 }
 
 use db::pgsid::{Tsquery, Tsvector};
-use db::public::{Doc, Searchable};
+use db::public::{Doc, Searchable, SearchableFields};
 use queries::search as q;
 
 fn utf8() -> pgsid::Settings {
@@ -57,8 +57,8 @@ async fn main() {
     let client = db::pgsid::Client::connect(client, pgsid::Settings::default()).await.unwrap();
     let echo = q::EchoParams {
         vs: Some(::pgsid::PgArray::new(vec![Some(vector("b a:2 b:1")), None]).unwrap()),
-        d: Some(Doc(vector("y x"))),
-        s: Some(Searchable::new(Some(vector("c:3A")), Some(query("c & !d")))),
+        d: Some(Doc::new(vector("y x"))),
+        s: Some(Searchable::new(SearchableFields { v: Some(vector("c:3A")), q: Some(query("c & !d")) })),
         qs: Some(::pgsid::PgArray::new(vec![Some(query("a | b")), Some(query("x <-> y")), Some(query("é:*AB"))]).unwrap()),
         v: Some(vector("fat cat")),
         q: Some(query("cat")),
@@ -66,7 +66,7 @@ async fn main() {
     let row = q::echo(&client, &echo).await.unwrap().unwrap();
     assert_eq!(row.vs, Some(::pgsid::PgArray::new(vec![Some(vector("'a':2 'b':1")), None]).unwrap()));
     assert_eq!(row.d, Some(vector("'x' 'y'")));
-    same(row.s, Some(Searchable::new(Some(vector("'c':3A")), Some(query("'c' & !'d'")))));
+    same(row.s, Some(Searchable::new(SearchableFields { v: Some(vector("'c':3A")), q: Some(query("'c' & !'d'")) })));
     // The client gives the values it reads its server's encoding, in a container too.
     let terms = row.qs.as_ref().unwrap().at([3]).unwrap();
     assert!(matches!(terms.root(), Some(pgsid::TsqueryNode::Term { text: "é", prefix: true, .. })));

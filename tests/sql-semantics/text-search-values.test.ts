@@ -20,7 +20,7 @@ import { domainMade } from '../support/typescript-domains.js'
 import { connected } from '../support/connected.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf } from '../support/typescript-arrays.js'
@@ -414,10 +414,11 @@ mod queries {
 }
 
 use db::pgsid::{CheckError, QueryError, TsqueryNode, Tsquery, Tsvector};
-use db::public::{Doc, Searchable};
+use db::public::{Doc, Searchable, SearchableFields};
 use pgsid::{ServerEncoding, Settings};
 use queries::held as q;
 
+${rustDecoded}
 fn answered(call: impl FnOnce() -> String) -> String {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)) {
         Ok(text) => text,
@@ -529,7 +530,7 @@ async fn main() {
     let both = row.both_of.clone().unwrap();
     let vectors = [
         row.words.clone().unwrap(),
-        row.doc.clone().unwrap().0,
+        row.doc.clone().unwrap().into_base(),
         both.v().cloned().unwrap(),
         row.many.clone().unwrap().to_list()[1].clone().unwrap(),
     ];
@@ -549,13 +550,14 @@ async fn main() {
     let made = under(&encoding);
     let long = Tsquery::parse(&made, "a & b & c").unwrap();
     let words = Tsvector::parse(&made, "a b c").unwrap();
+    assert_eq!(Doc::new(&made, words.clone()).unwrap_err().code(), "23514");
     let sent = [
         (
             q::InsertHeldParams {
                 words: row.words.clone(),
                 search: row.search.clone(),
                 doc: row.doc.clone(),
-                both_of: Some(Searchable::new(both.v().cloned(), both.q().cloned())),
+                both_of: Some(Searchable::new(SearchableFields { v: both.v().cloned(), q: both.q().cloned() })),
                 many: row.many.clone(),
                 queries: row.queries.clone(),
                 ..none.clone()
@@ -565,7 +567,7 @@ async fn main() {
         (none.clone(), "stored"),
         (q::InsertHeldParams { words: Some(words.clone()), ..none.clone() }, "local few_words"),
         (q::InsertHeldParams { search: Some(long.clone()), ..none.clone() }, "local small_search"),
-        (q::InsertHeldParams { doc: Some(Doc(words)), ..none.clone() }, "local short_doc"),
+        (q::InsertHeldParams { doc: Some(unchecked(postgres_types::Type::TS_VECTOR, words)), ..none.clone() }, "server short_doc"),
         (q::InsertHeldParams { queries: Some(::pgsid::PgArray::new(vec![Some(long), None]).unwrap()), ..none.clone() }, "stored"),
         (
             q::InsertHeldParams { words: Some(Tsvector::parse(&utf8, "é b c").unwrap()), ..none.clone() },

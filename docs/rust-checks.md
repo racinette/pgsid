@@ -2,10 +2,11 @@
 
 Generated Rust evaluates a schema's CHECK constraints the way the server would
 on a row it is sent, through the same evaluator the other targets translate,
-carried here as Rust source. Each table with CHECKs, or with columns of a
-domain that has them, gets a struct of the columns those checks read, and each
-domain with CHECKs gets functions on its type. The struct converts from the
-table's row, so a row can be checked before it is written.
+carried here as Rust source. Each table with CHECKs, or with columns of a domain
+that has them, gets a struct of the columns those checks read, and each domain
+with CHECKs gets functions on its type, for the values there are of it. The
+struct converts from the table's row, so a row can be checked before it is
+written.
 
 ## Values given to an evaluation
 
@@ -33,36 +34,32 @@ not known to be UTF8, leaves those checks undecided.
 
 Arrays, ranges, multiranges and composite values are read part by part, as the
 server's input reads them: every element, bound or field goes through its own
-type's input, a part of a domain type through the domain's NOT NULL and CHECK
-constraints too, base domains first, and the evaluator's own constructors then
-build the value, so a range is ordered and made canonical and a multirange
-sorted and merged as the server would. The parts are read in order: the first
-part the server would refuse fails the whole value with its error, a part a
-domain's NOT NULL or CHECK refuses failing as that domain's constraint, as the
-server reports it, and a part whose reading is undecided leaves the whole value
-undecided, since it may be the part refused. An array has the dimension counts
-its column declares, and is read with its own lower bounds. A column's type
-modifier applies to each element through the coercion an assignment uses, which
-refuses a value too long where an explicit cast would cut it. A composite holds
-its fields under their modifiers already. A part of a domain type is read
-through its base type under the modifier the bottom domain of its chain
-declares, before the domain's constraints.
+type's input, and the evaluator's own constructors then build the value, so a
+range is ordered and made canonical and a multirange sorted and merged as the
+server would. The parts are read in order: the first part the server would
+refuse fails the whole value with its error, and a part whose reading is
+undecided leaves the whole value undecided, since it may be the part refused. An
+array has the dimension counts its column declares, and is read with its own
+lower bounds. A column's type modifier applies to each element through the
+coercion an assignment uses, which refuses a value too long where an explicit
+cast would cut it. A composite holds its fields under their modifiers already. A
+part of a domain type is read as a value of the type beneath: the domain's
+constructor or the server made it, and its constraints are not evaluated again.
 
 ## Results
 
 A check's result is its value, true, false or NULL, or a failure: the error the
-server raises evaluating it, with its SQLSTATE and message; the domain
-constraint that refuses a part of a value it reads, which carries the server's
-error too; undecided because only the database decides it, saying why; or
-undecided because the evaluator does not support what the check reaches, saying
-what. A check the database decides names the settings it waits on: those the
-evaluation found it needs, whether the server would compute that part for the
-row or while it plans, or where it tells none, every setting not given among
-those the check's evaluation reads. One that waits on an omitted input or on a
-value whose reading the session decides, or whose evaluation finds that no
-setting decides it, names none. Its reason names the omitted inputs the check
-reads, or the input whose reading the session decides, or what the evaluation
-reached where the evaluation says.
+server raises evaluating it, with its SQLSTATE and message; undecided because
+only the database decides it, saying why; or undecided because the evaluator
+does not support what the check reaches, saying what. A check the database
+decides names the settings it waits on: those the evaluation found it needs,
+whether the server would compute that part for the row or while it plans, or
+where it tells none, every setting not given among those the check's evaluation
+reads. One that waits on an omitted input or on a value whose reading the
+session decides, or whose evaluation finds that no setting decides it, names
+none. Its reason names the omitted inputs the check reads, or the input whose
+reading the session decides, or what the evaluation reached where the evaluation
+says.
 
 Each check's result is strict: undecided is a failure, so a caller reading one
 check learns that it is not known. Validating the row is not: it reports the

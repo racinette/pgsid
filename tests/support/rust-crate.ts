@@ -36,3 +36,22 @@ export async function writeRuntimeDependency(directory: string): Promise<void> {
     `[package]\nname = "project"\nversion = "0.0.0"\nedition = "2021"\n\n[dependencies]\npgsid = { path = ${JSON.stringify(runtime)} }\n`,
   )
 }
+
+// The source of functions that read a value as a server would send it, which evaluates no check of its domain, so
+// that a value its constructor refuses is there for a check or the server to refuse.
+export const rustDecoded = `
+#[allow(dead_code)]
+fn unchecked<T: postgres_types::FromSqlOwned>(ty: postgres_types::Type, value: impl postgres_types::ToSql) -> T {
+    let mut raw = bytes::BytesMut::new();
+    value.to_sql(&ty, &mut raw).unwrap();
+    T::from_sql(&ty, &raw).unwrap()
+}
+#[allow(dead_code)]
+fn sent_integer<T: postgres_types::FromSqlOwned>(value: i32) -> T {
+    unchecked(postgres_types::Type::INT4, value)
+}
+#[allow(dead_code)]
+fn sent_text<T: postgres_types::FromSqlOwned>(value: &str) -> T {
+    unchecked(postgres_types::Type::TEXT, value)
+}
+`

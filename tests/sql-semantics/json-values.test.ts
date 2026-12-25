@@ -19,7 +19,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { connected } from '../support/connected.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import {
   buildTypescriptRuntime,
@@ -361,10 +361,11 @@ mod queries {
 }
 
 use db::pgsid::{CheckError, Json, Jsonb, QueryError};
-use db::public::{Boxed, Tagged};
+use db::public::{Boxed, BoxedFields, Tagged};
 use pgsid::{ServerEncoding, Settings};
 use queries::held as q;
 
+${rustDecoded}
 fn under(encoding: &str) -> Settings {
     let server_encoding = match encoding {
         "UTF8" => Some(ServerEncoding::Utf8),
@@ -419,10 +420,15 @@ async fn main() {
     tokio::spawn(connection);
     let client = db::pgsid::Client::connect(client, Settings::default()).await.unwrap();
     let none = q::InsertHeldParams { n: 290, j: None, b: None, d: None, r#box: None, js: None, bs: None, boxes: None, ds: None };
+    // Whether a text beyond ASCII has the tag is decided for a UTF8 server alone.
+    let domain = |value: Jsonb| match made.server_encoding {
+        Some(ServerEncoding::Utf8) => Tagged::new(&made, value).unwrap(),
+        _ => unchecked(postgres_types::Type::JSONB, value),
+    };
     for (index, text) in [${quoted(roundTexts)}].into_iter().enumerate() {
         let j: Option<Json> = Some(Json::parse(&made, text).unwrap());
         let b: Option<Jsonb> = Some(Jsonb::parse(&made, text).unwrap());
-        let (d, r#box) = (b.clone().map(Tagged), Some(Boxed::new(b.clone(), j.clone())));
+        let (d, r#box) = (b.clone().map(domain), Some(Boxed::new(BoxedFields { x: b.clone(), y: j.clone() })));
         let params = q::InsertHeldParams {
             n: 200 + index as i32,
             j: j.clone(),
@@ -445,11 +451,11 @@ async fn main() {
         }
         for value in [
             &back.b,
-            &back.d.clone().map(|tagged| tagged.0),
+            &back.d.clone().map(Tagged::into_base),
             &back.r#box.clone().unwrap().x().cloned(),
             &back.bs.clone().unwrap().to_list()[1],
             &boxed.x().cloned(),
-            &back.ds.clone().unwrap().to_list()[1].clone().map(|tagged| tagged.0),
+            &back.ds.clone().unwrap().to_list()[1].clone().map(Tagged::into_base),
         ] {
             let value = value.as_ref().unwrap();
             if !value.is_identical(&b) || *value != b || value.key() != b.key() {
@@ -474,14 +480,18 @@ async fn main() {
         q::insert_held(&client, &kept).await.unwrap();
     }
     let tagged: Option<Jsonb> = Some(Jsonb::parse(&made, "{\\"tag\\":\\"none\\"}").unwrap());
+    let refused = Tagged::new(&made, tagged.clone().unwrap()).unwrap_err();
+    assert_eq!((refused.code(), refused.message()), ("23514", "value for domain tagged violates check constraint \\"no_tag_none\\""));
     for (want, params) in [
         ("no_none", q::InsertHeldParams { b: tagged.clone(), ..none.clone() }),
-        ("no_tag_none", q::InsertHeldParams { d: tagged.clone().map(Tagged), ..none.clone() }),
-        ("box_full", q::InsertHeldParams { r#box: Some(Boxed::new(tagged, None)), ..none.clone() }),
+        ("no_tag_none", q::InsertHeldParams { d: tagged.clone().map(|tagged| unchecked(postgres_types::Type::JSONB, tagged)), ..none.clone() }),
+        ("box_full", q::InsertHeldParams { r#box: Some(Boxed::new(BoxedFields { x: tagged, y: None })), ..none.clone() }),
         ("no_raw", q::InsertHeldParams { j: Some(Json::parse(&made, " \\"raw\\"").unwrap()), ..none.clone() }),
     ] {
         match q::insert_held(&client, &params).await {
             Err(QueryError::Check(CheckError::Violation { constraint, .. } | CheckError::DomainViolation { constraint, .. })) if constraint == want => {}
+            // The server refuses a value of a domain that its constructor did not make.
+            Err(QueryError::Database(error)) if want == "no_tag_none" && error.as_db_error().and_then(|error| error.constraint()) == Some(want) => {}
             other => failures.push(format!("{want}: {other:?}")),
         }
     }

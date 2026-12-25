@@ -9,7 +9,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { goDeclared, rustDeclaration, settingsOf } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 // Validators as a project gets them: of a domain and a table whose checks read no setting, of ones
@@ -216,18 +216,19 @@ it('take the settings only where a check reads one, in Rust', async () => {
 use db::public::{GuestsCheckInput, Late, Positive, RoomsCheckInput, StaysCheckInput};
 use pgsid::{CheckValue::{self, Value}, Settings};
 ${rustDeclaration(known)}
-fn late(text: &str) -> CheckValue<Late> { Value(Late(text.to_owned())) }
+${rustDecoded}
+fn late(text: &str) -> CheckValue<Late> { Value(sent_text(text)) }
 
 fn stay(room: i32, guest: &str, nights: i32) -> StaysCheckInput {
-    StaysCheckInput { room: Value(Positive(room)), guest: late(guest), nights: Value(nights) }
+    StaysCheckInput { room: Value(sent_integer(room)), guest: late(guest), nights: Value(nights) }
 }
 
 fn validated(settings: &Settings) -> Vec<String> {
     [
-        Positive(0).validate_checks(),
-        Late("A".to_owned()).validate_checks(settings),
-        RoomsCheckInput { room: Value(Positive(0)), beds: Value(1) }.validate(),
-        RoomsCheckInput { room: Value(Positive(1)), beds: Value(0) }.validate(),
+        sent_integer::<Positive>(0).validate_checks(),
+        sent_text::<Late>("A").validate_checks(settings),
+        RoomsCheckInput { room: Value(sent_integer(0)), beds: Value(1) }.validate(),
+        RoomsCheckInput { room: Value(Positive::new(1).unwrap()), beds: Value(0) }.validate(),
         GuestsCheckInput { guest: late("A"), town: Value("C".to_owned()) }.validate(settings),
         GuestsCheckInput { guest: late("C"), town: Value("A".to_owned()) }.validate(settings),
         stay(0, "C", 1).validate(settings),
@@ -242,13 +243,14 @@ fn validated(settings: &Settings) -> Vec<String> {
 
 fn main() {
     let none = Settings::default();
-    assert_eq!(Positive(1).evaluate_checks().len(), Positive::check_value(Value(&Positive(1))).len());
+    let positive = Positive::new(1).unwrap();
+    assert_eq!(positive.evaluate_checks().len(), Positive::check_value(Value(&positive)).len());
     println!("{}", serde_json::json!({
         "unknown": validated(&none),
         "known": validated(declared_settings()),
         "evaluated": [
-            Positive(1).evaluate_checks().len(),
-            Late("C".to_owned()).evaluate_checks(&none).len(),
+            positive.evaluate_checks().len(),
+            sent_text::<Late>("C").evaluate_checks(&none).len(),
             RoomsCheckInput::default().evaluate().len(),
             GuestsCheckInput::default().evaluate(&none).len(),
             stay(1, "C", 1).evaluate(&none).len(),

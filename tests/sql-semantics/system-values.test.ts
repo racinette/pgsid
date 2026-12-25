@@ -212,13 +212,13 @@ func TestHeld(t *testing.T) {
 
 // The arrays read with one of another type's value in place of the one read.
 const listsWith = (changed: string, value: string): string =>
-  `Lists::new(${held
+  `Lists::new(ListsFields { ${held
     .map(([type]) =>
       type === changed
-        ? `Some(::pgsid::PgArray::new(vec![Some(${value})]).unwrap())`
-        : `lists.a_${nameOf(type)}().cloned()`,
+        ? `a_${nameOf(type)}: Some(::pgsid::PgArray::new(vec![Some(${value})]).unwrap())`
+        : `a_${nameOf(type)}: lists.a_${nameOf(type)}().cloned()`,
     )
-    .join(', ')})`
+    .join(', ')} })`
 const rustMain = `mod db;
 
 use db::public::*;
@@ -267,8 +267,8 @@ async fn main() {
     // A value the binary format does not carry is sent as text alone or in a domain, and fails inside a
     // record's arrays before anything is sent.
     let mut named = read[2].clone();
-    named.relation = Some(Relation(Regclass::from_name("pg_class")));
-    named.keys = Some(Keys(Int2vector::new(vec![])));
+    named.relation = Some(Relation::new(Regclass::from_name("pg_class")));
+    named.keys = Some(Keys::new(Int2vector::new(vec![])));
     insert(&client, 51, &named).await.unwrap();
     let kept: bool = client.query_one("SELECT relation = 'pg_class'::regclass AND keys::text = '' FROM held WHERE n = 51", &[]).await.unwrap().get(0);
     assert!(kept);
@@ -281,7 +281,7 @@ async fn main() {
         let error = format!("{error:?}");
         assert!(error.contains(name) && error.contains("binary"), "{error}");
     }
-    let missing = Held { relation: Some(Relation(Regclass::from_name("no_such_table"))), ..read[2].clone() };
+    let missing = Held { relation: Some(Relation::new(Regclass::from_name("no_such_table"))), ..read[2].clone() };
     let error = insert(&client, 53, &missing).await.unwrap_err();
     assert_eq!(error.as_db_error().unwrap().message(), "relation \\"no_such_table\\" does not exist");
     println!("ok");

@@ -24,15 +24,13 @@ import {
   type RangeBoundProfilePlan,
 } from '../shared/check-array-types.js'
 import { compositeNodes } from '../shared/check-composite-types.js'
-import { domainMessageName } from '../shared/check-inputs.js'
 import { rangeComparisonSettings } from '../shared/check-settings.js'
 import { checkRustValueTypeOrNull } from '../shared/check-rust-value-types.js'
-import { checkTypeModifierCoercion, domainChainTypeMod } from '../shared/check-type-modifiers.js'
+import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import { rust, type RustExpression, type RustItem, type RustType } from './ast.js'
 import { documentTypes, latin1TextExpression } from './checks.js'
 import { rustCompositeNames } from './names.js'
 import {
-  rustMessageName,
   rustSettingRead,
   rustSettings,
   rustSettingsParameter,
@@ -44,6 +42,7 @@ import {
   UnsupportedRustTypeError,
   rustArrayBound,
   rustDeclaredType,
+  rustDomainAccess,
   rustRuntime,
   rustValues,
   type RustTypeContext,
@@ -61,11 +60,6 @@ export interface RustCheckContainerOptions {
   reads: RustSettingReads
   // A domain that is an enum of literals, which gives its value rather than holding it.
   literalDomain: (domain: DomainInfo) => boolean
-  // A domain's generated checks in their group's order, each by the domain it is declared on and
-  // whether the server may fail while it plans it, which those that may lead the order by.
-  domainChecks: (
-    domain: DomainInfo,
-  ) => readonly { owner: string; plannedFirst: boolean; dynamicPlan?: boolean }[] | undefined
   /**
    * A scalar's evaluator value from the public value `base`, as the server reads it, or null
    * where the family is not read. `values` is the runtime crate's path.
@@ -187,7 +181,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
    * part failed it.
    */
   const value = (type: string, typeMod: number, base: RustExpression): RustExpression | null => {
-    const reference = rust.ref_(base)
+    const reference = rust.borrow(base)
     const container = (name: string | null) => (name ? call(name, rustSettings(), reference) : null)
     if (compositeProfile(type)) return typeMod >= 0 ? null : container(composite(type))
     if (multirangeTypeProfile(type) && !isArrayLikeType(type))
@@ -250,111 +244,39 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   }
   /**
    * A converter of a part that may be NULL: `fn(Option<&T>) -> Result<ArrayElement, Fault>`. A
-   * part of a domain type is read through the domain's input: the base type's, then the domain's
-   * NOT NULL and CHECK constraints, base domains first.
+   * part of a domain is read as one of the type beneath it: the domain's constructor or the server
+   * made it, and what holds it asked the domain of a NULL.
    */
   const element = (type: string, typeMod = -1): string | null =>
     define(`element\0${typeMod}\0${type}`, (name) => {
       const parameter = publicType(type)
       if (!parameter) return null
       const definition = domainElementDefinition(type)
-      let body: RustExpression
-      if (definition) {
-        const domain = domainOf(definition)
-        if (!domain || typeMod >= 0) return null
-        const chain: DomainInfo[] = []
-        for (
-          let layer: DomainInfo | undefined = domain;
-          layer && !chain.includes(layer);
-          layer = catalog.domains.find((item) => item.oid === layer!.baseTypeOid)
-        )
-          chain.push(layer)
-        // The base type's input reads the value under the modifier the chain applies.
-        const baseTypeMod = domainChainTypeMod(chain)
-        if (baseTypeMod === null) return null
-        const checks = options.domainChecks(domain) ?? []
-        const layers = checks.map(({ owner }) =>
-          chain.findIndex((layer) => `${layer.schema}.${layer.name}` === owner),
-        )
-        if (
-          layers.includes(-1) ||
-          layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
-        )
-          return null
-        const hasDynamicPlan = checks.some((check) => check.dynamicPlan)
-        const unplanned = checks.findIndex((check) => !check.plannedFirst)
-        const planned = hasDynamicPlan ? null : unplanned < 0 ? checks.length : unplanned
-        // The domain's own value reaches its base type through each domain's newtype, down to
-        // the base type or to a domain that is the literal it gives.
-        let inner: RustExpression = rust.ident('value')
-        for (const layer of chain) {
-          if (options.literalDomain(layer)) {
-            inner = rust.method(inner, 'value')
-            break
-          }
-          inner = rust.field(inner, '0')
-        }
-        const baseType = definition.base
-        const baseFamily = family(baseType)
-        const converted = baseFamily && value(baseType, baseTypeMod, inner)
-        if (!converted) return null
-        const base = call('cell', rust.ident('value'), {
-          kind: 'closure',
-          parameters: [{ pattern: rust.binding('value') }],
-          body: partOf(baseFamily, converted, baseType, inner),
-        })
-        body = call(
-          'domain_cell',
-          base,
-          rustMessageName(domainMessageName(domain), domainMessageName(domain, true)),
-          rust.string(`${domain.schema}.${domain.name}`),
-          rust.method(rust.ident('value'), 'is_none'),
-          rust.bool(chain.some((layer) => layer.notNull)),
-          checks.length
-            ? rust.call(
-                rust.expressionPath(...(parameter as { path: string[] }).path, 'decide_checks'),
-                rustSettings(),
-                rust.call(
-                  rust.expressionPath(...values, 'CheckValue', 'from'),
-                  rust.ident('value'),
-                ),
-              )
-            : rust.call(rust.stdValue('Vec', 'new')),
-          planned === null ? rust.expressionPath('usize', 'MAX') : rust.number(planned),
-        )
-      } else {
-        const valueFamily = family(type)
-        const converted = valueFamily && value(type, typeMod, rust.ident('value'))
-        if (!converted) return null
-        body = call('cell', rust.ident('value'), {
-          kind: 'closure',
-          parameters: [{ pattern: rust.binding('value') }],
-          body: partOf(valueFamily, converted, type, rust.ident('value')),
-        })
-      }
+      const domain = definition && domainOf(definition)
+      if (definition && !domain) return null
+      const read = definition ? definition.base : type
+      const base = domain
+        ? rustDomainAccess(domain, catalog, options.literalDomain)(rust.ident('value'))
+        : rust.ident('value')
+      const valueFamily = family(read)
+      const converted = valueFamily && value(read, typeMod, base)
+      if (!converted) return null
       return {
         kind: 'fn',
         name,
         parameters: [{ pattern: rust.binding('value'), type: rust.option(rust.ref(parameter)) }],
         result: result(rust.path('ArrayElement')),
-        body: [rust.return(body)],
+        body: [
+          rust.return(
+            call('cell', rust.ident('value'), {
+              kind: 'closure',
+              parameters: [{ pattern: rust.binding('value') }],
+              body: partOf(valueFamily, converted, read, base),
+            }),
+          ),
+        ],
       }
     })
-  // Whether an element's value alone decides how it reads under given settings: a domain's checks may
-  // read more, so an array of values that hold a domain's keeps nothing it was read as.
-  const readAlike = (type: string): boolean => {
-    if (type.startsWith('domain:')) return false
-    const item = arrayLikeElementType(type)
-    if (item) return readAlike(item)
-    const composite = compositeProfile(type)
-    if (composite)
-      return (compositePhysicalType(composite, composite.identity)?.fields ?? []).every((field) => {
-        const fieldType = compositeFieldType(composite, field.type, true)
-        return fieldType !== null && readAlike(fieldType)
-      })
-    const profile = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
-    return !profile || (!subtypeDomain(profile) && readAlike(profile.elementType))
-  }
   /** A converter of an array of whichever dimension counts its type declares. */
   const array = (type: string, typeMod = -1): string | null =>
     define(`array\0${typeMod}\0${type}`, (name) => {
@@ -375,7 +297,6 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
               rustSettings(),
               rust.ident('value'),
               rust.string(name),
-              rust.bool(readAlike(item)),
               rust.string(arrayElementIdentity(item)),
               rust.number(arrayElementFamily(item)!),
               converter(convert),
@@ -464,7 +385,6 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
               rustSettings(),
               rust.ident('value'),
               rust.string(name),
-              rust.bool(readAlike(type)),
               converter(bound),
               { kind: 'closure', parameters: [], body: empty },
               {
@@ -499,7 +419,6 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
               rustSettings(),
               rust.ident('value'),
               rust.string(name),
-              rust.bool(readAlike(type)),
               rust.string(profile.identity),
               converter(span),
               {
@@ -548,7 +467,6 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
               rustSettings(),
               rust.ident('value'),
               rust.string(name),
-              rust.bool(readAlike(type)),
               rust.string(root.typeName),
               {
                 kind: 'closure',

@@ -56,25 +56,26 @@ partition takes it, so a value whose reading fails in a check or bound of any pa
 row before routing, whereas an undecided reading is skipped so a partition or
 partition-key rejection is still reported.
 
-Generated queries validate before sending the statement: each parameter
-assigned to a column of a domain with CHECKs against that domain, in column
-order, then each candidate row against the table's validation, in the order the
-statement writes them. In TypeScript a parameter typed as the domain holds a
+Generated queries validate before sending the statement: each parameter assigned
+to a column of a domain with CHECKs against that domain, in column order, then
+each candidate row against the table's validation, in the order the statement
+writes them. In TypeScript and Rust a parameter typed as the domain holds a
 value the domain's constructor made or the server sent, and so do the parts of a
 container. Such a value is not checked against the domain again, alone or with
-its row, and a NULL is. The server reads every parameter through its type's input first, so a parameter
-no check reads is read too, where the generated code ports that input's reading
-of what the driver sends; where a reading or check is undecided, it is skipped
-so any later definite failure still rejects the statement before sending. The server reads
-such a parameter through the domain's input when it binds it, so a false check
-there fails with SQLSTATE 23514 and a message naming the column's own domain,
-however deep the domain declaring the check lies. The message qualifies the
-name with its schema, where the server prints it bare when the session's search
-path makes the domain visible. A check whose evaluation raises fails with the
-error it raised, and a table check's violation keeps the message each target
-gives it. A parameter carries no type modifier: a column's own modifier applies
-to the value written to it with the row, once every parameter is read, where a
-domain's applies as the domain's input reads the parameter.
+its row, and a NULL is. The server reads every parameter through its type's
+input first, so a parameter no check reads is read too, where the generated code
+ports that input's reading of what the driver sends; where a reading or check is
+undecided, it is skipped so any later definite failure still rejects the
+statement before sending. The server reads such a parameter through the domain's
+input when it binds it, so a false check there fails with SQLSTATE 23514 and a
+message naming the column's own domain, however deep the domain declaring the
+check lies. The message qualifies the name with its schema, where the server
+prints it bare when the session's search path makes the domain visible. A check
+whose evaluation raises fails with the error it raised, and a table check's
+violation keeps the message each target gives it. A parameter carries no type
+modifier: a column's own modifier applies to the value written to it with the
+row, once every parameter is read, where a domain's applies as the domain's
+input reads the parameter.
 
 ## Execution assumptions
 

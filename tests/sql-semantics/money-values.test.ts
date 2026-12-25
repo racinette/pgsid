@@ -17,7 +17,7 @@ import { connected } from '../support/connected.js'
 import { goAlike } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf } from '../support/typescript-arrays.js'
@@ -226,6 +226,7 @@ use db::public::*;
 
 const COLUMNS: &str = "${columns}";
 
+${rustDecoded}
 fn bare(n: i32) -> Held {
     Held { n, amount: None, floor_amount: None, amounts: None, price: None, cost: None, span: None, described: None }
 }
@@ -262,8 +263,8 @@ async fn main() {
     full.amount = Some(most);
     full.floor_amount = Some(least);
     full.amounts = Some(::pgsid::PgArray::new(vec![Some(least), None, Some(most)]).unwrap());
-    full.price = Some(Priced::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some("two".to_owned()), Some(least)).unwrap());
-    full.cost = Some(Cost(most));
+    full.price = Some(Priced::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, PricedFields { label: Some("two".to_owned()), price: Some(least) }).unwrap());
+    full.cost = Some(Cost::new(most).unwrap());
     full.described = Some(least);
     for row in [full, bare(502)] {
         assert_eq!(insert(&client, &row).await, "stored");
@@ -274,7 +275,7 @@ async fn main() {
     for (index, (amount, floor_amount, cost, described, expected)) in [${judged
       .map(
         ([amount, floor, cost, described], index) =>
-          `(${rustLiteral(amount!)}, ${rustLiteral(floor!)}, ${cost === null ? 'None' : `Some(Cost(Money::new(${cost})))`}, ${rustLiteral(described!)}, "${expected[index]}")`,
+          `(${rustLiteral(amount!)}, ${rustLiteral(floor!)}, ${cost === null ? 'None' : `Some(unchecked(postgres_types::Type::MONEY, Money::new(${cost})))`}, ${rustLiteral(described!)}, "${expected[index]}")`,
       )
       .join(', ')}].into_iter().enumerate() {
         let row = Held { amount, floor_amount, cost, described, ..bare(600 + index as i32) };

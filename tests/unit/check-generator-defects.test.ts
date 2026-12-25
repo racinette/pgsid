@@ -93,7 +93,7 @@ const go = (name: string, typed: boolean) =>
   ).checks
 const rust = () =>
   renderRustSchemaArtifacts(catalog, 'src/db', config)
-    .map((artifact) => artifact.content)
+    .artifacts.map((artifact) => artifact.content)
     .join('\n')
 
 const withDefect = (set: Set<string>, type: string, generate: () => unknown) => () => {

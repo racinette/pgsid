@@ -137,7 +137,7 @@ CREATE TABLE held (
     kept: {
       typescript: (pg) => must(pg['inet']!('10.0.0.1')),
       go: 'pgsid.MustParseInet("10.0.0.1")',
-      rust: 'Lan(Inet::parse("10.0.0.1").unwrap())',
+      rust: 'Lan::new(Inet::parse("10.0.0.1").unwrap()).unwrap()',
       domain: 'Lan',
     },
     port: {
@@ -149,7 +149,7 @@ CREATE TABLE held (
           wide: must(pg['macaddr8']!('08:00:2b:01:02:03:04:05')),
         }),
       go: 'public.NewPort(some(pgsid.MustParseInet("10.0.0.1")), some(pgsid.MustParseCidr("10.0.0.0/8")), some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), some(pgsid.MustParseMacaddr8("08:00:2b:01:02:03:04:05")))',
-      rust: 'Port::new(Some(Inet::parse("10.0.0.1").unwrap()), Some(Cidr::parse("10.0.0.0/8").unwrap()), Some(Macaddr::from_bytes([8, 0, 0x2b, 1, 2, 3])), Some(Macaddr8::from_bytes([8, 0, 0x2b, 1, 2, 3, 4, 5])))',
+      rust: 'Port::new(PortFields { host: Some(Inet::parse("10.0.0.1").unwrap()), net: Some(Cidr::parse("10.0.0.0/8").unwrap()), mac: Some(Macaddr::from_bytes([8, 0, 0x2b, 1, 2, 3])), wide: Some(Macaddr8::from_bytes([8, 0, 0x2b, 1, 2, 3, 4, 5])) })',
     },
   },
   judged: [

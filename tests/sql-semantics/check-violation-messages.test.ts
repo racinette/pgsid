@@ -8,7 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { z } from 'zod/v4'
 import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // A table CHECK violation in every target's text, against the server's: a plain table and
@@ -105,11 +105,12 @@ const rustMain = `mod db;
 
 use db::pgsid::*;
 use db::public::*;
-
+${rustDecoded}
 fn main() {
     let plain = PlainCheckInput { n: CheckValue::Value(0) }.validate().unwrap_err();
     let odd = OddRowsCheckInput { n: CheckValue::Value(0) }.validate().unwrap_err();
-    let bounded = Bounded(10).validate_checks().unwrap_err();
+    assert_eq!(Bounded::new(10).unwrap_err().code(), "23514");
+    let bounded = sent_integer::<Bounded>(10).validate_checks().unwrap_err();
     for error in [&plain, &odd] {
         if !matches!(error, CheckError::Violation { .. }) {
             panic!("{error:?}");

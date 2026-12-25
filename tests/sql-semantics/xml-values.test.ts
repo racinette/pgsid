@@ -20,7 +20,7 @@ import { domainMade } from '../support/typescript-domains.js'
 import { connected } from '../support/connected.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import {
   buildTypescriptRuntime,
@@ -488,10 +488,14 @@ mod queries {
 }
 
 use db::pgsid::{CheckError, CheckFailure, CheckValue, QueryError, Xml};
-use db::public::{Boxed, DirectCheckInput, Leaf, Page};
+use db::public::{Boxed, BoxedFields, DirectCheckInput, Leaf, Page};
 use pgsid::{ServerEncoding, Settings};
 use queries::held as q;
 
+${rustDecoded}
+fn under_content() -> Settings {
+    Settings { xml_option: "content".parse().ok(), ..under("UTF8") }
+}
 fn under(encoding: &str) -> Settings {
     let server_encoding = match encoding {
         "UTF8" => Some(ServerEncoding::Utf8),
@@ -544,7 +548,9 @@ async fn main() {
     for [option, text, want] in given {
         let settings = Settings { xml_option: option.parse().ok(), ..under("UTF8") };
         let value = Xml::content(&settings, &text).unwrap();
-        let (page, boxed) = (Leaf(value.clone()), Boxed::new(Some(value.clone())));
+        // A session of content takes any text of a value.
+        let page = Leaf::new(&under_content(), value.clone()).unwrap();
+        let boxed = Boxed::new(BoxedFields { x: Some(value.clone()) });
         let input = DirectCheckInput {
             n: CheckValue::Omitted,
             body: CheckValue::Value(value.clone()),
@@ -562,7 +568,6 @@ async fn main() {
                     Ok(value) => value.unwrap().to_string(),
                     Err(CheckFailure::Database { waits, reason }) => format!("{} {reason}", waits.join(",")),
                     Err(CheckFailure::Sql(error)) => format!("error {}", error.code()),
-                    Err(CheckFailure::Rejected(rejection)) => format!("error {}", rejection.sql_error().code()),
                     Err(CheckFailure::Unsupported { reason }) => reason,
                 };
                 format!("{} {line}", evaluation.constraint)
@@ -583,7 +588,7 @@ async fn main() {
     let row = q::get_held(&client, &q::GetHeldParams { n: Some(1) }).await.unwrap().unwrap();
     for value in [
         row.body.clone().unwrap(),
-        row.page.clone().unwrap().0,
+        row.page.clone().unwrap().into_base(),
         row.r#box.as_ref().unwrap().x().cloned().unwrap(),
         row.many.clone().unwrap().to_list()[1].clone().unwrap(),
     ] {
@@ -618,7 +623,7 @@ async fn main() {
     }
     let direct = |n: i32, text: &str| {
         let body = Some(content(text));
-        let (page, r#box) = (body.clone().map(Leaf), Some(Boxed::new(body.clone())));
+        let (page, r#box) = (body.clone().map(|body| Leaf::new(&under_content(), body).unwrap()), Some(Boxed::new(BoxedFields { x: body.clone() })));
         q::InsertDirectParams {
             n,
             body: body.clone(),
@@ -689,7 +694,8 @@ async fn main() {
     }
     let (parts, whole) = (content("<a/><b/>"), document("<a/>"));
     // Whether it is a document is for the server's library to say.
-    let library = content(${JSON.stringify(libraryText)});
+    let library_text = ${JSON.stringify(libraryText)};
+    let library = content(library_text);
     let marked = content(if std::env::var("PGSID_ENCODING").unwrap() == "UTF8" { "\\u{feff}<a/>" } else { "<a/>" });
     let answer = |variable: &str, refusal: &'static str| if std::env::var(variable).unwrap().is_empty() { refusal } else { "stored" };
     let taken = |refusal: &'static str| answer("PGSID_TAKES", refusal);
@@ -697,10 +703,10 @@ async fn main() {
     for (index, (params, want)) in [
         (none.clone(), "stored"),
         (q::InsertHeldParams { body: Some(document("<note/>")), ..none.clone() }, "local no_note"),
-        (q::InsertHeldParams { page: Some(Page(content("a<b/>"))), ..none.clone() }, "local whole_page"),
+        (q::InsertHeldParams { page: Some(unchecked(postgres_types::Type::XML, content("a<b/>").to_string())), ..none.clone() }, "server 23514"),
         (q::InsertHeldParams { body: Some(parts.clone()), ..none.clone() }, "stored"),
-        (q::InsertHeldParams { page: Some(Page(library.clone())), ..none.clone() }, taken("server 23514")),
-        (q::InsertHeldParams { page: Some(Page(marked.clone())), ..none.clone() }, takes_mark("server 23514")),
+        (q::InsertHeldParams { page: Some(unchecked(postgres_types::Type::XML, library_text)), ..none.clone() }, taken("server 23514")),
+        (q::InsertHeldParams { page: Some(unchecked(postgres_types::Type::XML, marked.to_string())), ..none.clone() }, takes_mark("server 23514")),
     ]
     .into_iter()
     .enumerate()
@@ -718,13 +724,24 @@ async fn main() {
     let client = db::pgsid::Client::connect(client, Settings::default()).await.unwrap();
     let server = || "server 2200M".to_owned();
     let local = |parameter: &str| format!("local {parameter} 2200M invalid XML document");
+    // The constructor refuses what the server does; a value read is not parsed again to send it.
+    let documents = Settings { xml_option: "document".parse().ok(), ..made.clone() };
+    for (settings, value, want) in [
+        (&under_content(), content("a<b/>"), "23514"),
+        (&documents, parts.clone(), "2200M"),
+    ] {
+        let got = Page::new(settings, value).map_err(|error| error.code().to_owned()).err();
+        if got.as_deref() != Some(want) {
+            failures.push(format!("a page is made with {got:?}, want {want}"));
+        }
+    }
     for (index, (params, want)) in [
         (q::InsertHeldParams { body: Some(parts.clone()), ..none.clone() }, local("body")),
-        (q::InsertHeldParams { page: Some(Page(parts.clone())), ..none.clone() }, local("page")),
-        (q::InsertHeldParams { r#box: Some(Boxed::new(Some(parts.clone()))), ..none.clone() }, server()),
+        (q::InsertHeldParams { page: Some(unchecked(postgres_types::Type::XML, parts.to_string())), ..none.clone() }, server()),
+        (q::InsertHeldParams { r#box: Some(Boxed::new(BoxedFields { x: Some(parts.clone()) })), ..none.clone() }, server()),
         (q::InsertHeldParams { body: Some(library.clone()), ..none.clone() }, taken("server 2200M").to_owned()),
-        (q::InsertHeldParams { page: Some(Page(library.clone())), ..none.clone() }, taken("server 2200M").to_owned()),
-        (q::InsertHeldParams { page: Some(Page(marked.clone())), ..none.clone() }, takes_mark("server 2200M").to_owned()),
+        (q::InsertHeldParams { page: Some(unchecked(postgres_types::Type::XML, library_text)), ..none.clone() }, taken("server 2200M").to_owned()),
+        (q::InsertHeldParams { page: Some(unchecked(postgres_types::Type::XML, marked.to_string())), ..none.clone() }, takes_mark("server 2200M").to_owned()),
         (
             q::InsertHeldParams { many: Some(::pgsid::PgArray::new(vec![None, Some(whole.clone()), Some(parts.clone())]).unwrap()), ..none.clone() },
             server(),
@@ -732,8 +749,8 @@ async fn main() {
         (
             q::InsertHeldParams {
                 body: Some(whole.clone()),
-                page: Some(Page(whole.clone())),
-                r#box: Some(Boxed::new(Some(whole.clone()))),
+                page: Some(unchecked(postgres_types::Type::XML, whole.to_string())),
+                r#box: Some(Boxed::new(BoxedFields { x: Some(whole.clone()) })),
                 many: Some(::pgsid::PgArray::new(vec![None, Some(whole.clone())]).unwrap()),
                 ..none.clone()
             },

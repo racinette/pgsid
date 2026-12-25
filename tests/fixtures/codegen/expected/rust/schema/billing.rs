@@ -18,15 +18,28 @@ pub struct EventMetadata {
     event: ::core::option::Option<super::public::EventId>,
 }
 
-#[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::too_many_arguments, clippy::wrong_self_convention)]
+/// The fields a value of the composite type billing.event_metadata is made of, each `None` for NULL.
+#[derive(Debug, Clone)]
+pub struct EventMetadataFields {
+    pub event: ::core::option::Option<super::public::EventId>,
+}
+
+#[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::wrong_self_convention)]
 impl EventMetadata {
-    /// The value of its fields, in the order the type has them. A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.
+    /// The value of its fields. A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.
     #[track_caller]
-    pub fn new(settings: &::pgsid::Settings, event: ::core::option::Option<super::public::EventId>) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+    pub fn new(settings: &::pgsid::Settings, fields: EventMetadataFields) -> ::core::result::Result<Self, ::pgsid::SqlError> {
         ::pgsid::composite::checked(settings, Self {
             held: ::pgsid::composite::Held::new(),
-            event,
+            event: fields.event,
         })
+    }
+
+    /// Its fields, each as the value holds it.
+    pub fn into_fields(self) -> EventMetadataFields {
+        EventMetadataFields {
+            event: self.event,
+        }
     }
 
     pub fn event(&self) -> ::core::option::Option<&super::public::EventId> {
@@ -37,39 +50,42 @@ impl EventMetadata {
 ::pgsid::composite_type!(EventMetadata, "billing", "event_metadata", held, ordered, settings, [(event, ::pgsid::composite::FieldType::new("event"))]);
 
 /// The domain billing.event_id.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EventId(pub i64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EventId(i64);
 
-impl<'a> postgres_types::FromSql<'a> for EventId {
-    fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EventId, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        ::core::result::Result::Ok(EventId(<i64 as postgres_types::FromSql<'a>>::from_sql(::pgsid::domain_base(ty), raw)?))
+impl EventId {
+    /// The value of the domain, which refuses none of the type beneath.
+    pub fn new(value: i64) -> Self {
+        ::pgsid::domain::made(value)
     }
 
-    fn accepts(ty: &postgres_types::Type) -> bool {
-        (ty.name() == "event_id" && ty.schema() == "billing") || <i64 as postgres_types::FromSql<'a>>::accepts(::pgsid::domain_base(ty))
+    /// The value of the type the domain is over.
+    pub fn into_base(self) -> i64 {
+        self.0
+    }
+}
+
+impl ::core::ops::Deref for EventId {
+    type Target = i64;
+
+    fn deref(&self) -> &i64 {
+        &self.0
     }
 }
 
-impl postgres_types::ToSql for EventId {
-    fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        <i64 as postgres_types::ToSql>::to_sql(&self.0, ::pgsid::domain_base(ty), out)
+impl ::pgsid::domain::Newtype for EventId {
+    type Bottom = i64;
+
+    fn beneath() -> ::pgsid::composite::FieldType {
+        ::pgsid::composite::FieldType::new("event_id")
     }
 
-    fn accepts(ty: &postgres_types::Type) -> bool {
-        (ty.name() == "event_id" && ty.schema() == "billing") || <i64 as postgres_types::ToSql>::accepts(::pgsid::domain_base(ty))
-    }
-
-    fn encode_format(&self, ty: &postgres_types::Type) -> postgres_types::Format {
-        <i64 as postgres_types::ToSql>::encode_format(&self.0, ::pgsid::domain_base(ty))
-    }
-
-    fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        if !<Self as postgres_types::ToSql>::accepts(ty) {
-            return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
-        };
-        postgres_types::ToSql::to_sql(self, ty, out)
+    fn of(bottom: i64) -> Self {
+        Self(bottom)
     }
 }
+
+::pgsid::domain_type!(EventId, "billing", "event_id", [Display, Serialize]);
 
 impl ::pgsid::element::Declared for EventId {
     type Base = i64;
@@ -123,8 +139,8 @@ impl EventsCheckInput {
         super::pgsid::checks::checks_alone(super::pgsid::checks::row_evaluations(&["id", "source_id", "state", "metadata"], self.domain_checks(settings, ::core::option::Option::None), self.row(settings, ::core::option::Option::None, &[])))
     }
 
-    fn domain_checks(&self, settings: &::pgsid::Settings, _filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<::pgsid::CheckEvaluation>)> {
-        vec![("source_id", ::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), super::public::EventId::check_constraints(settings, self.source_id.as_ref()))]
+    fn domain_checks(&self, settings: &::pgsid::Settings, filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<::pgsid::CheckEvaluation>)> {
+        vec![("source_id", ::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), super::pgsid::checks::domain_column(filled.is_some(), &self.source_id, |value| super::public::EventId::check_constraints(settings, value)))]
     }
 
     fn row(&self, settings: &::pgsid::Settings, filled: ::core::option::Option<&[&str]>, _kept: &[&str]) -> super::pgsid::checks::Routed {
@@ -144,7 +160,7 @@ impl EventsCheckInput {
         super::pgsid::checks::validate_row(&["id", "source_id", "state", "metadata"], self.domain_checks(settings, ::core::option::Option::None), self.row(settings, ::core::option::Option::None, &[]))
     }
 
-    /// As `validate`, for a row a statement writes, which leaves `filled` to the database that never fills them with NULL and keeps `kept` unchanged, and whether the row is decided.
+    /// As `validate`, for a row a statement writes, which leaves `filled` to the database that never fills them with NULL and keeps `kept` unchanged, and whether the row is decided. A value of a domain is one its constructor or the server made, and is not checked again.
     #[allow(dead_code)]
     pub(crate) fn validate_written(&self, settings: &::pgsid::Settings, filled: &[&str], kept: &[&str]) -> ::core::result::Result<bool, ::pgsid::CheckError> {
         super::pgsid::checks::validate_written(&["id", "source_id", "state", "metadata"], self.domain_checks(settings, ::core::option::Option::Some(filled)), kept, self.row(settings, ::core::option::Option::Some(filled), kept))
@@ -154,8 +170,8 @@ impl EventsCheckInput {
 impl ::core::convert::From<&Events> for EventsCheckInput {
     fn from(row: &Events) -> Self {
         Self {
-            id: ::pgsid::CheckValue::Value(row.id.clone()),
-            source_id: ::pgsid::CheckValue::Value(row.source_id.clone()),
+            id: ::pgsid::CheckValue::Value(row.id),
+            source_id: ::pgsid::CheckValue::Value(row.source_id),
             state: ::pgsid::CheckValue::Value(row.state),
             metadata: ::pgsid::CheckValue::from(row.metadata.clone()),
         }
@@ -173,18 +189,37 @@ pub mod row_types {
         metadata: ::core::option::Option<super::super::billing::EventMetadata>,
     }
 
-    #[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::too_many_arguments, clippy::wrong_self_convention)]
+    /// The fields a value of the row type billing.events is made of, each `None` for NULL.
+    #[derive(Debug, Clone)]
+    pub struct EventsFields {
+        pub id: ::core::option::Option<super::super::billing::EventId>,
+        pub source_id: ::core::option::Option<super::super::public::EventId>,
+        pub state: ::core::option::Option<super::super::billing::EventState>,
+        pub metadata: ::core::option::Option<super::super::billing::EventMetadata>,
+    }
+
+    #[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::wrong_self_convention)]
     impl Events {
-        /// The value of its fields, in the order of the relation's columns. A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.
+        /// The value of its fields. A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.
         #[track_caller]
-        pub fn new(settings: &::pgsid::Settings, id: ::core::option::Option<super::super::billing::EventId>, source_id: ::core::option::Option<super::super::public::EventId>, state: ::core::option::Option<super::super::billing::EventState>, metadata: ::core::option::Option<super::super::billing::EventMetadata>) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        pub fn new(settings: &::pgsid::Settings, fields: EventsFields) -> ::core::result::Result<Self, ::pgsid::SqlError> {
             ::pgsid::composite::checked(settings, Self {
                 held: ::pgsid::composite::Held::new(),
-                id,
-                source_id,
-                state,
-                metadata,
+                id: fields.id,
+                source_id: fields.source_id,
+                state: fields.state,
+                metadata: fields.metadata,
             })
+        }
+
+        /// Its fields, each as the value holds it.
+        pub fn into_fields(self) -> EventsFields {
+            EventsFields {
+                id: self.id,
+                source_id: self.source_id,
+                state: self.state,
+                metadata: self.metadata,
+            }
         }
 
         pub fn id(&self) -> ::core::option::Option<&super::super::billing::EventId> {

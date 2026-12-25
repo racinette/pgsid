@@ -3,39 +3,42 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
 /// The domain billing.extra.event_id.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EventId(pub i64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EventId(i64);
 
-impl<'a> postgres_types::FromSql<'a> for EventId {
-    fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EventId, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        ::core::result::Result::Ok(EventId(<i64 as postgres_types::FromSql<'a>>::from_sql(::pgsid::domain_base(ty), raw)?))
+impl EventId {
+    /// The value of the domain, which refuses none of the type beneath.
+    pub fn new(value: i64) -> Self {
+        ::pgsid::domain::made(value)
     }
 
-    fn accepts(ty: &postgres_types::Type) -> bool {
-        (ty.name() == "event_id" && ty.schema() == "billing.extra") || <i64 as postgres_types::FromSql<'a>>::accepts(::pgsid::domain_base(ty))
+    /// The value of the type the domain is over.
+    pub fn into_base(self) -> i64 {
+        self.0
+    }
+}
+
+impl ::core::ops::Deref for EventId {
+    type Target = i64;
+
+    fn deref(&self) -> &i64 {
+        &self.0
     }
 }
 
-impl postgres_types::ToSql for EventId {
-    fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        <i64 as postgres_types::ToSql>::to_sql(&self.0, ::pgsid::domain_base(ty), out)
+impl ::pgsid::domain::Newtype for EventId {
+    type Bottom = i64;
+
+    fn beneath() -> ::pgsid::composite::FieldType {
+        ::pgsid::composite::FieldType::new("event_id")
     }
 
-    fn accepts(ty: &postgres_types::Type) -> bool {
-        (ty.name() == "event_id" && ty.schema() == "billing.extra") || <i64 as postgres_types::ToSql>::accepts(::pgsid::domain_base(ty))
-    }
-
-    fn encode_format(&self, ty: &postgres_types::Type) -> postgres_types::Format {
-        <i64 as postgres_types::ToSql>::encode_format(&self.0, ::pgsid::domain_base(ty))
-    }
-
-    fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        if !<Self as postgres_types::ToSql>::accepts(ty) {
-            return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
-        };
-        postgres_types::ToSql::to_sql(self, ty, out)
+    fn of(bottom: i64) -> Self {
+        Self(bottom)
     }
 }
+
+::pgsid::domain_type!(EventId, "billing.extra", "event_id", [Display, Serialize]);
 
 impl ::pgsid::element::Declared for EventId {
     type Base = i64;
@@ -76,14 +79,27 @@ pub mod row_types {
         id: ::core::option::Option<super::super::billing_dot_extra::EventId>,
     }
 
-    #[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::too_many_arguments, clippy::wrong_self_convention)]
+    /// The fields a value of the row type billing.extra.events is made of, each `None` for NULL.
+    #[derive(Debug, Clone)]
+    pub struct EventsFields {
+        pub id: ::core::option::Option<super::super::billing_dot_extra::EventId>,
+    }
+
+    #[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::wrong_self_convention)]
     impl Events {
-        /// The value of its fields, in the order of the relation's columns.
-        pub fn new(id: ::core::option::Option<super::super::billing_dot_extra::EventId>) -> Self {
+        /// The value of its fields.
+        pub fn new(fields: EventsFields) -> Self {
             ::pgsid::composite::made(Self {
                 held: ::pgsid::composite::Held::new(),
-                id,
+                id: fields.id,
             })
+        }
+
+        /// Its fields, each as the value holds it.
+        pub fn into_fields(self) -> EventsFields {
+            EventsFields {
+                id: self.id,
+            }
         }
 
         pub fn id(&self) -> ::core::option::Option<&super::super::billing_dot_extra::EventId> {

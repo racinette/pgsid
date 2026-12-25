@@ -48,6 +48,9 @@ CREATE TYPE app.address_range AS RANGE (subtype = app.address);
 CREATE TYPE app.grants AS (n int4, a aclitem);
 CREATE TYPE app.named AS (n name[]);
 CREATE TYPE app.wide AS (${wide});
+CREATE TYPE app.amt_fields AS ("into_fields" int4, "into_fields_value" int4);
+CREATE TABLE app.geo_fields (id int4);
+CREATE TYPE app.empty AS ();
 CREATE TABLE app.wide_table (${wide});
 CREATE TABLE app.held (
   id integer PRIMARY KEY, ${names.map((name) => `${plain(name)} ${name}`).join(', ')},
@@ -227,22 +230,22 @@ fn under(encoding: ServerEncoding) -> Settings {
 
 fn makes_a_value_the_server_would_hold() {
     let utf8 = &under(ServerEncoding::Utf8);
-    let address = Address::new(utf8, text("1 Main St"), None).unwrap();
+    let address = Address::new(utf8, AddressFields { street: text("1 Main St"), city: None }).unwrap();
     assert_eq!((address.street().map(String::as_str), address.city()), (Some("1 Main St"), None));
     assert_eq!((address.to_string().as_str(), format!("{address:?}").as_str()), ("(\\"1 Main St\\",)", "Address(\\"1 Main St\\",)"));
     assert_eq!(serde_json::to_value(&address).unwrap(), address.to_string());
-    assert!(panicked(|| Address::new(&Settings::default(), text("a"), None)).contains("waits on serverEncoding"));
+    assert!(panicked(|| Address::new(&Settings::default(), AddressFields { street: text("a"), city: None })).contains("waits on serverEncoding"));
 
     // A modifier refuses, rounds and cuts, in arrays too.
     let long = ("22001".to_owned(), "value too long for type character varying(3)".to_owned());
-    assert_eq!(refused(M::new(utf8, text("abcd"), None)), long);
-    assert_eq!(refused(M::new(utf8, None, n("1000"))), ("22003".to_owned(), "numeric field overflow".to_owned()));
-    let m = M::new(utf8, text("abc  "), n("1.005")).unwrap();
+    assert_eq!(refused(M::new(utf8, MFields { s: text("abcd"), n: None })), long);
+    assert_eq!(refused(M::new(utf8, MFields { s: None, n: n("1000") })), ("22003".to_owned(), "numeric field overflow".to_owned()));
+    let m = M::new(utf8, MFields { s: text("abc  "), n: n("1.005") }).unwrap();
     assert_eq!((m.s().unwrap().as_str(), m.n().unwrap().to_string().as_str()), ("abc", "1.01"));
     let words = |word: &str| Some(PgArray::<String, 1>::text(utf8, vec![text(word)]).unwrap());
     let numbers = Some(PgArray::<Numeric, 1>::new(vec![n("1.005"), None]).unwrap());
     let mods = |v, numbers, b: Option<&str>, c| {
-        Mods::new(utf8, v, numbers, None, None, None, None, b.map(|bits| bits.parse().unwrap()), None, None, None, c)
+        Mods::new(utf8, ModsFields { v, n: numbers, t: None, tz: None, ti: None, tt: None, b: b.map(|bits| bits.parse().unwrap()), vb: None, i: None, h: None, c })
     };
     let held = mods(words("ab"), numbers, Some("101"), text("a")).unwrap();
     assert_eq!(held.n().unwrap().to_string(), "{1.01,NULL}");
@@ -252,41 +255,44 @@ fn makes_a_value_the_server_would_hold() {
 
     // NOT NULL and CHECK of a field's domain, by the domain's own name, base domains first.
     let dck = |text: &str| Some(Dck::parse_element(utf8, text).unwrap());
-    assert_eq!(refused(C::new(utf8, None, dck("2"))), ("23502".to_owned(), "domain app.dnn does not allow null values".to_owned()));
-    assert_eq!(refused(C::new(utf8, Some(Dnn(1)), None)).0, "23514");
+    assert_eq!(refused(C::new(utf8, CFields { a: None, b: dck("2") })), ("23502".to_owned(), "domain app.dnn does not allow null values".to_owned()));
+    assert_eq!(refused(C::new(utf8, CFields { a: Some(Dnn::new(1)), b: None })).0, "23514");
     // The domain's own modifier rounds the value before its CHECK sees it.
     assert_eq!(refused(Dck::parse_element(utf8, "1.004")).0, "23514");
-    assert_eq!(refused(Deep::new(utf8, None, None, None)), ("23502".to_owned(), "domain app.outer_text does not allow null values".to_owned()));
+    assert_eq!(refused(Deep::new(utf8, DeepFields { t: None, h: None, l: None })), ("23502".to_owned(), "domain app.outer_text does not allow null values".to_owned()));
+
+    // Its fields come back as it holds them, and make the value again.
+    let fields = m.into_fields();
+    assert_eq!((fields.s.as_deref(), fields.n.as_ref().map(ToString::to_string).as_deref()), (Some("abc"), Some("1.01")));
+    let changed = M::new(utf8, MFields { s: text("x"), ..fields.clone() }).unwrap();
+    assert_eq!((changed.to_string(), M::new(utf8, fields).unwrap().to_string()), ("(x,1.01)".to_owned(), "(abc,1.01)".to_owned()));
 
     // A row type has the relation's modifiers and none of its constraints.
-    assert_eq!(row_types::Tbl::new(utf8, None, None).unwrap().to_string(), "(,)");
-    assert_eq!(row_types::Tbl::new(utf8, Some(-5), text("abc")).unwrap().to_string(), "(-5,abc)");
-    assert_eq!(refused(row_types::Tbl::new(utf8, Some(1), text("abcd"))), long);
+    assert_eq!(row_types::Tbl::new(utf8, row_types::TblFields { a: None, s: None }).unwrap().to_string(), "(,)");
+    assert_eq!(row_types::Tbl::new(utf8, row_types::TblFields { a: Some(-5), s: text("abc") }).unwrap().to_string(), "(-5,abc)");
+    assert_eq!(refused(row_types::Tbl::new(utf8, row_types::TblFields { a: Some(1), s: text("abcd") })), long);
 
     // A width is of the server's characters, which are bytes in SQL_ASCII, and a text of its encoding.
     let latin1 = &under(ServerEncoding::Latin1);
     let ascii = &under(ServerEncoding::SqlAscii);
-    assert_eq!(refused(Address::new(latin1, text("€"), None)).0, "22P05");
-    assert_eq!(M::new(ascii, text("éa"), None).unwrap().s().unwrap(), "éa");
-    assert_eq!(refused(M::new(ascii, text("éé"), None)), long);
+    assert_eq!(refused(Address::new(latin1, AddressFields { street: text("€"), city: None })).0, "22P05");
+    assert_eq!(M::new(ascii, MFields { s: text("éa"), n: None }).unwrap().s().unwrap(), "éa");
+    assert_eq!(refused(M::new(ascii, MFields { s: text("éé"), n: None })), long);
 
     // An array of text is no array of names until the field cuts its elements, by the settings.
     let long_name = "é".repeat(40);
     let limited = &Settings { max_identifier_bytes: Some(pgsid::MaxIdentifierBytes::new(63).unwrap()), ..under(ServerEncoding::Utf8) };
-    let named = Named::new(limited, Some(PgArray::<String, 1>::text(utf8, vec![text(&long_name)]).unwrap())).unwrap();
+    let named = Named::new(limited, NamedFields { n: Some(PgArray::<String, 1>::text(utf8, vec![text(&long_name)]).unwrap()) }).unwrap();
     assert_eq!(named.to_string(), format!("({{{}}})", "é".repeat(31)));
 
     // Every field that may not be compared leaves its type identity alone.
-    let geo = |x: f64| Geo::new(Some(Point::new(x, 0.0)), Some(1));
+    let geo = |x: f64| Geo::new(GeoFields_ { p: Some(Point::new(x, 0.0)), n: Some(1) });
     assert!(geo(0.0).is_identical(&geo(0.0)) && !geo(0.0).is_identical(&geo(-0.0)));
 }
 
 fn names_fields_as_the_type_does(settings: &Settings) {
     let of = |last| {
-        Words::new(
-            settings, Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), text("ten"), Some(11), Some(12),
-            Some(13), Some(last),
-        )
+        Words::new(settings, WordsFields { new: Some(1), parse: Some(2), new_value: Some(3), clone: Some(4), eq: Some(5), to_string: Some(6), r#type: Some(7), self_value: Some(8), held: Some(9), settings: text("ten"), key: Some(11), cmp: Some(12), is_identical: Some(13), fmt: Some(last) })
         .unwrap()
     };
     let words = of(14);
@@ -303,6 +309,11 @@ fn names_fields_as_the_type_does(settings: &Settings) {
     assert_eq!(format!("{words}"), "(1,2,3,4,5,6,7,8,9,ten,11,12,13,14)");
     assert_eq!(EqualComposite::key(&words), EqualComposite::key(&copy));
     assert_eq!(Words::parse(settings, &format!("{words}")).unwrap(), words);
+    // A type of the database keeps the name that another's fields would have, and one without fields needs none.
+    let taken = AmtFields::new(AmtFieldsFields { into_fields: Some(1), into_fields_value: Some(2) });
+    assert_eq!((taken.into_fields_value_(), taken.into_fields_value()), (Some(&1), Some(&2)));
+    assert_eq!(taken.into_fields().into_fields, Some(1));
+    assert_eq!((GeoFields { id: Some(1) }.id, Empty::new().to_string().as_str()), (Some(1), "()"));
     let odd = "(1,2,3,4,5,6,7,8,9,10,11)".parse::<Odd>().unwrap();
     assert_eq!((odd.to_string(), odd.q_uo_te(), odd.n2(), odd.n1()), (Some(&3), Some(&6), Some(&7), Some(&8)));
 }
@@ -310,16 +321,16 @@ fn names_fields_as_the_type_does(settings: &Settings) {
 fn compares_under_the_collations_its_fields_have() {
     let settings = &under(ServerEncoding::Utf8);
     let unknown = &Settings { server_encoding: Some(ServerEncoding::Utf8), ..Settings::default() };
-    let of = |street: &str, settings: &Settings| Address::new(settings, text(street), None).unwrap();
+    let of = |street: &str, settings: &Settings| Address::new(settings, AddressFields { street: text(street), city: None }).unwrap();
     assert!(of("a", unknown) != of("B", unknown));
     assert!(panicked(|| of("a", unknown) < of("B", unknown)).contains("(waits on defaultCollation)"));
     assert!(of("a", settings) > of("B", settings));
     // A field of a collation of its own needs no setting, nor does an array of text in one.
     let array = |word: &str| Some(PgArray::<String, 1>::text(unknown, vec![text(word)]).unwrap());
-    let colls = |a: &str, b| Colls::new(unknown, text(a), b, None, None).unwrap();
+    let colls = |a: &str, b| Colls::new(unknown, CollsFields { a: text(a), b, c: None, d: None }).unwrap();
     assert!(colls("a", None) > colls("B", None));
     assert!(colls("a", array("a")) > colls("a", array("B")));
-    let latin1 = Address::new(&under(ServerEncoding::Latin1), text("a"), None).unwrap();
+    let latin1 = Address::new(&under(ServerEncoding::Latin1), AddressFields { street: text("a"), city: None }).unwrap();
     assert!(panicked(|| latin1 == of("a", settings)).contains("encoding"));
 }
 
@@ -332,17 +343,17 @@ async fn gives_back_what_it_sent(client: &Db) {
         texts.map(|(text, _)| T::parse_element(settings, text).unwrap()).collect()
     }
     let addresses: Vec<Address> = taken(&cases, settings, "app.address");
-    let elements = addresses.iter().cloned().map(Some).chain([None, Some(Address::new(settings, None, None).unwrap())]).collect();
-    let amt = |n: &str, f| Amt::new(Some(n.parse().unwrap()), Some(f));
+    let elements = addresses.iter().cloned().map(Some).chain([None, Some(Address::new(settings, AddressFields { street: None, city: None }).unwrap())]).collect();
+    let amt = |n: &str, f| Amt::new(AmtFields_ { n: Some(n.parse().unwrap()), f: Some(f) });
     let amts = AmtRange::new(Bound::Included(amt("1.0", 0.5)), Bound::Excluded(amt("2", -1.0))).unwrap();
     assert_eq!(amts.to_string(), "[\\"(1.0,0.5)\\",\\"(2,-1)\\")");
     // Its bounds are in the order of its composites.
     assert_eq!(refused(AmtRange::new(Bound::Included(amt("1", 1.0)), Bound::Included(amt("1.0", 0.5)))).0, "22000");
     let home = Home::parse_element(settings, "(a,b)").unwrap();
-    let m = M::new(settings, text("abc"), n("1.005")).unwrap();
-    let deep = Deep::new(settings, Some(OuterText::parse_element(settings, "abc").unwrap()), Some(home), Some(PgArray::new(vec![Some(m), None]).unwrap())).unwrap();
+    let m = M::new(settings, MFields { s: text("abc"), n: n("1.005") }).unwrap();
+    let deep = Deep::new(settings, DeepFields { t: Some(OuterText::parse_element(settings, "abc").unwrap()), h: Some(home), l: Some(PgArray::new(vec![Some(m), None]).unwrap()) }).unwrap();
     let wide = Wide::new(
-        settings, ${numbered(200, (index) => (index % 2 ? `Some(${index})` : `text("${index}")`)).join(', ')},
+        settings, WideFields { ${numbered(200, (index) => `f${index}: ${index % 2 ? `Some(${index})` : `text("${index}")`}`).join(', ')} },
     )
     .unwrap();
     assert_eq!((wide.f0().unwrap().as_str(), wide.f199()), ("0", Some(&199)));
@@ -393,15 +404,15 @@ ${['addresses', 'places', 'rows', 'amts']
             client.execute("DELETE FROM app.held WHERE id = $1", &[&(1000 + id)]).await.unwrap();
         }
     }
-    let nothing = Address::new(settings, None, None).unwrap();
+    let nothing = Address::new(settings, AddressFields { street: None, city: None }).unwrap();
     let differ = q::differ(client, &q::DifferParams { a: None, b: Some(nothing.clone()) }).await.unwrap().unwrap();
     assert_eq!((differ.differs, differ.a, differ.b), (true, None, Some(nothing)));
     client.batch_execute("INSERT INTO app.tbl VALUES (7, 'abc')").await.unwrap();
     let whole = q::whole_row(client, &q::WholeRowParams { a: Some(7) }).await.unwrap().unwrap();
-    assert_eq!(whole.t, Some(row_types::Tbl::new(settings, Some(7), text("abc")).unwrap()));
+    assert_eq!(whole.t, Some(row_types::Tbl::new(settings, row_types::TblFields { a: Some(7), s: text("abc") }).unwrap()));
 
     // A type with no binary form is refused in a composite as it is alone.
-    let grants = Grants::new(Some(1), Some(pgsid::Aclitem::from_text(settings, "=r/postgres")));
+    let grants = Grants::new(GrantsFields { n: Some(1), a: Some(pgsid::Aclitem::from_text(settings, "=r/postgres")) });
     let error = client.query_one("SELECT $1::app.grants::text", &[&grants]).await.unwrap_err();
     assert!(std::error::Error::source(&error).unwrap().to_string().contains("aclitem"), "{error:?}");
 }
@@ -409,7 +420,7 @@ ${['addresses', 'places', 'rows', 'amts']
 // Ranges over a composite of text are ordered as the composites are, under the settings those hold.
 async fn orders_ranges(client: &Db) {
     let settings = client.settings();
-    let of = |street: &str| Address::new(settings, text(street), None).unwrap();
+    let of = |street: &str| Address::new(settings, AddressFields { street: text(street), city: None }).unwrap();
     let range = AddressRange::new(Bound::Included(of("B")), Bound::Excluded(of("a"))).unwrap();
     let select = "SELECT $1::app.address_range AS value, $1::app.address_range::text AS text, ARRAY[$1::app.address_range, 'empty'] AS list";
     let row = client.query_one(select, &[&range]).await.unwrap();
@@ -426,7 +437,7 @@ async fn orders_ranges(client: &Db) {
         assert_eq!(refused(AddressRange::parse_with_settings(settings, &format!(r#"["({lower},)","({upper},)")"#))).0, error.code().code());
     }
     let unknown = &Settings { default_collation: None, ..settings.clone() };
-    let of = |street: &str| Address::new(unknown, text(street), None).unwrap();
+    let of = |street: &str| Address::new(unknown, AddressFields { street: text(street), city: None }).unwrap();
     assert!(panicked(|| AddressRange::new(Bound::Included(of("a")), Bound::Excluded(of("b")))).contains("waits on defaultCollation"));
 }
 
@@ -460,36 +471,36 @@ async fn refuses_a_changed_type(client: &Db) {
                 assert!(error == given || error.contains("the server sent app.gone of "), "{change}: {error}");
             }
         }
-        let gone = Gone::new(settings, Some(1), Some(2), None).unwrap();
+        let gone = Gone::new(settings, GoneFields { a: Some(1), c: Some(2), d: None }).unwrap();
         let error = fresh.query_one("SELECT $1::app.gone::text", &[&gone]).await.unwrap_err();
         assert!(std::error::Error::source(&error).unwrap().to_string().contains(&format!("({named}) on the server")), "{error:?}");
     }
 }
 
 fn checks_the_value_it_holds(settings: &Settings) {
-    let address = |street: Option<&str>, city: Option<&str>| Some(Address::new(settings, street.map(str::to_owned), city.map(str::to_owned)).unwrap());
+    let address = |street: Option<&str>, city: Option<&str>| Some(Address::new(settings, AddressFields { street: street.map(str::to_owned), city: city.map(str::to_owned) }).unwrap());
     let tags = || Some(PgArray::<String, 1>::text(settings, vec![text("y")]).unwrap());
-    let amt = |value: &str, f| Amt::new(n(value), Some(f));
+    let amt = |value: &str, f| Amt::new(AmtFields_ { n: n(value), f: Some(f) });
     let words = |new, last: &str| {
-        Some(Words::new(settings, Some(new), Some(2), None, None, None, None, Some(1), None, None, text(last), None, None, None, None).unwrap())
+        Some(Words::new(settings, WordsFields { new: Some(new), parse: Some(2), new_value: None, clone: None, eq: None, to_string: None, r#type: Some(1), self_value: None, held: None, settings: text(last), key: None, cmp: None, is_identical: None, fmt: None }).unwrap())
     };
     let bad = Checked {
         addr: address(Some("bad"), None),
-        m: Some(M::new(settings, None, n("1.005")).unwrap()),
-        c: Some(C::new(settings, Some(Dnn(0)), Some(Dck::parse_element(settings, "2").unwrap())).unwrap()),
-        place: Some(Place::new(None, address(None, Some("no")), tags())),
+        m: Some(M::new(settings, MFields { s: None, n: n("1.005") }).unwrap()),
+        c: Some(C::new(settings, CFields { a: Some(Dnn::new(0)), b: Some(Dck::parse_element(settings, "2").unwrap()) }).unwrap()),
+        place: Some(Place::new(PlaceFields { id: None, addr: address(None, Some("no")), tags: tags() })),
         amts: Some(AmtRange::new(Bound::Included(amt("1", 2.0)), Bound::Unbounded).unwrap()),
         words: words(3, "no"),
-        label: Some(Label::new(settings, text("c"), None).unwrap()),
+        label: Some(Label::new(settings, LabelFields { street: text("c"), city: None }).unwrap()),
     };
     let good = Checked {
         addr: address(Some("good"), None),
-        m: Some(M::new(settings, None, n("1.004")).unwrap()),
-        c: Some(C::new(settings, Some(Dnn(1)), Some(Dck::parse_element(settings, "2").unwrap())).unwrap()),
-        place: Some(Place::new(None, None, tags())),
+        m: Some(M::new(settings, MFields { s: None, n: n("1.004") }).unwrap()),
+        c: Some(C::new(settings, CFields { a: Some(Dnn::new(1)), b: Some(Dck::parse_element(settings, "2").unwrap()) }).unwrap()),
+        place: Some(Place::new(PlaceFields { id: None, addr: None, tags: tags() })),
         amts: Some(AmtRange::new(Bound::Included(amt("1", 0.0)), Bound::Excluded(amt("1", 1.5))).unwrap()),
         words: words(3, "yes"),
-        label: Some(Label::new(settings, text("a"), None).unwrap()),
+        label: Some(Label::new(settings, LabelFields { street: text("a"), city: None }).unwrap()),
     };
     let decided = |row: &Checked, settings: &Settings| {
         let input = CheckedCheckInput::from(row);
@@ -531,12 +542,15 @@ const mistakes: Readonly<Record<string, readonly [string, string]>> = {
   ],
   'a struct literal over another value': [
     'E0451',
-    'let _ = Amt { f: None, ..Amt::new(None, None) };',
+    'let _ = Amt { f: None, ..Amt::new(AmtFields_ { n: None, f: None }) };',
   ],
-  'a changed field': ['E0616', 'let mut amt = Amt::new(None, None); amt.f = Some(1.0);'],
+  'a changed field': [
+    'E0616',
+    'let mut amt = Amt::new(AmtFields_ { n: None, f: None }); amt.f = Some(1.0);',
+  ],
   'another type of the same fields': [
     'E0308',
-    'let label = Label::new(settings, None, None).unwrap(); let _ = Place::new(None, Some(label), None);',
+    'let label = Label::new(settings, LabelFields { street: None, city: None }).unwrap(); let _ = Place::new(PlaceFields { id: None, addr: Some(label), tags: None });',
   ],
   "a relation's row for its row type": [
     'E0308',
@@ -544,10 +558,18 @@ const mistakes: Readonly<Record<string, readonly [string, string]>> = {
   ],
   'equality of a type without one': [
     'E0369',
-    'let geo = Geo::new(None, None); let _ = geo == geo;',
+    'let geo = Geo::new(GeoFields_ { p: None, n: None }); let _ = geo == geo;',
   ],
-  'a field left out': ['E0061', 'let _ = Amt::new(None);'],
-  'text without the settings': ['E0061', 'let _ = Address::new(None, None);'],
+  'a field left out': ['E0063', 'let _ = Amt::new(AmtFields_ { n: None });'],
+  'fields without names': ['E0061', 'let _ = Amt::new(None, None);'],
+  'the fields of another type': [
+    'E0308',
+    'let _ = Label::new(settings, AddressFields { street: None, city: None });',
+  ],
+  'text without the settings': [
+    'E0061',
+    'let _ = Address::new(AddressFields { street: None, city: None });',
+  ],
 }
 
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
@@ -660,7 +682,10 @@ fn used(settings: &Settings) {
 fn main() {}
 `
     const written = Object.values(mistakes).map(([, body], index) => [`mistake${index}`, body])
-    for (const [name, body] of [...written, ['right', 'let _ = Amt::new(None, None);']])
+    for (const [name, body] of [
+      ...written,
+      ['right', 'let _ = Amt::new(AmtFields_ { n: None, f: None });'],
+    ])
       await writeFile(join(root, 'examples', `${name}.rs`), program(body!))
     const right = await run('check', '--offline', '--quiet', '--example', 'right')
     expect(right).toMatchObject({ stderr: '', failed: false })

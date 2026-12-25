@@ -118,7 +118,7 @@ describe('the collation exported for a column', () => {
 
   it("is a function of the row's type in Rust and one named by it in Go", () => {
     const go = renderGoSchemaArtifacts(catalog, config, {}, '/out', 'example.com/db')
-    const rust = renderRustSchemaArtifacts(catalog, '/out', config)
+    const rust = renderRustSchemaArtifacts(catalog, '/out', config).artifacts
     expect(go.diagnostics).toEqual([])
     const goSource = go.artifacts.find((item) => item.path === '/out/public/schema.go')!.content
     const rustSource = rust.find((item) => item.path === '/out/public.rs')!.content

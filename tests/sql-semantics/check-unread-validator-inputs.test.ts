@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { rustDecoded, writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
@@ -562,6 +562,7 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
 use db::pgsid::*;
 use db::public::*;
 
+${rustDecoded}
 fn fmt(res: Result<(), CheckError>) -> String {
     match res {
         Ok(()) => "undecided".to_owned(),
@@ -585,14 +586,17 @@ fn main() {
     let evals = UnreadScalarsCheckInput { s: CheckValue::Value("ok".to_owned()), j: CheckValue::Value(ok_json), v: CheckValue::Value("ab".to_owned()), c: CheckValue::Value(::pgsid::Circle::new(::pgsid::Point::new(1.0, 2.0), 3.0).unwrap()), k: CheckValue::Value(5) }.evaluate();
     assert_eq!(evals.len(), 1);
     assert_eq!(evals[0].constraint, "k_pos");
-    assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("a\\0b".to_owned()), d: CheckValue::Value(Dpos(-1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(nulByte)});
-    assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("ok".to_owned()), d: CheckValue::Value(Dpos(-1)), t: CheckValue::Value("a\\0b".to_owned()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainPos)});
-    assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("ok".to_owned()), d: CheckValue::Value(Dpos(5)), t: CheckValue::Value("a\\0b".to_owned()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(nulByte)});
-    assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(PgArray::new(vec![Some(Dpos(1)), Some(Dpos(-1))]).unwrap()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainPos)});
-    assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(PgArray::new(vec![Some(Dpos(1)), Some(Dpos(2))]).unwrap()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(kPos('unread_container'))});
-    assert_eq!(fmt(UnreadNnDomCheckInput { x: CheckValue::Null, y: CheckValue::Value(NnDef(1)), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainNull)});
-    assert_eq!(fmt(UnreadNnDomCheckInput { y: CheckValue::Value(NnDef(1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('unread_nn_dom'))});
-    assert_eq!(fmt(UnreadNnDomCheckInput { x: CheckValue::Value(NnInt(1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('unread_nn_dom'))});
+    assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("a\\0b".to_owned()), d: CheckValue::Value(sent_integer(-1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(nulByte)});
+    assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("ok".to_owned()), d: CheckValue::Value(sent_integer(-1)), t: CheckValue::Value("a\\0b".to_owned()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainPos)});
+    assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("ok".to_owned()), d: CheckValue::Value(Dpos::new(5).unwrap()), t: CheckValue::Value("a\\0b".to_owned()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(nulByte)});
+    assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(PgArray::new(vec![Some(Dpos::new(1).unwrap()), Some(sent_integer(-1))]).unwrap()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(kPos('unread_container'))});
+    // An array of a value the domain refuses is not made, since the value is not.
+    let made = Dpos::new(-1).unwrap_err();
+    assert_eq!(format!("{}:{}", made.code(), made.message()), ${JSON.stringify(domainPos)});
+    assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(PgArray::new(vec![Some(Dpos::new(1).unwrap()), Some(Dpos::new(2).unwrap())]).unwrap()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(kPos('unread_container'))});
+    assert_eq!(fmt(UnreadNnDomCheckInput { x: CheckValue::Null, y: CheckValue::Value(NnDef::new(1)), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainNull)});
+    assert_eq!(fmt(UnreadNnDomCheckInput { y: CheckValue::Value(NnDef::new(1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('unread_nn_dom'))});
+    assert_eq!(fmt(UnreadNnDomCheckInput { x: CheckValue::Value(NnInt::new(1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('unread_nn_dom'))});
     assert_eq!(fmt(UnreadPartCheckInput { k: CheckValue::Value(99), note: CheckValue::Value("a\\0b".to_owned()), v: CheckValue::Value(1) }.validate()), ${JSON.stringify(nulByte)});
     assert_eq!(fmt(UnreadPartCheckInput { k: CheckValue::Value(1), note: CheckValue::Value("a\\0b".to_owned()), v: CheckValue::Value(-1) }.validate()), ${JSON.stringify(nulByte)});
     assert_eq!(fmt(UnreadPartCheckInput { k: CheckValue::Value(99), note: CheckValue::Value("ok".to_owned()), v: CheckValue::Value(1) }.validate()), ${JSON.stringify(noPart)});
