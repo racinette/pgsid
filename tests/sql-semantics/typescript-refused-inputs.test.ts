@@ -7,13 +7,14 @@ import { buildProject } from '../support/declared-settings.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { malformedInput } from './check-evaluations.js'
 import { typescriptSettings } from '../support/expression-settings.js'
+import { domainMade } from '../support/typescript-domains.js'
 import { arrayOf } from '../support/typescript-arrays.js'
 
 // A value its TypeScript type allows that no driver sends, such as a fractional integer, a lone
 // surrogate in text, is returned as an error, as a Go value its type
-// allows and the server cannot read is. A value its type rules out is still a type error. A domain column's parameter meets its domain's checks before the
-// query is sent, also where a mapping gives the column a JSON Schema's type and where no schema
-// output is generated.
+// allows and the server cannot read is. A value its type rules out is still a type error. A domain column's parameter is a value the
+// domain's constructor made. Where a mapping gives the column a JSON Schema's type, or no schema output is
+// generated, it is none, and meets the domain's checks before the query is sent.
 const schema = `CREATE DOMAIN positive AS integer CONSTRAINT positive_value CHECK (VALUE > 0);
 CREATE DOMAIN grid AS integer[] CONSTRAINT grid_filled CHECK (cardinality(VALUE) > 0);
 CREATE DOMAIN doc AS jsonb CONSTRAINT doc_sized CHECK (VALUE ? 'size');
@@ -271,7 +272,7 @@ describe('generated queries', () => {
     expect(day.sent.count).toBe(0)
   })
 
-  it('reject a domain parameter before sending, also mapped and without schema output', async () => {
+  it('reject a parameter that is no value of its domain before sending, mapped or without schema output', async () => {
     for (const directory of [root, unmapped]) {
       const { insertItem } = (await import(
         join(directory, 'generated/runtime/items/InsertItem.ts')
@@ -282,18 +283,37 @@ describe('generated queries', () => {
         [{ amount: 1, cells: arrayOf([]), body: sized }, 'grid', 'grid_filled'],
         [{ amount: 1, cells: arrayOf([1]), body: await json({}) }, 'doc', 'doc_sized'],
       ] as const) {
+        // The value of a parameter typed as its domain is one the domain's constructor made, and one forced past it
+        // meets the row's own checks alone.
+        if (directory === root && constraint !== 'doc_sized') {
+          const types = (await import(join(root, 'generated/schema/public/types.ts'))) as object
+          const value = domain === 'grid' ? params.cells : params.amount
+          expect(domainMade(types, domain, value, {})).toEqual({
+            ok: false,
+            error: expect.objectContaining({
+              code: '23514',
+              constraint,
+              message: `value for domain ${domain} violates check constraint "${constraint}"`,
+            }),
+          })
+        }
         const local = counted()
         expect(
           await insertItem(local.db, { id: 1, label: 'a', ...params }),
           `${directory} ${constraint}`,
         ).toEqual({
           ok: false,
-          error: expect.objectContaining({
-            kind: 'sql',
-            code: '23514',
-            constraint,
-            message: `value for domain ${domain} violates check constraint "${constraint}"`,
-          }),
+          error: expect.objectContaining(
+            directory === root && constraint !== 'doc_sized'
+              ? // The row's own check is evaluated over the forced value.
+                { kind: 'sql', code: '23514', constraint: 'drawn' }
+              : {
+                  kind: 'sql',
+                  code: '23514',
+                  constraint,
+                  message: `value for domain ${domain} violates check constraint "${constraint}"`,
+                },
+          ),
         })
         expect(local.sent.count).toBe(0)
         await db.exec('BEGIN')

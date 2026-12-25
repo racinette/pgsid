@@ -25,6 +25,7 @@ import {
 } from '../../shared/check-rust-value-types.js'
 import ts from 'typescript'
 import type {
+  ColumnInfo,
   DomainInfo,
   EnumInfo,
   FunctionInfo,
@@ -58,6 +59,12 @@ import {
   resolveColumnCheckType,
   serverCheckGroups,
 } from '../../shared/check-inputs.js'
+import {
+  unlistedDomainChecks,
+  untranslatedReason,
+  type DomainNull,
+  type UntranslatedDomainCheck,
+} from '../../shared/domain-constructors.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import {
   rangeComparisonSettings,
@@ -182,6 +189,9 @@ export function renderTypescriptSchemaCheckArtifacts(
     parameterDomainReads?: boolean
     // Whether the checks are part of a query's module, which keeps only what it uses of them.
     embedded?: boolean
+    // Of an embedded module: what each domain answers for a NULL, where a value of a domain is one its
+    // constructor made or the server sent, which the checks read as one of its base type.
+    domainNull?: (domain: DomainInfo) => DomainNull
     // The module declaring the CHECK result types once for every module, which this one imports
     // and re-exports them from instead of declaring them.
     resultTypesModuleSpecifier?: string
@@ -199,6 +209,10 @@ export function renderTypescriptSchemaCheckArtifacts(
     schema: string
     name: string
     settings: readonly string[]
+    // Of a domain, how many of its checks and of those of the domains it is over are evaluated, and
+    // the others.
+    translated: number
+    untranslated: readonly UntranslatedDomainCheck[]
   }[]
   // The names the checks may declare for each table or domain, with it.
   generated?: readonly { source: string; generated: string }[]
@@ -791,8 +805,9 @@ export function renderTypescriptSchemaCheckArtifacts(
       typeMod === null ? 'checkRustUnsupportedElement' : elementConverter(baseType, typeMod),
     )
   }
-  const domainConverter = (domain: DomainInfo, base: string): string =>
-    defineConverter(
+  const domainConverter = (domain: DomainInfo, base: string): string => {
+    if (options.domainNull) return base
+    return defineConverter(
       `domain\0${domain.schema}\0${domain.name}\0${base}`,
       'checkRustDomain',
       'ArrayElement',
@@ -865,6 +880,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         ])
       },
     )
+  }
   const elementConverter = (type: string, typeMod = -1): string => {
     const definition = domainElementDefinition(type)
     if (!definition) return plainElementConverter(type, typeMod)
@@ -2061,7 +2077,11 @@ export function renderTypescriptSchemaCheckArtifacts(
   // Unread columns and NOT NULL-only domain columns of each table group: the server reads every
   // supplied column in column order before any NOT NULL constraint or table CHECK runs.
   let hasColumnUnsupported = false
-  let hasDomainNotNullOnly = false
+  let hasDomainNotNullOnly = domains.some(
+    (domain) =>
+      tables.some((table) => table.columns.some((column) => column.typeOid === domain.oid)) &&
+      options.domainNull?.(domain) === 'refuses',
+  )
   const unreadStages = new Map<Emitted, Map<string, ts.Expression>>()
   const readUnreadColumn = (
     group: Emitted,
@@ -2196,6 +2216,64 @@ export function renderTypescriptSchemaCheckArtifacts(
       ),
     ])
   }
+  // What a row's column of a domain with CHECKs meets before the row's own: every constraint of the
+  // domain, or where a value of the domain is given, those a NULL meets alone.
+  const domainStage = (column: ColumnInfo, group: { readonly name: string }): ts.Expression => {
+    const evaluated = factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
+      row,
+      factory.createStringLiteral(column.name),
+      identifier(`evaluate${typeName(group.name)}DomainConstraints`),
+    ])
+    if (!options.parameterReads) return evaluated
+    const domain = domains.find((item) => item.oid === column.typeOid)!
+    const answer = options.domainNull?.(domain)
+    if (answer === 'accepts') return factory.createNull()
+    return factory.createConditionalExpression(
+      factory.createCallExpression(
+        factory.createPropertyAccessExpression(kept, 'includes'),
+        undefined,
+        [factory.createStringLiteral(column.name)],
+      ),
+      factory.createToken(ts.SyntaxKind.QuestionToken),
+      factory.createNull(),
+      factory.createToken(ts.SyntaxKind.ColonToken),
+      answer === undefined
+        ? evaluated
+        : answer === 'refuses'
+          ? notNullOnlyStage(column, domain, factory.createNull())
+          : factory.createConditionalExpression(
+              factory.createStrictEquality(
+                factory.createCallExpression(
+                  factory.createPropertyAccessExpression(identifier('Reflect'), 'get'),
+                  undefined,
+                  [row, factory.createStringLiteral(column.name)],
+                ),
+                factory.createNull(),
+              ),
+              factory.createToken(ts.SyntaxKind.QuestionToken),
+              evaluated,
+              factory.createToken(ts.SyntaxKind.ColonToken),
+              factory.createNull(),
+            ),
+    )
+  }
+  const notNullOnlyStage = (
+    column: ColumnInfo,
+    domain: DomainInfo,
+    read: ts.Expression,
+  ): ts.Expression =>
+    factory.createCallExpression(identifier('checkDomainNotNullOnly'), undefined, [
+      row,
+      factory.createStringLiteral(`${domain.schema}.${domain.name}`),
+      printedName(domain),
+      factory.createStringLiteral(column.name),
+      factory.createCallExpression(
+        factory.createPropertyAccessExpression(filled, 'includes'),
+        undefined,
+        [factory.createStringLiteral(column.name)],
+      ),
+      read,
+    ])
   for (const group of emitted) {
     if (group.kind !== 'table') continue
     const written = tableOf(group.source)
@@ -2218,18 +2296,11 @@ export function renderTypescriptSchemaCheckArtifacts(
           : readUnreadColumn(group, column, ownerName, relationExpr)
       if (nnDomain) {
         hasDomainNotNullOnly = true
-        const call = factory.createCallExpression(identifier('checkDomainNotNullOnly'), undefined, [
-          row,
-          factory.createStringLiteral(`${nnDomain.domain.schema}.${nnDomain.domain.name}`),
-          printedName(nnDomain.domain),
-          factory.createStringLiteral(column.name),
-          factory.createCallExpression(
-            factory.createPropertyAccessExpression(filled, 'includes'),
-            undefined,
-            [factory.createStringLiteral(column.name)],
-          ),
+        const call = notNullOnlyStage(
+          column,
+          nnDomain.domain,
           valueRead ? thunk(valueRead) : factory.createNull(),
-        ])
+        )
         stages.set(
           column.name,
           options.parameterReads
@@ -2435,29 +2506,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                 const unreadStage = groupUnread?.get(column.name)
                 return factory.createArrayLiteralExpression([
                   factory.createStringLiteral(column.name),
-                  stage
-                    ? options.parameterReads
-                      ? factory.createConditionalExpression(
-                          factory.createCallExpression(
-                            factory.createPropertyAccessExpression(kept, 'includes'),
-                            undefined,
-                            [factory.createStringLiteral(column.name)],
-                          ),
-                          factory.createToken(ts.SyntaxKind.QuestionToken),
-                          factory.createNull(),
-                          factory.createToken(ts.SyntaxKind.ColonToken),
-                          factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
-                            row,
-                            factory.createStringLiteral(column.name),
-                            identifier(`evaluate${typeName(stage.group.name)}DomainConstraints`),
-                          ]),
-                        )
-                      : factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
-                          row,
-                          factory.createStringLiteral(column.name),
-                          identifier(`evaluate${typeName(stage.group.name)}DomainConstraints`),
-                        ])
-                    : (unreadStage ?? factory.createNull()),
+                  stage ? domainStage(column, stage.group) : (unreadStage ?? factory.createNull()),
                 ])
               })
         const after = [
@@ -2729,6 +2778,35 @@ export function renderTypescriptSchemaCheckArtifacts(
     ],
     options.embedded ? (name) => /^evaluate[A-Z]/u.test(name) : undefined,
   )
+  // Which checks of a domain are evaluated. One no part of which is bound is never decided.
+  const translations = ({ kind, source, checks, results }: (typeof emitted)[number]) => {
+    const domain =
+      kind === 'domain'
+        ? domains.find((item) => item.schema === source.schema && item.name === source.name)
+        : undefined
+    const untranslated = checks.flatMap(({ plan }, index): UntranslatedDomainCheck[] => {
+      const result = results[index]!
+      return result.kind === 'unsupported' || plan.expression.kind === 'uncertain'
+        ? [
+            {
+              constraint: plan.name,
+              reason: untranslatedReason(
+                plan.expression,
+                result.kind === 'unsupported' ? result.reason : undefined,
+              ),
+            },
+          ]
+        : []
+    })
+    const listed = new Set(checks.map(({ owner, plan }) => JSON.stringify([owner, plan.name])))
+    return {
+      translated: checks.length - untranslated.length,
+      untranslated: [
+        ...untranslated,
+        ...(domain ? unlistedDomainChecks(domainChain(domain), listed) : []),
+      ],
+    }
+  }
   const imports: ts.Statement[] = [
     ...(rustGroup.source
       ? [
@@ -2857,6 +2935,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       ].map((generated) => ({ source, generated }))
     }),
     evaluated: emitted.map((group) => ({
+      ...translations(group),
       kind: group.kind === 'domain' ? ('domain' as const) : ('table' as const),
       schema: group.source.schema,
       name: group.source.name,

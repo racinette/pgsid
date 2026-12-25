@@ -171,7 +171,7 @@ import * as pg from ${JSON.stringify(join(repository, 'packages/runtime/dist/pg/
 declare const int2: pg.Int2
 declare const int4: pg.Int4
 declare const oid: pg.Oid
-type Domain = pg.Int4 & { readonly __brand: 'public.positive' }
+type Domain = pg.Domain<pg.Int4, 'public.positive'>
 declare const domain: Domain
 declare function int4Parameter(value: pg.Int4 | pg.Typed<'int4', pg.Int4> | null | pg.Typed<'int4', null>): void
 declare function float8Parameter(value: pg.Float8): void

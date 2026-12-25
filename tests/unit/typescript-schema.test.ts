@@ -100,7 +100,6 @@ describe('renderTypescriptSchemaArtifacts', () => {
               default: conservative
         codegen:
           typescript:
-            brands: [__brand, __pgType]
             mappings:
               column:
                 public.events.payload:
@@ -146,18 +145,12 @@ describe('renderTypescriptSchemaArtifacts', () => {
     expect(artifacts['/generated/public/enums.ts']).toContain(
       'declare enum public_event_state {\n    ready = "ready",\n    "in-progress" = "in-progress"\n}\nexport type { public_event_state as EventState };',
     )
-    expect(artifacts['/generated/public/domains.ts']).toContain(
-      'readonly "__brand": "public.event_id";',
-    )
-    expect(artifacts['/generated/public/domains.ts']).toContain(
-      'readonly "__pgType": "public.event_id";',
-    )
-    // A domain over int8 is the runtime's int8 value with the domain's brands.
+    // A domain over int8 is the runtime's int8 value marked with the domain's name.
     expect(artifacts['/generated/public/domains.ts']).toContain(
       'import type * as _PgsidPg from "@pgsid/runtime/pg";',
     )
     expect(artifacts['/generated/public/domains.ts']).toContain(
-      'export type DefaultEventId = _PgsidPg.Int8 &',
+      'export type DefaultEventId = _PgsidPg.Domain<EventId, "public.default_event_id">;',
     )
     const checks = artifacts['/generated/public/checks.ts']!
     expect(checks).toContain('evaluatePublicEventIdDomainChecks')

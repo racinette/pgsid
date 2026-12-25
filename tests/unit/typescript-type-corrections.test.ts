@@ -62,7 +62,7 @@ if (made.ok) { const values: Values = made.value; void values }`)
     expect(errors(`type Values = ${type}; const values: Values = null;`)).not.toEqual([])
   })
 
-  it('keeps nested domain brands inhabitable and distinct', () => {
+  it('has a domain over another be one of both, and not the other way', () => {
     const parent: DomainInfo = {
       schema: 'public',
       name: 'user_id',
@@ -95,11 +95,12 @@ if (made.ok) { const values: Values = made.value; void values }`)
       const inhabitable: IsNever = false;
       declare const owner: OwnerId;
       const scalar: bigint = owner;
+      const user: UserId = owner;
     `),
     ).toEqual([])
     expect(
       errors(
-        `type UserId = ${parentType}; type OwnerId = ${childType}; declare const owner: OwnerId; const user: UserId = owner;`,
+        `type UserId = ${parentType}; type OwnerId = ${childType}; declare const user: UserId; const owner: OwnerId = user;`,
       ),
     ).not.toEqual([])
   })

@@ -10,6 +10,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { domainMade } from '../support/typescript-domains.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Tuple routing computes a partitioned table's expression keys once the row's values are read,
@@ -218,10 +219,18 @@ it('rejects such a row in TypeScript, in its zod refinement and unsent in its qu
     }
   }
   expect(await run('InsertEk', { a: 0, b: 50, d: 5 })).toEqual([`22012 ${division}`, 0])
-  expect(await run('InsertEk', { a: 0, b: 1, d: -1 })).toEqual([
-    '23514 value for domain dpos violates check constraint "dpos_positive"',
-    0,
-  ])
+  // The domain's constructor refuses a value of its own, which the server does before it routes the row. One forced
+  // past it leaves the key's error.
+  const types = (await import(join(root, 'generated/schema/public/types.ts'))) as object
+  const refused = {
+    code: '23514',
+    message: 'value for domain dpos violates check constraint "dpos_positive"',
+  }
+  expect(domainMade(types, 'dpos', -1, {})).toMatchObject({ ok: false, error: refused })
+  await expect(db.query('INSERT INTO ek (a, b, d) VALUES (0, 1, -1)')).rejects.toMatchObject(
+    refused,
+  )
+  expect(await run('InsertEk', { a: 0, b: 1, d: -1 })).toEqual([`22012 ${division}`, 0])
   expect(await run('InsertEo', { a: 0, b: 50 })).toEqual([`22012 ${division}`, 0])
   expect(await run('InsertEo', { a: 5, b: 1 })).toEqual(['accepted', 1])
 })

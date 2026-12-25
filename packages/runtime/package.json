@@ -47,6 +47,10 @@
       "types": "./dist/pg/composite.d.ts",
       "default": "./dist/pg/composite.js"
     },
+    "./pg/domain": {
+      "types": "./dist/pg/domain.d.ts",
+      "default": "./dist/pg/domain.js"
+    },
     "./pg/enum": {
       "types": "./dist/pg/enum.d.ts",
       "default": "./dist/pg/enum.js"

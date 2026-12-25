@@ -113,8 +113,6 @@ export interface LabelsType {
   readonly type: ts.TypeNode
   /** Whether the type is an enum's own, of which a label's type is a member. */
   readonly members: boolean
-  /** The brand of a domain, which its values carry beside the type. */
-  readonly brand?: ts.TypeNode
 }
 
 // `Level.low`, where the label is an identifier and so its member's name.
@@ -135,12 +133,12 @@ const memberType = (type: ts.TypeNode, label: string): ts.TypeNode | undefined =
 
 /** The type of some of the labels. */
 export const labelsUnion = (
-  { type, members, brand }: LabelsType,
+  { type, members }: LabelsType,
   labels: readonly string[],
 ): ts.TypeNode => {
   const named = labels.map((label) => (members ? memberType(type, label) : undefined))
   const others = labels.filter((_, index) => !named[index])
-  const union = unionType([
+  return unionType([
     ...named.filter((member) => member !== undefined),
     ...(others.length
       ? [
@@ -155,10 +153,4 @@ export const labelsUnion = (
         ]
       : []),
   ])
-  return brand
-    ? factory.createIntersectionTypeNode([
-        ts.isUnionTypeNode(union) ? factory.createParenthesizedType(union) : union,
-        brand,
-      ])
-    : union
 }

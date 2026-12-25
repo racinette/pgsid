@@ -244,10 +244,12 @@ sql:
       error: { code: '23514' },
     })
     // The domain's own modifier rounds the value before its CHECK sees it.
-    expect(make('c', settings, { a: 1, b: n('1.004') })).toMatchObject({
+    expect((app['dck'] as (value: unknown) => unknown)(n('1.004'))).toMatchObject({
       ok: false,
       error: { code: '23514' },
     })
+    // A field of the domain takes what the domain's constructor made, as it is.
+    expect(built('c', settings, { a: 1, b: n('1.01') })['b']).toEqual(n('1.01'))
     // A row type has the relation's modifiers and none of its constraints.
     expect(built('tbl', settings, { a: null, s: null })).toEqual({ a: null, s: null })
     expect(built('tbl', settings, { a: -5, s: 'abc' })).toEqual({ a: -5, s: 'abc' })

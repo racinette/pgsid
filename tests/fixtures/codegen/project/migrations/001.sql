@@ -5,6 +5,8 @@ ALTER TYPE public.event_state_tmp RENAME TO event_state;
 DROP DOMAIN public._event_state;
 CREATE DOMAIN public.event_id AS bigint NOT NULL CHECK (VALUE > 0);
 CREATE DOMAIN public.default_event_id AS public.event_id DEFAULT 1;
+CREATE DOMAIN public.early_event_id AS public.default_event_id CHECK (VALUE < 1000);
+CREATE DOMAIN public.open_state AS public.event_state CHECK (VALUE <> 'done');
 CREATE TYPE public.event_metadata AS (
   source text,
   confidence numeric

@@ -12,7 +12,7 @@ learned the session's settings, so passing a bare driver is a type error.
 
 Each PostgreSQL type has one public TypeScript shape, used alike by query
 parameters, result rows, table types and CHECK inputs. A domain takes its base
-type's shape, and an enum's value is its label. The shape follows the type the server
+type's shape and is a type of its own, and an enum's value is its label. The shape follows the type the server
 reports for a parameter or column, which is what arrives on the wire; domains,
 enums and JSON Schemas refine the declared TypeScript type without changing the
 value.
@@ -49,7 +49,7 @@ its SQL type. A branded value is usable wherever its primitive is, and
 arithmetic on it gives a plain number, but no plain number, and no value of
 another of these types, passes for it: a smallint is not an integer, an object
 identifier is not a transaction identifier. A domain over one of these types has
-its brand and the domain's own. Values the server sends carry the brand with no
+its brand and the domain's own mark. Values the server sends carry the brand with no
 check.
 
 A value of a branded type is made by the type's constructor, a function called

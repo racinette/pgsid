@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
+import { domainMade } from '../support/typescript-domains.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
@@ -121,7 +122,13 @@ it("gives the server's message in TypeScript validators and queries", async () =
     return [result.ok ? 'accepted' : `${result.error!.code} ${result.error!.message}`, calls]
   }
   expect(await run('InsertFolded', { n: 5 })).toEqual([`${code} ${failure}`, 0])
-  expect(await run('InsertDomained', { d: 5 })).toEqual([`${code} ${failure}`, 0])
+  // The domain's constructor refuses every value, and one forced past it is the server's to refuse.
+  const types = (await import(join(root, 'generated/schema/public/types.ts'))) as object
+  expect(domainMade(types, 'small', 5, {})).toMatchObject({
+    ok: false,
+    error: { code, message: failure },
+  })
+  expect(await run('InsertDomained', { d: 5 })).toEqual(['accepted', 1])
 })
 
 const goValidators = `package public

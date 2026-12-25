@@ -23,6 +23,11 @@ import {
   planCheckInputs,
   type CheckInputPlan,
 } from '../shared/check-inputs.js'
+import {
+  domainNull,
+  domainPlanningMayFail,
+  type DomainNull,
+} from '../shared/domain-constructors.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
@@ -171,6 +176,8 @@ const queryCheckRuntime = (
   containerDomains: readonly DomainInfo[],
   rustModuleSpecifier: string | undefined,
   deferRust: boolean,
+  // Whether the project has the domains' constructors, which made each value of one.
+  constructed: boolean,
 ): ReturnType<typeof renderTypescriptSchemaCheckArtifacts> =>
   renderTypescriptSchemaCheckArtifacts(tables, catalog?.domains ?? [], containerDomains, {
     rustModuleSpecifier,
@@ -183,6 +190,7 @@ const queryCheckRuntime = (
     parameterDomainReads: containerDomains.length > 0,
     columnMappings: config.sql.codegen?.typescript?.mappings.column,
     embedded: true,
+    ...(constructed && catalog ? { domainNull: (domain) => domainNull(domain, catalog) } : {}),
     ...(deferRust ? { deferRust: true } : {}),
   })
 
@@ -226,6 +234,7 @@ export function renderTypescriptQueryChecksModule(
     domains,
     evaluatorModuleSpecifier,
     true,
+    config.sql.codegen?.typescript?.schema !== undefined,
   )
   const statements = synthesizedStatements(rendered.checks)
   const declared = new Set(
@@ -445,6 +454,7 @@ export function renderTypescriptQueryArtifacts(
         containerDomains,
         options.checkRustModuleSpecifier,
         options.deferCheckRust ?? false,
+        options.nativeModuleSpecifier !== undefined,
       )
   const zodImport = rendered.some((query) => query.zod.used)
     ? [
@@ -870,6 +880,9 @@ const renderQuery = (
   const parameterBases: CheckNarrowedType[] = []
   // The parameters that take a typed value, by number.
   const typedParameters = new Set<number>()
+  // The parameters whose type is its own domains', a value of which a constructor or the server made:
+  // not one a JSON Schema or the literals of its column's checks give a type.
+  const constructedParameters = new Set<number>()
   const paramTypes = analysis.contract.params.map((param, index) => {
     const declared = declaredDimensions(
       analysis.query.definition,
@@ -907,6 +920,12 @@ const renderQuery = (
     imports.push(...resolved.imports)
     const base = checkLiteralType(resolved, parameterCases?.literals[index])
     parameterBases.push({ ...resolved, type: base })
+    if (
+      options.nativeModuleSpecifier &&
+      !(inputPlan.parameters.get(index + 1) && !declared) &&
+      (base === resolved.type || resolved.labels)
+    )
+      constructedParameters.add(index + 1)
     // A parameter of a native type takes its plain value or the typed value of its own type, and
     // a nullable one also that type's NULL; one of a domain or a literal set takes its own values.
     const typed = typescriptTypedParameter(parameterTypes[index])
@@ -1119,6 +1138,7 @@ const renderQuery = (
     options.checksModuleSpecifier !== undefined,
     options.catalog,
     typedParameters,
+    options.nativeModuleSpecifier ? constructedParameters : null,
   )
   const runtimeDeclarations: ts.Statement[] = [
     ...zodSchemas.map((schema) => schema.statement),
@@ -1278,6 +1298,9 @@ const renderWrapper = (
   catalog: CatalogSnapshot | undefined,
   // The parameters that take a typed value, which every reading of them reads the value of.
   typedParameters: ReadonlySet<number>,
+  // The parameters each domain of whose type is given as a value of it, which its constructor or the
+  // server made; null where the project has no constructors.
+  constructed: ReadonlySet<number> | null,
 ): {
   declaration: ts.FunctionDeclaration
   readers: ReadonlySet<string>
@@ -1542,8 +1565,12 @@ const renderWrapper = (
     )
     return block
   }
+  // What the server checks of a domain's value given for a parameter that is one already: of a NULL what the
+  // domain does, and of any other value nothing.
+  const givenNull = (parameter: number, domain: DomainInfo): DomainNull | undefined =>
+    catalog && constructed?.has(parameter) ? domainNull(domain, catalog) : undefined
   // The domain parameters, each with the domain its column reads it as.
-  const domainParameters = inParameterOrder(
+  const domainInputs = inParameterOrder(
     checkInputs.flatMap((plan) =>
       plan.domainColumns.flatMap((column) => {
         const typeOid = plan.table.columns.find((item) => item.name === column.name)?.typeOid
@@ -1551,6 +1578,10 @@ const renderWrapper = (
         return domain ? [{ parameter: column.parameter, domain }] : []
       }),
     ),
+  ).map((item) => ({ ...item, given: givenNull(item.parameter, item.domain) }))
+  // Those the domain's checks are evaluated for.
+  const domainParameters = domainInputs.filter(
+    ({ given }) => given === undefined || given === 'evaluated',
   )
   // A table's checks given none of its columns decide nothing, nor those of a row whose relation
   // only the stored data decides, as the server names that relation in a violation and runs its
@@ -1561,12 +1592,16 @@ const renderWrapper = (
       plan.relation !== 'stored',
   )
   // The domain constraints each parameter's type meets as the server reads it.
-  const constraints = (parameter: number) =>
-    parameterDomainConstraints(
+  const constraints = (parameter: number) => {
+    const read = parameterDomainConstraints(
       analysis.description?.parameterTypeOids?.[parameter - 1],
       analysis.description?.types,
       domains,
     )
+    if (!constructed?.has(parameter)) return read
+    const notNull = read.domain !== null && givenNull(parameter, read.domain) === 'refuses'
+    return { ...read, checked: false, notNull, within: false }
+  }
   const tableRead = new Set(checkedTables.flatMap((plan) => plan.columns.map((c) => c.parameter)))
   const domainRead = new Set(domainParameters.map((item) => item.parameter))
   // A parameter carries no type modifier: the server reads it by its type, and applies a written
@@ -1589,7 +1624,8 @@ const renderWrapper = (
   let lastContainerDomainParameter = 0
   if (catalog) {
     for (let parameter = 1; parameter <= analysis.contract.params.length; parameter++) {
-      if (tableRead.has(parameter) || domainRead.has(parameter)) continue
+      // A table's checks read the domains within a value as checked, where they are their constructors'.
+      if ((tableRead.has(parameter) && !constructed) || domainRead.has(parameter)) continue
       const { domain, checked, within } = constraints(parameter)
       if ((domain && checked) || !within) continue
       const parts = typescriptParameterParts(
@@ -1600,6 +1636,7 @@ const renderWrapper = (
         connectionSettings,
         connectionReaders,
         checkFunction,
+        constructed?.has(parameter),
       )
       if (!parts?.container) continue
       parameterParts.set(parameter, parts)
@@ -1611,7 +1648,10 @@ const renderWrapper = (
   // domain or constrained-container parameter, whose checks run as the server reads it.
   const lastChecked = checkedTables.length
     ? analysis.contract.params.length
-    : Math.max(domainParameters.at(-1)?.parameter ?? 0, lastContainerDomainParameter)
+    : Math.max(
+        domainInputs.filter(({ given }) => given !== 'accepts').at(-1)?.parameter ?? 0,
+        lastContainerDomainParameter,
+      )
   // Unread container parameters ahead of a later check: walked part by part so valid containers
   // do not leave later checks undecided and invalid elements report the server's error.
   if (catalog) {
@@ -1632,17 +1672,19 @@ const renderWrapper = (
         connectionSettings,
         connectionReaders,
         checkFunction,
+        constructed?.has(parameter),
       )
       // A scalar is read by its parts where its type's input reading leaves it undecided, as that
       // of a domain whose chain applies a type modifier does.
       if (
         !parts ||
         (!parts.container &&
-          parameterInputReading(
-            analysis.description?.parameterTypeOids?.[parameter - 1],
-            analysis.description?.types,
-            domains,
-          ).kind !== 'undecided')
+          (constructed?.has(parameter) ||
+            parameterInputReading(
+              analysis.description?.parameterTypeOids?.[parameter - 1],
+              analysis.description?.types,
+              domains,
+            ).kind !== 'undecided'))
       )
         continue
       parameterParts.set(parameter, parts)
@@ -1751,6 +1793,9 @@ const renderWrapper = (
       domains,
     )
     if (reading.kind === 'accepts' || reading.kind === 'undecided') return []
+    // The server may fail as it plans a domain's checks, before it reads the value.
+    const { domain } = constraints(parameter)
+    if (domain && catalog && domainPlanningMayFail(domain, catalog)) return []
     const [reader, code] =
       reading.kind === 'date'
         ? ['dateRefusal', '22008']
@@ -1851,7 +1896,7 @@ const renderWrapper = (
     const { domain, checked, notNull } = constraints(parameter)
     if (
       (!tableRead.has(parameter) || modified.has(parameter)) &&
-      !domainRead.has(parameter) &&
+      (!domainRead.has(parameter) || constructed?.has(parameter)) &&
       !(domain && checked)
     )
       reading(parameter, ...typeReading(parameter))
@@ -1959,19 +2004,34 @@ const renderWrapper = (
   // domain's input, whose message names the column's domain however deep the domain declaring the
   // check lies. That input converts the value to the base type before any check reads it. A check
   // undecided here before any rejects leaves the reading undecided.
-  for (const { parameter, domain } of domainParameters) {
-    const evaluated = readThrough(
-      parameter,
+  // One that is a value of the domain already is evaluated as NULL alone.
+  for (const { parameter, domain, given } of domainParameters) {
+    const constrained = (value: ts.Expression) =>
       factory.createCallExpression(
         checksOf(domain.schema, domain.name, 'DomainConstraints'),
         undefined,
         [
           connectionSettings(),
-          factory.createObjectLiteralExpression([
-            factory.createPropertyAssignment('value', raw(parameter)),
-          ]),
+          factory.createObjectLiteralExpression([factory.createPropertyAssignment('value', value)]),
         ],
-      ),
+      )
+    const evaluated = readThrough(
+      parameter,
+      given === undefined
+        ? constrained(raw(parameter))
+        : factory.createConditionalExpression(
+            nullish(raw(parameter)),
+            factory.createToken(ts.SyntaxKind.QuestionToken),
+            constrained(factory.createNull()),
+            factory.createToken(ts.SyntaxKind.ColonToken),
+            factory.createAsExpression(
+              factory.createObjectLiteralExpression([
+                factory.createPropertyAssignment('ok', factory.createTrue()),
+                factory.createPropertyAssignment('value', factory.createArrayLiteralExpression([])),
+              ]),
+              factory.createTypeReferenceNode('const'),
+            ),
+          ),
     )
     reading(
       parameter,

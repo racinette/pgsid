@@ -53,7 +53,6 @@ describe('config schema', () => {
 
         codegen:
           typescript:
-            brands: [__brand, brand]
             mappings:
               column:
                 public.events.payload:
@@ -187,9 +186,23 @@ describe('config schema', () => {
           typescript:
             queries: {}
     `)
-    expect(cfg.sql.codegen?.typescript?.brands).toEqual(['__brand'])
     expect(cfg.sql.codegen?.typescript?.mappings).toEqual({ column: {} })
     expect(cfg.sql.codegen?.typescript?.jsonSchemas.runtime).toBeUndefined()
+  })
+
+  it("refuses the setting of a domain's brands, saying what is in its place", () => {
+    for (const brands of ['[__brand]', '[]'])
+      expect(() =>
+        parseConfigString(`
+          migrations: [{ tool: sql, paths: [schema.sql] }]
+          sql:
+            paths: [queries/*.sql]
+            codegen:
+              typescript:
+                brands: ${brands}
+                queries: {}
+      `),
+      ).toThrow(/sql\.codegen\.typescript\.brands.*a domain is always a type of its own/su)
   })
 
   it.each([

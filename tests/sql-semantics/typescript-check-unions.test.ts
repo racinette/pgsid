@@ -220,7 +220,7 @@ void badMarkNote
 // A domain's CHECKs narrow its alias, and so every value of the domain.
 declare const member: GetMemberRow
 expectType<'gold' | 'silver'>(member.tier)
-type Branded<T> = T & { readonly __brand: 'public.tier' }
+type Branded<T> = pg.Domain<T, 'public.tier'>
 const addMember: AddMemberParams = { id: int4(1), tier: 'gold' as Branded<'gold'> }
 void addMember
 // @ts-expect-error The tier domain admits gold and silver only.

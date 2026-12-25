@@ -355,6 +355,31 @@ describe("a schema's constants of its types", () => {
     expect(constants).not.toContain('evaluator/')
   })
 
+  it("are the constructor of a domain with its own checks' evaluation alone", () => {
+    const index = JSON.stringify('./types/schema/public/types.js')
+    const made = bundled(
+      'one-domain',
+      `import { eventId } from ${index}\nconsole.log(eventId(1n).ok)\n`,
+    )
+    expect(made).toContain('event_id_check')
+    for (const other of ['early_event_id', 'open_state', 'in-progress'])
+      expect(made).not.toContain(other)
+    // A query that is given a value of a domain and gives one back evaluates none of its checks.
+    const queries = readdirSync(join(project, 'runtime/queries/events')).filter((name) =>
+      name.endsWith('.js'),
+    )
+    const [reading] = queries.filter((name) => name === 'GetEvent.js')
+    const read = bundled(
+      'read-domain',
+      `import { getEvent } from './runtime/queries/events/${reading}'\nconsole.log(getEvent)\n`,
+    )
+    expect(read).not.toContain('event_id_check')
+    for (const name of queries)
+      expect(
+        [name, readFileSync(join(project, 'runtime/queries/events', name), 'utf8')].join(' '),
+      ).not.toContain('DomainConstraints')
+  })
+
   it('load of the package the element types they are made of', () => {
     const { runtime } = loaded(join(built, 'pg/element-types/integers.js'))
     expect(runtime.filter((path) => path.startsWith('pg/element-types/'))).toEqual([

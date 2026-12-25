@@ -5,13 +5,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject, rustDeclaration } from '../support/declared-settings.js'
+import { buildProject, rustDeclaration, settingsOf } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf, arraysOf, listedArraysOf } from '../support/typescript-arrays.js'
+import { domainMade } from '../support/typescript-domains.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
 import { goArrays } from '../support/go-arrays.js'
 import { compositesOf } from '../support/typescript-composites.js'
 
@@ -431,7 +433,7 @@ describe('elements of a domain whose chain applies a type modifier', () => {
     expect((await server({ id: '-1', codes: '{ok}' }))?.message).toContain('"a_id"')
   })
 
-  it('reject a query whose parameter holds such an element before sending, in TypeScript', async () => {
+  it('are refused by their constructor or the query before sending, in TypeScript', async () => {
     const { insertCoded } = (await import(
       join(root, 'generated/runtime/coded/InsertCoded.ts')
     )) as {
@@ -447,11 +449,21 @@ describe('elements of a domain whose chain applies a type modifier', () => {
         return Promise.resolve({ rows: [], fields: [] })
       },
     }
+    const types = (await import(join(root, 'generated/schema/public/types.ts'))) as object
+    const settings = settingsOf({ serverEncoding: 'UTF8' })
+    // The refusal of the first of the values, or the values as their domain holds them.
+    const constructed = (name: string, values: readonly string[]) => {
+      const held: string[] = []
+      for (const value of values) {
+        const made = domainMade(types, name, value, settings)
+        if (!made.ok) return made
+        held.push(made.value as string)
+      }
+      return { ok: true as const, value: held }
+    }
+    const long = await server({ id: '1', codes: '{abcd}' })
+    expect(constructed('code', ['abcd'])).toMatchObject({ ok: false, error: long! })
     for (const [params, text] of [
-      [
-        { id: 1, codes: arrayOf(['abcd']), stricts: null },
-        { id: '1', codes: '{abcd}' },
-      ],
       [
         { id: -1, codes: arrayOf(['ok']), stricts: arrayOf(['ok']) },
         { id: '-1', codes: '{ok}', stricts: '{ok}' },
@@ -506,6 +518,14 @@ describe('elements of a domain whose chain applies a type modifier', () => {
         },
         'written',
       )
+      // A parameter of a domain, or an array of one, takes what the domain's constructor made.
+      const codes = constructed('code', params.codes ?? [])
+      const short = constructed('short', params.s === undefined ? [] : [params.s])
+      const refused = [codes, short].find((made) => !made.ok)
+      if (refused) {
+        expect(refused, label).toMatchObject({ ok: false, error: expected! })
+        continue
+      }
       sent = 0
       const result = await insertWritten(
         queryable,
@@ -513,8 +533,8 @@ describe('elements of a domain whose chain applies a type modifier', () => {
           id: params.id,
           vs: params.vs ?? null,
           ns: params.ns?.map((text) => numeric(text)) ?? null,
-          codes: params.codes ?? null,
-          s: params.s ?? null,
+          codes: params.codes ? must(codes as never) : null,
+          s: params.s === undefined ? null : (must(short as never) as string[])[0],
         }),
       )
       if (ok) {

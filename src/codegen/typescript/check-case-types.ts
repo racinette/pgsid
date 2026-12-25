@@ -33,6 +33,16 @@ const integerType = (type: ts.TypeNode): CheckCaseLiteralKind | undefined =>
     ? integerTypes[type.typeName.right.text]
     : undefined
 
+/** The runtime's type of a domain's values, over the type of its base's and its name. */
+export const typescriptDomainClass = 'Domain'
+
+const isDomainType = (type: ts.TypeNode): type is ts.TypeReferenceNode =>
+  ts.isTypeReferenceNode(type) &&
+  ts.isQualifiedName(type.typeName) &&
+  ts.isIdentifier(type.typeName.left) &&
+  type.typeName.left.text === '_PgsidPg' &&
+  type.typeName.right.text === typescriptDomainClass
+
 /**
  * Whether literals of `kind` may stand for values of `type`: only the plain
  * representation a CHECK's literal compares with, or the runtime's integer type
@@ -44,7 +54,7 @@ const narrowable = (type: ts.TypeNode, kind: CheckCaseLiteralKind): boolean => {
       return (
         type.kind === ts.SyntaxKind.StringKeyword ||
         // A domain's name.
-        ts.isTypeReferenceNode(type) ||
+        (ts.isTypeReferenceNode(type) && !isDomainType(type)) ||
         ts.isImportTypeNode(type)
       )
     case 'number':
@@ -85,17 +95,19 @@ export function checkLiteralType(
   literals: OutputCheckCases['literals'][number] | undefined,
 ): ts.TypeNode {
   if (!literals) return type
-  if (labels) return labelsUnion(labels, literals.values)
-  // A branded domain keeps its brand around the narrowed base.
-  if (ts.isIntersectionTypeNode(type)) {
-    const index = type.types.findIndex((member) => narrowable(member, literals.kind))
-    if (index < 0) return type
-    return factory.createIntersectionTypeNode(
-      type.types.map((member, position) =>
-        position === index ? parenthesized(checkLiteralType({ type: member }, literals)) : member,
-      ),
+  // A domain's type is narrowed beneath its mark.
+  if (isDomainType(type)) {
+    const [base, name] = type.typeArguments!
+    return factory.updateTypeReferenceNode(
+      type,
+      type.typeName,
+      factory.createNodeArray([
+        checkLiteralType({ type: base!, ...(labels ? { labels } : {}) }, literals),
+        name!,
+      ]),
     )
   }
+  if (labels) return labelsUnion(labels, literals.values)
   if (!narrowable(type, literals.kind)) return type
   return literalUnion(type, literals.kind, literals.values)
 }
@@ -127,7 +139,7 @@ const caseType = (
       : item.values.length === 0
         ? []
         : labels
-          ? [labelsUnion(labels, item.values)]
+          ? [checkLiteralType({ type, labels }, { kind: 'string', values: item.values })]
           : kind && narrowable(type, kind)
             ? integerType(type)
               ? [literalUnion(type, kind, item.values)]

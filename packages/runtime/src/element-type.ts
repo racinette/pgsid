@@ -57,7 +57,10 @@ export interface OrderedElementType<T, Given = T> extends EqualElementType<T, Gi
 }
 
 /** A type of text, whose elements' encoding and collation their container carries. */
-export interface TextElementType<T extends string = string> extends OrderedElementType<T, string> {
+export interface TextElementType<
+  T extends string = string,
+  Given = string,
+> extends OrderedElementType<T, Given> {
   readonly collated: true
   /** The collation the type's values have where none is given. */
   readonly collation: Collation
@@ -125,6 +128,25 @@ export interface EqualCompositeType<T extends AnyComposite>
 /** The type of a composite each of whose fields' types has PostgreSQL's order too. */
 export interface OrderedCompositeType<T extends AnyComposite>
   extends OrderedElementType<T>, Pick<CompositeType<T>, 'fields'> {}
+
+/** What the type of a domain's values has beside that of its base's: the domain's constructor. */
+interface Constructed<T, Given> {
+  /**
+   * The value the domain holds of what is given for one of the type beneath it, or the server's error refusing it. It throws where a
+   * check that the server meets before a refusal is not decided here.
+   */
+  readonly construct: (value: Given, settings: Settings) => Result<T, SqlError>
+}
+
+/** The type of a domain, whose constructor takes the `Given` of the type beneath every domain it is over. */
+export interface DomainType<T, Given> extends ElementType<T>, Constructed<T, Given> {}
+/** The type of a domain whose values have PostgreSQL's equality. */
+export interface EqualDomainType<T, Given> extends EqualElementType<T>, Constructed<T, Given> {}
+/** The type of a domain whose values have PostgreSQL's order too. */
+export interface OrderedDomainType<T, Given> extends OrderedElementType<T>, Constructed<T, Given> {}
+/** The type of a domain over text. */
+export interface TextDomainType<T extends string, Given = string>
+  extends TextElementType<T, T>, Constructed<T, Given> {}
 
 /** What a container of text carries. */
 export interface CarriedText {

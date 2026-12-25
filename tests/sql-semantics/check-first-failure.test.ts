@@ -82,7 +82,15 @@ sql:
   await writeGoModule(root, 'example.com/pgsid-check-first-failure')
   await writeRustCrate(join(root, 'rust'), 'pgsid-check-first-failure')
   const built = await buildProject({ baseDirectory: root, settings: { clientEncoding: 'UTF8' } })
-  expect(built.state.diagnostics).toEqual([])
+  // The check left to the server is reported.
+  expect(built.state.diagnostics.map(({ diagnostic }) => diagnostic)).toEqual([
+    expect.objectContaining({
+      code: 'unchecked-domain',
+      severity: 'info',
+      message:
+        'Domain public.dyn has no constructor, since its check "dyn_not_user" is left to the server: only the database or the session decides it. A query can make its value by a cast, such as $1::text::public.dyn',
+    }),
+  ])
   db = new PGlite()
   await db.exec(schema)
 }, 600_000)

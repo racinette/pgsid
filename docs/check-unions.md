@@ -45,7 +45,7 @@ type, which a test of a label's text or of its constant tells apart.
   literals only, since the rest of the row is the stored one.
 
 - **Domains**: a domain whose CHECKs, with its base domains', admit only
-  some literals has its alias narrowed to them, brand kept, so every column,
+  some literals has its alias narrowed to them, still its own type, so every column,
   parameter and row of the domain is. A `NOT VALID` domain constraint narrows
   nothing, since stored values may predate it.
 

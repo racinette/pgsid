@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, EnumInfo } from '../../catalog/types.js'
-import { factory, intersectionType, parseType, propertyName, unionType } from './ast.js'
+import { factory, parseType, propertyName, unionType } from './ast.js'
 import { typescriptTypeFromJsonSchema } from './json-schema.js'
 import type { TypescriptJsonSchemaTypes } from './json-schema-types.js'
 import { arrayDimensionsMapping, assertArrayDimensions } from '../shared/array-dimensions.js'
@@ -13,6 +13,7 @@ import {
   typescriptJsonContainer,
   typescriptRangeClass,
 } from './sql/codecs.js'
+import { typescriptDomainClass } from './check-case-types.js'
 import { declaredEnumType, type DeclaredEnums, type LabelsType } from './enum-types.js'
 import { printedTypeName, rangeSupport } from '../shared/range-support.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
@@ -207,70 +208,43 @@ const contextualReference = (
   return named(native)
 }
 
+// The type of a domain's values over that of the values beneath it.
+const markedType = (domain: DomainInfo, base: ts.TypeNode): ts.TypeNode =>
+  factory.createTypeReferenceNode(
+    factory.createQualifiedName(factory.createIdentifier('_PgsidPg'), typescriptDomainClass),
+    [
+      base,
+      factory.createLiteralTypeNode(factory.createStringLiteral(`${domain.schema}.${domain.name}`)),
+    ],
+  )
+
+/**
+ * The type of a domain's values, as its name is declared: over the name of the domain beneath it, or over that
+ * domain's type written out, where the domain's checks narrow the type at the bottom.
+ */
 export function resolveTypescriptDomainBase(
   domain: DomainInfo,
   catalog: CatalogSnapshot,
   config: Config,
   context?: TypescriptTypeContext,
+  writtenOut = context?.nativeModuleSpecifier === undefined,
 ): ResolvedTypescriptType {
-  const nestedDomain = catalog.domains.find((item) => item.oid === domain.baseTypeOid)
-  // The base as the snapshot prints it: qualified for an enum of the deployment's.
-  const printedBase = splitQualifiedName(domain.baseTypeName.replace(/\([^)]*\)$/u, ''))
-  const enumeration = catalog.enums.find(
-    (item) => item.schema === printedBase.schema && item.name === printedBase.name,
-  )
-  const keys = config.sql.codegen?.typescript?.brands ?? ['__brand']
-  const base = nestedDomain
-    ? keys.length === 0
-      ? contextualReference(
-          domainReference(nestedDomain),
-          nestedDomain,
-          undefined,
-          catalog,
-          config,
-          context,
-        )
-      : domainRepresentation(nestedDomain, catalog, config, context)
-    : enumeration
-      ? contextualReference(
-          enumReference(enumeration),
-          undefined,
-          enumeration,
-          catalog,
-          config,
-          context,
-        )
-      : resolveTypescriptPgType(domain.baseTypeName, config, catalog, undefined, context)
-  if (keys.length === 0) return base
-  const brand = factory.createTypeLiteralNode(
-    keys.map((key) =>
-      factory.createPropertySignature(
-        [factory.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
-        factory.createStringLiteral(key),
-        undefined,
-        factory.createLiteralTypeNode(
-          factory.createStringLiteral(`${domain.schema}.${domain.name}`),
-        ),
-      ),
-    ),
-  )
-  return {
-    ...base,
-    type: intersectionType([base.type, brand]),
-    ...(base.labels ? { labels: { ...base.labels, brand } } : {}),
-  }
-}
-// A child domain brands the underlying value: intersecting parent and child brand literals would make it uninhabitable.
-const domainRepresentation = (
-  domain: DomainInfo,
-  catalog: CatalogSnapshot,
-  config: Config,
-  context?: TypescriptTypeContext,
-): ResolvedTypescriptType => {
-  const nested = catalog.domains.find((item) => item.oid === domain.baseTypeOid)
-  return nested
-    ? domainRepresentation(nested, catalog, config, context)
-    : resolveTypescriptPgType(domain.baseTypeName, config, catalog, domain.baseTypeOid, context)
+  const beneath = catalog.domains.find((item) => item.oid === domain.baseTypeOid)
+  const base = !beneath
+    ? resolveTypescriptPgType(domain.baseTypeName, config, catalog, domain.baseTypeOid, context)
+    : writtenOut
+      ? resolveTypescriptDomainBase(beneath, catalog, config, context, true)
+      : beneath.schema === domain.schema
+        ? { type: factory.createTypeReferenceNode(typeName(beneath.name)), imports: [] }
+        : contextualReference(
+            domainReference(beneath),
+            beneath,
+            undefined,
+            catalog,
+            config,
+            context,
+          )
+  return { ...base, type: markedType(domain, base.type) }
 }
 
 const domainReference = (domain: DomainInfo): ResolvedTypescriptType => ({

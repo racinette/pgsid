@@ -1,13 +1,17 @@
 // The types of a container's elements, a constant for each type, which loads nothing of another's.
 export type {
   CompositeType,
+  DomainType,
   ElementType,
   EqualCompositeType,
+  EqualDomainType,
   EqualElementType,
   MultirangeType,
   OrderedCompositeType,
+  OrderedDomainType,
   OrderedElementType,
   RangeType,
+  TextDomainType,
   TextElementType,
   UncheckedMultirangeType,
   UncheckedRangeType,

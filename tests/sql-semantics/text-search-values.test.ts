@@ -16,6 +16,7 @@ import type * as runtimeSettings from '../../packages/runtime/src/settings.js'
 import type { TsqueryNode } from '../../packages/runtime/src/tsquery.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { domainMade } from '../support/typescript-domains.js'
 import { connected } from '../support/connected.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
@@ -1032,10 +1033,16 @@ describe.each([
     await same(10)
     const empty = Object.fromEntries(columns.map((name) => [name, null]))
     const long = must(made.parseTsvector(under(encoding), 'a b c'))
+    // A value of the domain is one its constructor made, and one forced past it is the server's to refuse.
+    const types = (await import(join(root, 'generated/ts/schema/public/types.ts'))) as object
+    expect(domainMade(types, 'doc', long, under(encoding))).toMatchObject({
+      ok: false,
+      error: { constraint: 'short_doc' },
+    })
     for (const [n, change, calls, constraint] of [
       [11, {}, 1, undefined],
       [12, { words: long }, 0, 'few_words'],
-      [13, { doc: long }, 0, 'short_doc'],
+      [13, { doc: long }, 1, 'short_doc'],
       [14, { search: must(made.parseTsquery(under(encoding), 'a&b&c')) }, 0, 'small_search'],
       // Text beyond ASCII on a server the evaluator does not read it for is left to that server.
       [15, { words: vector('é b c') }, utf8 ? 0 : 1, 'few_words'],

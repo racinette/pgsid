@@ -345,7 +345,9 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
     expect(field(query, 'export type QRow', 'rowd')).toBe(
       '"rowd": import("../../ts/public/row-types.js").Date | null;',
     )
-    expect(await read('ts/public/domains.ts')).toContain('export type Dday = _PgsidPg.Date & {')
+    expect(await read('ts/public/domains.ts')).toContain(
+      'export type Dday = _PgsidPg.Domain<_PgsidPg.Date, "public.dday">',
+    )
 
     const goSchema = await read('go/schema/public/schema.go')
     expect(field(goSchema, 'type Bigint struct', 'N')).toMatch(/^N\s+int64\s/u)

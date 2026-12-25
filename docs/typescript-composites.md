@@ -21,9 +21,9 @@ exported beside its other types, under one name that holds them all.
 The constructor of a composite type takes an object of its fields, all of them
 given. It brings each to the form the server stores: text wider than its field's
 limit and a number past its precision are refused, a fraction is rounded to the
-field's scale, and text of a fixed width is padded. A field of a domain is
-checked against the domain's constraints, NOT NULL and those that see a NULL
-included. The refusal is the SQLSTATE and message the server gives, returned as
+field's scale, and text of a fixed width is padded. A field of a domain takes a
+value of it, which the domain's constructor made, and of a NULL there the
+domain's NOT NULL and the checks that see one decide. The refusal is the SQLSTATE and message the server gives, returned as
 a result, and the fields are read in order, each fully before the next.
 
 Where no field can be refused, the constructor returns the value itself. That is

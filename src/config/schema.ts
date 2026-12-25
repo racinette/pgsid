@@ -175,7 +175,6 @@ export const typescriptExpressionsCodegenSchema = z
 
 export const typescriptCodegenSchema = z
   .object({
-    brands: z.array(z.string()).default(['__brand']),
     mappings: mappingsSchema,
     jsonSchemas: typescriptJsonSchemasSchema,
     schema: typescriptSchemaCodegenSchema.optional(),
@@ -283,6 +282,8 @@ const removedChecks =
   'The checks section is removed: generated code states no server or session setting. A connection asks the server for its settings, and validators and expression functions take them as their Settings argument; delete the section, and give a value the server cannot report in the Settings the connection is made with'
 export const removedSettings: Readonly<Record<string, string>> = {
   'sql.codegen.checks': removedChecks,
+  'sql.codegen.typescript.brands':
+    'The brands setting is removed: a domain is always a type of its own, a value of which its constructor makes; delete the setting',
   'sql.codegen.go.nulls': removedGoNulls,
   'sql.codegen.go.jsonSchemas.nulls': removedGoNulls,
 }

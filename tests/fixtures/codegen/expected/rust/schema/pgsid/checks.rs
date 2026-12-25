@@ -38,6 +38,74 @@ pub fn evaluate_check_public_domain_default_event_id_from_public_event_id_event_
     validated_expression_18
 }
 
+pub fn evaluate_check_public_domain_early_event_id_from_public_event_id_event_id_check_h79wv(input_value: Int8Value) -> CheckOutcome {
+    let expression_validity_start_0 = make_bool_value(true);
+    let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
+    let array_value_nullness_2 = int8_is_null(input_value.clone());
+    let array_value_validity_3 = array_value_validity(array_value_nullness_2, true);
+    expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_3);
+    let value_4 = make_int4_value(0);
+    let strict_call_start_6 = make_bool_value(false);
+    let mut strict_call_null_5: CheckOutcome = check_from_bool(strict_call_start_6);
+    let strict_argument_null_7 = int8_is_null(input_value.clone());
+    let strict_argument_state_8 = check_from_bool(strict_argument_null_7);
+    strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_8);
+    let strict_argument_null_9 = int4_is_null(value_4.clone());
+    let strict_argument_state_10 = check_from_bool(strict_argument_null_9);
+    strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_10);
+    let mut strict_call_14: BoolValue = bool_null();
+    if case_guard_takes(strict_call_null_5) == false {
+        let value_11 = sql__pg_catalog__int84gt__p7f5(input_value.clone(), value_4.clone());
+        let array_value_nullness_12 = bool_is_null(value_11.clone());
+        let array_value_validity_13 = array_value_validity(array_value_nullness_12, true);
+        expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_13);
+        strict_call_14 = value_11.clone();
+    };
+    let array_value_nullness_15 = bool_is_null(strict_call_14.clone());
+    let array_value_validity_16 = array_value_validity(array_value_nullness_15, true);
+    expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_16);
+    let scalar_result_17 = check_from_bool(strict_call_14);
+    let mut validated_expression_18: CheckOutcome = scalar_result_17;
+    if case_guard_stops(expression_validity_1.clone()) {
+        validated_expression_18 = array_validity_result(expression_validity_1, validated_expression_18);
+    };
+    validated_expression_18
+}
+
+pub fn evaluate_check_public_domain_early_event_id_early_event_id_check_he95a(input_value: Int8Value) -> CheckOutcome {
+    let expression_validity_start_0 = make_bool_value(true);
+    let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
+    let array_value_nullness_2 = int8_is_null(input_value.clone());
+    let array_value_validity_3 = array_value_validity(array_value_nullness_2, true);
+    expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_3);
+    let value_4 = make_int4_value(1000);
+    let strict_call_start_6 = make_bool_value(false);
+    let mut strict_call_null_5: CheckOutcome = check_from_bool(strict_call_start_6);
+    let strict_argument_null_7 = int8_is_null(input_value.clone());
+    let strict_argument_state_8 = check_from_bool(strict_argument_null_7);
+    strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_8);
+    let strict_argument_null_9 = int4_is_null(value_4.clone());
+    let strict_argument_state_10 = check_from_bool(strict_argument_null_9);
+    strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_10);
+    let mut strict_call_14: BoolValue = bool_null();
+    if case_guard_takes(strict_call_null_5) == false {
+        let value_11 = sql__pg_catalog__int84lt__z0bo(input_value.clone(), value_4.clone());
+        let array_value_nullness_12 = bool_is_null(value_11.clone());
+        let array_value_validity_13 = array_value_validity(array_value_nullness_12, true);
+        expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_13);
+        strict_call_14 = value_11.clone();
+    };
+    let array_value_nullness_15 = bool_is_null(strict_call_14.clone());
+    let array_value_validity_16 = array_value_validity(array_value_nullness_15, true);
+    expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_16);
+    let scalar_result_17 = check_from_bool(strict_call_14);
+    let mut validated_expression_18: CheckOutcome = scalar_result_17;
+    if case_guard_stops(expression_validity_1.clone()) {
+        validated_expression_18 = array_validity_result(expression_validity_1, validated_expression_18);
+    };
+    validated_expression_18
+}
+
 pub fn evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value: Int8Value) -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
     let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
@@ -56,6 +124,40 @@ pub fn evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value: I
     let mut strict_call_14: BoolValue = bool_null();
     if case_guard_takes(strict_call_null_5) == false {
         let value_11 = sql__pg_catalog__int84gt__p7f5(input_value.clone(), value_4.clone());
+        let array_value_nullness_12 = bool_is_null(value_11.clone());
+        let array_value_validity_13 = array_value_validity(array_value_nullness_12, true);
+        expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_13);
+        strict_call_14 = value_11.clone();
+    };
+    let array_value_nullness_15 = bool_is_null(strict_call_14.clone());
+    let array_value_validity_16 = array_value_validity(array_value_nullness_15, true);
+    expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_16);
+    let scalar_result_17 = check_from_bool(strict_call_14);
+    let mut validated_expression_18: CheckOutcome = scalar_result_17;
+    if case_guard_stops(expression_validity_1.clone()) {
+        validated_expression_18 = array_validity_result(expression_validity_1, validated_expression_18);
+    };
+    validated_expression_18
+}
+
+pub fn evaluate_check_public_domain_open_state_open_state_check_h2ndl(input_value: EnumValue) -> CheckOutcome {
+    let expression_validity_start_0 = make_bool_value(true);
+    let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
+    let array_value_nullness_2 = enum_is_null(input_value.clone());
+    let array_value_validity_3 = array_value_validity(array_value_nullness_2, true);
+    expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_3);
+    let value_4 = make_enum_value(2);
+    let strict_call_start_6 = make_bool_value(false);
+    let mut strict_call_null_5: CheckOutcome = check_from_bool(strict_call_start_6);
+    let strict_argument_null_7 = enum_is_null(input_value.clone());
+    let strict_argument_state_8 = check_from_bool(strict_argument_null_7);
+    strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_8);
+    let strict_argument_null_9 = enum_is_null(value_4.clone());
+    let strict_argument_state_10 = check_from_bool(strict_argument_null_9);
+    strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_10);
+    let mut strict_call_14: BoolValue = bool_null();
+    if case_guard_takes(strict_call_null_5) == false {
+        let value_11 = sql__pg_catalog__enum_ne__tph2(input_value.clone(), value_4.clone());
         let array_value_nullness_12 = bool_is_null(value_11.clone());
         let array_value_validity_13 = array_value_validity(array_value_nullness_12, true);
         expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_13);

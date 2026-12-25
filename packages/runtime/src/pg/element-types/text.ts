@@ -13,7 +13,7 @@ import { textVc4r } from '../../evaluator/pg_catalog/character_text.js'
 import { bpcharcmpB8vl, bttextcmpPuxw } from '../../evaluator/pg_catalog/text_order.js'
 import { bpchar2uas, varchar2rhn } from '../../evaluator/pg_catalog/text_width.js'
 import type { Result, SqlError } from '../../queryable.js'
-import type { Settings } from '../../settings.js'
+import type { ServerEncoding, Settings } from '../../settings.js'
 import { collationPart } from '../../text-arguments.js'
 import { undecidedEncoding } from '../../server-encoding.js'
 import { collationC, collationDefault, type Collation } from '../collation.js'
@@ -138,3 +138,18 @@ export const varcharModifier: Modifier<string> = /* @__PURE__ */ widthModifier(
 )
 /** The same of a bpchar, which it pads with spaces. */
 export const bpcharModifier: Modifier<string> = /* @__PURE__ */ widthModifier('bpchar', bpchar2uas)
+
+/**
+ * What the server makes of a value read as a name: it cuts one longer than its limit on an identifier's bytes. Every
+ * server encoding holds ASCII alike, so a value of it is read without one.
+ */
+export const nameModifier: Modifier<string> = (value, _typeMod, settings) =>
+  plainResult(
+    name(
+      // eslint-disable-next-line no-control-regex
+      settings.serverEncoding === undefined && /^[\0-\x7f]*$/u.test(value)
+        ? { ...settings, serverEncoding: { value: 'UTF8' } as ServerEncoding }
+        : settings,
+      value,
+    ),
+  )

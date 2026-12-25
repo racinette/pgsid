@@ -1,6 +1,12 @@
 import { join, resolve } from 'node:path'
 import ts from 'typescript'
-import type { CatalogSnapshot, ColumnInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
+import type {
+  CatalogSnapshot,
+  ColumnInfo,
+  DomainInfo,
+  TableInfo,
+  ViewInfo,
+} from '../../catalog/types.js'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
@@ -35,6 +41,12 @@ import {
   renderTypescriptElementTypes,
   rowTypesName,
 } from './element-types.js'
+import {
+  uncheckedDomainMessage,
+  unlistedDomainChecks,
+  type RenderedDomainChecks,
+} from '../shared/domain-constructors.js'
+import { domainChain } from '../shared/type-operators.js'
 import { uncheckedRangeMessage, uncheckedRangeTypes } from '../shared/range-support.js'
 import { renderTypescriptZodSchemas } from './zod.js'
 import { shareSchemaCheckHelpers } from './schema-check-helpers.js'
@@ -64,6 +76,7 @@ export interface TypescriptSchemaDiagnostic {
     | 'invalid-type-mapping'
     | 'check-before-trigger'
     | 'unchecked-range-type'
+    | 'unchecked-domain'
   severity: 'error' | 'warning' | 'info'
   message: string
 }
@@ -235,15 +248,22 @@ export function renderTypescriptSchemaArtifacts(
     schemaChecks.set(schema, checks)
     return checks
   }
-  // The checked domains of a schema, by whether their checks take settings.
-  const checkedDomains = (schema: string): ReadonlyMap<string, boolean> =>
-    new Map(
-      (checksOf(schema).evaluated ?? []).flatMap((item) =>
-        item.kind === 'domain' && item.schema === schema
-          ? [[item.name, item.settings.length > 0] as const]
-          : [],
-      ),
+  // What each domain's checks are, as the module of its schema evaluates them.
+  const renderedChecks = new Map<DomainInfo, RenderedDomainChecks>()
+  const domainChecks = (domain: DomainInfo): RenderedDomainChecks => {
+    const own = (checksOf(domain.schema).evaluated ?? []).find(
+      (item) =>
+        item.kind === 'domain' && item.schema === domain.schema && item.name === domain.name,
     )
+    const checks = renderedChecks.get(domain) ??
+      own ?? {
+        translated: 0,
+        untranslated: unlistedDomainChecks(domainChain(domain, catalog)),
+        settings: [],
+      }
+    renderedChecks.set(domain, checks)
+    return checks
+  }
   // The module of a type another module of the schema names.
   const nativeModuleOf =
     (schema: string): NonNullable<TypescriptTypeContext['nativeModuleSpecifier']> =>
@@ -280,15 +300,20 @@ export function renderTypescriptSchemaArtifacts(
       const domainImports: TypeImport[] = []
       const domainReferences = new Map<string, Set<string>>()
       const domainDeclarations = domains.sort(byName).map((item) => {
-        const resolved = resolveTypescriptDomainBase(item, catalog, config, {
-          nativeModuleSpecifier: nativeModuleOf(schema),
-        })
+        const literals = options.domains?.[`${item.schema}.${item.name}`]
+        const resolved = resolveTypescriptDomainBase(
+          item,
+          catalog,
+          config,
+          { nativeModuleSpecifier: nativeModuleOf(schema) },
+          !!literals,
+        )
         collectTypeDependencies(schema, [resolved], domainImports, domainReferences, 'domain')
         return factory.createTypeAliasDeclaration(
           [exportModifier],
           typeName(item.name),
           undefined,
-          checkLiteralType(resolved, options.domains?.[`${item.schema}.${item.name}`]),
+          checkLiteralType(resolved, literals),
         )
       })
       const domainFile = printFile([
@@ -298,6 +323,13 @@ export function renderTypescriptSchemaArtifacts(
       ])
       const checksModule = checksModuleOf(schema)
       const checks = checksOf(schema)
+      for (const domain of domains)
+        for (const check of domainChecks(domain).untranslated)
+          diagnostics.push({
+            code: 'unchecked-domain',
+            severity: 'info',
+            message: uncheckedDomainMessage(domain, catalog, check),
+          })
       if (checks.checks) checkModules.push({ path: checksModule, content: checks.checks })
       if (checks.rustParts) checkParts.push(checks.rustParts)
       const zodFile = config.sql.codegen?.typescript?.schema?.zod
@@ -332,7 +364,7 @@ export function renderTypescriptSchemaArtifacts(
             native,
             elementNames,
             (other, otherRows) => nativeModuleOf(schema)(other, otherRows ? 'row' : 'composite'),
-            checkedDomains,
+            domainChecks,
           ),
         )
       const rowTypesFile = elementTypesModule(true)

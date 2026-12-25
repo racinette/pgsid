@@ -11,6 +11,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { domainMade } from '../support/typescript-domains.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The relation a table CHECK violation names, in every target, against the server's: a row written
@@ -484,6 +485,7 @@ it("rejects a TypeScript query's row with the server's relation, or sends it", a
     }
   }
   const text = fromPglite(db)
+  const tinyTypes = (await import(join(root, 'generated/schema/other/types.ts'))) as object
   for (const item of cases) {
     const run = (
       (await import(join(root, `generated/runtime/rows/${item.statement}.ts`))) as Record<
@@ -510,8 +512,16 @@ it("rejects a TypeScript query's row with the server's relation, or sends it", a
     expect(compared(result.ok ? 'accepted' : message(result.error)), caseName(item)).toBe(
       compared(server.get(item)),
     )
+    // The domain's constructor refuses a value of its own, and one forced past it is the server's to refuse.
+    const refusedValue = server.get(item)!.startsWith('value for domain other.tiny')
+    if (refusedValue)
+      expect(
+        message((domainMade(tinyTypes, 'tiny', item.params['x'], {}) as { error?: object }).error),
+      ).toBe(server.get(item))
     // A row the validation rejects never reaches the server.
-    expect(calls, caseName(item)).toBe(server.get(item) === 'accepted' || item.sent ? 1 : 0)
+    expect(calls, caseName(item)).toBe(
+      server.get(item) === 'accepted' || item.sent || refusedValue ? 1 : 0,
+    )
   }
 })
 

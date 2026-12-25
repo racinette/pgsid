@@ -356,7 +356,7 @@ func (p *jsonNullScanPlan) Scan(src []byte, target any) error {
 }
 func RegisterTypes(ctx context.Context, conn *pgx.Conn) error {
 	RegisterNulls(conn.TypeMap())
-	return registerTypesInOrder(ctx, conn, []string{"\"billing\".\"event_id\"", "\"billing\".\"event_metadata\"", "\"billing\".\"event_state\"", "\"billing\".\"events\"", "\"billing.extra\".\"event_id\"", "\"billing.extra\".\"events\"", "\"billing_extra\".\"event_id\"", "\"billing_extra\".\"events\"", "\"public\".\"accounts\"", "\"public\".\"default_event_id\"", "\"public\".\"event_details\"", "\"public\".\"event_id\"", "\"public\".\"event_metadata\"", "\"public\".\"event_state\"", "\"public\".\"event_totals\"", "\"public\".\"events\"", "\"public\".\"labels\""})
+	return registerTypesInOrder(ctx, conn, []string{"\"billing\".\"event_id\"", "\"billing\".\"event_metadata\"", "\"billing\".\"event_state\"", "\"billing\".\"events\"", "\"billing.extra\".\"event_id\"", "\"billing.extra\".\"events\"", "\"billing_extra\".\"event_id\"", "\"billing_extra\".\"events\"", "\"public\".\"accounts\"", "\"public\".\"default_event_id\"", "\"public\".\"early_event_id\"", "\"public\".\"event_details\"", "\"public\".\"event_id\"", "\"public\".\"event_metadata\"", "\"public\".\"event_state\"", "\"public\".\"event_totals\"", "\"public\".\"events\"", "\"public\".\"labels\"", "\"public\".\"open_state\""})
 }
 
 type DBTX = pgsid.DBTX

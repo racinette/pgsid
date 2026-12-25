@@ -5,7 +5,7 @@ import type { GetAccessRow } from './generated/typescript/types/queries/arrays/G
 import type { GetChoiceRow } from './generated/typescript/types/queries/arrays/GetChoice.js'
 import type { InsertFromCteParams } from './generated/typescript/types/queries/arrays/InsertFromCte.js'
 import type { UserId } from './generated/typescript/types/schema/public/domains.js'
-import { userIdType } from './generated/typescript/types/schema/public/types.js'
+import { userId, userIdType } from './generated/typescript/types/schema/public/types.js'
 import * as pg from '@pgsid/runtime/pg'
 
 declare function expectType<T>(value: T): void
@@ -38,7 +38,10 @@ expectType<Flexible | null>(input.flexible)
 const frozen: readonly (readonly number[])[] = Object.freeze([Object.freeze([1])])
 const accepted: InsertFromCteParams['matrix'] = pg.must(pg.array(pg.int4Type, frozen))
 void accepted
-const owners: GetArraysRow['owners'] = pg.must(pg.array(userIdType, [[1, null]]))
+const owner: UserId = pg.must(userId(1))
+const owners: GetArraysRow['owners'] = pg.must(pg.array(userIdType, [[owner, null]]))
+// @ts-expect-error An element of a domain is one its constructor made.
+pg.array(userIdType, [1])
 void owners
 
 // Several declared dimension counts are told apart by the count.

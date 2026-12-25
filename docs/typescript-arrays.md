@@ -38,8 +38,9 @@ composites and ranges. A type of an extension is named by its SQL name, and its
 elements are the texts the server reads.
 
 The element type checks each element as the type's own constructor does: a
-number out of range and a value a domain's constraint refuses are the SQLSTATE and
-message the server gives, returned as a result. An
+number out of range is refused with the SQLSTATE and message the server gives,
+returned as a result. The elements of a domain are values its constructor made,
+and only a NULL is held against its constraints here. An
 array of a native type takes plain numbers, not typed values. Lists of one depth
 whose lengths differ are refused as the server refuses them, and so is an array
 past the server's limits on dimensions and size.

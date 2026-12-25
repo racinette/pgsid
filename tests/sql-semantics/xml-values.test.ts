@@ -16,6 +16,7 @@ import type * as runtimeSettings from '../../packages/runtime/src/settings.js'
 import type * as runtimeCodec from '../../packages/runtime/src/xml-codec.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { domainMade } from '../support/typescript-domains.js'
 import { connected } from '../support/connected.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
@@ -1355,10 +1356,16 @@ describe.each([
     }
     const marked = (failure: unknown): [object, number, unknown][] =>
       encoding === 'UTF8' ? [[{ page: content(markedText) }, 1, marks ? null : failure]] : []
+    // A value of the domain is one its constructor made, which refuses what is no document. One forced past it is
+    // the server's to refuse, where the row's own check is evaluated before it is sent.
+    const types = (await import(join(root, 'generated/ts/schema/public/types.ts'))) as object
+    const paged = (text: string) => domainMade(types, 'page', content(text), connection.settings)
+    expect(paged('a<b/>')).toMatchObject({ ok: false, error: { constraint: 'whole_page' } })
+    expect(paged('<a/>')).toMatchObject({ ok: true })
     await outcomes(40, [
       [{}, 1, null],
       [{ body: document('<note/>') }, 0, 'no_note'],
-      [{ page: content('a<b/>') }, 0, 'whole_page'],
+      [{ page: content('a<b/>') }, 1, 'whole_page'],
       [{ body: parts }, 1, null],
       [{ page: content(libraryText) }, 1, taken ? null : 'whole_page'],
       ...marked('whole_page'),
@@ -1369,7 +1376,8 @@ describe.each([
       const refusal = (parameter?: string) => [parameter, '2200M', 'invalid XML document']
       await outcomes(50, [
         [{ body: parts }, 0, refusal('body')],
-        [{ page: parts }, 0, refusal('page')],
+        // A value of the domain is read by the server alone.
+        [{ page: parts }, 1, refusal()],
         [{ box: boxed(parts) }, 1, refusal()],
         [{ body: content(libraryText) }, 1, taken ? null : refusal()],
         [{ page: content(libraryText) }, 1, taken ? null : refusal()],

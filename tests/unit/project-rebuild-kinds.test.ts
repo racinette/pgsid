@@ -412,7 +412,6 @@ const settings: Change[] = [
   setting(['sql', 'analysis', 'nullability', 'materializedViews', 'overrides'], {
     'public.item_sizes': 'conservative',
   }),
-  setting([...typescript, 'brands'], ['__kind']),
   setting([...typescript, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),
   setting([...typescript, 'jsonSchemas', 'types'], 'ts/schemas'),
   setting([...typescript, 'jsonSchemas', 'runtime'], {

@@ -14,8 +14,14 @@ export type PublicEventsCheckInput = {
 export type PublicDefaultEventIdCheckInput = {
     value?: domains.DefaultEventId | null;
 };
+export type PublicEarlyEventIdCheckInput = {
+    value?: domains.EarlyEventId | null;
+};
 export type PublicEventIdCheckInput = {
     value?: domains.EventId | null;
+};
+export type PublicOpenStateCheckInput = {
+    value?: domains.OpenState | null;
 };
 function evaluatePublicEventsChecksFilled(settings: _CheckSettings, row: PublicEventsCheckInput, filled: readonly string[]): CheckEvaluations {
     return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { relation: "events" }), [
@@ -68,6 +74,29 @@ export function evaluatePublicDefaultEventIdDomainChecks(settings: _CheckSetting
 export function validatePublicDefaultEventIdDomainChecks(settings: _CheckSettings, row: PublicDefaultEventIdCheckInput): CheckValidationResult {
     return _pgsidCheck.checkFirstFailure(evaluatePublicDefaultEventIdDomainConstraints(settings, row));
 }
+export function evaluatePublicEarlyEventIdDomainConstraints(settings: _CheckSettings, row: PublicEarlyEventIdCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { domain: _checkSettings.messageName(settings, "early_event_id", "\"early_event_id\"") }), [["value", null]], _pgsidCheck.checkEvaluations([
+        _pgsidCheck.checkNotNull(row, "public.early_event_id", "NOT NULL", "value", _checkSettings.messageName(settings, "domain early_event_id does not allow null values", "domain \"early_event_id\" does not allow null values"), false),
+        _pgsidCheck.checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => {
+            const read0 = _pgsidCheck.checkRustRead(row, "value", _pgsidCheck.checkRustInt8(row, "value"));
+            if (read0 instanceof _pgsidCheck.CheckReadFault)
+                return read0;
+            return _checkRust.evaluateCheckPublicDomainEarlyEventIdFromPublicEventIdEventIdCheckH79wv(read0);
+        }),
+        _pgsidCheck.checkRustEvaluate("public.early_event_id", "early_event_id_check", row, ["value"], () => {
+            const read0 = _pgsidCheck.checkRustRead(row, "value", _pgsidCheck.checkRustInt8(row, "value"));
+            if (read0 instanceof _pgsidCheck.CheckReadFault)
+                return read0;
+            return _checkRust.evaluateCheckPublicDomainEarlyEventIdEarlyEventIdCheckHe95a(read0);
+        })
+    ], { domain: _checkSettings.messageName(settings, "early_event_id", "\"early_event_id\"") }));
+}
+export function evaluatePublicEarlyEventIdDomainChecks(settings: _CheckSettings, row: PublicEarlyEventIdCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkChecksAlone(evaluatePublicEarlyEventIdDomainConstraints(settings, row));
+}
+export function validatePublicEarlyEventIdDomainChecks(settings: _CheckSettings, row: PublicEarlyEventIdCheckInput): CheckValidationResult {
+    return _pgsidCheck.checkFirstFailure(evaluatePublicEarlyEventIdDomainConstraints(settings, row));
+}
 export function evaluatePublicEventIdDomainConstraints(settings: _CheckSettings, row: PublicEventIdCheckInput): CheckEvaluations {
     return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { domain: _checkSettings.messageName(settings, "event_id", "\"event_id\"") }), [["value", null]], _pgsidCheck.checkEvaluations([
         _pgsidCheck.checkNotNull(row, "public.event_id", "NOT NULL", "value", _checkSettings.messageName(settings, "domain event_id does not allow null values", "domain \"event_id\" does not allow null values"), false),
@@ -84,4 +113,20 @@ export function evaluatePublicEventIdDomainChecks(settings: _CheckSettings, row:
 }
 export function validatePublicEventIdDomainChecks(settings: _CheckSettings, row: PublicEventIdCheckInput): CheckValidationResult {
     return _pgsidCheck.checkFirstFailure(evaluatePublicEventIdDomainConstraints(settings, row));
+}
+export function evaluatePublicOpenStateDomainConstraints(settings: _CheckSettings, row: PublicOpenStateCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { domain: _checkSettings.messageName(settings, "open_state", "\"open_state\"") }), [["value", null]], _pgsidCheck.checkEvaluations([
+        _pgsidCheck.checkRustEvaluate("public.open_state", "open_state_check", row, ["value"], () => {
+            const read0 = _pgsidCheck.checkRustRead(row, "value", _pgsidCheck.checkRustEnum(row, "value", _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings), ["ready", "in-progress", "done"]));
+            if (read0 instanceof _pgsidCheck.CheckReadFault)
+                return read0;
+            return _checkRust.evaluateCheckPublicDomainOpenStateOpenStateCheckH2ndl(read0);
+        })
+    ], { domain: _checkSettings.messageName(settings, "open_state", "\"open_state\"") }));
+}
+export function evaluatePublicOpenStateDomainChecks(settings: _CheckSettings, row: PublicOpenStateCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkChecksAlone(evaluatePublicOpenStateDomainConstraints(settings, row));
+}
+export function validatePublicOpenStateDomainChecks(settings: _CheckSettings, row: PublicOpenStateCheckInput): CheckValidationResult {
+    return _pgsidCheck.checkFirstFailure(evaluatePublicOpenStateDomainConstraints(settings, row));
 }

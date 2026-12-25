@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import { domainMade } from '../support/typescript-domains.js'
 import { buildProject } from '../support/declared-settings.js'
 import { goElements } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -142,7 +143,14 @@ sql:
   )
   await writeGoModule(root, 'example.com/pgsid-check-validators')
   const built = await buildProject({ baseDirectory: root })
-  expect(built.state.diagnostics).toEqual([])
+  // The check left to the server is reported.
+  expect(built.state.diagnostics.map(({ diagnostic }) => diagnostic)).toEqual([
+    expect.objectContaining({
+      code: 'unchecked-domain',
+      severity: 'info',
+      message: `Domain public.code has no constructor, since its check "code_words" is left to the server: the evaluator does not support what it calls or reads. A query can make its value by a cast, such as $1::character varying::public.code, which cuts the value to the domain's length`,
+    }),
+  ])
   checks = evaluating(await import(join(root, 'generated/schema/public/checks.ts'))) as Checks
   db = new PGlite()
   await db.exec(schema)
@@ -379,7 +387,7 @@ describe('generated CHECK validators', () => {
     expect(strictestDiagnostics([join(root, 'usage.ts')])).toEqual([])
   }, 120_000)
 
-  it("reject a domain parameter's failing check before the query is sent", async () => {
+  it("refuse a domain parameter's failing check where its value is made, and a row's before it is sent", async () => {
     const module = (await import(join(root, 'generated/runtime/ledger/InsertLedger.ts'))) as {
       insertLedger(
         db: unknown,
@@ -399,7 +407,9 @@ describe('generated CHECK validators', () => {
     }
     // The message names the column's domain, though a base domain declares the check, as the
     // project's search path shows it.
-    const local = await rejected({ id: 1, amount: 0, label: 'x', divisor: 1 })
+    const types = (await import(join(root, 'generated/schema/public/types.ts'))) as object
+    const refused = domainMade(types, 'negative', 0, {})
+    const local = refused.ok ? null : refused.error
     expect(local).toMatchObject({
       code: '23514',
       constraint: 'z_nonzero',
@@ -435,7 +445,7 @@ describe('generated CHECK validators', () => {
     expect(calls).toBe(0)
   })
 
-  it('reject a failing domain parameter no table CHECK reads, one of a table without CHECKs, and one of a quoted name', async () => {
+  it('refuse a failing value of a domain no table CHECK reads, one of a table without CHECKs, and one of a quoted name', async () => {
     type Run = (
       db: unknown,
       params: Record<string, unknown>,
@@ -460,13 +470,20 @@ describe('generated CHECK validators', () => {
       const result = await run(queryable, params)
       return result.ok ? null : result.error
     }
-    expect(await rejected(insertTiny, { id: 1, tiny: 10 })).toMatchObject({
+    // Each parameter takes what its domain's constructor made, which refuses the value.
+    const own = (await import(join(root, 'generated/schema/public/types.ts'))) as object
+    const other = (await import(join(root, 'generated/schema/other/types.ts'))) as object
+    const refusal = (module: object, name: string, value: unknown) => {
+      const made = domainMade(module, name, value, {})
+      return made.ok ? null : made.error
+    }
+    expect(refusal(other, 'tiny', 10)).toMatchObject({
       code: '23514',
       constraint: 'tiny_bound',
       message: 'value for domain other.tiny violates check constraint "tiny_bound"',
     })
     expect(await server({ id: 1, tiny: 10 })).toEqual({ code: '23514', constraint: 'tiny_bound' })
-    expect(await rejected(insertTally, { count: 0, note: 'x' })).toMatchObject({
+    expect(refusal(own, 'negative', 0)).toMatchObject({
       code: '23514',
       constraint: 'z_nonzero',
       message: 'value for domain negative violates check constraint "z_nonzero"',
@@ -475,7 +492,7 @@ describe('generated CHECK validators', () => {
       code: '23514',
       constraint: 'z_nonzero',
     })
-    expect(await rejected(insertOdd, { o: 0 })).toMatchObject({
+    expect(refusal(own, 'oddDom', 0)).toMatchObject({
       code: '23514',
       constraint: 'odd_positive',
       message: 'value for domain "Odd Dom" violates check constraint "odd_positive"',
@@ -492,6 +509,11 @@ describe('generated CHECK validators', () => {
     expect(await rejected(insertTally, { count: -3, note: 'x' })).toBeNull()
     expect(await rejected(insertOdd, { o: 5 })).toBeNull()
     expect(calls).toBe(3)
+    // One forced past the constructor is sent, for the server to refuse.
+    expect(await rejected(insertTiny, { id: 1, tiny: 10 })).toBeNull()
+    expect(await rejected(insertTally, { count: 0, note: 'x' })).toBeNull()
+    expect(await rejected(insertOdd, { o: 0 })).toBeNull()
+    expect(calls).toBe(6)
   })
 })
 

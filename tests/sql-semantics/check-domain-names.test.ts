@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../support/declared-settings.js'
+import { buildProject, settingsOf } from '../support/declared-settings.js'
+import { domainMade } from '../support/typescript-domains.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -296,14 +297,27 @@ sql:
         return Promise.resolve({ rows: [], fields: [] })
       },
     }
-    const prevalidated: Record<string, string | undefined> = {}
-    // The query's parameters, each failing its domain.
-    for (const [name, params] of [
-      ['level', { c: 0, d: null }],
-      ['int4', { c: null, d: 0 }],
-    ] as const)
-      prevalidated[name] = (await insertItem(queryable, params)).error?.message
-    expect([calls, prevalidated]).toEqual([0, { level: server['level'], int4: server['int4'] }])
+    // The query's parameters are values of their domains, whose constructors refuse what fails them. One forced
+    // past its constructor is the server's to refuse.
+    const settings = settingsOf({ serverEncoding: 'UTF8' })
+    const constructed: Record<string, string | undefined> = {}
+    for (const [name, schema, value] of [
+      ['publicCode', 'public', 'long'],
+      ['appCode', 'app', 'long'],
+      ['level', 'app', 0],
+      ['int4', 'public', 0],
+    ] as const) {
+      const types = (await import(join(project, `generated/schema/${schema}/types.ts`))) as object
+      const made = domainMade(types, name.endsWith('Code') ? 'code' : name, value, settings)
+      constructed[name] = made.ok ? undefined : made.error.message
+    }
+    expect({ ...constructed, element: server['element'] }).toEqual(server)
+    for (const params of [
+      { c: 0, d: null },
+      { c: null, d: 0 },
+    ])
+      expect(await insertItem(queryable, params)).toMatchObject({ ok: true })
+    expect(calls).toBe(2)
 
     for (const schema of ['public', 'app'] as const)
       await writeFile(
@@ -479,20 +493,35 @@ sql:
     expect([
       calls,
       {
-        level: (await insertItem(queryable, { c: 0, d: null })).error?.message,
-        int4: (await insertItem(queryable, { c: null, d: 0 })).error?.message,
         reqNull: (await insertBag(queryable, { req: null, items: null })).error?.message,
-        bagElement: (await insertBag(queryable, { req: 'ok', items: arrayOf([0]) })).error?.message,
       },
-    ]).toEqual([
-      0,
-      {
-        level: server['level'],
-        int4: server['int4'],
-        reqNull: server['reqNull'],
-        bagElement: server['bagElement'],
-      },
-    ])
+    ]).toEqual([0, { reqNull: server['reqNull'] }])
+    // A present value is one its domain's constructor made, which names the domain as the settings it takes say.
+    const settings = settingsOf({ serverEncoding: 'UTF8', quoteAllIdentifiers: true })
+    const constructed: Record<string, string | undefined> = {}
+    for (const [name, schema, value] of [
+      ['publicCode', 'public', 'long'],
+      ['appCode', 'app', 'long'],
+      ['level', 'app', 0],
+      ['int4', 'public', 0],
+    ] as const) {
+      const types = (await import(join(project, `generated/schema/${schema}/types.ts`))) as object
+      const made = domainMade(types, name.endsWith('Code') ? 'code' : name, value, settings)
+      constructed[name] = made.ok ? undefined : made.error.message
+    }
+    expect(constructed).toEqual({
+      publicCode: server['publicCode'],
+      appCode: server['appCode'],
+      // A constructor of a domain whose checks read no setting takes none, and writes the names unquoted.
+      level: server['level']!.replace('"app"."level"', 'app.level'),
+      int4: server['int4']!.replace('"public"."int4"', 'public.int4'),
+    })
+    // One forced past its constructor is the server's to refuse, in an array too.
+    expect(await insertItem(queryable, { c: 0, d: 0 })).toMatchObject({ ok: true })
+    expect(await insertBag(queryable, { req: 'ok', items: arrayOf([0]) })).toMatchObject({
+      ok: true,
+    })
+    expect(calls).toBe(2)
 
     for (const schemaName of ['public', 'app'] as const)
       await writeFile(

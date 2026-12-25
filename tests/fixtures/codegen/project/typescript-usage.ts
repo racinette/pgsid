@@ -19,7 +19,12 @@ import * as pg from '@pgsid/runtime/pg'
 import type { GetEventTypesRow } from './generated/typescript/types/queries/events/GetEventTypes.js'
 import type { GetBillingEventRow } from './generated/typescript/types/queries/events/GetBillingEvent.js'
 import type { Events as BillingEvents } from './generated/typescript/types/schema/billing/tables.js'
-import { eventState, eventStateType } from './generated/typescript/types/schema/public/types.js'
+import {
+  openState,
+  earlyEventId,
+  eventState,
+  eventStateType,
+} from './generated/typescript/types/schema/public/types.js'
 import type { PublicEventIdCheckInput } from './generated/typescript/types/schema/public/checks.js'
 
 declare function expectType<T>(value: T): void
@@ -67,12 +72,18 @@ void list
 type IsNever = [DefaultEventId] extends [never] ? true : false
 const inhabitable: IsNever = false
 void inhabitable
-// @ts-expect-error Different domains have distinct brands.
-const wrongBrand: EventId = types.default_id
-void wrongBrand
-// @ts-expect-error Unbranded scalars cannot be assigned to domain values.
-const unbranded: EventId = 1n
-void unbranded
+// A domain over another is one of it, and not the other way.
+const beneath: EventId | null = types.default_id
+// @ts-expect-error A domain is not one of a domain over it.
+const over: DefaultEventId = beneath!
+void over
+// @ts-expect-error Plain scalars cannot be assigned to domain values.
+const plain: EventId = 1n
+void plain
+const early: DefaultEventId = pg.must(earlyEventId(beneath!))
+void early
+const open: EventState = pg.must(openState({}, eventState.ready))
+void open
 
 // A zod schema takes the labels of the enum its field's type names, not of one sharing its name.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false

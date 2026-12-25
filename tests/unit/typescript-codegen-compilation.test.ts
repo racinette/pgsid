@@ -294,9 +294,9 @@ describe('generated TypeScript project', () => {
       import type {Document} from './jsonschemas/Document.js';
       import * as pg from '@pgsid/runtime/pg';
       declare const row: GetEventRow;
-      // A domain over int8 is the runtime's int8 value with the domain's brand.
-      export const id: pg.Int8 & {readonly __brand: 'public.event_id'} = row.id;
-      export const child: (pg.Int8 & {readonly __brand: 'public.child_id'}) | null = row.child;
+      // A domain over int8 is the runtime's int8 value with the domain's mark.
+      export const id: pg.Domain<pg.Int8, 'public.event_id'> = row.id;
+      export const child: pg.Domain<pg.Domain<pg.Int8, 'public.event_id'>, 'public.child_id'> | null = row.child;
       export const state: 'ready' | 'done' = row.state;
       export const numbers: GetEventRow['numbers'] = pg.must(pg.array(pg.int4Type, [1, null]));
       // @ts-expect-error An array is made by its constructor, not a list.
@@ -312,8 +312,9 @@ describe('generated TypeScript project', () => {
       export const invalidId: GetEventRow['id'] = 1n;
       // @ts-expect-error Enum values remain constrained in query-only output.
       export const invalidState: GetEventRow['state'] = 'missing';
-      // @ts-expect-error Nested domain types remain distinct.
-      export const parent: GetEventRow['id'] = row.child;
+      export const parent: GetEventRow['id'] | null = row.child;
+      // @ts-expect-error A domain is not one of a domain over it.
+      export const nested: NonNullable<GetEventRow['child']> = row.id;
       // @ts-expect-error Deep recursive schema values remain constrained.
       export const invalidPayload: Document = {id: 1, next: {id: 2, next: {id: 'bad'}}};
     `,

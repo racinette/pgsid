@@ -10,6 +10,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { domainMade } from '../support/typescript-domains.js'
 import { goArrays } from '../support/go-arrays.js'
 import { compositesOf, type CompositeMaker } from '../support/typescript-composites.js'
 
@@ -430,7 +431,7 @@ describe('domain values inside arrays and records', () => {
     )
   })
 
-  it("reject a domain parameter before sending, with the server's message", async () => {
+  it("refuse a value of a domain a parameter takes, with the server's message", async () => {
     const { insertCoded } = (await import(
       join(root, 'generated/runtime/coded/InsertCoded.ts')
     )) as {
@@ -450,11 +451,14 @@ describe('domain values inside arrays and records', () => {
     expect(expected?.message).toBe(
       'value for domain "Other S".code violates check constraint "code_positive"',
     )
-    expect(await insertCoded(queryable, { id: 1, code: 0 })).toMatchObject({
+    const types = (await import(join(root, 'generated/schema/Other%20S/types.ts'))) as object
+    expect(domainMade(types, 'code', 0, {})).toMatchObject({
       ok: false,
       error: { code: expected!.code, message: expected!.message },
     })
-    expect(sent).toBe(0)
+    // One forced past the constructor is the server's to refuse.
+    expect(await insertCoded(queryable, { id: 1, code: 0 })).toMatchObject({ ok: true })
+    expect(sent).toBe(1)
   })
 
   it('fail as the server does in Go, with its message', async () => {

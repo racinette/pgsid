@@ -46,6 +46,19 @@ func (EventId) Array_element() pgsid.ElementType {
 	}})
 }
 
+type OpenState EventState
+
+func (OpenState) Array_element() pgsid.ElementType {
+	return pgsid.DomainElement(func(value OpenState) EventState {
+		return EventState(value)
+	}, func(base EventState) OpenState {
+		return OpenState(base)
+	}, pgsid.DomainParts[OpenState]{Name: "open_state", Refuse: func(settings pgsid.Settings, value pgsid.Null[OpenState]) error {
+		evaluations, err := EvaluatePublicOpenStateDomainConstraints(settings, PublicOpenStateCheckInput{Value: pgsid.CheckValueOfNull(value)})
+		return pgsid.DomainRefusal(pgsid.CheckMessageName(settings, "open_state", "\"open_state\""), evaluations, err)
+	}})
+}
+
 type DefaultEventId EventId
 
 func (DefaultEventId) Array_element() pgsid.ElementType {
@@ -56,6 +69,19 @@ func (DefaultEventId) Array_element() pgsid.ElementType {
 	}, pgsid.DomainParts[DefaultEventId]{Name: "default_event_id", Refuse: func(settings pgsid.Settings, value pgsid.Null[DefaultEventId]) error {
 		evaluations, err := EvaluatePublicDefaultEventIdDomainConstraints(settings, PublicDefaultEventIdCheckInput{Value: pgsid.CheckValueOfNull(value)})
 		return pgsid.DomainRefusal(pgsid.CheckMessageName(settings, "default_event_id", "\"default_event_id\""), evaluations, err)
+	}})
+}
+
+type EarlyEventId DefaultEventId
+
+func (EarlyEventId) Array_element() pgsid.ElementType {
+	return pgsid.DomainElement(func(value EarlyEventId) DefaultEventId {
+		return DefaultEventId(value)
+	}, func(base DefaultEventId) EarlyEventId {
+		return EarlyEventId(base)
+	}, pgsid.DomainParts[EarlyEventId]{Name: "early_event_id", Refuse: func(settings pgsid.Settings, value pgsid.Null[EarlyEventId]) error {
+		evaluations, err := EvaluatePublicEarlyEventIdDomainConstraints(settings, PublicEarlyEventIdCheckInput{Value: pgsid.CheckValueOfNull(value)})
+		return pgsid.DomainRefusal(pgsid.CheckMessageName(settings, "early_event_id", "\"early_event_id\""), evaluations, err)
 	}})
 }
 

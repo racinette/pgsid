@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite'
 import type * as pgTypes from '../../packages/runtime/src/pg/index.js'
 import type { Settings } from '../../packages/runtime/src/settings.js'
 import type { Result, SqlError } from '../../packages/runtime/src/queryable.js'
+import { domainMade } from '../support/typescript-domains.js'
 import { buildProject, settingsOf } from '../support/declared-settings.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -113,11 +114,14 @@ const span = (lower: string, upper: string): unknown =>
   pg.must((app['span'] as unknown as typeof pg.numrange)(number(lower), number(upper)))
 const spans = (...ranges: readonly unknown[]): unknown =>
   (app['spanMultirange'] as unknown as typeof pg.nummultirange)(ranges as never)
-const pair = (fields: object) =>
-  (app['pair'] as unknown as (settings: Settings, fields: object) => Result<unknown, SqlError>)(
-    settings,
-    fields,
-  )
+// A field of a domain is refused where it is made.
+const pair = (fields: { readonly n: number | null; readonly [field: string]: unknown }) => {
+  const digit = fields.n === null ? undefined : domainMade(app, 'digit', fields.n, settings)
+  if (digit && !digit.ok) return digit
+  return (
+    app['pair'] as unknown as (settings: Settings, fields: object) => Result<unknown, SqlError>
+  )(settings, fields)
+}
 const rows = () => ({
   levels: array(app['levelType']!, [level('high'), null, level('a "b"')]),
   digits: array(app['digitType']!, [1, 9]),
@@ -180,12 +184,17 @@ describe("the constants of a project's types", () => {
     ] as const) {
       const parse = (value: unknown) =>
         (app['parseLevel'] as unknown as (value: unknown) => unknown)(value)
+      // An element of a domain is refused where it is made, and a NULL by the array.
+      const elements = () => {
+        const present = (list as readonly unknown[]).filter((element) => element !== null)
+        return (
+          present
+            .map((element) => domainMade(app, type, element, settings))
+            .find((element) => !element.ok) ?? array(app[`${type}Type`]!, list)
+        )
+      }
       const made = (
-        type === 'pair'
-          ? pair(list[0])
-          : type === 'level'
-            ? parse(list[0])
-            : array(app[`${type}Type`]!, list)
+        type === 'pair' ? pair(list[0]) : type === 'level' ? parse(list[0]) : elements()
       ) as {
         ok: boolean
         error: SqlError
@@ -241,7 +250,7 @@ import * as app from './generated/schema/public/index.js'
 declare const settings: Settings
 type Thing = app.Things['select']
 const levels: Thing['levels'] = pg.must(pg.array(settings, app.levelType, [app.level.low, null]))
-const digits: Thing['digits'] = pg.must(pg.array(settings, app.digitType, [1]))
+const digits: Thing['digits'] = pg.must(pg.array(settings, app.digitType, [pg.must(app.digit(1))]))
 const pairs: Thing['pairs'] = pg.must(pg.array(settings, app.pairType, []))
 const spans: Thing['spans'] = pg.must(pg.array(settings, app.spanType, [app.spanEmpty]))
 const multi: Thing['multi'] = pg.must(pg.array(settings, app.spanMultirangeType, [app.spanMultirange([])]))
@@ -251,6 +260,8 @@ const read: app.SpanMultirange = pg.must(app.parseSpanMultirange('{[1,2)}'))
 pg.array(settings, app.levelType, [app.oddName.x])
 // @ts-expect-error a label's text
 pg.array(settings, app.levelType, ['low'])
+// @ts-expect-error a number its constructor did not make a digit of
+pg.array(settings, app.digitType, [1])
 // @ts-expect-error an array of integers is none of a domain over them
 const wrong: Thing['digits'] = pg.must(pg.array(pg.int4Type, [1]))
 // @ts-expect-error a range type over the same subtype is another

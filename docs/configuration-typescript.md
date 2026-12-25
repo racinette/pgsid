@@ -57,15 +57,6 @@ Type: object. Optional.
 
 Present, even empty, generates TypeScript. Example: `typescript: {}`.
 
-### `sql.codegen.typescript.brands`
-
-Type: list of property names. Default: `[__brand]`.
-
-A domain's type is its base type intersected with one read-only property per
-name, valued with the domain's qualified name, so values of different domains
-do not mix. `[]` makes a domain a plain alias of its base. Example:
-`brands: [__brand]` gives `bigint & { readonly "__brand": "public.user_id" }`.
-
 ### `sql.codegen.typescript.mappings`
 
 Type: object. Optional.

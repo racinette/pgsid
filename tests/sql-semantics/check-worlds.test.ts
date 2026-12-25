@@ -1051,10 +1051,13 @@ describe('world CHECK INSERT parity', () => {
     const renderSchema = (id: string) => {
       const target = targets.find((item) => item.id === id)! as CodegenTarget<GoEvaluatorUse>
       const rendered = target.renderSchema!(input)
-      // Triggers of tables without cases are the only thing to warn of.
+      // Triggers of tables without cases are the only thing to warn of, beside what is left to the server.
       expect(
         rendered.diagnostics.filter(
-          (item) => !['check-before-trigger', 'unchecked-range-type'].includes(item.code),
+          (item) =>
+            !['check-before-trigger', 'unchecked-range-type', 'unchecked-domain'].includes(
+              item.code,
+            ),
         ),
       ).toEqual([])
       return { target, rendered }

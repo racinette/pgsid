@@ -1,0 +1,96 @@
+# TypeScript domains
+
+A value of a domain is a value of the type beneath it, marked at compile time
+with the domain's name. At run time nothing stands for the mark. The value is
+usable wherever one of its base is, and no base value, and no value of a domain
+beside it, passes for one of the domain. A domain over another has the marks of
+both, so its values are values of the domain beneath too, and not the other way.
+Two domains of one name in two schemas are two types.
+
+## Making a value
+
+Each domain has a constructor, exported by its schema's generated module under
+the domain's name. It takes what an array of the type beneath every domain it is
+over takes for an element: a plain number or bigint for a domain over a number
+type, a string for one over text, the value of any other type, such as a frozen
+array or a label. A value of a domain in between is accepted as one of that
+type, and its checks run again.
+
+The constructor does what the server does when it reads a parameter of the
+domain. It reads the value as the type beneath first, so a number out of range is
+refused as the server refuses its text. Then it applies the type modifier, so a numeric is rounded to its scale
+and a text past its length is refused, and the checks see the value as the
+modifier leaves it. The checks of the domain at the bottom come first and each
+domain's own are in the order of their names. The first that is false or raises
+refuses the value, with the SQLSTATE and message the server gives, which name
+the domain being made. The value returned is the one that was checked.
+
+What a constructor returns and takes follows from the domain:
+
+- One whose domain is over a number that not every plain number is, or has a
+  type modifier that can refuse or a check evaluated here, returns a result. Any
+  other returns the value itself, also where the domain is NOT NULL, since what it takes is present.
+- One whose modifier or checks read a setting takes the settings first. Where
+  a setting it needs is not among them, or the evaluator does not answer for the
+  value given, it throws, naming the check and what it waits on. A message
+  written without settings has the domain's name unquoted. Of several checks the
+  one the server meets first decides: a refusal before what is not decided is
+  returned, and one after it is not reached.
+
+NULL is no value of a domain, and no constructor takes it.
+
+## Leaving a value to the server
+
+A value of a domain has passed its checks, here or on the server. Where a check
+is not decided here, the query has the server decide it by a cast from the type
+beneath the domain:
+
+```sql
+INSERT INTO contacts (email) VALUES ($1::text::app.email);
+```
+
+The parameter is then a text, which nothing here checks against the domain. An
+array of the domain is made of an array of the type beneath, and a row takes a
+cast in its field. The cast is an explicit one, so the server cuts a text too
+long for the domain's length where a parameter of the domain refuses it.
+
+A check that generation has no translation of, such as one that calls a
+function written in PL/pgSQL, is reported as code is generated, with the reason
+and the cast. Its domain has no constructor, and its values come from the server
+alone.
+
+## Queries
+
+A query's parameter of a domain takes a value of it, and does not check it
+again: the constructor did, or the server sent it. The same holds for a value
+within an array, a range or a composite. A NULL is checked as the statement is
+sent, by the domain's NOT NULL and by the checks that see one. A result's column
+of the domain has the domain's type, and reading it evaluates no check.
+
+A parameter whose type is not the domain's is checked with the row it is written
+to, or by the server alone. A statement casting the parameter to text and
+writing it to a column of the domain takes a string, and the server answers for
+it. A document a JSON Schema types, and a parameter the column's own checks
+narrow to plain literals, meet the domain's constraints before they are sent.
+
+Where the project generates no schema module there are no constructors. Each
+query's module then writes the domain's type out, and checks a value given for
+it against the domain.
+
+An expression evaluated here checks its parameter of a domain before it answers,
+as the server does when it reads one, and gives no value where a check fails or
+is not decided.
+
+## Containers and comparing
+
+The domain's element type is exported beside its constructor and is what the
+functions that make an array of the domain take. Text read as an array of the
+domain passes every element through the modifier and the checks.
+
+Values are compared, ordered and keyed as the type beneath the domain does it,
+under the collation the domain declares where it has one.
+
+## Names
+
+A constructor whose name another of the schema's exports has, or that is a word
+of the language, gets a trailing underscore.

@@ -136,6 +136,108 @@ impl DefaultEventId {
     }
 }
 
+/// The domain public.early_event_id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EarlyEventId(pub DefaultEventId);
+
+impl<'a> postgres_types::FromSql<'a> for EarlyEventId {
+    fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EarlyEventId, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+        ::core::result::Result::Ok(EarlyEventId(<DefaultEventId as postgres_types::FromSql<'a>>::from_sql(::pgsid::domain_base(ty), raw)?))
+    }
+
+    fn accepts(ty: &postgres_types::Type) -> bool {
+        (ty.name() == "early_event_id" && ty.schema() == "public") || <DefaultEventId as postgres_types::FromSql<'a>>::accepts(::pgsid::domain_base(ty))
+    }
+}
+
+impl postgres_types::ToSql for EarlyEventId {
+    fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+        <DefaultEventId as postgres_types::ToSql>::to_sql(&self.0, ::pgsid::domain_base(ty), out)
+    }
+
+    fn accepts(ty: &postgres_types::Type) -> bool {
+        (ty.name() == "early_event_id" && ty.schema() == "public") || <DefaultEventId as postgres_types::ToSql>::accepts(::pgsid::domain_base(ty))
+    }
+
+    fn encode_format(&self, ty: &postgres_types::Type) -> postgres_types::Format {
+        <DefaultEventId as postgres_types::ToSql>::encode_format(&self.0, ::pgsid::domain_base(ty))
+    }
+
+    fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+        if !<Self as postgres_types::ToSql>::accepts(ty) {
+            return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
+        };
+        postgres_types::ToSql::to_sql(self, ty, out)
+    }
+}
+
+impl ::pgsid::element::Declared for EarlyEventId {
+    type Base = DefaultEventId;
+
+    fn base(&self) -> ::std::borrow::Cow<'_, DefaultEventId> {
+        ::std::borrow::Cow::Borrowed(&self.0)
+    }
+
+    fn from_base(_settings: &::pgsid::Settings, base: DefaultEventId, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        ::core::result::Result::Ok(Self(base))
+    }
+
+    fn domain_name(settings: &::pgsid::Settings) -> &'static str {
+        ::pgsid::setting_arguments::message_name(settings, "early_event_id", "\"early_event_id\"")
+    }
+
+    fn refused(&self, settings: &::pgsid::Settings) -> ::core::option::Option<::pgsid::SqlError> {
+        ::pgsid::element::domain_refusal(::pgsid::setting_arguments::message_name(settings, "early_event_id", "\"early_event_id\""), Self::check_constraints(settings, ::pgsid::CheckValue::Value(self)))
+    }
+
+    fn null_refused(settings: &::pgsid::Settings) -> ::core::option::Option<::pgsid::SqlError> {
+        ::pgsid::element::domain_refusal(::pgsid::setting_arguments::message_name(settings, "early_event_id", "\"early_event_id\""), Self::check_constraints(settings, ::pgsid::CheckValue::Null))
+    }
+}
+
+impl EarlyEventId {
+    pub(crate) fn decide_checks(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
+        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.early_event_id", "NOT NULL", "value", ::pgsid::setting_arguments::message_name(settings, "domain early_event_id does not allow null values", "domain \"early_event_id\" does not allow null values"), &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
+            let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| ::pgsid::wrap::int8(&value.0.0.0));
+            let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
+                ::pgsid::evaluator::checkruntime::Int8Value::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
+                ::pgsid::evaluator::checkruntime::Int8Value::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
+                ::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
+                _ => ::core::option::Option::None,
+            })];
+            super::pgsid::checks::decide(&reads, "", ::std::vec::Vec::new, move || super::pgsid::checks::evaluate_check_public_domain_early_event_id_from_public_event_id_event_id_check_h79wv(input_value))
+        }), super::pgsid::checks::evaluation("public.early_event_id", "early_event_id_check", {
+            let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| ::pgsid::wrap::int8(&value.0.0.0));
+            let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
+                ::pgsid::evaluator::checkruntime::Int8Value::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
+                ::pgsid::evaluator::checkruntime::Int8Value::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
+                ::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
+                _ => ::core::option::Option::None,
+            })];
+            super::pgsid::checks::decide(&reads, "", ::std::vec::Vec::new, move || super::pgsid::checks::evaluate_check_public_domain_early_event_id_early_event_id_check_he95a(input_value))
+        })])
+    }
+
+    pub(crate) fn check_constraints(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::reported(Self::decide_checks(settings, value))
+    }
+
+    /// Evaluates the CHECKs of public.early_event_id on a value, which may be NULL or omitted.
+    pub fn check_value(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::checks_alone(Self::check_constraints(settings, value))
+    }
+
+    /// Evaluates the CHECKs of public.early_event_id on the value.
+    pub fn evaluate_checks(&self, settings: &::pgsid::Settings) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        Self::check_value(settings, ::pgsid::CheckValue::Value(self))
+    }
+
+    /// The first CHECK of the domain the value fails, as the server would report it.
+    pub fn validate_checks(&self, settings: &::pgsid::Settings) -> ::core::result::Result<(), ::pgsid::CheckError> {
+        ::pgsid::validate_domain_checks(::pgsid::setting_arguments::message_name(settings, "early_event_id", "\"early_event_id\""), self.evaluate_checks(settings))
+    }
+}
+
 /// The domain public.event_id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventId(pub i64);
@@ -226,6 +328,99 @@ impl EventId {
     /// The first CHECK of the domain the value fails, as the server would report it.
     pub fn validate_checks(&self, settings: &::pgsid::Settings) -> ::core::result::Result<(), ::pgsid::CheckError> {
         ::pgsid::validate_domain_checks(::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), self.evaluate_checks(settings))
+    }
+}
+
+/// The domain public.open_state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenState(pub EventState);
+
+impl<'a> postgres_types::FromSql<'a> for OpenState {
+    fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<OpenState, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+        ::core::result::Result::Ok(OpenState(<EventState as postgres_types::FromSql<'a>>::from_sql(::pgsid::domain_base(ty), raw)?))
+    }
+
+    fn accepts(ty: &postgres_types::Type) -> bool {
+        (ty.name() == "open_state" && ty.schema() == "public") || <EventState as postgres_types::FromSql<'a>>::accepts(::pgsid::domain_base(ty))
+    }
+}
+
+impl postgres_types::ToSql for OpenState {
+    fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+        <EventState as postgres_types::ToSql>::to_sql(&self.0, ::pgsid::domain_base(ty), out)
+    }
+
+    fn accepts(ty: &postgres_types::Type) -> bool {
+        (ty.name() == "open_state" && ty.schema() == "public") || <EventState as postgres_types::ToSql>::accepts(::pgsid::domain_base(ty))
+    }
+
+    fn encode_format(&self, ty: &postgres_types::Type) -> postgres_types::Format {
+        <EventState as postgres_types::ToSql>::encode_format(&self.0, ::pgsid::domain_base(ty))
+    }
+
+    fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+        if !<Self as postgres_types::ToSql>::accepts(ty) {
+            return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
+        };
+        postgres_types::ToSql::to_sql(self, ty, out)
+    }
+}
+
+impl ::pgsid::element::Declared for OpenState {
+    type Base = EventState;
+
+    fn base(&self) -> ::std::borrow::Cow<'_, EventState> {
+        ::std::borrow::Cow::Borrowed(&self.0)
+    }
+
+    fn from_base(_settings: &::pgsid::Settings, base: EventState, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        ::core::result::Result::Ok(Self(base))
+    }
+
+    fn domain_name(settings: &::pgsid::Settings) -> &'static str {
+        ::pgsid::setting_arguments::message_name(settings, "open_state", "\"open_state\"")
+    }
+
+    fn refused(&self, settings: &::pgsid::Settings) -> ::core::option::Option<::pgsid::SqlError> {
+        ::pgsid::element::domain_refusal(::pgsid::setting_arguments::message_name(settings, "open_state", "\"open_state\""), Self::check_constraints(settings, ::pgsid::CheckValue::Value(self)))
+    }
+
+    fn null_refused(settings: &::pgsid::Settings) -> ::core::option::Option<::pgsid::SqlError> {
+        ::pgsid::element::domain_refusal(::pgsid::setting_arguments::message_name(settings, "open_state", "\"open_state\""), Self::check_constraints(settings, ::pgsid::CheckValue::Null))
+    }
+}
+
+impl OpenState {
+    pub(crate) fn decide_checks(_settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
+        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::evaluation("public.open_state", "open_state_check", {
+            let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::EnumValue::Unknown, ::pgsid::evaluator::checkruntime::EnumValue::Null, |value| ::pgsid::wrap::enumeration::<EventState>(&value.0));
+            let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
+                ::pgsid::evaluator::checkruntime::EnumValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
+                ::pgsid::evaluator::checkruntime::EnumValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
+                ::pgsid::evaluator::checkruntime::EnumValue::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
+                _ => ::core::option::Option::None,
+            })];
+            super::pgsid::checks::decide(&reads, "", ::std::vec::Vec::new, move || super::pgsid::checks::evaluate_check_public_domain_open_state_open_state_check_h2ndl(input_value))
+        })])
+    }
+
+    pub(crate) fn check_constraints(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::reported(Self::decide_checks(settings, value))
+    }
+
+    /// Evaluates the CHECKs of public.open_state on a value, which may be NULL or omitted.
+    pub fn check_value(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::checks_alone(Self::check_constraints(settings, value))
+    }
+
+    /// Evaluates the CHECKs of public.open_state on the value.
+    pub fn evaluate_checks(&self, settings: &::pgsid::Settings) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        Self::check_value(settings, ::pgsid::CheckValue::Value(self))
+    }
+
+    /// The first CHECK of the domain the value fails, as the server would report it.
+    pub fn validate_checks(&self, settings: &::pgsid::Settings) -> ::core::result::Result<(), ::pgsid::CheckError> {
+        ::pgsid::validate_domain_checks(::pgsid::setting_arguments::message_name(settings, "open_state", "\"open_state\""), self.evaluate_checks(settings))
     }
 }
 

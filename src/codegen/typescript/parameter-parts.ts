@@ -2,12 +2,8 @@ import ts from 'typescript'
 import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
 import type { DescribedType } from '../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../postgres/builtins/inventory.js'
-import {
-  domainMessageName,
-  hasRuntimePlanning,
-  plannedFirst,
-  serverCheckGroups,
-} from '../shared/check-inputs.js'
+import { domainMessageName } from '../shared/check-inputs.js'
+import { domainNull, domainPlanningMayFail } from '../shared/domain-constructors.js'
 import { parameterInputReading, type TypescriptCodec } from './sql/codecs.js'
 import type { TypescriptSettingReaders } from './setting-parameter.js'
 import { typeName } from './type-mapping.js'
@@ -123,6 +119,9 @@ export function typescriptParameterParts(
   settings: TypescriptSettingReaders,
   // A function of the checks, as the module reaches it.
   checkFunction: (name: string) => ts.Expression = (name) => factory.createIdentifier(name),
+  // Whether the parts of a domain are values of it, which its constructor or the server made: those
+  // are read as values of its base, and only a NULL given for the whole meets the domain.
+  constructed = false,
 ): TypescriptParameterParts | null {
   const described = new Map(types.map((type) => [type.oid, type]))
   if (oid === undefined || !described.has(oid)) return null
@@ -130,29 +129,6 @@ export function typescriptParameterParts(
   const domains = new Map<number, DomainInfo>()
   const readers = new Set<string>()
   const other = () => kindObject('other')
-
-  // Whether the server may fail setting a domain's checks up, which it does before reading a
-  // value of the domain: planning a check fails, or a check is not one the evaluator plans.
-  const setupMayFail = (domain: DomainInfo, chain: readonly DomainInfo[]): boolean => {
-    const declared = chain.reduce((count, layer) => count + layer.checks.length, 0)
-    if (!declared) return false
-    const groups = serverCheckGroups(
-      [],
-      catalog.domains,
-      [domain],
-      catalog.enums,
-      catalog.rangeTypes,
-      catalog.compositeTypeGraph,
-      {},
-      catalog.functions,
-      catalog.tables,
-    )
-    const checks = groups.flatMap((group) => group.checks)
-    return (
-      checks.length !== declared ||
-      checks.some((check) => plannedFirst(check.plan) || hasRuntimePlanning(check.plan))
-    )
-  }
 
   // A domain's checks under the connection's settings.
   const domainChecks = (name: string): ts.Expression => {
@@ -251,17 +227,22 @@ export function typescriptParameterParts(
         const checked = chain.some((layer) => layer.checks.length > 0)
         if (!notNull && !checked) return value
         const top = chain[0]!
-        if (setupMayFail(top, chain)) return kindObject('unread')
+        // The server sets the domain's checks up before it reads a value of it.
+        if (domainPlanningMayFail(top, catalog)) return kindObject('unread')
+        const refusesNull = constructed
+          ? typeOid === oid && domainNull(top, catalog) === 'refuses'
+          : notNull
+        if (constructed && !refusesNull) return value
         const extra: ts.PropertyAssignment[] = [
           property('owner', factory.createStringLiteral(`${top.schema}.${top.name}`)),
           property(
             'printed',
             settings.messageName(domainMessageName(top), domainMessageName(top, true)),
           ),
-          property('notNull', notNull ? factory.createTrue() : factory.createFalse()),
+          property('notNull', refusesNull ? factory.createTrue() : factory.createFalse()),
           property('base', value),
         ]
-        if (checked) {
+        if (checked && !constructed) {
           domains.set(top.oid, top)
           const item = factory.createIdentifier('value')
           extra.push(
