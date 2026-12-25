@@ -17,10 +17,7 @@ export type Events = helpers.TableTypes<{
     "states": _PgsidPg.PgArray<import("./enums.js").EventState, 1> | null;
     "payload": _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventPayload>;
     "audit": _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventAudit> | null;
-    "metadata": {
-        readonly "source": string | null;
-        readonly "confidence": _PgsidPg.Numeric | null;
-    } | null;
+    "metadata": import("./types.js").EventMetadata | null;
     "note": string | null;
     "created_at": _PgsidPg.Timestamptz;
 }, {
@@ -31,10 +28,7 @@ export type Events = helpers.TableTypes<{
     "states"?: _PgsidPg.PgArray<import("./enums.js").EventState, 1> | null;
     "payload": _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventPayload>;
     "audit"?: _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventAudit> | null;
-    "metadata"?: {
-        readonly "source": string | null;
-        readonly "confidence": _PgsidPg.Numeric | null;
-    } | null;
+    "metadata"?: import("./types.js").EventMetadata | null;
     "note"?: string | null;
     "created_at"?: _PgsidPg.Timestamptz;
 }, {
@@ -45,10 +39,7 @@ export type Events = helpers.TableTypes<{
     "states"?: _PgsidPg.PgArray<import("./enums.js").EventState, 1> | null;
     "payload"?: _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventPayload>;
     "audit"?: _PgsidPg.Jsonb<import("../../jsonschemas/index.js").EventAudit> | null;
-    "metadata"?: {
-        readonly "source": string | null;
-        readonly "confidence": _PgsidPg.Numeric | null;
-    } | null;
+    "metadata"?: import("./types.js").EventMetadata | null;
     "note"?: string | null;
     "created_at"?: _PgsidPg.Timestamptz;
 }>;

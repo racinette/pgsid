@@ -5,6 +5,7 @@ import {
   arrayText,
   arrayTextCarried,
   emptyParts,
+  identical,
   PgArray,
   quotedElement,
   type ArrayDimension,
@@ -462,6 +463,8 @@ export const arrayKey = <T, Given>(
   )
 }
 
+const unmodified = { ok: true, value: null } as const
+
 // An array has the operators its elements have.
 interface ArrayTypeConstructor {
   <T, Given>(
@@ -488,22 +491,45 @@ export const arrayType: ArrayTypeConstructor = (
 ): OrderedElementType<any> => {
   // The operators are read of a type that has them, as the result's type says.
   const type = given as OrderedElementType<unknown>
+  // An array type's modifier is its elements'.
+  const { modify } = type
+  const modified =
+    modify &&
+    ((
+      value: PgArray<unknown, DimensionCount>,
+      settings: Settings,
+    ): Result<PgArray<unknown, DimensionCount>, SqlError> => {
+      const text = arrayTextCarried(value)
+      const under = text?.encoding ? { ...settings, serverEncoding: text.encoding } : settings
+      const { dimensions, elements } = arrayParts(value)
+      const held: unknown[] = []
+      for (const item of elements) {
+        const element = item === null ? unmodified : modify(item, under)
+        if (!element.ok) return element
+        held.push(element.value)
+      }
+      return elements.every((item, index) => identical(item, held[index]))
+        ? { ok: true, value }
+        : { ok: true, value: arrayOfParts(codecOf(type), { dimensions, elements: held }, text) }
+    })
   const made: OrderedElementType<PgArray<unknown, DimensionCount>> = {
     type: type.type + '[]',
     identity: type.identity + '[]',
     family: 41,
     // An array type has the delimiter of its elements' type.
     delimiter: type.delimiter,
-    session: type.session,
-    check: (value) => {
+    // Whether the word NULL in its text is a NULL element turns on a setting.
+    session: true,
+    check: (value, settings) => {
       if (
         !(value instanceof PgArray) ||
         (value.dimensionCount !== 0 && !dimensions.includes(value.dimensionCount))
       )
         throw new TypeError('An element of ' + type.type + '[][] is an array of ' + type.type)
-      return { ok: true, value }
+      return modified ? modified(value, settings) : { ok: true, value }
     },
     parse: (text, settings) => parseArray(settings, type, text),
+    modify: modified,
     wrap: (value) => arrayElementFromArray(wrapped(type, value)),
     equals: (left, right) => arrayEquals(type, left, right),
     key: (value) => arrayKey(type, value),

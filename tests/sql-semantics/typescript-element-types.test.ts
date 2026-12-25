@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import type * as pgTypes from '../../packages/runtime/src/pg/index.js'
-import type { SqlError } from '../../packages/runtime/src/queryable.js'
+import type { Settings } from '../../packages/runtime/src/settings.js'
+import type { Result, SqlError } from '../../packages/runtime/src/queryable.js'
 import { buildProject, settingsOf } from '../support/declared-settings.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -110,6 +111,11 @@ const span = (lower: string, upper: string): unknown =>
   pg.must((app['span'] as unknown as typeof pg.numrange)(number(lower), number(upper)))
 const spans = (...ranges: readonly unknown[]): unknown =>
   (app['spanMultirange'] as unknown as typeof pg.nummultirange)(ranges as never)
+const pair = (fields: object) =>
+  (app['pair'] as unknown as (settings: Settings, fields: object) => Result<unknown, SqlError>)(
+    settings,
+    fields,
+  )
 const rows = () => ({
   levels: array(app['levelType']!, ['high', null, 'a "b"']),
   digits: array(app['digitType']!, [1, 9]),
@@ -117,8 +123,8 @@ const rows = () => ({
   labels: array(app['labelType']!, ['NULL', 'é', 'a,b']),
   corners: array(app['cornerType']!, [box(1), null, box(2)]),
   pairs: array(app['pairType']!, [
-    { n: 3, 'a word': 'a (b), "c"', at: day() },
-    { n: 4, 'a word': null, at: null },
+    pg.must(pair({ n: 3, 'a word': 'a (b), "c"', at: day() })),
+    pg.must(pair({ n: 4, 'a word': null, at: null })),
     null,
   ]),
   spans: array(app['spanType']!, [span('1.5', '3'), app['spanEmpty']!, null]),
@@ -165,10 +171,14 @@ describe("the constants of a project's types", () => {
       ['digit', [10], '{10}'],
       ['digit', [1, null], '{1,NULL}'],
       ['label', ['a', ''], '{a,""}'],
+      // A composite is refused where it is made.
       ['pair', [{ n: 11, 'a word': null, at: null }], '{"(11,,)"}'],
       ['pair', [{ n: null, 'a word': null, at: null }], '{"(,,)"}'],
     ] as const) {
-      const made = array(app[`${type}Type`]!, list) as { ok: boolean; error: SqlError }
+      const made = (type === 'pair' ? pair(list[0]) : array(app[`${type}Type`]!, list)) as {
+        ok: boolean
+        error: SqlError
+      }
       const refused = await db.query(`SELECT $1::${type}[]`, [text]).then(
         () => 'taken',
         // The server names no constraint where a domain holds no NULL, whose checks call it NOT NULL.

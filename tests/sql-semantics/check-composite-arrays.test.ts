@@ -28,6 +28,7 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { arrayOf, listedArraysOf } from '../support/typescript-arrays.js'
+import { compositeOf, compositesOf } from '../support/typescript-composites.js'
 
 const outcome = (value: boolean | null): Outcome => ({
   kind: value === null ? 'Null' : value ? 'True' : 'False',
@@ -462,16 +463,18 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
     })
     const module = await import(pathToFileURL(join(root, 'js/checks.js')).href),
       generated = evaluating(module),
+      fields = ['n', 'phase', 'label'],
+      leaves = compositesOf({ 'public.leaf': fields }),
       evaluate = (row: unknown) =>
         Object.fromEntries(
           (
-            generated.evaluatePublicBundlesChecks(listedArraysOf(row)) as {
+            generated.evaluatePublicBundlesChecks(listedArraysOf(row, [], leaves)) as {
               constraint: string
               result: CheckResult
             }[]
           ).map((c) => [c.constraint, c.result]),
         )
-    // Public records are objects of their fields, the enum field its label.
+    // The enum field is its label.
     const publicGood = [{ n: 2, phase: 'z', label: 'hi' }]
     const expected = {
       first_score: { ok: true, value: true },
@@ -485,7 +488,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
     for (const [a, text] of [
       [publicGood, '{"(2,z,hi)"}'],
       [[{ n: 1, phase: 'a', label: 'hi' }], '{"(1,a,hi)"}'],
-      [[{ n: 2 }, null, { label: 'x' }, {}], '{"(2,,)",NULL,"(,,x)","(,,)"}'],
+      [[{ n: 2 }, null, { label: 'x' }, { n: null }], '{"(2,,)",NULL,"(,,x)","(,,)"}'],
       // A field outside its integer type fails as the server's input does.
       [[{ n: 40000, phase: 'z', label: 'hi' }], '{"(40000,z,hi)"}'],
     ] as const)
@@ -557,7 +560,10 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
       { n: 2, phase: 'z', label: '\ud800' },
     ])
       expect(
-        module.evaluatePublicBundlesChecks({ a: arrayOf([leaf]), bypass: false }),
+        module.evaluatePublicBundlesChecks({
+          a: arrayOf([compositeOf('public.leaf', fields, leaf)]),
+          bypass: false,
+        }),
         JSON.stringify(leaf),
       ).toEqual(malformedInput('a'))
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused,

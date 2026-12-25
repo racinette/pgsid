@@ -1,4 +1,5 @@
 import type { ArrayElementCodec } from './array.js'
+import type { AnyComposite } from './composite.js'
 import type { ArrayElement } from './evaluator/checkruntime/values.js'
 import type { Collation } from './pg/collation.js'
 import type { Result, SqlError } from './queryable.js'
@@ -20,11 +21,21 @@ export interface ElementType<T, Given = T> extends Omit<ArrayElementCodec, 'read
   readonly check: (value: Given, settings: Settings) => Result<T, SqlError>
   /** The element of a text, read as the type's own reader reads it. */
   readonly parse: (text: string, settings: Settings) => Result<T, SqlError>
+  /**
+   * The element an attribute's type modifier makes of one of the type, or the server's error refusing it: of a
+   * type under a modifier, and of an array of one.
+   */
+  readonly modify?: Modify<T> | undefined
   /** The server's error refusing a NULL element, where the type is a domain that has one. */
   readonly checkNull?: (settings: Settings) => SqlError | undefined
   // The element's type, which tells the types of two elements apart at compile time.
   readonly element?: T
 }
+
+/** What a type modifier makes of a value, where a parameter is read. */
+export type Modify<T> = (value: T, settings: Settings) => Result<T, SqlError>
+/** The same of a modifier as the catalog has it. */
+export type Modifier<T> = (value: T, typeMod: number, settings: Settings) => Result<T, SqlError>
 
 /** The type of elements that have PostgreSQL's equality. */
 export interface EqualElementType<T, Given = T> extends ElementType<T, Given> {
@@ -89,6 +100,25 @@ export interface UncheckedMultirangeType<B, N extends string, Given = B> extends
   readonly range: UncheckedRangeType<B, N, Given>
   readonly bound: ElementType<B, Given>
 }
+
+/** A field of a composite type, in the type's order. */
+export interface CompositeTypeField {
+  readonly name: string
+  readonly type: ElementType<any, any>
+  /** The collation of the field, where its type has one and the field another. */
+  readonly collation?: Collation | undefined
+}
+
+/** The type of a composite, whose fields' types may have no equality. */
+export interface CompositeType<T extends AnyComposite> extends ElementType<T> {
+  readonly fields: readonly CompositeTypeField[]
+}
+/** The type of a composite each of whose fields' types has PostgreSQL's equality. */
+export interface EqualCompositeType<T extends AnyComposite>
+  extends EqualElementType<T>, Pick<CompositeType<T>, 'fields'> {}
+/** The type of a composite each of whose fields' types has PostgreSQL's order too. */
+export interface OrderedCompositeType<T extends AnyComposite>
+  extends OrderedElementType<T>, Pick<CompositeType<T>, 'fields'> {}
 
 /** What a container of text carries. */
 export interface CarriedText {

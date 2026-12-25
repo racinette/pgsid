@@ -1,7 +1,12 @@
-import type { ElementType, OrderedElementType, TextElementType } from '../../element-type.js'
-import { printComposite } from '../../container-text.js'
+import type {
+  ElementType,
+  Modifier,
+  OrderedElementType,
+  TextElementType,
+} from '../../element-type.js'
 import { arrayElementFromEnum, makeEnumValue } from '../../evaluator/checkruntime/values.js'
 import { SqlError, type Result } from '../../queryable.js'
+import { messageName } from '../../setting-arguments.js'
 import type { Settings } from '../../settings.js'
 import { UnansweredError } from '../../unanswered.js'
 import type { Collation } from '../collation.js'
@@ -10,10 +15,6 @@ import type { Collation } from '../collation.js'
 // Each names the types it is built from by a function, as two types may name each other's modules.
 
 type AnyElementType = ElementType<any, any>
-
-const unread = (type: string): never => {
-  throw new UnansweredError(type, 'How the server reads the text of an element is not implemented.')
-}
 
 /** The element type of an enum, whose elements are its labels, in its order. */
 export const enumType = <Label extends string>(
@@ -74,11 +75,14 @@ type Evaluations =
 export const domainType = <Type extends AnyElementType>({
   name,
   base,
+  notNull,
   constraints,
   collation,
 }: {
   readonly name: string
   readonly base: () => AnyElementType
+  /** The domain's name as messages write it, plain and quoted, where it or a domain it is over refuses NULL. */
+  readonly notNull?: readonly [plain: string, quoted: string]
   readonly constraints?: (settings: Settings, value: any) => Evaluations
   readonly collation?: Collation
 }): Type => {
@@ -140,7 +144,16 @@ export const domainType = <Type extends AnyElementType>({
     },
     check: (value, settings) => checked(of().check(value, settings), settings),
     parse: (text, settings) => checked(of().parse(text, settings), settings),
-    checkNull: (settings) => of().checkNull?.(settings) ?? refused(settings, null),
+    // The server tests NOT NULL before any CHECK, and names the outer domain.
+    checkNull: (settings) =>
+      notNull === undefined
+        ? refused(settings, null)
+        : new SqlError(
+            '23502',
+            `domain ${messageName(settings, ...notNull)} does not allow null values`,
+            name,
+            'NOT NULL',
+          ),
     wrap: (value) => of().wrap(value),
     equals: (left, right) => of().equals(left, right),
     key: (value) => of().key(value),
@@ -149,43 +162,21 @@ export const domainType = <Type extends AnyElementType>({
   return own as unknown as Type
 }
 
-// An element of a container's part, checked by the part's type.
-const part = (
-  type: AnyElementType,
-  value: unknown,
-  settings: Settings,
-): Result<unknown, SqlError> => {
-  if (value !== null && value !== undefined) return type.check(value, settings)
-  const error = type.checkNull?.(settings)
-  return error ? { ok: false, error } : { ok: true, value: null }
-}
-
-/** The element type of a composite, whose elements are objects of its fields. */
-export const compositeType = <T extends object>(
-  name: string,
-  fields: () => Readonly<Record<string, AnyElementType>>,
-): ElementType<T> => ({
-  type: name,
-  identity: name,
-  family: 44,
-  delimiter: ',',
-  get session() {
-    return Object.values(fields()).some((type) => type.session)
-  },
-  print: printComposite,
-  check: (value, settings) => {
-    if (typeof value !== 'object' || value === null || Array.isArray(value))
-      throw new TypeError('An element of ' + name + '[] is an object of its fields')
-    const held: Record<string, unknown> = {}
-    for (const [field, type] of Object.entries(fields())) {
-      const read = part(type, Reflect.get(value, field), settings)
-      if (!read.ok) return read
-      held[field] = read.value
+/** A type under a modifier, which each element is brought to, or refused by, as a parameter of it is. */
+export const modifiedType = <Type extends AnyElementType, T>(
+  type: Type & ElementType<T, any>,
+  modifier: Modifier<T>,
+  typeMod: number,
+): Type => {
+  const modify = (value: T, settings: Settings) => modifier(value, typeMod, settings)
+  const read =
+    (reader: (value: any, settings: Settings) => Result<T, SqlError>) =>
+    (value: unknown, settings: Settings): Result<T, SqlError> => {
+      const element = reader(value, settings)
+      return element.ok ? modify(element.value, settings) : element
     }
-    return { ok: true, value: Object.freeze(held) as T }
-  },
-  parse: () => unread(name),
-})
+  return { ...type, modify, check: read(type.check), parse: read(type.parse) }
+}
 
 /**
  * The element type of a type pgsid has none of, such as an extension's, by its name: `pg.externalType(

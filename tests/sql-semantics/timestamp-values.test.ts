@@ -18,6 +18,7 @@ import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
 import { multirangeOf, rangeOf } from '../support/typescript-ranges.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // The timestamp and timestamptz of each target in generated code against the server: columns,
 // nullable columns, arrays with a NULL element, ranges, a multirange, a domain and a record of them
@@ -26,6 +27,7 @@ import { multirangeOf, rangeOf } from '../support/typescript-ranges.js'
 // three targets; a moment the server holds but refuses to read is read, sent back as the same bytes
 // and refused before it is sent where a query writes it; and one type is no other where a program
 // is compiled.
+const visitOf = (fields: object) => compositeOf('public.visit', ['seen', 'planned'], fields)
 const schema = `CREATE DOMAIN modern AS timestamptz CONSTRAINT modern_floor CHECK (VALUE >= '2000-01-01 00:00:00+00');
 CREATE TYPE visit AS (seen timestamptz, planned timestamp);
 CREATE TABLE stays (
@@ -548,7 +550,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
       spans: multirangeOf([span]),
       plan: rangeOf({ empty: false, lower: { value: planned, inclusive: false }, upper: null }),
       first: seen,
-      visit: { seen, planned: must(timestamp(2026, 12, 20, 9, 30, 0, 1)) },
+      visit: visitOf({ seen, planned: must(timestamp(2026, 12, 20, 9, 30, 0, 1)) }),
     },
     { n: 2, opened: timestamptzNegInfinity, ...unset },
   ]) {
@@ -600,7 +602,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
       { span: rangeOf({ empty: false, lower: { value: early, inclusive: true }, upper }) },
       'stays_span',
     ],
-    [{ visit: { seen: null, planned: must(timestamp(1999, 1, 1)) } }, 'stays_visit'],
+    [{ visit: visitOf({ seen: null, planned: must(timestamp(1999, 1, 1)) }) }, 'stays_visit'],
   ] as const)
     expect(await inserted(70, change)).toBe(`23514 ${constraint}`)
   await expect(
@@ -637,7 +639,7 @@ it('reads a moment the server holds and refuses in TypeScript, and names the sty
     { spans: multirangeOf([span]) },
     { plan: from(planned) },
     { first: seen },
-    { visit: { seen, planned: null } },
+    { visit: visitOf({ seen, planned: null }) },
   ])
     expect(
       await query['insertStay']!(queryable, {
@@ -678,7 +680,7 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
     planned: reading,
     instants: arrayOf([instant]),
     span,
-    visit: { seen: instant, planned: reading },
+    visit: visitOf({ seen: instant, planned: reading }),
   }
   const names = [
     'toString',

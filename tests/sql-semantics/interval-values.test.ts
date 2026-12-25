@@ -17,6 +17,7 @@ import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
 import { rangeOf } from '../support/typescript-ranges.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // The interval of each target in generated code against the server: columns, nullable columns,
 // arrays with a NULL element, a range, a domain and a record of it are written and read back with
@@ -24,6 +25,7 @@ import { rangeOf } from '../support/typescript-ranges.js'
 // as it is; the texts and the keys of the values are the same in the three targets, and what is
 // sent is the same interval under every IntervalStyle; a style no codec reads fails by its name;
 // and an operator that would tell equal intervals apart is refused where a program is compiled.
+const legOf = (fields: object) => compositeOf('public.leg', ['span', 'note'], fields)
 const schema = `CREATE DOMAIN brief AS interval CONSTRAINT brief_month CHECK (VALUE <= '1 month');
 CREATE TYPE spanrange AS RANGE (subtype = interval);
 CREATE TYPE leg AS (span interval, note text);
@@ -484,7 +486,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
         upper: { value: span, inclusive: false },
       }),
       kept: must(interval({ days: 30 })),
-      leg: { span, note: 'slow' },
+      leg: legOf({ span, note: 'slow' }),
     },
     { n: 2, ...unset, span: intervalNegInfinity },
   ]) {
@@ -535,7 +537,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   // An array's element and a record's field reach the checks as they are.
   for (const [change, constraint] of [
     [{ spans: arrayOf([must(interval({ months: 1, days: 1 }))]) }, 'trips_first'],
-    [{ leg: { span: must(interval({ microseconds: -1n })), note: null } }, 'trips_leg'],
+    [{ leg: legOf({ span: must(interval({ microseconds: -1n })), note: null }) }, 'trips_leg'],
   ] as const)
     expect(
       outcome(await query['insertTrip']!(queryable, { n: 70, ...unset, span: month, ...change })),
@@ -558,7 +560,7 @@ it('fails by its name a style no codec reads, of a column, an array and a record
       ...unset,
       span,
       spans: arrayOf([must(interval({ days: 3, hours: 1 }))]),
-      leg: { span, note: null },
+      leg: legOf({ span, note: null }),
     }),
   ).toEqual({ ok: true, value: undefined })
   for (const style of ['sql_standard', 'postgres_verbose'])
@@ -584,7 +586,7 @@ it('reads the payloads in a CHECK, in each target, with no text between', async 
     span,
     rest: must(interval({ days: 29 })),
     spans: arrayOf([span]),
-    leg: { span, note: null },
+    leg: legOf({ span, note: null }),
   }
   const prototype = Object.getPrototypeOf(span) as object
   const taken: (() => void)[] = []

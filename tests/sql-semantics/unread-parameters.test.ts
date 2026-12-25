@@ -16,10 +16,12 @@ import { expectRefusedAsServer, publicValueConstructors } from './public-value-c
 import { goArrays } from '../support/go-arrays.js'
 import { arrayOf } from '../support/typescript-arrays.js'
 import { isPlainRange, multirangeOf, rangeOf } from '../support/typescript-ranges.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // Every parameter no check reads is still read by the server before any check runs. Valid unread
 // parameters must not leave a later check undecided (the failing row is rejected unsent); invalid
 // unread parameters must report the server's input error rather than the later check's violation.
+const pair = (fields: object) => compositeOf('public.pair', ['d', 'n'], fields)
 const schema = `CREATE TYPE pair AS (d date, n int4);
 CREATE TABLE items (
   num numeric,
@@ -737,7 +739,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'composite valid',
       fn: 'insertPr',
       sql: 'INSERT INTO items (pr, x) VALUES ($1, $2)',
-      arg: { d: temporal.date('2024-06-15'), n: 1 },
+      arg: pair({ d: temporal.date('2024-06-15'), n: 1 }),
       wire: '("2024-06-15","1")',
       key: 'pr',
     },
@@ -745,7 +747,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'composite bad field',
       fn: 'insertPr',
       sql: 'INSERT INTO items (pr, x) VALUES ($1, $2)',
-      arg: { d: heldDate, n: 1 },
+      arg: pair({ d: heldDate, n: 1 }),
       wire: '("4714-11-17 BC","1")',
       key: 'pr',
     },

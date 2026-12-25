@@ -28,7 +28,9 @@ import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
+const composites = compositesOf({ 'public.leaf': ['n', 'phase', 'period'] })
 it('copies custom range fields in public composite bounds through compiled child contexts and independent snapshots', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-composite-range-field-public-')),
@@ -109,7 +111,7 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
     const evaluate = (row: unknown) =>
       Object.fromEntries(
         (
-          generated.evaluatePublicGateChecks(listedArraysOf(row, ['m'])) as {
+          generated.evaluatePublicGateChecks(listedArraysOf(row, ['m'], composites)) as {
             constraint: string
             result: Result
           }[]

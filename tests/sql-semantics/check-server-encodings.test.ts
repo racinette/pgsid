@@ -21,6 +21,7 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { evaluating } from './check-evaluations.js'
 import { arrayOf } from '../support/typescript-arrays.js'
 import { goSettings, type ServerSettings } from '../support/expression-settings.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 const run = promisify(execFile)
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
@@ -341,7 +342,12 @@ sql:
           return { rows: [], rowCount: 1 }
         },
       }
-      const result = (await fn(executor, { id: 1, note, box: { tag }, n })) as {
+      const result = (await fn(executor, {
+        id: 1,
+        note,
+        box: compositeOf('public.tag_box', ['tag'], { tag }),
+        n,
+      })) as {
         ok: boolean
         error?: { code?: string; message?: string }
       }

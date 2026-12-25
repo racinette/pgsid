@@ -2,6 +2,7 @@
 import type { Settings as _CheckSettings } from "@pgsid/runtime/settings";
 import * as _checkRust from "./evaluations.js";
 import * as _checkRustArrays from "@pgsid/runtime/internal/array-codec";
+import * as _checkRustComposites from "@pgsid/runtime/internal/composite-codec";
 import * as _checkRustJsonCodec from "@pgsid/runtime/internal/json-codec";
 import * as _checkRustNumeric from "@pgsid/runtime/internal/numeric-codec";
 import * as _checkRustText from "@pgsid/runtime/internal/text-encoding";
@@ -331,16 +332,21 @@ export function checkRustCompositeColumn(row: object, name: string, convert: (va
         return _checkRust.compositeNull();
     return convert(value, name);
 }
-export function checkRustPublicComposite(value: unknown, name: string, typeName: string, fields: readonly string[], convert: readonly ((value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault)[]): _checkRust.CompositeValue | CheckReadFault {
-    if (!value || typeof value !== "object" || Array.isArray(value) || typeof Reflect.get(value, "isIdentical") === "function")
+export function checkRustPublicComposite(value: unknown, name: string, type: string, typeName: string, convert: readonly ((value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault)[], plan: () => _checkRust.CompositeTypePlan, held?: string, settings?: unknown): _checkRust.CompositeValue | CheckReadFault {
+    if (!_checkRustComposites.isComposite(value, type))
         return checkRustInvalid(name);
-    let composite = _checkRust.makeCompositeFields(typeName);
-    const parts = checkRustParts(name);
-    fields.forEach((field, index) => {
-        const item = Reflect.get(value, field);
-        composite = _checkRust.appendCompositeField(composite, parts.read(convert[index]!(item === undefined ? null : item, name)));
-    });
-    return parts.done() ?? composite;
+    const make = (): {
+        form: _checkRust.CompositeValue | CheckReadFault;
+        kept: boolean;
+    } => {
+        let composite = _checkRust.makeCompositeFields(typeName);
+        const parts = checkRustParts(name);
+        for (const [index, item] of _checkRustComposites.compositeValues(value).entries())
+            composite = _checkRust.appendCompositeField(composite, parts.read(convert[index]!(item, name)));
+        const failure = parts.done();
+        return failure ? { form: failure, kept: false } : { form: _checkRust.compositeFromCoercedPlan(composite, plan()), kept: true };
+    };
+    return held === undefined ? make().form : _checkRustComposites.compositeForm(value, held, settings, make);
 }
 function checkRustOutOfRange(value: bigint, type: string): CheckReadFault {
     return checkRustSqlFault("22003", "value \"" + value + "\" is out of range for type " + type);
@@ -525,10 +531,7 @@ function checkRustElementHj32iob(settings: _CheckSettings, value: unknown, name:
     return _checkRust.arrayElementFromEnum(read0);
 }
 export function checkRustCompositeHh5kdxl(settings: _CheckSettings, value: unknown, name: string): _checkRust.CompositeValue | CheckReadFault {
-    const read0 = checkRustPublicComposite(value, name, "public.event_metadata", ["source", "confidence"], [(value: unknown, name: string) => checkRustElementH2pi7g1(settings, value, name), checkRustElementH3ns6w0]);
-    if (read0 instanceof CheckReadFault)
-        return read0;
-    return _checkRust.compositeFromCoercedPlan(read0, { kind: "Value", value: { nodes: [{ typeName: "public.event_metadata", kind: 44, elementType: "", child: 0, fields: [1, 2], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.text", kind: 8, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.text", kind: 8, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }, { typeName: "pg_catalog.\"numeric\"", kind: 10, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.\"numeric\"", kind: 10, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } });
+    return checkRustPublicComposite(value, name, "public.event_metadata", "public.event_metadata", [(value: unknown, name: string) => checkRustElementH2pi7g1(settings, value, name), checkRustElementH3ns6w0], () => ({ kind: "Value", value: { nodes: [{ typeName: "public.event_metadata", kind: 44, elementType: "", child: 0, fields: [1, 2], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.text", kind: 8, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.text", kind: 8, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }, { typeName: "pg_catalog.\"numeric\"", kind: 10, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.\"numeric\"", kind: 10, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } }), "checkRustElementH2pi7g1 checkRustElementH3ns6w0", settings);
 }
 function checkRustElementH2pi7g1(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
     if (value === null)

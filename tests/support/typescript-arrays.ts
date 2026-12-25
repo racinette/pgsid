@@ -1,4 +1,5 @@
 import type { PgArray } from '../../packages/runtime/src/array.js'
+import { isComposite, printerOf, type CompositeMaker } from './typescript-composites.js'
 import {
   isPlainRange,
   isRangeOrMultirange,
@@ -41,6 +42,7 @@ export function arrayOf(list: readonly unknown[], dimensions = 1): PgArray<unkno
       // The delimiter of box, and of no other type.
       delimiter: elements.some((item) => item?.constructor.name === 'Box') ? ';' : ',',
       session: false,
+      print: printerOf(elements),
       read: () => {
         throw new Error('The elements of an array made here are not read')
       },
@@ -75,24 +77,32 @@ export const arraysOf = <Row extends object>(
 
 /**
  * The value with a range in place of each in it, and an array of one dimension in place of each list, those
- * within lists too, but for the lists of the fields named, which are multiranges'.
+ * within lists too, but for the lists of the fields named, which are multiranges'. An object the maker given
+ * knows the type of is a composite.
  */
-export function listedArraysOf(value: unknown, multiranges: readonly string[] = []): unknown {
-  const converted = (item: unknown) => listedArraysOf(item, multiranges)
+export function listedArraysOf(
+  value: unknown,
+  multiranges: readonly string[] = [],
+  composites?: CompositeMaker,
+): unknown {
+  const converted = (item: unknown) => listedArraysOf(item, multiranges, composites)
+  const field = (item: unknown, name: string) =>
+    multiranges.includes(name) && Array.isArray(item)
+      ? multirangeOf(item, converted)
+      : converted(item)
   if (Array.isArray(value)) return arrayOf(value.map(converted))
   if (isPlainRange(value)) return rangeOf(value, converted)
+  if (isComposite(value)) return value
   if (
     value !== null &&
     typeof value === 'object' &&
     Object.getPrototypeOf(value) === Object.prototype
   )
-    return Object.fromEntries(
-      Object.entries(value).map(([name, item]: [string, unknown]) => [
-        name,
-        multiranges.includes(name) && Array.isArray(item)
-          ? multirangeOf(item, converted)
-          : converted(item),
-      ]),
+    return (
+      composites?.(value, field) ??
+      Object.fromEntries(
+        Object.entries(value).map(([name, item]: [string, unknown]) => [name, field(item, name)]),
+      )
     )
   return value
 }

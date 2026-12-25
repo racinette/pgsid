@@ -27,6 +27,7 @@ import {
   typescriptRuntimeModule,
 } from '../support/typescript-runtime.js'
 import { arraysOf } from '../support/typescript-arrays.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // json and jsonb values in the three targets against the server: what a text makes, which documents
 // are equal, and values exchanged alone and in each container with servers of the encodings UTF8 and
@@ -969,7 +970,7 @@ describe.each([
     }
     for (const [at, text] of roundTexts.entries()) {
       const [j, b] = [json(text, encoding), jsonb(text, encoding)]
-      const box = { x: b, y: j }
+      const box = compositeOf('public.boxed', ['x', 'y'], { x: b, y: j })
       const row = arraysOf({
         ...{ j, b, d: b, box },
         ...{ js: [null, j], bs: [null, b], boxes: [box], ds: [null, b] },
@@ -1003,7 +1004,7 @@ describe.each([
     for (const [constraint, change] of [
       ['no_none', { b: tagged }],
       ['no_tag_none', { d: tagged }],
-      ['box_full', { box: { x: tagged, y: null } }],
+      ['box_full', { box: compositeOf('public.boxed', ['x', 'y'], { x: tagged, y: null }) }],
       ['no_raw', { j: json(' "raw"', encoding) }],
     ] as const)
       expect(await query['insertHeld']!(connection, { ...none, ...change })).toMatchObject({

@@ -33,7 +33,11 @@ import {
   renderTypescriptJsonSchemaArtifacts,
   renderTypescriptJsonSchemaRuntimeArtifacts,
 } from './jsonschemas.js'
-import { typescriptModuleSpecifier, typescriptSchemaDirectory } from './paths.js'
+import {
+  typescriptModuleSpecifier,
+  typescriptSchemaDirectory,
+  typescriptNativeModule,
+} from './paths.js'
 
 export interface CreateTypescriptCodegenTargetOptions {
   baseDirectory: string
@@ -174,7 +178,7 @@ export function createTypescriptCodegenTarget(
                     join(
                       schemaOutDir,
                       typescriptSchemaDirectory(schema),
-                      `${kind === 'domain' ? 'domains' : 'enums'}.ts`,
+                      `${typescriptNativeModule(kind)}.ts`,
                     ),
                   )
               : undefined,
@@ -316,7 +320,7 @@ export function createTypescriptCodegenTarget(
                     join(
                       schemaOutDir,
                       typescriptSchemaDirectory(schema),
-                      `${kind === 'domain' ? 'domains' : 'enums'}.ts`,
+                      `${typescriptNativeModule(kind)}.ts`,
                     ),
                   )
               : undefined,

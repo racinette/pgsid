@@ -5,3 +5,4 @@ export type * from "./domains.js";
 export * from "./types.js";
 export * from "./checks.js";
 export * from "./zod.js";
+export * as rowTypes from "./row-types.js";

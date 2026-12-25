@@ -23,6 +23,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { publicSystemConstructors } from './public-value-constructors.js'
 import { arrayOf } from '../support/typescript-arrays.js'
 import { goSettings } from '../support/expression-settings.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // Each column reads text through textrecv, as a parameter sent in binary is read: on its own, as
 // an array's element and as a record's field.
@@ -183,7 +184,7 @@ it('gives the server message for a refused text in TypeScript', async () => {
       n: text,
       r: refcursor(text),
       ts: arrayOf(['ok', text]),
-      p: { n: 1, t: text },
+      p: compositeOf('public.pair', ['n', 't'], { n: 1, t: text }),
       j: null,
     }) as {
       constraint: string

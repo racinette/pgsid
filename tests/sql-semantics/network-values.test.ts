@@ -1,5 +1,6 @@
 import { must } from '../../packages/runtime/src/pg/must.js'
 import { textValueSuite } from './text-value-suite.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // An address of each family at each end of its prefix lengths, the forms the server reads one in,
 // and texts it refuses.
@@ -140,12 +141,13 @@ CREATE TABLE held (
       domain: 'Lan',
     },
     port: {
-      typescript: (pg) => ({
-        host: must(pg['inet']!('10.0.0.1')),
-        net: must(pg['cidr']!('10.0.0.0/8')),
-        mac: must(pg['macaddr']!('08:00:2b:01:02:03')),
-        wide: must(pg['macaddr8']!('08:00:2b:01:02:03:04:05')),
-      }),
+      typescript: (pg) =>
+        compositeOf('public.port', ['host', 'net', 'mac', 'wide'], {
+          host: must(pg['inet']!('10.0.0.1')),
+          net: must(pg['cidr']!('10.0.0.0/8')),
+          mac: must(pg['macaddr']!('08:00:2b:01:02:03')),
+          wide: must(pg['macaddr8']!('08:00:2b:01:02:03:04:05')),
+        }),
       go: 'public.Port{Host: some(pgsid.MustParseInet("10.0.0.1")), Net: some(pgsid.MustParseCidr("10.0.0.0/8")), Mac: some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), Wide: some(pgsid.MustParseMacaddr8("08:00:2b:01:02:03:04:05"))}',
       rust: 'Port { host: Some(Inet::parse("10.0.0.1").unwrap()), net: Some(Cidr::parse("10.0.0.0/8").unwrap()), mac: Some(Macaddr::from_bytes([8, 0, 0x2b, 1, 2, 3])), wide: Some(Macaddr8::from_bytes([8, 0, 0x2b, 1, 2, 3, 4, 5])) }',
     },

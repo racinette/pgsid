@@ -5,8 +5,12 @@ import { generatedHeaderLine } from '../../generated-header.js'
 import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
 import type { DescribedType } from '../../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
-import type { ColumnCollation } from '../../shared/column-collations.js'
-import { printedTypeName, rangeSupport } from '../../shared/range-support.js'
+import {
+  columnCollation,
+  compositeFieldCollation,
+  type ColumnCollation,
+} from '../../shared/column-collations.js'
+import { printedTypeName, rangeSupport, type RangeOrders } from '../../shared/range-support.js'
 import { splitQualifiedName } from '../../../catalog/qualified-name.js'
 
 // Generated queries exchange every value with the server as text the driver leaves untouched, so
@@ -28,7 +32,22 @@ export type TypescriptCodec =
       setting: string
     }
   | TypescriptRangeCodec
-  | { kind: 'composite'; fields: readonly { name: string; codec: TypescriptCodec }[] }
+  | TypescriptCompositeCodec
+
+export interface TypescriptCompositeCodec {
+  kind: 'composite'
+  // The type's SQL name, and whether it is the row type of a relation.
+  type: string
+  row: boolean
+  fields: readonly {
+    name: string
+    // The SQL name of the field's type.
+    type: string
+    codec: TypescriptCodec
+    // Whether the field is text, whose encoding the composite carries.
+    text: boolean
+  }[]
+}
 
 export interface TypescriptRangeCodec {
   kind: 'range' | 'multirange'
@@ -427,12 +446,83 @@ export function typescriptDomainBase(type: string, catalog: CatalogSnapshot | un
   }
 }
 
+/** What the runtime package orders of a range's bounds. */
+export const typescriptRangeOrders: RangeOrders = { composites: true }
+
 const textTypes = new Set(['text', 'varchar', 'character varying', 'bpchar', 'character', 'name'])
 
 const arrayLeaf = (type: string, catalog: CatalogSnapshot | undefined): string => {
   const base = typescriptDomainBase(type, catalog)
   return base.endsWith('[]') ? arrayLeaf(base.slice(0, -2), catalog) : typescriptBuiltinName(base)
 }
+
+export interface TypescriptComposite {
+  readonly schema: string
+  readonly name: string
+  // Whether it is the row type of a relation.
+  readonly row: boolean
+  readonly fields: readonly {
+    readonly name: string
+    readonly type: string
+    // The type modifier the server applies reading the field, or -1.
+    readonly typeMod: number
+    readonly collation: ColumnCollation | null
+  }[]
+}
+
+// The composite types of the project and the row types of its relations, by the catalog they are of, since a
+// query's types are looked up one by one.
+const compositesOf = new WeakMap<CatalogSnapshot, ReadonlyMap<string, TypescriptComposite>>()
+
+/** The composite types of the project and its relations' row types, whose fields are in attribute order. */
+export function typescriptComposites(
+  catalog: CatalogSnapshot,
+): ReadonlyMap<string, TypescriptComposite> {
+  const found = compositesOf.get(catalog)
+  if (found) return found
+  const composites = [
+    ...catalog.compositeTypes.map((item) => {
+      const definition = catalog.compositeTypeGraph?.definitions.find(
+        (type) => type.schema === item.schema && type.name === item.name,
+      )
+      return {
+        schema: item.schema,
+        name: item.name,
+        row: false,
+        fields: item.attributes.map((field) => ({
+          name: field.name,
+          type: field.typeName,
+          typeMod: definition?.fields.find(({ name }) => name === field.name)?.typeMod ?? -1,
+          collation: compositeFieldCollation(item, field, catalog),
+        })),
+      }
+    }),
+    ...[...catalog.tables, ...catalog.views, ...catalog.materializedViews].map((item) => ({
+      schema: item.schema,
+      name: item.name,
+      row: true,
+      fields: item.columns.map((column) => ({
+        name: column.name,
+        type: column.typeName,
+        typeMod: column.typeMod ?? -1,
+        collation: columnCollation(column, catalog),
+      })),
+    })),
+  ]
+  const named = new Map(composites.map((item) => [printedTypeName(item), item]))
+  compositesOf.set(catalog, named)
+  return named
+}
+
+/** The composite type or the relation's row type of a name, as the snapshot prints it. */
+export const typescriptComposite = (
+  schema: string | undefined,
+  name: string,
+  catalog: CatalogSnapshot | undefined,
+): TypescriptComposite | undefined =>
+  catalog && schema !== undefined
+    ? typescriptComposites(catalog).get(printedTypeName({ schema, name }))
+    : undefined
 
 // The wire value follows the type the server reports, which for a domain is its base type and for
 // an enum is its label.
@@ -465,7 +555,7 @@ export function typescriptCodec(
       catalog,
       new Set([...seen, `${domain.schema}.${domain.name}`]),
     )
-  const range = rangeSupport(schema, plain, catalog)
+  const range = rangeSupport(schema, plain, catalog, typescriptRangeOrders)
   if (range)
     return {
       kind: range.kind,
@@ -475,31 +565,24 @@ export function typescriptCodec(
       unchecked: range.unchecked !== null,
       collation: range.collation,
     }
-  // A composite type and every relation's row type carry their fields in attribute order.
-  const composite = [
-    ...(catalog?.compositeTypes ?? []).map((item) => ({
-      schema: item.schema,
-      name: item.name,
-      fields: item.attributes.map((field) => ({ name: field.name, type: field.typeName })),
-    })),
-    ...[
-      ...(catalog?.tables ?? []),
-      ...(catalog?.views ?? []),
-      ...(catalog?.materializedViews ?? []),
-    ].map((item) => ({
-      schema: item.schema,
-      name: item.name,
-      fields: item.columns.map((field) => ({ name: field.name, type: field.typeName })),
-    })),
-  ].find((item) => item.name === plain && item.schema === schema)
-  if (composite && !seen.has(`${composite.schema}.${composite.name}`)) {
-    const inner = new Set([...seen, `${composite.schema}.${composite.name}`])
+  const composite = typescriptComposite(schema, plain, catalog)
+  const identity = composite && `${composite.schema}.${composite.name}`
+  if (identity && !seen.has(identity)) {
+    const inner = new Set([...seen, identity])
     return {
       kind: 'composite',
-      fields: composite.fields.map((field) => ({
-        name: field.name,
-        codec: typescriptCodec(field.type, catalog, inner),
-      })),
+      type: printedTypeName(composite),
+      row: composite.row,
+      fields: composite.fields.map(({ name, type: field, collation }) => {
+        const codec = typescriptCodec(field, catalog, inner)
+        return {
+          name,
+          type: field,
+          codec:
+            codec.kind === 'array' && codec.text && collation ? { ...codec, collation } : codec,
+          text: textTypes.has(typescriptBuiltinName(typescriptDomainBase(field, catalog))),
+        }
+      }),
     }
   }
   return { kind: 'scalar', name: typescriptScalarCodec(type) }
@@ -521,8 +604,6 @@ export function typescriptArrayDimensions(
   }
 }
 
-const grouped = (type: string): string => (/[|&]/u.test(type) ? `(${type})` : type)
-
 // An array has one class for each declared dimension count, which its `dimensionCount` tells.
 export const typescriptArrayType = (element: string, dimensions: readonly number[]): string =>
   dimensions.map((count) => `_PgsidPg.PgArray<${element}, ${count}>`).join(' | ')
@@ -537,12 +618,7 @@ export const typescriptRangeClass = ({
 export function typescriptCodecType(codec: TypescriptCodec): string {
   if (codec.kind === 'scalar') return typescriptScalarTypes[codec.name]
   if (codec.kind === 'composite')
-    return `{ ${codec.fields
-      .map(
-        (field) =>
-          `readonly ${JSON.stringify(field.name)}: ${grouped(typescriptCodecType(field.codec))} | null`,
-      )
-      .join('; ')} }`
+    throw new Error(`The type of ${codec.type} is named by its module`)
   const element = typescriptCodecType(codec.element)
   if (codec.kind === 'array') return typescriptArrayType(element, codec.dimensions)
   return `_PgsidPg.${typescriptRangeClass(codec)}<${element}, ${JSON.stringify(codec.range)}>`

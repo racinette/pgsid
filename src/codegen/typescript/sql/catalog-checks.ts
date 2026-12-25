@@ -86,6 +86,7 @@ import {
   synthesizedStatements,
 } from '../ast.js'
 import { renderTypescriptEvaluations } from '../evaluator.js'
+import { printedTypeName } from '../../shared/range-support.js'
 import { checksSettingReaders, heldSettings, withSettingsParameter } from '../setting-parameter.js'
 import { typescriptEvaluatorModule, typescriptRuntimeHelpersModule } from '../runtime-package.js'
 import { typeName } from '../type-mapping.js'
@@ -955,30 +956,31 @@ export function renderTypescriptSchemaCheckArtifacts(
       const root = compositeNodes(type)?.[0]
       if (!profile || !definition || !root) return 'checkRustUnsupportedComposite'
       const fields = [...definition.fields].sort((left, right) => left.position - right.position)
+      // A composite holds what its fields' type modifiers made of the values given for them.
       const converters = fields.map((field) => {
         const fieldType = compositeFieldType(profile, field.type, true)
-        return fieldType
-          ? elementConverter(fieldType, field.typeMod)
-          : 'checkRustUnsupportedElement'
+        return fieldType ? elementConverter(fieldType) : 'checkRustUnsupportedElement'
       })
       if (converters.some(undecided)) return 'checkRustUnsupportedComposite'
-      const steps = readSteps()
-      return steps.body(
-        runtimeCall('compositeFromCoercedPlan', [
-          steps.value(
-            helperCall('checkRustPublicComposite', [
-              identifier('value'),
-              identifier('name'),
-              factory.createStringLiteral(root.typeName),
-              factory.createArrayLiteralExpression(
-                fields.map((field) => factory.createStringLiteral(field.name)),
-              ),
-              factory.createArrayLiteralExpression(converters.map((name) => identifier(name))),
-            ]),
-          ),
-          compositeContext(type),
-        ]),
-      )
+      return helperCall('checkRustPublicComposite', [
+        identifier('value'),
+        identifier('name'),
+        factory.createStringLiteral(printedTypeName(definition)),
+        factory.createStringLiteral(root.typeName),
+        factory.createArrayLiteralExpression(converters.map((name) => identifier(name))),
+        factory.createArrowFunction(
+          undefined,
+          undefined,
+          [],
+          undefined,
+          undefined,
+          factory.createParenthesizedExpression(compositeContext(type)),
+        ),
+        // The converters read each field alike wherever they are named alike.
+        ...(converters.some((name) => domainReaders.has(name))
+          ? []
+          : [factory.createStringLiteral(converters.join(' ')), identifier(heldSettings)]),
+      ])
     })
   // What a container's form is kept by: the reader of its parts, unless a domain's check may answer
   // otherwise the next time.
@@ -2309,6 +2311,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustVectors',
         '_checkRustArrays',
         '_checkRustRanges',
+        '_checkRustComposites',
         '_checkRustOidAliases',
       ].includes(node.expression.text)
     )
@@ -2770,6 +2773,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustRefcursorCodec', typescriptRuntimeHelpersModule('refcursor-codec')],
               ['_checkRustArrays', typescriptRuntimeHelpersModule('array-codec')],
               ['_checkRustRanges', typescriptRuntimeHelpersModule('range-codec')],
+              ['_checkRustComposites', typescriptRuntimeHelpersModule('composite-codec')],
               ['_checkRustVectors', typescriptRuntimeHelpersModule('vector-codec')],
               ['_checkRustOidAliases', typescriptRuntimeHelpersModule('oid-alias-codec')],
             ] as const
@@ -3203,7 +3207,7 @@ function checkRustUnsupportedMultirange(value: unknown, name: string): _checkRus
   return _checkRustRanges.isMultirange(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
 function checkRustUnsupportedComposite(value: unknown, name: string): _checkRust.CompositeValue {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
+  return _checkRustComposites.compositeOfAny(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
 function checkRustCompositeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.CompositeValue | CheckReadFault): _checkRust.CompositeValue | CheckReadFault {
   const value = Reflect.get(row, name)
@@ -3211,17 +3215,19 @@ function checkRustCompositeColumn(row: object, name: string, convert: (value: un
   if (value === null) return _checkRust.compositeNull()
   return convert(value, name)
 }
-// A composite is an object of its fields in attribute order, and no list, array or other value of the
-// package; queries send a missing field as NULL.
-function checkRustPublicComposite(value: unknown, name: string, typeName: string, fields: readonly string[], convert: readonly ((value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault)[]): _checkRust.CompositeValue | CheckReadFault {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || typeof Reflect.get(value, 'isIdentical') === 'function') return checkRustInvalid(name)
-  let composite = _checkRust.makeCompositeFields(typeName)
-  const parts = checkRustParts(name)
-  fields.forEach((field, index) => {
-    const item = Reflect.get(value, field)
-    composite = _checkRust.appendCompositeField(composite, parts.read(convert[index]!(item === undefined ? null : item, name)))
-  })
-  return parts.done() ?? composite
+// A composite is made by its type's constructor, or by a query that read it, under the type's modifiers. The
+// evaluator's form of it is made once for each reader of its fields, under the settings they were read under.
+function checkRustPublicComposite(value: unknown, name: string, type: string, typeName: string, convert: readonly ((value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault)[], plan: () => _checkRust.CompositeTypePlan, held?: string, settings?: unknown): _checkRust.CompositeValue | CheckReadFault {
+  if (!_checkRustComposites.isComposite(value, type)) return checkRustInvalid(name)
+  const make = (): { form: _checkRust.CompositeValue | CheckReadFault; kept: boolean } => {
+    let composite = _checkRust.makeCompositeFields(typeName)
+    const parts = checkRustParts(name)
+    for (const [index, item] of _checkRustComposites.compositeValues(value).entries())
+      composite = _checkRust.appendCompositeField(composite, parts.read(convert[index]!(item, name)))
+    const failure = parts.done()
+    return failure ? { form: failure, kept: false } : { form: _checkRust.compositeFromCoercedPlan(composite, plan()), kept: true }
+  }
+  return held === undefined ? make().form : _checkRustComposites.compositeForm(value, held, settings, make)
 }
 function checkRustArrayColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.ArrayValue | CheckReadFault): _checkRust.ArrayValue | CheckReadFault {
   const value = Reflect.get(row, name)

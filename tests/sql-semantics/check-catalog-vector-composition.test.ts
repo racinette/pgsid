@@ -30,6 +30,7 @@ import {
   madeOf,
   publicSystemConstructors,
 } from './public-value-constructors.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -395,7 +396,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
         `{input:=publicVectorContextCheckInput{Value:checkKnownValue(${goArray(sample.row.value!)}),Other:checkKnownValue(${goArray(sample.row.other!)}),RecordValue:checkKnownValue(${goRecord(sample.row.record_value!)}),Fallback:checkKnownValue(${goRecord(sample.row.fallback!)}),InputText:checkKnownValue(${scalar('input_text')}),ArrayText:checkKnownValue(${scalar('array_text')}),RecordText:checkKnownValue(${scalar('record_text')}),Mode:checkKnownValue(int32(${scalar('mode')})),ExpectedText:checkKnownValue(${scalar('expected_text')}),ExpectedInt:checkKnownValue(int32(${scalar('expected_int')})),ExpectedBool:checkKnownValue(${scalar('expected_bool')})};before,_:=json.Marshal(input);for _,e:=range func() []checkEvaluation {r, e := evaluatePublicVectorContextChecks(input); if e != nil {return nil}; return r}(){want:="True";if e.Constraint()==${JSON.stringify(sample.name)}{want=${JSON.stringify(state(sample.expected))}};got:="Unknown";if resultDecided(e){if resultCode(e)!=""{got=resultCode(e)}else if !resultValid(e){got="Null"}else if resultTrue(e){got="True"}else{got="False"}};if got!=want{t.Fatal(${JSON.stringify(sample.name)},e.Constraint(),got,want)}};after,_:=json.Marshal(input);if string(before)!=string(after){t.Fatal("mutated public inputs")}}`,
       )
     }
-    // Catalog vectors are values made of their text, and a record of them is an object of those. Stored vectors the server cannot print (empty, NULL elements, more
+    // Catalog vectors are values made of their text, and a record of them holds those. Stored vectors the server cannot print (empty, NULL elements, more
     // than one dimension) have no public value.
     const vectorText = async (sql: string) =>
       pg.query<{ text: string | null }>(`SELECT (${sql})::text AS text`).then(
@@ -411,12 +412,14 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
     expect(Object.keys(publicVectors).map(Number)).toEqual([0, 1, 2, 3])
     const fallbackPublic = { positions: publicVectors[2]!.value, type_ids: publicVectors[2]!.other }
     const { int2vector, oidvector } = await publicSystemConstructors()
+    const vectorsRecord = (fields: object) =>
+      compositeOf('public.vector_record', ['positions', 'type_ids'], fields)
     const vectorRecord = (given: unknown): unknown =>
       typeof given === 'object' && given !== null && 'positions' in given && 'type_ids' in given
-        ? {
+        ? vectorsRecord({
             positions: madeOf(int2vector)(given.positions),
             type_ids: madeOf(oidvector)(given.type_ids),
-          }
+          })
         : given
     const vectorRow = (row: Record<string, unknown>) =>
       Object.fromEntries(
@@ -599,7 +602,10 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
       },
     ]) {
       const row = {
-        record_value: { positions: { kind: 'Value', value: payload.fields[0] }, type_ids: '0 0' },
+        record_value: vectorsRecord({
+          positions: { kind: 'Value', value: payload.fields[0] },
+          type_ids: madeOf(oidvector)('0 0'),
+        }),
         mode: [...calls.keys()].indexOf('record_text'),
         expected_text: '("1 2","0 0")',
       }

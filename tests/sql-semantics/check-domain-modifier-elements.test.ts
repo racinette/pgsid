@@ -13,6 +13,7 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf, arraysOf, listedArraysOf } from '../support/typescript-arrays.js'
 import { goArrays } from '../support/go-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 const run = promisify(execFile)
 
@@ -382,6 +383,7 @@ const expectShown = async (
   }
 }
 // A TypeScript row with each 'numeric:' text as a value of the numeric module.
+const holders = compositesOf({ 'public.holder': ['c', 'cs'] })
 const numerics = (value: unknown): unknown =>
   typeof value === 'string' && value.startsWith('numeric:')
     ? numeric(value.slice('numeric:'.length))
@@ -400,7 +402,7 @@ describe('elements of a domain whose chain applies a type modifier', () => {
           Object.fromEntries(
             Object.entries(numerics(item.row) as object).map(([name, value]: [string, unknown]) => [
               name,
-              name === 'grid' ? value : listedArraysOf(value),
+              name === 'grid' ? value : listedArraysOf(value, [], holders),
             ]),
           ),
           { grid: 2 },

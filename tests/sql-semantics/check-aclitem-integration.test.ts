@@ -41,6 +41,7 @@ import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { madeWithin, publicSystemConstructors } from './public-value-constructors.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 it('preserves ordered ACL domain casts, array element checks, NULL rules and lazy branches in every target', async () => {
   const pg = await PGlite.create(),
@@ -424,10 +425,14 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
     const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)),
       runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href),
       internal = internalCheckRows(tsBundle.checks, runtime),
+      records = compositesOf({
+        'public.acl_leaf': ['entry', 'history'],
+        'public.acl_envelope': ['primary_leaf', 'history', 'defaults'],
+      }),
       evaluate = (row: unknown): Record<string, unknown> =>
         Object.fromEntries(
           api
-            .evaluatePublicAclNestedChecks(listedArraysOf(madeWithin(aclitem)(row)))
+            .evaluatePublicAclNestedChecks(listedArraysOf(madeWithin(aclitem)(row), [], records))
             .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
         )
     // An ACL item holds its text, which reads without the role catalog only for a

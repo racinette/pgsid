@@ -27,6 +27,7 @@ import {
   typescriptRuntimeModule,
 } from '../support/typescript-runtime.js'
 import { arrayOf, arraysOf } from '../support/typescript-arrays.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // xml values in the three targets against the server: what a text makes, values exchanged with a
 // server of the encoding UTF8 and one of LATIN1, and what a session of each xmloption takes. Each
@@ -47,6 +48,7 @@ CREATE TABLE direct (
   CONSTRAINT some_pages CHECK (cardinality(pages) <> 9)
 );
 `
+const boxed = (x: unknown) => compositeOf('public.boxed', ['x'], { x })
 const columns = ['body', 'page', 'box', 'many'] as const
 const queries = `-- name: InsertHeld :exec
 INSERT INTO held (n, ${columns.join(', ')}) VALUES (@n, ${columns.map((name) => `@${name}`).join(', ')});
@@ -870,8 +872,8 @@ sql:
       }
       const body = content(text)
       const row = arraysOf({
-        ...{ body, page: body, box: { x: body }, many: [null, body] },
-        ...{ boxes: [{ x: body }], pages: [body] },
+        ...{ body, page: body, box: boxed(body), many: [null, body] },
+        ...{ boxes: [boxed(body)], pages: [body] },
       })
       const evaluated = checks.evaluatePublicDirectChecks(under_, row) as {
         value: {
@@ -1322,7 +1324,7 @@ describe.each([
     }
     await stored(20)
     for (const [at, text] of allTexts.entries()) {
-      const [body, box] = [content(text), { x: content(text) }]
+      const [body, box] = [content(text), boxed(content(text))]
       const row = arraysOf({
         ...{ body, page: body, box },
         ...{ many: [null, body], boxes: [box], pages: [body] },
@@ -1368,12 +1370,12 @@ describe.each([
       await outcomes(50, [
         [{ body: parts }, 0, refusal('body')],
         [{ page: parts }, 0, refusal('page')],
-        [{ box: { x: parts } }, 1, refusal()],
+        [{ box: boxed(parts) }, 1, refusal()],
         [{ body: content(libraryText) }, 1, taken ? null : refusal()],
         [{ page: content(libraryText) }, 1, taken ? null : refusal()],
         ...marked(refusal()),
         [{ many: arrayOf([null, whole, parts]) }, 1, refusal()],
-        [{ body: whole, page: whole, box: { x: whole }, many: arrayOf([null, whole]) }, 1, null],
+        [{ body: whole, page: whole, box: boxed(whole), many: arrayOf([null, whole]) }, 1, null],
       ])
       sent = 0
       expect(

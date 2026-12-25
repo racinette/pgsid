@@ -10,8 +10,9 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
-import { arraysOf } from '../support/typescript-arrays.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
 import { goArrays, goReceived } from '../support/go-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 // The server reads every parameter, in order, before the statement runs, and checks nothing of the
 // row before every one is read. Where the generated code cannot decide how the server reads a
@@ -146,6 +147,11 @@ const wordNotOne =
 // Each call, its parameters in order as the generated query takes them and as the server is sent
 // them, what the server answers, whether the generated query sends it, and what it reports locally
 // when skipping an earlier undecided parameter/check to report a later definite failure.
+const composites = compositesOf({
+  'public.worded': ['w', 'n'],
+  'public.dyn_bounded': ['d', 'v'],
+  'public.bounded_word': ['v', 'w'],
+})
 type Case = {
   query: string
   params: readonly unknown[]
@@ -615,7 +621,11 @@ sql:
     sent = 0
     const result = (await runtime[query]!(
       counting,
-      arraysOf(Object.fromEntries(named[query]!.map((name, at) => [name, params[at]]))),
+      listedArraysOf(
+        Object.fromEntries(named[query]!.map((name, at) => [name, params[at]])),
+        [],
+        composites,
+      ) as object,
     )) as
       { ok: true } | { ok: false; error: { code?: string; message: string; constraint?: string } }
     expect(

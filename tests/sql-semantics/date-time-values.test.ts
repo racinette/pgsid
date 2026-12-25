@@ -16,6 +16,7 @@ import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
 import { multirangeOf, rangeOf } from '../support/typescript-ranges.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // The date, time and timetz of each target in generated code against the server: columns, nullable
 // columns, arrays with a NULL element, a range, a multirange, a domain and a record of them are
@@ -23,6 +24,7 @@ import { multirangeOf, rangeOf } from '../support/typescript-ranges.js'
 // value's payload as it is; the texts and keys of the values are the same in the three targets; and
 // a date the server holds but refuses to read is read, sent back as the same bytes and refused
 // before it is sent where a query writes it.
+const shiftOf = (fields: object) => compositeOf('public.shift', ['day', 'opens', 'closes'], fields)
 const schema = `CREATE DOMAIN workday AS date CONSTRAINT workday_weekday CHECK (extract(isodow FROM VALUE) < 6);
 CREATE TYPE shift AS (day date, opens time, closes timetz);
 CREATE TABLE plans (
@@ -548,7 +550,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
       span: quarter,
       spans: multirangeOf([quarter]),
       office: day(2026, 12, 21),
-      shift: { day: day(2026, 12, 21), opens: clock, closes: zoned },
+      shift: shiftOf({ day: day(2026, 12, 21), opens: clock, closes: zoned }),
     },
     { n: 2, day: pg.dateNegInfinity, ...unset },
   ]) {
@@ -601,7 +603,7 @@ it('writes, reads and checks the values in TypeScript as the server does', async
   for (const [column, value, constraint] of [
     ['days', arrayOf([day(3000, 1, 1)]), 'plans_first'],
     ['span', until(day(1999, 1, 1)), 'plans_modern'],
-    ['shift', { day: null, opens: pg.must(pg.time(5)), closes: null }, 'plans_opens'],
+    ['shift', shiftOf({ day: null, opens: pg.must(pg.time(5)), closes: null }), 'plans_opens'],
   ] as const)
     expect(
       outcome(
@@ -635,7 +637,7 @@ it('reads a date the server holds and refuses in TypeScript, and names the style
     { span: quarter },
     { spans: multirangeOf([quarter]) },
     { office: held },
-    { shift: { day: held, opens: null, closes: null } },
+    { shift: shiftOf({ day: held, opens: null, closes: null }) },
   ]) {
     const result = await query['insertPlan']!(queryable, {
       n: 80,

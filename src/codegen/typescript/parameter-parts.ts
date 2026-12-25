@@ -203,15 +203,12 @@ export function typescriptParameterParts(
             'fields',
             factory.createArrayLiteralExpression(
               type.fields.map((field) =>
-                factory.createArrayLiteralExpression([
-                  factory.createStringLiteral(field.name),
-                  read(
-                    field.type,
-                    partCodec.fields.find((item) => item.name === field.name)?.codec,
-                    definition?.fields.find((item) => item.name === field.name)?.typeMod ?? null,
-                    inner,
-                  ),
-                ]),
+                read(
+                  field.type,
+                  partCodec.fields.find((item) => item.name === field.name)?.codec,
+                  definition?.fields.find((item) => item.name === field.name)?.typeMod ?? null,
+                  inner,
+                ),
               ),
             ),
           ),

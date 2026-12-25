@@ -11,6 +11,7 @@ import { buildTypescriptRuntime } from '../support/typescript-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { arraysOf, listsOf } from '../support/typescript-arrays.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // Expression functions that take and answer network addresses, MAC addresses and bit strings, alone
 // and in arrays, a range, a record and domains: they answer what the server does, with the values as
@@ -93,11 +94,12 @@ const contained: typeof cases = [
     name: 'Card',
     sql: '(@v::port).mac',
     literal: `ROW('10.0.0.1', '08:00:2b:01:02:03', '01')`,
-    typescript: (make) => ({
-      host: make.inet('10.0.0.1'),
-      mac: make.macaddr('08:00:2b:01:02:03'),
-      mask: make.varbit('01'),
-    }),
+    typescript: (make) =>
+      compositeOf('public.port', ['host', 'mac', 'mask'], {
+        host: make.inet('10.0.0.1'),
+        mac: make.macaddr('08:00:2b:01:02:03'),
+        mask: make.varbit('01'),
+      }),
     go: 'public.Port{Host: some(pgsid.MustParseInet("10.0.0.1")), Mac: some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), Mask: some(pgsid.MustParseVarbit("01"))}',
   },
 ]

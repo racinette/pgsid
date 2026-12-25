@@ -11,6 +11,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
 import { goArrays } from '../support/go-arrays.js'
+import { compositesOf, type CompositeMaker } from '../support/typescript-composites.js'
 
 const run = promisify(execFile)
 
@@ -386,6 +387,13 @@ const expectShown = async (
     ).toBe(true)
   }
 }
+const composites: Readonly<Record<string, CompositeMaker>> = {
+  planned_records: compositesOf({ 'public.pair': ['x', 'y'] }),
+  odd_values: (fields, convert) =>
+    compositesOf({
+      [Reflect.get(fields, 'x') === null ? 'public.picked' : 'public."odd pair"']: ['x', 'y'],
+    })(fields, convert),
+}
 const validator = (table: string) =>
   checks[
     `validatePublic${table.replace(/(?:^|_)([a-z])/gu, (_, letter: string) => letter.toUpperCase())}Checks`
@@ -395,7 +403,9 @@ describe('domain values inside arrays and records', () => {
   it('fail as the server does in TypeScript, with its message', async () => {
     for (const item of cases) {
       const expected = await server(item.table, item.text)
-      const validation = validator(item.table)(listedArraysOf(item.row, ['spans']) as object)
+      const validation = validator(item.table)(
+        listedArraysOf(item.row, ['spans'], composites[item.table]) as object,
+      )
       if (expected === null) {
         expect(validation, item.label).toEqual({ ok: true, value: undefined })
         continue

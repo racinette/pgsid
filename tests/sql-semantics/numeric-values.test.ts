@@ -17,12 +17,14 @@ import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/type
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
 import { multirangeOf, rangeOf } from '../support/typescript-ranges.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // The numeric of each target in generated code against the server: numeric columns with a type
 // modifier and without one, a nullable one, an array of numerics with a NULL element, a domain over
 // numeric, a record with a numeric field, a range and a multirange of numerics are written and read
 // back, among them the values the server rounds to a column's scale; and the CHECKs over them decide
 // as the server does, reading the numeric's payload as it is.
+const item = (fields: object) => compositeOf('public.item', ['amount', 'label'], fields)
 const schema = `CREATE DOMAIN price AS numeric(12,2) CONSTRAINT price_positive CHECK (VALUE >= 0);
 CREATE TYPE item AS (amount numeric, label text);
 CREATE TABLE sales (
@@ -423,7 +425,7 @@ it('writes, reads and checks numerics in TypeScript as the server does', async (
     scaled: number('1.005'),
     list: arrayOf([number('0.00'), null, number('NaN')]),
     cost: number('3'),
-    entry: { amount: number('1.50'), label: 'x' },
+    entry: item({ amount: number('1.50'), label: 'x' }),
     span: span('-1.50', '2.0'),
     spans: multirangeOf([span('1.0', '2'), span('3.00', 'Infinity')]),
   }
@@ -456,7 +458,7 @@ it('writes, reads and checks numerics in TypeScript as the server does', async (
     ['list', arrayOf([number('1e3')]), "'{1000}'"],
     ['cost', number('-0.004'), '-0.004'],
     ['cost', number('-0.005'), '-0.005'],
-    ['entry', { amount: number('1000'), label: null }, 'ROW(1000, NULL)'],
+    ['entry', item({ amount: number('1000'), label: null }), 'ROW(1000, NULL)'],
     ['span', span('1', '1000'), "'[1,1000)'"],
     ['span', span('2', '1'), "'[2,1)'"],
   ]

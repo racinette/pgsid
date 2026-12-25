@@ -592,9 +592,7 @@ const renderQuery = (
       typescriptPublicCheckInput(typescriptDomainBase(column.typeName, options.catalog)) ||
       publicContainer(typescriptCodec(column.typeName, options.catalog))
         ? 'public'
-        : typescriptCodec(column.typeName, options.catalog).kind === 'composite'
-          ? 'skip'
-          : undefined,
+        : undefined,
   )
   // An array keeps the dimensions its column declares, both on the way in and on the way out.
   const dimensionMappings = config.sql.codegen?.typescript?.mappings.column ?? {}
@@ -2375,14 +2373,29 @@ const codecArguments = (
     ? []
     : codec.kind === 'composite'
       ? [
+          factory.createStringLiteral(codec.type),
           factory.createArrayLiteralExpression(
-            codec.fields.map((field) =>
-              factory.createArrayLiteralExpression([
-                factory.createStringLiteral(field.name),
-                codecFunction(field.codec, direction, settings, carried),
-              ]),
-            ),
+            codec.fields.map((field) => {
+              const read = codecFunction(field.codec, direction, settings, carried)
+              const print = direction === 'decode' ? elementPrinter(field.codec) : undefined
+              return direction === 'encode'
+                ? read
+                : factory.createArrayLiteralExpression([
+                    factory.createStringLiteral(field.name),
+                    read,
+                    ...(print ? [factory.createIdentifier(print)] : []),
+                  ])
+            }),
           ),
+          // One with a text field carries the encoding and the default collation.
+          ...(direction === 'decode' && codec.fields.some((field) => field.text)
+            ? [
+                factory.createObjectLiteralExpression([
+                  factory.createPropertyAssignment('text', factory.createTrue()),
+                  ...(carried ? [factory.createPropertyAssignment('settings', carried())] : []),
+                ]),
+              ]
+            : []),
         ]
       : [
           ...(direction === 'decode' && codec.kind !== 'array' ? rangeNames(codec) : []),
@@ -2417,6 +2430,13 @@ const readsStyle = (codec: TypescriptCodec): boolean =>
       ? codec.fields.some((field) => readsStyle(field.codec))
       : readsStyle(codec.element)
 
+// Whether a value holds an array beneath it, in whose text a session reads the word NULL its own way.
+const holdsArray = (codec: TypescriptCodec): boolean =>
+  codec.kind === 'array' ||
+  (codec.kind === 'composite'
+    ? codec.fields.some((field) => holdsArray(field.codec))
+    : codec.kind !== 'scalar' && holdsArray(codec.element))
+
 const rangeNames = ({ kind, type, range }: TypescriptRangeCodec): ts.Expression[] => [
   factory.createStringLiteral(type),
   ...(kind === 'multirange' ? [factory.createStringLiteral(range)] : []),
@@ -2431,7 +2451,7 @@ const rangeReading = (
   const print = elementPrinter(element)
   const entries: ts.PropertyAssignment[] = [
     ...(unchecked ? [factory.createPropertyAssignment('unchecked', factory.createTrue())] : []),
-    ...(readsStyle(element)
+    ...(readsStyle(element) || holdsArray(element)
       ? [factory.createPropertyAssignment('session', factory.createTrue())]
       : []),
     ...(print ? [factory.createPropertyAssignment('print', factory.createIdentifier(print))] : []),
@@ -2511,11 +2531,11 @@ const arrayReading = (
             factory.createStringLiteral(codec.delimiter),
           ),
         ]),
-    ...(readsStyle(element)
-      ? [
-          factory.createPropertyAssignment('session', factory.createTrue()),
-          ...(settings ? [factory.createPropertyAssignment('eager', factory.createTrue())] : []),
-        ]
+    ...(readsStyle(element) || holdsArray(element)
+      ? [factory.createPropertyAssignment('session', factory.createTrue())]
+      : []),
+    ...(readsStyle(element) && settings
+      ? [factory.createPropertyAssignment('eager', factory.createTrue())]
       : []),
     ...(print ? [factory.createPropertyAssignment('print', factory.createIdentifier(print))] : []),
   ]

@@ -60,6 +60,7 @@ import { evaluating } from './check-evaluations.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 const packet = 'artifacts/goal-checks/tsquery-public-ranges-active'
 const context = {
@@ -83,6 +84,11 @@ const forms = {
   missing_extended_hash: 'hash_multirange_extended(m,seed) IS NULL',
 }
 
+const records = (family: number) =>
+  compositesOf({
+    'public.query_fields': ['head', 'items'],
+    [`public.window_bundle_${family}`]: ['span', 'members', 'history', 'document'],
+  })
 function visitObjects(
   value: unknown,
   visitor: (value: Record<string, unknown>) => boolean,
@@ -417,9 +423,9 @@ it('validates public tsquery range, array, record and nested range inputs with n
     const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href))
     const evaluate = (family: number, row: unknown): Record<string, unknown> =>
       Object.fromEntries(
-        api[`evaluatePublicOwnedRange${family}Checks`](listedArraysOf(row, ['m', 'members'])).map(
-          (c: { constraint: string; result: unknown }) => [c.constraint, c.result],
-        ),
+        api[`evaluatePublicOwnedRange${family}Checks`](
+          listedArraysOf(row, ['m', 'members'], records(family)),
+        ).map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
       )
     // Public ranges hold their subtype's public values: a tsquery, arrays of it, records of it and
     // ranges of it. The arrays here start at 1, so these rows hold the stored items from 1.

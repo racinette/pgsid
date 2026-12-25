@@ -22,6 +22,7 @@ import { publicValueConstructors } from './public-value-constructors.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 it('preserves validated partial XML knowledge through public scalars, arrays and records', async () => {
   const pg = await PGlite.create(),
@@ -96,7 +97,9 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
       result: CheckResult
     }
     const evaluate = (input: unknown): Result[] =>
-      generated.evaluatePublicXmlNullPayloadsChecks(listedArraysOf(input))
+      generated.evaluatePublicXmlNullPayloadsChecks(
+        listedArraysOf(input, [], compositesOf({ 'public.xml_null_packet': ['x', 'xs'] })),
+      )
     const quoted = (value: string) => `"${value.replace(/["\\]/gu, (c) => '\\' + c)}"`
     const arrayText = (value: string | null) => `{${value === null ? 'NULL' : quoted(value)}}`
     const { xml } = await publicValueConstructors()

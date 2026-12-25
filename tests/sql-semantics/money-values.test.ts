@@ -22,10 +22,12 @@ import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf } from '../support/typescript-arrays.js'
 import { rangeOf } from '../support/typescript-ranges.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // Money amounts in generated code against two servers: one whose monetary locale is C, whose text
 // the evaluator reads, and one with a locale it does not implement, where the text of an amount is
 // not known. The second is the server of the tests, where there is one.
+const priceOf = (fields: object) => compositeOf('public.priced', ['label', 'price'], fields)
 const schema = `CREATE TYPE priced AS (label text, price money);
 CREATE TYPE money_span AS RANGE (subtype = money);
 CREATE DOMAIN cost AS money CONSTRAINT not_negative CHECK (VALUE >= '0'::money);
@@ -520,7 +522,7 @@ describe.each([
       amount: money(largest),
       floor_amount: money(smallest),
       amounts: arrayOf([money(smallest), null, money(largest)]),
-      price: { label: 'two', price: money(smallest) },
+      price: priceOf({ label: 'two', price: money(smallest) }),
       cost: money(largest),
       span: rangeOf({
         empty: false,

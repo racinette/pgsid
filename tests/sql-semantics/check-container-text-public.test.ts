@@ -11,7 +11,8 @@ import {
   publicValueConstructors,
 } from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
-import { arraysOf } from '../support/typescript-arrays.js'
+import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 // Elements and fields whose public value is the server's text (a JSON value as its container's
 // text, exactly as written) go through their type's input inside arrays, records and ranges, as array and record input read
@@ -36,6 +37,7 @@ CREATE TABLE notes (
   paths jsonpath[] CONSTRAINT few_paths CHECK (cardinality(paths) < 3)
 );
 `
+const composites = compositesOf({ 'public.note_meta': ['doc', 'cash', 'info'] })
 const columns = [
   'docs',
   'queries',
@@ -192,7 +194,11 @@ describe('CHECKs on text-valued elements in public containers', () => {
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
     for (const [index, change] of cases(made, system).entries()) {
-      const params = { id: index + 1, ...empty, ...arraysOf(change) }
+      const params = {
+        id: index + 1,
+        ...empty,
+        ...(listedArraysOf(change, [], composites) as object),
+      }
       let calls = 0
       const counted = {
         queryText: (sql: string, values: readonly (string | null)[]) => {
@@ -244,7 +250,11 @@ describe('CHECKs on text-valued elements in public containers', () => {
       { metas: [{ info: '{"a": 1}' }] },
     ])
       await expect(
-        insertNote(counted, { id: 1, ...empty, ...arraysOf(change) }),
+        insertNote(counted, {
+          id: 1,
+          ...empty,
+          ...(listedArraysOf(change, [], composites) as object),
+        }),
         JSON.stringify(change),
       ).rejects.toThrow(TypeError)
     expect(calls).toBe(0)
@@ -253,7 +263,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
   it('takes only public element text in the schema-level CHECK API', () => {
     const result = (row: object, constraint: string) =>
       checks
-        .evaluatePublicNotesChecks(arraysOf(row))
+        .evaluatePublicNotesChecks(listedArraysOf(row, [], composites) as object)
         .find((check) => check.constraint === constraint)!.result
     expect(result({ docs: [made.tsvector('a b c')] }, 'short_docs')).toEqual({
       ok: true,

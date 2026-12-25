@@ -14,6 +14,7 @@ import { timestamptzModule } from '../support/timestamptz-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arrayOf, isContainer, listsOf } from '../support/typescript-arrays.js'
 import { isPlainRange, rangeOf } from '../support/typescript-ranges.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 const schema = `CREATE TYPE address AS (street text, number integer, tags text[]);
 CREATE TYPE person AS (name text, home address, balance numeric, seen timestamptz, stay int4range);
@@ -27,6 +28,11 @@ SELECT id, who, everyone, mail FROM people WHERE id = @id;
 -- name: GetRow :one
 SELECT p FROM people p WHERE id = @id;
 `
+
+const composites = compositesOf({
+  'public.address': ['street', 'number', 'tags'],
+  'public.person': ['name', 'home', 'balance', 'seen', 'stay'],
+})
 
 const tricky = 'quote " comma , paren ( ) backslash \\ brace {'
 const address = (street: string | null, number: number | null, tags: (string | null)[] | null) => ({
@@ -51,7 +57,8 @@ const send = (value: unknown): unknown =>
           ? rangeOf(value)
           : 'instant' in value && typeof value.instant === 'string'
             ? instant(value.instant)
-            : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, send(item)]))
+            : (composites(value, send) ??
+              Object.fromEntries(Object.entries(value).map(([key, item]) => [key, send(item)])))
       : value
 const read = (value: unknown): unknown =>
   Array.isArray(value)
@@ -191,22 +198,26 @@ describe('TypeScript composite codecs', () => {
         id: 4,
         who: null,
         everyone: null,
-        mail: address('Main', 0, null),
+        mail: send(address('Main', 0, null)),
       }),
     ).rejects.toMatchObject({ kind: 'sql', code: '23514' })
   })
 
   it('rejects malformed composite parameters', async () => {
     const queryable = await connected(helpers.fromPglite(db))
+    const who = (change: object) => composites({ ...(send(rows[2]!.who) as object), ...change })
     for (const [column, value] of [
+      // An object of its fields is no composite, nor is one of another type.
+      ['who', { ...(send(rows[2]!.who) as object) }],
+      ['who', send(address('Main', 1, null))],
       ['who', '(a,b)'],
       ['who', [1]],
       ['everyone', { name: 'x' }],
       // A numeric field takes the numeric module's value, not its text.
-      ['who', { ...(send(rows[2]!.who) as object), balance: '0' }],
+      ['who', who({ balance: '0' })],
       // A range field takes a range, not its parts.
-      ['who', { ...(send(rows[2]!.who) as object), stay: { empty: true } }],
-      ['who', { ...(send(rows[2]!.who) as object), stay: '[1,5)' }],
+      ['who', who({ stay: { empty: true } })],
+      ['who', who({ stay: '[1,5)' })],
     ] as const)
       await expect(
         runtime['insertPerson']!(queryable, {
@@ -220,7 +231,7 @@ describe('TypeScript composite codecs', () => {
       runtime['insertPerson']!(queryable, {
         ...(send(rows[1]) as object),
         id: 9,
-        mail: address('Main', 1.5, null),
+        mail: send(address('Main', 1.5, null)),
       }),
     ).rejects.toMatchObject({
       kind: 'conversion',

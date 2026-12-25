@@ -21,7 +21,9 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
+const composites = compositesOf({ 'public.text_knowledge_packet': ['v', 'a'] })
 it('validates partial text cells in public arrays and nested records', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-text-knowledge-payload-')),
@@ -88,7 +90,7 @@ it('validates partial text cells in public arrays and nested records', async () 
       result: CheckResult
     }
     const evaluate = (row: object) =>
-      generated.evaluatePublicTextKnowledgeChecks(listedArraysOf(row)) as Result[]
+      generated.evaluatePublicTextKnowledgeChecks(listedArraysOf(row, [], composites)) as Result[]
     const quoted = (value: string) => `"${value.replace(/["\\]/gu, (c) => '\\' + c)}"`
     // Public text is the whole value, so each cell decides what PostgreSQL decides for it.
     const mismatches: ReturnType<typeof differingChecks> = []

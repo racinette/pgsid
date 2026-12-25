@@ -1,18 +1,32 @@
 import ts from 'typescript'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
-import type { CatalogSnapshot } from '../../catalog/types.js'
+import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
+import { domainMessageName } from '../shared/check-inputs.js'
+import { domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import { domainCollation, type ColumnCollation } from '../shared/column-collations.js'
 import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
 import { parsedUnderSettings } from '../shared/settings-read.js'
-import { exportModifier, factory, printFile, propertyName } from './ast.js'
+import { exportModifier, factory, printFile } from './ast.js'
 import { typescriptValuesModule } from './runtime-package.js'
-import { typescriptBuiltinName, typescriptDomainBase } from './sql/codecs.js'
-import { resolveTypescriptPgType, typeName, type TypescriptTypeContext } from './type-mapping.js'
+import {
+  typescriptBuiltinName,
+  typescriptComposites,
+  typescriptDomainBase,
+  typescriptRangeOrders,
+  type TypescriptComposite,
+} from './sql/codecs.js'
+import {
+  resolveTypescriptPgType,
+  typescriptCompositeType,
+  typeName,
+  type TypescriptTypeContext,
+} from './type-mapping.js'
 
 // A schema's module of element types: a constant of each of its enums, domains, composites and ranges,
-// which a program makes an array of that type with, and the alias, the constructor and the parser of
-// each of its range types and multirange types.
+// which a program makes an array of that type with, and the alias, the constructor, the parser and the
+// operations of each of its composite types, range types and multirange types. The row types of its
+// relations have a module of their own, as a relation's rows have a type of the same name.
 
 // What a container can do with a type's elements, and what its constructor takes for one where it is not
 // the element itself.
@@ -133,8 +147,8 @@ const spelled: Readonly<Record<string, string>> = {
   'time with time zone': 'timetz',
 }
 
-/** The constant of a type, by the name of the type. */
-export const elementTypeName = (type: string): string => {
+// The constant of a type, by the name of the type.
+const elementTypeName = (type: string): string => {
   const name = typeName(type)
   return `${name[0]!.toLowerCase()}${name.slice(1)}Type`
 }
@@ -149,18 +163,83 @@ const reserved = new Set(
   ).split(' '),
 )
 
-/** The names of a range type's or a multirange type's declarations, by the name of the type. */
-export const rangeTypeNames = (type: string) => {
-  const alias = typeName(type)
-  const make = `${alias[0]!.toLowerCase()}${alias.slice(1)}`
-  return {
-    alias,
-    constant: elementTypeName(type),
-    make: reserved.has(make) ? `${make}_` : make,
-    empty: `${make}Empty`,
-    parse: `parse${alias}`,
-  }
+/** The names of what a type's module declares of it. An enum and a domain have a constant alone. */
+export interface ElementTypeNames {
+  readonly constant: string
+  readonly alias?: string
+  readonly make?: string
+  readonly empty?: string
+  readonly parse?: string
+  readonly equals?: string
+  readonly compare?: string
+  readonly key?: string
+  readonly isIdentical?: string
+  readonly print?: string
 }
+
+/** The name a schema's index has the module of its relations' row types under. */
+export const rowTypesName = 'rowTypes'
+
+const lowered = (name: string): string => `${name[0]!.toLowerCase()}${name.slice(1)}`
+
+/**
+ * The names of the declarations of every type, by the type. A type and its constructor are named after it.
+ * Another of its declarations may take the name of another type's constructor, as the key of `api` and the
+ * type `api_key` do, and then it is the one an underscore ends.
+ */
+export function elementTypeNames(
+  declared: readonly DeclaredElementType[],
+): ReadonlyMap<DeclaredElementType, ElementTypeNames> {
+  const names = new Map<DeclaredElementType, ElementTypeNames>()
+  const modules = new Map<string, DeclaredElementType[]>()
+  for (const item of declared) {
+    const module = JSON.stringify([item.schema, isRow(item)])
+    modules.set(module, [...(modules.get(module) ?? []), item])
+  }
+  for (const items of modules.values()) {
+    const constructed = new Set(
+      items.flatMap(({ name, type }) =>
+        type.kind === 'enum' || type.kind === 'domain' ? [] : [lowered(typeName(name))],
+      ),
+    )
+    // The schema's index has the module of the row types under this name.
+    const taken = new Set([...constructed, rowTypesName])
+    const derived = (name: string): string => {
+      while (taken.has(name)) name += '_'
+      taken.add(name)
+      return name
+    }
+    for (const item of [...items].sort((left, right) => compareText(left.name, right.name))) {
+      const { type } = item
+      const alias = typeName(item.name)
+      const make = lowered(alias)
+      const constant = derived(elementTypeName(item.name))
+      if (type.kind === 'enum' || type.kind === 'domain') {
+        names.set(item, { constant })
+        continue
+      }
+      names.set(item, {
+        constant,
+        alias,
+        make: reserved.has(make) || (make === rowTypesName && !isRow(item)) ? `${make}_` : make,
+        parse: derived(`parse${alias}`),
+        ...(type.kind === 'composite'
+          ? {
+              equals: derived(`${make}Equals`),
+              compare: derived(`${make}Compare`),
+              key: derived(`${make}Key`),
+              isIdentical: derived(`${make}IsIdentical`),
+              print: derived(`${make}ToString`),
+            }
+          : { empty: derived(`${make}Empty`) }),
+      })
+    }
+  }
+  return names
+}
+
+const isRow = ({ type }: DeclaredElementType): boolean =>
+  type.kind === 'composite' && type.composite.row
 
 const isMultirange = ({ type }: DeclaredElementType): boolean => type.kind === 'multirange'
 
@@ -180,7 +259,7 @@ type Declared =
     }
   | {
       readonly kind: 'composite'
-      readonly fields: readonly { readonly name: string; readonly type: string }[]
+      readonly composite: TypescriptComposite
     }
   | {
       readonly kind: 'range' | 'multirange'
@@ -193,10 +272,12 @@ export interface DeclaredElementType {
   readonly type: Declared
 }
 
-/** The types of a project an element type is made of, with the relations' row types its types are of. */
+/** The types of a project an element type is made of, with the row types of its relations. */
 export function declaredElementTypes(catalog: CatalogSnapshot): readonly DeclaredElementType[] {
-  const relations = [...catalog.tables, ...catalog.views, ...catalog.materializedViews]
-  const declared: DeclaredElementType[] = [
+  const sequences = new Set(
+    catalog.tables.filter(({ relkind }) => relkind === 'S').map((item) => printedTypeName(item)),
+  )
+  return [
     ...catalog.enums.map(({ schema, name, values }) => ({
       schema,
       name,
@@ -211,20 +292,19 @@ export function declaredElementTypes(catalog: CatalogSnapshot): readonly Declare
         collation: domainCollation(domain, catalog),
       } as const,
     })),
-    ...catalog.compositeTypes.map(({ schema, name, attributes }) => ({
-      schema,
-      name,
-      type: {
-        kind: 'composite',
-        fields: attributes.map((field) => ({ name: field.name, type: field.typeName })),
-      } as const,
-    })),
+    ...[...typescriptComposites(catalog)]
+      .filter(([name]) => !sequences.has(name))
+      .map(([, composite]) => ({
+        schema: composite.schema,
+        name: composite.name,
+        type: { kind: 'composite', composite } as const,
+      })),
     ...(catalog.rangeTypes ?? []).flatMap((range) =>
       [
         { schema: range.schema, name: range.name },
         { schema: range.multirangeSchema, name: range.multirangeName },
       ].flatMap(({ schema, name }) => {
-        const support = rangeSupport(schema, name, catalog)
+        const support = rangeSupport(schema, name, catalog, typescriptRangeOrders)
         return support && schema !== 'pg_catalog'
           ? [
               {
@@ -237,32 +317,7 @@ export function declaredElementTypes(catalog: CatalogSnapshot): readonly Declare
       }),
     ),
   ]
-  const named = new Set(declared.map(({ schema, name }) => JSON.stringify([schema, name])))
-  const pending = [
-    ...relations.flatMap(({ columns }) => columns.map((column) => column.typeName)),
-    ...declared.flatMap(({ type }) => partsOf(type)),
-  ]
-  for (let type = pending.pop(); type !== undefined; type = pending.pop()) {
-    const { schema, name } = splitQualifiedName(unmodified(type).replace(/(\[\])+$/u, ''))
-    const relation = relations.find((item) => item.schema === schema && item.name === name)
-    const key = JSON.stringify([schema, name])
-    if (!relation || named.has(key)) continue
-    named.add(key)
-    const fields = relation.columns.map((column) => ({ name: column.name, type: column.typeName }))
-    declared.push({ schema: relation.schema, name, type: { kind: 'composite', fields } })
-    pending.push(...fields.map((field) => field.type))
-  }
-  return declared
 }
-
-const partsOf = (type: Declared): readonly string[] =>
-  type.kind === 'composite'
-    ? type.fields.map((field) => field.type)
-    : type.kind === 'domain'
-      ? [type.base]
-      : type.kind === 'enum'
-        ? []
-        : [type.subtype]
 
 const string = (text: string) => factory.createStringLiteral(text)
 const thunk = (body: ts.Expression): ts.ArrowFunction =>
@@ -275,14 +330,31 @@ const thunk = (body: ts.Expression): ts.ArrowFunction =>
     ts.isObjectLiteralExpression(body) ? factory.createParenthesizedExpression(body) : body,
   )
 
+// The built-in types the server applies a type modifier of, and whether the modifier may refuse a value.
+const modifiers = new Map([
+  ['bit', true],
+  ['bpchar', true],
+  ['interval', true],
+  ['numeric', true],
+  ['time', false],
+  ['timestamp', true],
+  ['timestamptz', true],
+  ['timetz', false],
+  ['varbit', true],
+  ['varchar', true],
+])
+
 export function renderTypescriptElementTypes(
   schema: string,
+  // Whether the module is of the row types of the schema's relations, or of its other types.
+  rows: boolean,
   declared: readonly DeclaredElementType[],
   catalog: CatalogSnapshot,
   config: Config,
   context: TypescriptTypeContext,
-  // The module of another schema's element types.
-  moduleOf: (schema: string) => string,
+  names: ReadonlyMap<DeclaredElementType, ElementTypeNames>,
+  // Another module of element types.
+  moduleOf: (schema: string, rows: boolean) => string,
   // The domains of a schema whose checks its checks module has, and whether they take settings.
   checked: (schema: string) => ReadonlyMap<string, boolean>,
 ): string {
@@ -293,9 +365,15 @@ export function renderTypescriptElementTypes(
     imports.set(module, names.add(name))
     return factory.createIdentifier(`_${name}`)
   }
+  const byName = new Map(declared.map((item) => [printedTypeName(item), item]))
   const find = (type: string): DeclaredElementType | undefined => {
     const { schema: owner, name } = splitQualifiedName(type)
-    return declared.find((item) => item.schema === owner && item.name === name)
+    return owner === undefined ? undefined : byName.get(printedTypeName({ schema: owner, name }))
+  }
+  // A built-in type's name, as its constant has it.
+  const builtinName = (type: string): string => {
+    const name = typescriptBuiltinName(type)
+    return spelled[name] ?? name
   }
   const abilities = (type: string, seen: ReadonlySet<string> = new Set()): Abilities => {
     if (type.endsWith('[]')) {
@@ -304,11 +382,13 @@ export function renderTypescriptElementTypes(
     }
     const bare = unmodified(type)
     const own = find(bare)
-    if (!own) {
-      const name = typescriptBuiltinName(bare)
-      return builtinTypes.get(spelled[name] ?? name)?.abilities ?? plain
-    }
+    if (!own) return builtinTypes.get(builtinName(bare))?.abilities ?? plain
     if (own.type.kind === 'enum') return ordered
+    // A composite has the operators all of its fields have.
+    if (own.type.kind === 'composite') {
+      const fields = own.type.composite.fields.map((field) => abilities(field.type, seen).operators)
+      return fields.includes('none') ? plain : fields.includes('equality') ? equal : ordered
+    }
     if ('support' in own.type) return own.type.support.unchecked === null ? ordered : plain
     return own.type.kind === 'domain' && !seen.has(bare)
       ? abilities(own.type.base, new Set([...seen, bare]))
@@ -327,11 +407,12 @@ export function renderTypescriptElementTypes(
     const bare = unmodified(type)
     const own = find(bare)
     if (own) {
-      const constant = elementTypeName(own.name)
-      if (own.schema === schema)
+      const { constant } = names.get(own)!
+      if (own.schema === schema && isRow(own) === rows)
         return { ...abilities(type), value: factory.createIdentifier(constant) }
-      const namespace = schemas.get(own.schema) ?? `_schema${schemas.size + 1}`
-      schemas.set(own.schema, namespace)
+      const module = moduleOf(own.schema, isRow(own))
+      const namespace = schemas.get(module) ?? `_schema${schemas.size + 1}`
+      schemas.set(module, namespace)
       return {
         ...abilities(type),
         value: factory.createPropertyAccessExpression(
@@ -340,13 +421,13 @@ export function renderTypescriptElementTypes(
         ),
       }
     }
-    const name = typescriptBuiltinName(bare)
-    const builtin = builtinTypes.get(spelled[name] ?? name)
+    const name = builtinName(bare)
+    const builtin = builtinTypes.get(name)
     if (builtin)
       return {
         ...builtin.abilities,
         value: imported(
-          builtinConstant(spelled[name] ?? name),
+          builtinConstant(name),
           `${typescriptValuesModule}/element-types/${builtin.module}`,
         ),
       }
@@ -355,6 +436,76 @@ export function renderTypescriptElementTypes(
       value: factory.createCallExpression(maker('externalType'), undefined, [string(bare)]),
     }
   }
+  // The type of a value the server reads under a type modifier, which for an array's is its elements'.
+  const modified = (type: string, typeMod: number): ts.Expression => {
+    if (typeMod < 0) return use(type).value
+    if (type.endsWith('[]'))
+      return factory.createCallExpression(
+        imported('arrayType', `${typescriptValuesModule}/array`),
+        undefined,
+        [modified(type.slice(0, -2), typeMod)],
+      )
+    const name = builtinName(unmodified(type))
+    // A type of an extension is read by the server alone, its modifier with it.
+    if (find(unmodified(type)) || !modifiers.has(name)) return use(type).value
+    return factory.createCallExpression(maker('modifiedType'), undefined, [
+      use(type).value,
+      imported(
+        `${name}Modifier`,
+        `${typescriptValuesModule}/element-types/${builtinTypes.get(name)!.module}`,
+      ),
+      factory.createNumericLiteral(typeMod),
+    ])
+  }
+  const domainOf = (type: string): DomainInfo | undefined => {
+    const own = find(unmodified(type))
+    return own?.type.kind === 'domain'
+      ? catalog.domains.find((item) => item.schema === own.schema && item.name === own.name)
+      : undefined
+  }
+  // A domain, and each it is over.
+  const domainChain = (domain: DomainInfo): readonly DomainInfo[] => {
+    const chain: DomainInfo[] = []
+    for (
+      let layer: DomainInfo | undefined = domain;
+      layer && !chain.includes(layer);
+      layer = domainOf(layer.baseTypeName)
+    )
+      chain.push(layer)
+    return chain
+  }
+  // Whether a composite's constructor may refuse a field given as a value of its type, and whether it reads
+  // the settings for one: a plain string is read as text is, a domain's constraints are checked, and a
+  // container was made by its own constructor.
+  const checking = (
+    type: string,
+    typeMod: number,
+  ): { readonly refuses: boolean; readonly settings: boolean } => {
+    if (type.endsWith('[]')) {
+      const element = builtinName(unmodified(type.slice(0, -2)))
+      const applied = typeMod >= 0 && !find(unmodified(type.slice(0, -2)))
+      return {
+        refuses: applied && modifiers.get(element) === true,
+        settings: applied && (element === 'varchar' || element === 'bpchar'),
+      }
+    }
+    const domain = domainOf(type)
+    if (domain) {
+      const base = checking(domain.baseTypeName, domain.baseTypeMod ?? -1)
+      return {
+        refuses: base.refuses || domain.notNull || domain.checks.length > 0,
+        settings: base.settings || checked(domain.schema).get(domain.name) === true,
+      }
+    }
+    if (find(unmodified(type))) return { refuses: false, settings: false }
+    const text = abilities(type).operators === 'text'
+    return {
+      refuses: text || (typeMod >= 0 && modifiers.get(builtinName(unmodified(type))) === true),
+      settings: text,
+    }
+  }
+  const compositeMaker = (name: string): ts.Identifier =>
+    imported(name, `${typescriptValuesModule}/composite`)
   const maker = (name: string): ts.Identifier =>
     imported(name, `${typescriptValuesModule}/element-types/project`)
   const rangeMaker = (name: string): ts.Identifier =>
@@ -365,17 +516,14 @@ export function renderTypescriptElementTypes(
     reading: 'check' | 'parse',
     seen: ReadonlySet<string> = new Set(),
   ): boolean => {
-    // An array given as a value was made under its own settings.
-    if (type.endsWith('[]'))
-      return reading === 'parse' && readsSettings(type.slice(0, -2), reading, seen)
+    // An array given as a value was made under its own settings, and a setting tells whether the word NULL in
+    // the text of one is a NULL element.
+    if (type.endsWith('[]')) return reading === 'parse'
     const bare = unmodified(type)
     if (seen.has(bare)) return false
     const inner = new Set([...seen, bare])
     const item = find(bare)
-    if (!item) {
-      const name = typescriptBuiltinName(bare)
-      return reading === 'parse' && parsedUnderSettings.has(spelled[name] ?? name)
-    }
+    if (!item) return reading === 'parse' && parsedUnderSettings.has(builtinName(bare))
     switch (item.type.kind) {
       case 'enum':
         return false
@@ -385,7 +533,10 @@ export function renderTypescriptElementTypes(
           readsSettings(item.type.base, reading, inner)
         )
       case 'composite':
-        return item.type.fields.some((field) => readsSettings(field.type, reading, inner))
+        return (
+          reading === 'parse' &&
+          item.type.composite.fields.some((field) => readsSettings(field.type, reading, inner))
+        )
       default:
         return (
           reading === 'parse' &&
@@ -410,6 +561,16 @@ export function renderTypescriptElementTypes(
         ),
       ]),
     ])
+  }
+  // The collation of a field whose type has another, or none.
+  const fieldCollation = (type: string, own: ColumnCollation | null): ColumnCollation | null => {
+    const domain = domainOf(type)
+    const usual = domain
+      ? domainCollation(domain, catalog)
+      : builtinName(unmodified(type)) === 'name'
+        ? 'C'
+        : 'default'
+    return own === null || JSON.stringify(own) === JSON.stringify(usual) ? null : own
   }
   const constraints = (name: string): ts.Expression | undefined => {
     const settings = checked(schema).get(name)
@@ -438,6 +599,7 @@ export function renderTypescriptElementTypes(
         ])
       case 'domain': {
         const check = constraints(name)
+        const domain = domainOf(printed)!
         return factory.createCallExpression(maker('domainType'), undefined, [
           factory.createObjectLiteralExpression(
             [
@@ -445,8 +607,26 @@ export function renderTypescriptElementTypes(
               // The constraints of a domain are those of every domain it is over too.
               factory.createPropertyAssignment(
                 'base',
-                thunk(use(check ? typescriptDomainBase(type.base, catalog) : type.base).value),
+                thunk(
+                  check
+                    ? modified(
+                        typescriptDomainBase(type.base, catalog),
+                        domainChainTypeMod(domainChain(domain)) ?? -1,
+                      )
+                    : modified(type.base, domain.baseTypeMod ?? -1),
+                ),
               ),
+              ...(domainChain(domain).some((layer) => layer.notNull)
+                ? [
+                    factory.createPropertyAssignment(
+                      'notNull',
+                      factory.createArrayLiteralExpression([
+                        string(domainMessageName(domain)),
+                        string(domainMessageName(domain, true)),
+                      ]),
+                    ),
+                  ]
+                : []),
               ...(check ? [factory.createPropertyAssignment('constraints', check)] : []),
               ...(type.collation && type.collation !== 'default'
                 ? [factory.createPropertyAssignment('collation', collation(type.collation))]
@@ -457,18 +637,18 @@ export function renderTypescriptElementTypes(
         ])
       }
       case 'composite':
-        return factory.createCallExpression(maker('compositeType'), undefined, [
+        return factory.createCallExpression(compositeMaker('compositeType'), undefined, [
           string(printed),
           thunk(
-            factory.createObjectLiteralExpression(
-              type.fields.map((field) =>
-                factory.createPropertyAssignment(
-                  field.name === '__proto__'
-                    ? factory.createComputedPropertyName(string(field.name))
-                    : propertyName(field.name),
-                  use(field.type).value,
-                ),
-              ),
+            factory.createArrayLiteralExpression(
+              type.composite.fields.map((field) => {
+                const own = fieldCollation(field.type, field.collation)
+                return factory.createArrayLiteralExpression([
+                  string(field.name),
+                  modified(field.type, field.typeMod),
+                  ...(own ? [collation(own)] : []),
+                ])
+              }),
               true,
             ),
           ),
@@ -507,10 +687,8 @@ export function renderTypescriptElementTypes(
     }
   }
   const own = declared
-    .filter((item) => item.schema === schema)
+    .filter((item) => item.schema === schema && isRow(item) === rows)
     .sort((left, right) => compareText(left.name, right.name))
-  const quoted = (name: string): string =>
-    /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
   // A multirange type is made of its range type's constant, so it comes after it.
   own.sort((left, right) => Number(isMultirange(left)) - Number(isMultirange(right)))
   const pure = (value: ts.Expression): ts.Expression =>
@@ -550,7 +728,7 @@ export function renderTypescriptElementTypes(
     { kind, subtype, support }: Extract<Declared, { support: RangeSupport }>,
     printed: string,
   ): ts.Statement[] => {
-    const names = rangeTypeNames(item.name)
+    const own = names.get(item)!
     const value = resolveTypescriptPgType(printed, config, catalog, undefined, context).type
     const bound = resolveTypescriptPgType(subtype, config, catalog, undefined, context).type
     const unchecked = support.unchecked !== null
@@ -559,16 +737,16 @@ export function renderTypescriptElementTypes(
       factory.createCallExpression(
         rangeMaker(prefix ? `${prefix}${name}` : `${name[0]!.toLowerCase()}${name.slice(1)}`),
         undefined,
-        [factory.createIdentifier(names.constant)],
+        [factory.createIdentifier(own.constant)],
       )
     const word = kind === 'range' ? 'Range' : 'Multirange'
     const parsing =
       support.collation !== null || readsSettings(subtype, 'parse') ? 'WithSettings' : ''
     const making = support.collation !== null || readsSettings(subtype, 'check')
     return [
-      factory.createTypeAliasDeclaration([exportModifier], names.alias, undefined, value),
+      factory.createTypeAliasDeclaration([exportModifier], own.alias!, undefined, value),
       exported(
-        names.constant,
+        own.constant,
         pgType(`${title}${word}Type`, [
           bound,
           factory.createLiteralTypeNode(string(printedTypeName(support.range))),
@@ -578,19 +756,79 @@ export function renderTypescriptElementTypes(
       ),
       ...(kind === 'range'
         ? [
-            exported(
-              names.make,
-              undefined,
-              call(making ? 'RangeWithSettings' : 'RangeConstructor'),
-            ),
-            exported(names.empty, factory.createTypeReferenceNode(names.alias), call('EmptyRange')),
+            exported(own.make!, undefined, call(making ? 'RangeWithSettings' : 'RangeConstructor')),
+            exported(own.empty!, factory.createTypeReferenceNode(own.alias!), call('EmptyRange')),
           ]
-        : [exported(names.make, undefined, call('MultirangeConstructor'))]),
-      exported(names.parse, undefined, call(`${word}Parser${parsing}`)),
+        : [exported(own.make!, undefined, call('MultirangeConstructor'))]),
+      exported(own.parse!, undefined, call(`${word}Parser${parsing}`)),
+    ]
+  }
+  // A composite type's alias, constant, constructor, parser and operations.
+  const compositeDeclarations = (
+    item: DeclaredElementType,
+    composite: TypescriptComposite,
+    printed: string,
+  ): ts.Statement[] => {
+    const own = names.get(item)!
+    const { operators } = abilities(printed)
+    const call = (name: string): ts.Expression =>
+      factory.createCallExpression(compositeMaker(name), undefined, [
+        factory.createIdentifier(own.constant),
+      ])
+    const checks = composite.fields.map((field) => checking(field.type, field.typeMod))
+    const parsed = readsSettings(printed, 'parse')
+    return [
+      factory.createTypeAliasDeclaration(
+        [exportModifier],
+        own.alias!,
+        undefined,
+        typescriptCompositeType(composite, config, catalog, context),
+      ),
+      exported(
+        own.constant,
+        pgType(
+          operators === 'none'
+            ? 'CompositeType'
+            : operators === 'equality'
+              ? 'EqualCompositeType'
+              : 'OrderedCompositeType',
+          [factory.createTypeReferenceNode(own.alias!)],
+        ),
+        made(item, printed),
+      ),
+      exported(
+        own.make!,
+        undefined,
+        call(
+          checks.some((check) => check.settings)
+            ? 'compositeWithSettings'
+            : checks.some((check) => check.refuses)
+              ? 'compositeChecked'
+              : 'compositeConstructor',
+        ),
+      ),
+      exported(
+        own.parse!,
+        undefined,
+        call(parsed ? 'compositeParserWithSettings' : 'compositeParser'),
+      ),
+      ...(operators === 'none'
+        ? []
+        : [
+            exported(own.equals!, undefined, call('compositeEquals')),
+            exported(own.key!, undefined, call('compositeKey')),
+          ]),
+      ...(operators === 'order'
+        ? [exported(own.compare!, undefined, call('compositeCompare'))]
+        : []),
+      exported(own.isIdentical!, undefined, call('compositeIsIdentical')),
+      exported(own.print!, undefined, call('compositeToString')),
     ]
   }
   const declarations = own.flatMap((item) => {
-    const printed = `${quoted(schema)}.${quoted(item.name)}`
+    const printed = printedTypeName(item)
+    if (item.type.kind === 'composite')
+      return compositeDeclarations(item, item.type.composite, printed)
     if ('support' in item.type) return rangeDeclarations(item, item.type, printed)
     const { operators, given } = abilities(printed)
     const value = resolveTypescriptPgType(printed, config, catalog, undefined, context).type
@@ -601,7 +839,7 @@ export function renderTypescriptElementTypes(
       text: 'TextElementType',
     }[operators]
     return exported(
-      elementTypeName(item.name),
+      names.get(item)!.constant,
       pgType(interfaceName, [
         value,
         ...(operators === 'text' ? [] : givenType(given ? { operators, given } : { operators })),
@@ -636,7 +874,7 @@ export function renderTypescriptElementTypes(
       ),
     ...[...schemas]
       .sort(([left], [right]) => compareText(left, right))
-      .map(([other, namespace]) =>
+      .map(([module, namespace]) =>
         factory.createImportDeclaration(
           undefined,
           factory.createImportClause(
@@ -644,7 +882,7 @@ export function renderTypescriptElementTypes(
             undefined,
             factory.createNamespaceImport(factory.createIdentifier(namespace)),
           ),
-          string(moduleOf(other)),
+          string(module),
         ),
       ),
     ...declarations,

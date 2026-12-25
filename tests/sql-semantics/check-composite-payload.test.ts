@@ -35,6 +35,7 @@ import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
 import { rustEntrySettings } from '../../tools/check-rust/parity.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 type Cell =
   | RangeInputCell
@@ -203,7 +204,7 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
         fields: Array.from({ length: 6 }, () => ({ kind: 'Null' }) as Cell),
       },
       // A row of NULL fields is a value, unlike a NULL row.
-      public: {} as Record<string, unknown>,
+      public: { score: null } as Record<string, unknown>,
     }
     const samples = [
       { name: 'null', v: null, w: null, choose: true, bypass: false },
@@ -318,10 +319,14 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
     const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
+    const records = compositesOf({
+      'public.leaf': ['score', 'label', 'phase', 'span', 'bag', 'doc'],
+      'public.envelope': ['child', 'other', 'history'],
+    })
     const evaluate = (row: unknown) =>
       Object.fromEntries(
         (
-          generated.evaluatePublicRecordsChecks(listedArraysOf(row)) as {
+          generated.evaluatePublicRecordsChecks(listedArraysOf(row, [], records)) as {
             constraint: string
             result: CheckResult
           }[]
@@ -480,10 +485,10 @@ fn native_w_${nativeIndex}()->CompositeValue {${rustWrapper(sample.w?.value ?? n
       choose_first: false,
       bypass: false,
     }
-    // A payload is not a public value: as an object of no known fields it is a row of NULLs.
-    expect(
+    // A payload is no public value.
+    expect(() =>
       evaluate({ ...base, v: { kind: 'Value', value: structuredClone(present.value) } }),
-    ).toEqual(evaluate({ ...base, v: {} }))
+    ).toThrow(TypeError)
     // A field of the wrong shape is a type error, also where the check would not read it.
     for (const child of [
       { ...good.public, score: '2' },

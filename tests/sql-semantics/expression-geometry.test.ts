@@ -11,6 +11,7 @@ import { buildTypescriptRuntime } from '../support/typescript-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { arraysOf, listsOf } from '../support/typescript-arrays.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // Expression functions that take and answer geometric values, alone and in arrays, a record and a
 // domain: they answer what the server does, with the values as they are, so only a function whose
@@ -75,12 +76,13 @@ const contained: typeof cases = [
     name: 'Ring',
     sql: '(@v::drawing).ring',
     literal: `ROW('(1,2)', '(3,4),(1,2)', '[(0,0)]', '<(1,2),3>')`,
-    typescript: (make) => ({
-      spot: make.point('(1,2)'),
-      frame: make.box('(3,4),(1,2)'),
-      route: make.path('[(0,0)]'),
-      ring: make.circle('<(1,2),3>'),
-    }),
+    typescript: (make) =>
+      compositeOf('public.drawing', ['spot', 'frame', 'route', 'ring'], {
+        spot: make.point('(1,2)'),
+        frame: make.box('(3,4),(1,2)'),
+        route: make.path('[(0,0)]'),
+        ring: make.circle('<(1,2),3>'),
+      }),
     go: 'public.Drawing{Spot: some(pgsid.NewPoint(1, 2)), Frame: some(pgsid.MustParseBox("(3,4),(1,2)")), Route: some(pgsid.MustParsePath("[(0,0)]")), Ring: some(pgsid.MustParseCircle("<(1,2),3>"))}',
   },
 ]

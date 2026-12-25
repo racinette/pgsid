@@ -30,12 +30,14 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 const schema = `CREATE TYPE leaf AS(n int2,label varchar(3) COLLATE "C");
 CREATE DOMAIN approved AS leaf CHECK((VALUE).n>0);
 CREATE DOMAIN batch AS approved[] CHECK(cardinality(VALUE)>0);
 CREATE DOMAIN required_batch AS batch NOT NULL;
 CREATE DOMAIN batch_set AS required_batch[] CHECK(cardinality(VALUE)>0);`
+const leaves = compositesOf({ 'public.leaf': ['n', 'label'] })
 const input = (value: string | number | boolean | null) =>
   value === null ? { kind: 'Null' as const } : { kind: 'Value' as const, value }
 const outcome = (value: boolean | null): Outcome => ({
@@ -328,7 +330,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE length(a::text)>2 END));
     const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href)),
       evaluate = (a: unknown, bypass = false) =>
         generated.evaluatePublicBundlesChecks({
-          a: listedArraysOf(a),
+          a: listedArraysOf(a, [], leaves),
           bypass,
         }) as {
           constraint: string

@@ -131,6 +131,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
       '/generated/billing/domains.ts',
       '/generated/billing/types.ts',
       '/generated/billing/index.ts',
+      '/generated/public/row-types.ts',
       '/generated/public/tables.ts',
       '/generated/public/enums.ts',
       '/generated/public/domains.ts',

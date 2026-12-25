@@ -325,7 +325,9 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
     expect(field(tables, 'export type Uses', 'ds')).toBe(
       '"ds": _PgsidPg.PgArray<_PgsidPg.Date, 1>;',
     )
-    expect(field(tables, 'export type Uses', 'rowd')).toBe('"rowd": {')
+    expect(field(tables, 'export type Uses', 'rowd')).toBe(
+      '"rowd": import("./row-types.js").Date | null;',
+    )
     const query = await read('tsq/q/Q.ts')
     for (const [name, type] of [
       ['d', '_PgsidPg.Date'],
@@ -340,7 +342,9 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
       ['c5', '_PgsidPg.Int4'],
     ])
       expect(field(query, 'export type QRow', name!)).toBe(`"${name}": ${type};`)
-    expect(field(query, 'export type QRow', 'rowd')).toBe('"rowd": {')
+    expect(field(query, 'export type QRow', 'rowd')).toBe(
+      '"rowd": import("../../ts/public/row-types.js").Date | null;',
+    )
     expect(await read('ts/public/domains.ts')).toContain('export type Dday = _PgsidPg.Date & {')
 
     const goSchema = await read('go/schema/public/schema.go')
@@ -400,12 +404,16 @@ SELECT $1::date AS v;
 `,
     )
     const tables = await read('ts/public/tables.ts')
-    expect(field(tables, 'export type T2', 'rowd')).toBe('"rowd": {')
+    expect(field(tables, 'export type T2', 'rowd')).toBe(
+      '"rowd": import("./row-types.js").Date | null;',
+    )
     expect(field(tables, 'export type T2', 'real_d')).toBe('"real_d": _PgsidPg.Date;')
     expect(field(await read('tsq/q/Q.ts'), 'export type QRow', 'real_d')).toBe(
       '"real_d": _PgsidPg.Date;',
     )
-    expect(field(await read('tsq/q/P.ts'), 'export type PRow', 'v')).toBe('"v": {')
+    expect(field(await read('tsq/q/P.ts'), 'export type PRow', 'v')).toBe(
+      '"v": import("../../ts/public/row-types.js").Date | null;',
+    )
     const rustQuery = await read('rust/queries/q.rs')
     expect(field(rustQuery, 'pub struct PRow {', 'v')).toBe(
       'pub v: ::core::option::Option<crate::db::public::row_types::Date>,',

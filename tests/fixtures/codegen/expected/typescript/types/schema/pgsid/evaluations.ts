@@ -13,7 +13,7 @@ import * as pg_catalog_timestamptz from "@pgsid/runtime/internal/evaluator/pg_ca
 import * as checkruntime_constants from "@pgsid/runtime/internal/evaluator/checkruntime/constants";
 import * as checkruntime_values from "@pgsid/runtime/internal/evaluator/checkruntime/values";
 import * as langruntime from "@pgsid/runtime/internal/evaluator/langruntime/runtime";
-export type { Int8Value, TimestamptzValue, EnumValue, TextValue, CheckOutcome, SqlError, NumericValue, JsonbValue, ArrayElement, CompositeValue, ArrayValue } from "@pgsid/runtime/internal/evaluator/checkruntime/values";
+export type { Int8Value, TimestamptzValue, EnumValue, TextValue, CheckOutcome, SqlError, NumericValue, JsonbValue, ArrayElement, CompositeValue, CompositeTypePlan, ArrayValue } from "@pgsid/runtime/internal/evaluator/checkruntime/values";
 export { timestamptzUnknown, timestamptzNull, enumUnknown, enumNull, makeEnumValue, int8Unknown, int8Null, makeInt8Value, textUnknown, textNull, makeTextValue, checkEngineLengthRequirement, checkRequirementMessage, sqlErrorMessage, numericUnknown, numericNull, jsonbUnknown, jsonbNull, arrayElementFromInt8, arrayElementFromEnum, arrayElementFromText, arrayElementFromNumeric, compositeUnknown, compositeNull, makeCompositeFields, appendCompositeField, compositeFromCoercedPlan, arrayUnknown, arrayNull, makeArrayArguments, appendArrayDimension, appendArrayArgument, finishArrayArguments } from "@pgsid/runtime/internal/evaluator/checkruntime/values";
 export { engineLengthRefused } from "@pgsid/runtime/internal/evaluator/langruntime/runtime";
 export function evaluateCheckPublicDomainEventIdEventIdCheckHcydw(inputValue: checkruntime_values.Int8Value): checkruntime_values.CheckOutcome {

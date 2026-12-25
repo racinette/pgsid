@@ -1,28 +1,24 @@
 import { elementText } from './array.js'
+import { compositeHeld } from './composite.js'
 
-// PostgreSQL's text of a composite, over the public values of its fields. No field's text turns on a setting
-// of a session.
-
-const partText = (value: unknown): string => {
-  // A part's type is not at hand, and the numbers of two of them print alike.
-  if (typeof value === 'number') return String(value).replace(/e([+-])(\d)$/u, 'e$10$2')
-  if (typeof value === 'object' && value !== null && value.toString === Object.prototype.toString)
-    return printComposite(value)
-  return elementText({ type: 'part' } as never, value)
-}
-
-const quoted = (text: string, needed: RegExp): string =>
-  needed.test(text) ? '"' + text.replace(/["\\]/gu, '$&$&') + '"' : text
-
+/**
+ * PostgreSQL's text of a composite over each field's own text: `("1 Main St",)`. It does not turn on a
+ * setting of a session.
+ */
 export function printComposite(value: unknown): string {
+  const held = compositeHeld(value)
+  if (!held) throw new TypeError('A composite is made by the constructor of its type')
+  const { type, fields } = held.codec
   return (
     '(' +
-    Object.values(value as object)
-      .map((part) =>
-        part === null || part === undefined
-          ? ''
-          : quoted(partText(part), /^$|["\\(), \t\n\r\v\f]/u),
-      )
+    held.values
+      .map((item, index) => {
+        if (item === null) return ''
+        const text = elementText({ type, print: fields[index]!.print }, item)
+        return /^$|["\\(), \t\n\r\v\f]/u.test(text)
+          ? '"' + text.replace(/["\\]/gu, '$&$&') + '"'
+          : text
+      })
       .join(',') +
     ')'
   )

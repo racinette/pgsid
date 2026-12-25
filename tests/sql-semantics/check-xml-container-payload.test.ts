@@ -19,6 +19,7 @@ import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
 it('validates public XML arrays and record fields while preserving storage, output, partial states and owned snapshots', async () => {
   const pg = await PGlite.create(),
@@ -90,7 +91,7 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
         generated
           .evaluatePublicXmlContainerPayloadsChecks({
             xs: listedArraysOf(xs),
-            r: listedArraysOf(r),
+            r: listedArraysOf(r, [], compositesOf({ 'public.xml_packet': ['x', 'xs'] })),
             expected,
             bypass,
           })
@@ -181,12 +182,8 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
       { kind: 'Error', value: { state: parseInt('22003', 36) } },
     ]) {
       expect(() => evaluate(array(bad), null, rendered)).toThrow(TypeError)
-      // A record ignores keys that name none of its fields, so a former payload is a record
-      // whose fields are all NULL.
       for (const bypass of [false, true])
-        expect(evaluate(null, record(bad), rendered, bypass)).toEqual(
-          evaluate(null, { x: null, xs: null }, rendered, bypass),
-        )
+        expect(() => evaluate(null, record(bad), rendered, bypass)).toThrow(TypeError)
       expect(() => evaluate([bad], { x: bad, xs: [bad] }, rendered)).toThrow(TypeError)
     }
     // Values known only by their output, unknown or failed cells and failed columns are no public

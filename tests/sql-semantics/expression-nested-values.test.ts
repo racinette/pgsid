@@ -200,16 +200,29 @@ it('reads the NULLs inside a returned value in TypeScript, as the server answers
   await writeFile(
     join(root, 'usage.ts'),
     `import * as pg from '@pgsid/runtime/pg'
+import { compositeConstructor, compositeType, compositeWithSettings } from '@pgsid/runtime/pg/composite'
+import type { Settings } from '@pgsid/runtime'
 import type { HeldValue } from './generated/expressions/types/values/Held.js'
 import type { ListedValue } from './generated/expressions/types/values/Listed.js'
 import type { MoodsValue } from './generated/expressions/types/values/Moods.js'
 import type { PairsValue } from './generated/expressions/types/values/Pairs.js'
-type Pair = { left_side: pg.Int4 | null; right_side: string | null }
-const pair = pg.compositeType<Pair>('pair', () => ({ left_side: pg.int4Type, right_side: pg.textType }))
+declare const settings: Settings
+type Pair = pg.Composite<{ left_side: pg.Int4; right_side: string }, 'public.pair'>
+const pair = compositeType<pg.OrderedCompositeType<Pair>>('public.pair', () => [
+  ['left_side', pg.int4Type],
+  ['right_side', pg.textType],
+])
 const mood = pg.enumType('mood', ['calm', 'loud'])
 const moods: MoodsValue = pg.must(pg.array(mood, [null]))
-const pairs: PairsValue = pg.must(pg.array(pair, [{ left_side: null, right_side: null }, null]))
-const held: HeldValue = { pairs, moods }
+const pairs: PairsValue = pg.must(pg.array(pair, [
+  pg.must(compositeWithSettings(pair)(settings, { left_side: null, right_side: null })),
+  null,
+]))
+const holder = compositeType<pg.OrderedCompositeType<HeldValue>>('public.holder', () => [
+  ['pairs', pg.arrayType(pair)],
+  ['moods', pg.arrayType(mood)],
+])
+const held: HeldValue = compositeConstructor(holder)({ pairs, moods })
 const listed: ListedValue = pg.must(pg.array(pg.int4Type, [null]))
 void [held, listed, moods, pairs]
 `,

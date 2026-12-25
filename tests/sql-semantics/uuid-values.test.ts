@@ -14,6 +14,7 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { arrayOf, listsOf } from '../support/typescript-arrays.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // The uuid of each target in generated code against the server: a uuid column, a nullable one, an
 // array of uuids with a NULL element, a domain over uuid and a record with a uuid field are written
@@ -375,7 +376,7 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
       maybe: null,
       ids: arrayOf([must(uuid(ones)), null]),
       owner: must(uuid(sample)),
-      pair: { id: made.value.made, label: 'x' },
+      pair: compositeOf('public.tagged', ['id', 'label'], { id: made.value.made, label: 'x' }),
     },
     {
       n: 2,
@@ -383,7 +384,7 @@ it('writes, reads, checks and generates uuids in TypeScript as the server does',
       maybe: must(uuid(sample)),
       ids: arrayOf([]),
       owner: null,
-      pair: { id: null, label: null },
+      pair: compositeOf('public.tagged', ['id', 'label'], { id: null, label: null }),
     },
     { n: 3, id: made.value.made, maybe: must(uuid(zero)), ids: null, owner: uuidV7(), pair: null },
   ]

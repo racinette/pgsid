@@ -1,6 +1,8 @@
-import type { TextElementType } from '../../element-type.js'
+import type { Modifier, TextElementType } from '../../element-type.js'
 import {
   arrayElementFromText,
+  makeBoolValue,
+  makeInt4Value,
   makeNameTextValue,
   makeTextValue,
   type Int4Value,
@@ -9,10 +11,13 @@ import {
 import { bpchareqNpys } from '../../evaluator/pg_catalog/character.js'
 import { textVc4r } from '../../evaluator/pg_catalog/character_text.js'
 import { bpcharcmpB8vl, bttextcmpPuxw } from '../../evaluator/pg_catalog/text_order.js'
+import { bpchar2uas, varchar2rhn } from '../../evaluator/pg_catalog/text_width.js'
 import type { Result, SqlError } from '../../queryable.js'
 import type { Settings } from '../../settings.js'
 import { collationPart } from '../../text-arguments.js'
+import { undecidedEncoding } from '../../server-encoding.js'
 import { collationC, collationDefault, type Collation } from '../collation.js'
+import { result } from '../results.js'
 import { bpchar, name, text, varchar } from '../text.js'
 import { plainResult, type TypedResult } from '../typed.js'
 
@@ -97,3 +102,39 @@ export const bpcharType: TextElementType = /* @__PURE__ */ (() => ({
   key: unpadded,
   compare: compared(bpcharcmpB8vl, 'bpcharcmp'),
 }))()
+
+// The server counts characters of its encoding, which under SQL_ASCII are bytes. Those a modifier cuts are
+// spaces, so what is left of the bytes is the text of them.
+const widthModifier =
+  (type: string, coerce: typeof varchar2rhn): Modifier<string> =>
+  (value, typeMod, settings) => {
+    const width = (given: string): Result<string, SqlError> =>
+      result(
+        coerce(makeTextValue(given), makeInt4Value(typeMod), makeBoolValue(false)),
+        (read: string) => read,
+      )
+    // eslint-disable-next-line no-control-regex
+    if (/^[\0-\x7f]*$/u.test(value)) return width(value)
+    const encoding = settings.serverEncoding
+    if (encoding === undefined) throw undecidedEncoding(type, encoding)
+    if (encoding.value !== 'SQL_ASCII') return width(value)
+    const read = width(
+      Array.from(new TextEncoder().encode(value), (byte) => String.fromCharCode(byte)).join(''),
+    )
+    return read.ok
+      ? {
+          ok: true,
+          value: new TextDecoder('utf-8', { ignoreBOM: true }).decode(
+            Uint8Array.from(read.value, (character) => character.charCodeAt(0)),
+          ),
+        }
+      : read
+  }
+
+/** What a type modifier makes of a varchar, as the server reads a parameter of a type that has one. */
+export const varcharModifier: Modifier<string> = /* @__PURE__ */ widthModifier(
+  'varchar',
+  varchar2rhn,
+)
+/** The same of a bpchar, which it pads with spaces. */
+export const bpcharModifier: Modifier<string> = /* @__PURE__ */ widthModifier('bpchar', bpchar2uas)

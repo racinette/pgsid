@@ -1,5 +1,6 @@
 import { must } from '../../packages/runtime/src/pg/must.js'
 import { textValueSuite } from './text-value-suite.js'
+import { compositeOf } from '../support/typescript-composites.js'
 
 // Lengths around a byte's, whose unused bits the server keeps at zero, the forms it reads digits
 // in, and texts it refuses.
@@ -90,7 +91,11 @@ CREATE TABLE held (
       domain: 'Flags',
     },
     mark: {
-      typescript: (pg) => ({ mask: must(pg['bit']!('101')), loose: must(pg['varbit']!('')) }),
+      typescript: (pg) =>
+        compositeOf('public.mark', ['mask', 'loose'], {
+          mask: must(pg['bit']!('101')),
+          loose: must(pg['varbit']!('')),
+        }),
       go: 'public.Mark{Mask: some(pgsid.MustParseBit("101")), Loose: some(pgsid.MustParseVarbit(""))}',
       rust: 'Mark { mask: Some(Bit::parse("101").unwrap()), loose: Some(Varbit::parse("").unwrap()) }',
     },

@@ -3,14 +3,28 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../support/declared-settings.js'
+import { buildProject, settingsOf } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
-import { arrayOf } from '../support/typescript-arrays.js'
-import { isPlainRange, rangeOf } from '../support/typescript-ranges.js'
+import { arrayOf, isContainer } from '../support/typescript-arrays.js'
+import {
+  compositesOf,
+  compositeType,
+  isComposite,
+  printerOf,
+  type CompositeMaker,
+} from '../support/typescript-composites.js'
+import { isPlainRange, rangeOf, type PlainRange } from '../support/typescript-ranges.js'
+import type { Result, SqlError } from '../../packages/runtime/src/queryable.js'
+import type { Settings } from '../../packages/runtime/src/settings.js'
 
-// Public composites are objects of their fields in attribute order; queries send a missing field
-// as NULL. Each field converts as its own type does, ranges and arrays inside included.
+const pg = (await import(
+  typescriptRuntimeModule('pg/index')
+)) as typeof import('../../packages/runtime/src/pg/index.js')
+const { must } = pg
+
+// Public composites are made by their types' constructors, which refuse and round what the server does
+// of a field. A field left out of a case is NULL.
 const schema = `CREATE TYPE address AS (street text, zip text);
 CREATE TYPE slot AS (span int4range, label text, sizes int4[]);
 CREATE TYPE tag AS (code varchar(3), amount numeric(4,1));
@@ -31,16 +45,55 @@ CREATE TABLE notes (
 // array as its list.
 const n = (text: string) => ({ numeric: text })
 let numeric: (value: string) => unknown
-const send = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? arrayOf(value.map(send))
+const types = {
+  'public.address': ['street', 'zip'],
+  'public.slot': ['span', 'label', 'sizes'],
+  'public.tag': ['code', 'amount'],
+}
+const unchecked = compositesOf(types)
+const settings = settingsOf({ serverEncoding: 'UTF8' })
+let constructors: Record<string, (settings: Settings, fields: object) => Result<unknown, SqlError>>
+const int4range = (range: PlainRange<number>) =>
+  range.empty
+    ? pg.int4rangeEmpty
+    : must(
+        pg.int4range(
+          range.lower?.value ?? null,
+          range.upper?.value ?? null,
+          `${range.lower?.inclusive ? '[' : '('}${range.upper?.inclusive ? ']' : ')'}`,
+        ),
+      )
+// A composite of its type's constructor, whose refusal is thrown.
+const checked: CompositeMaker = (fields, convert) => {
+  const composite = unchecked(fields, (value, name) =>
+    value === null
+      ? null
+      : name === 'span'
+        ? int4range(value as PlainRange<number>)
+        : name === 'sizes'
+          ? must(pg.array(settings, pg.int4Type, value as number[]))
+          : convert!(value, name),
+  )
+  if (!composite) return undefined
+  const { type } = compositeType(composite)
+  return must(constructors[type.slice('public.'.length)]!(settings, composite)) as typeof composite
+}
+const send = (value: unknown, make: CompositeMaker = checked): unknown => {
+  const inner = (item: unknown): unknown => send(item, make)
+  return Array.isArray(value)
+    ? arrayOf(value.map(inner))
     : value && typeof value === 'object'
       ? 'numeric' in value && typeof value.numeric === 'string'
         ? numeric(value.numeric)
         : isPlainRange(value)
-          ? rangeOf(value, send)
-          : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, send(item)]))
+          ? rangeOf(value, inner)
+          : (make(value, inner) ??
+            Object.fromEntries(Object.entries(value).map(([key, item]) => [key, inner(item)])))
       : value
+}
+// A row, whose columns may be named as a composite's fields are.
+const sendRow = (row: object): object =>
+  Object.fromEntries(Object.entries(row).map(([column, value]) => [column, send(value)]))
 const columns = [
   'home',
   'homes',
@@ -75,7 +128,7 @@ const cases: Partial<Record<(typeof columns)[number], unknown>>[] = [
   { booking: { span: span(1, 9, true, true), label: 'x', sizes: [1, 2] } },
   { booking: { span: span(1, 9, true, true), label: 'x', sizes: [1, 2, 3] } },
   { booking: { span: span(5, 3), label: 'x', sizes: [] } },
-  { booking: { span: { empty: true }, sizes: [[1, 2], [3]] } },
+  { booking: { span: { empty: true }, sizes: [1, 2, 3] } },
   // Type modifiers apply as the server reads the value, before any check.
   { tagged: { code: 'abc', amount: n('1.25') } },
   { tagged: { amount: n('1') } },
@@ -143,6 +196,9 @@ sql:
   checks = evaluating(
     await import(join(root, 'generated/schema/public/checks.ts')),
   ) as typeof checks
+  constructors = (await import(
+    join(root, 'generated/schema/public/types.ts')
+  )) as typeof constructors
   const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric(value: string): { ok: true; value: unknown } | { ok: false; error: Error }
   }
@@ -168,6 +224,8 @@ const outcome = async (work: () => Promise<unknown>): Promise<string> => {
   try {
     result = (await work()) as typeof result
   } catch (error) {
+    // The constructor's own refusal, given before there is a value to send.
+    if ((error as SqlError).kind === 'sql') return (error as SqlError).code
     expect(error).toBeInstanceOf(TypeError)
     return 'malformed'
   }
@@ -178,13 +236,21 @@ const outcome = async (work: () => Promise<unknown>): Promise<string> => {
     : String(result.error.code)
 }
 
+const thrown = (work: () => unknown): unknown => {
+  try {
+    return work() && undefined
+  } catch (error) {
+    return error
+  }
+}
+
 describe('CHECKs on public TypeScript composites', () => {
   it('decides each CHECK locally exactly as PostgreSQL does', async () => {
     const text = fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
     for (const [index, change] of cases.entries()) {
-      const params = send({ id: index + 1, ...empty, ...change })
+      const row = { id: index + 1, ...empty, ...change }
       let calls = 0
       const counted = {
         queryText: (sql: string, values: readonly (string | null)[]) => {
@@ -193,10 +259,23 @@ describe('CHECKs on public TypeScript composites', () => {
         },
       }
       await db.exec('BEGIN')
-      const local = await outcome(() => insertNote(counted, params))
+      const local = await outcome(() => insertNote(counted, sendRow(row)))
       await db.exec('ROLLBACK')
       await db.exec('BEGIN')
-      const server = await outcome(() => insertNote(text, params))
+      const server = await outcome(async () => {
+        const [[column, value]] = Object.entries(change) as [[string, unknown]]
+        const sent = send(value, unchecked)
+        // An object of no type here is refused by both.
+        if (!isContainer(sent) && !isComposite(sent)) return insertNote(text, sendRow(row))
+        try {
+          await db.query(`INSERT INTO notes (id, ${column}) VALUES (1, $1)`, [
+            printerOf([sent])?.(sent) ?? String(sent),
+          ])
+        } catch (error) {
+          return { ok: false, error: { kind: 'sql', ...(error as object) } }
+        }
+        return { ok: true }
+      })
       await db.exec('ROLLBACK')
       const shown = JSON.stringify(change)
       expect({ shown, local }).toEqual({ shown, local: server })
@@ -210,7 +289,7 @@ describe('CHECKs on public TypeScript composites', () => {
   it('takes only public composites in the schema-level CHECK API', () => {
     const result = (row: object, constraint: string) =>
       checks
-        .evaluatePublicNotesChecks(send(row) as object)
+        .evaluatePublicNotesChecks(sendRow(row))
         .find((check) => check.constraint === constraint)!.result
     expect(result({ home: { street: 'a', zip: 'x' } }, 'postal_zip')).toEqual({
       ok: true,
@@ -233,10 +312,19 @@ describe('CHECKs on public TypeScript composites', () => {
       ok: false,
       error: expect.objectContaining({ kind: 'sql', code: '22003' }),
     })
+    // A composite whose field its type modifier rejects is not made.
+    for (const row of [{ tagged: { code: 'long' } }, { tags: [{ code: 'long' }] }])
+      expect(
+        thrown(() => sendRow(row)),
+        JSON.stringify(row),
+      ).toMatchObject({
+        kind: 'sql',
+        code: '22001',
+      })
+    // Nor is one of a value that is none of its field's type.
+    expect(() => sendRow({ home: { street: 1, zip: '12345' } })).toThrow(TypeError)
     // A value its type modifier rejects is never certainly within a check.
     for (const [row, constraint] of [
-      [{ tagged: { code: 'long' } }, 'coded'],
-      [{ tags: [{ code: 'long' }] }, 'few_tags'],
       [{ code: 'long' }, 'has_code'],
       [{ amount: n('12345') }, 'small_amount'],
       [{ amount: n('99.96') }, 'small_amount'],
@@ -244,16 +332,14 @@ describe('CHECKs on public TypeScript composites', () => {
       [{ amounts: [n('99.96')] }, 'first_amount'],
     ] as const)
       expect(result(row, constraint), JSON.stringify(row)).not.toMatchObject({ value: true })
-    for (const home of ['Main,12345', ['Main', '12345'], { street: 1, zip: '12345' }])
+    for (const home of ['Main,12345', ['Main', '12345']])
       expect(() => result({ home }, 'postal_zip'), JSON.stringify(home)).toThrow(TypeError)
     // A numeric is taken only as the numeric module's value, never as its text.
     for (const amount of ['99.96', 99.96, { toString: () => '99.96' }])
       expect(() => result({ amount }, 'small_amount'), String(amount)).toThrow(TypeError)
-    // A composite is any object of its fields: unknown keys are ignored and missing fields are
-    // NULL, as queries send them, so a stray object is an all-NULL row rather than malformed.
-    expect(result({ home: { kind: 'Value', value: {} } }, 'postal_zip')).toEqual({
-      ok: true,
-      value: null,
-    })
+    // An object no constructor made is malformed, whatever fields it has.
+    const plain = { street: 'Main', zip: '12345' }
+    expect(() => checks.evaluatePublicNotesChecks({ home: plain })).toThrow(TypeError)
+    expect(() => result({ home: { ...plain, extra: 1 } }, 'postal_zip')).toThrow(TypeError)
   })
 })

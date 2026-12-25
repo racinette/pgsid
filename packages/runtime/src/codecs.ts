@@ -167,68 +167,6 @@ export function encodeBytea(value: unknown, name: string): string | null {
   for (const byte of value) text += byte.toString(16).padStart(2, '0')
   return text
 }
-
-export function decodeComposite(
-  value: string | null,
-  fields: readonly (readonly [string, (item: string | null) => unknown])[],
-): unknown {
-  if (value === null) return null
-  const row: Record<string, unknown> = {}
-  let index = 1
-  for (const [name, element] of fields) {
-    if (value[index] === ',' || value[index] === ')') row[name] = element(null)
-    else {
-      let text = ''
-      let quoted = false
-      while (index < value.length) {
-        const character = value[index]!
-        if (character === '"') {
-          if (quoted && value[index + 1] === '"') {
-            text += '"'
-            index += 2
-          } else {
-            quoted = !quoted
-            index++
-          }
-        } else if (character === '\\') {
-          text += value[index + 1]
-          index += 2
-        } else if (!quoted && (character === ',' || character === ')')) break
-        else {
-          text += character
-          index++
-        }
-      }
-      row[name] = element(text)
-    }
-    index++
-  }
-  return row
-}
-export function encodeComposite(
-  value: unknown,
-  fields: readonly (readonly [
-    string,
-    (item: unknown, name: string) => string | null | { readonly refused: string },
-  ])[],
-  name: string,
-): string | null | { readonly refused: string } {
-  if (value === null || value === undefined) return null
-  // A list, an array or another value of the package is no object of fields.
-  if (
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    typeof Reflect.get(value, 'isIdentical') === 'function'
-  )
-    return encodeInvalid(name, 'composite')
-  const parts: string[] = []
-  for (const [field, element] of fields) {
-    const text = element((value as Record<string, unknown>)[field], name)
-    if (text !== null && typeof text !== 'string') return text
-    parts.push(text === null ? '' : '"' + text.replace(/["\\]/gu, '\\$&') + '"')
-  }
-  return '(' + parts.join(',') + ')'
-}
 // Calendar arithmetic is proleptic Gregorian with astronomical years, as the server's is.
 export function civilDays(year: number, month: number, day: number): number {
   const shifted = month <= 2 ? year - 1 : year

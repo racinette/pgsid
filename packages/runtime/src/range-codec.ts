@@ -27,7 +27,7 @@ type Encoder = (item: unknown, name: string) => string | null | { readonly refus
 export interface RangeReading {
   /** Whether the evaluator lacks the type's order or its canonical function. */
   readonly unchecked?: boolean
-  /** Whether a setting of the session changes the text the server writes for a bound. */
+  /** Whether a setting of the session changes how the server writes or reads the text of a bound. */
   readonly session?: boolean
   readonly print?: (value: unknown) => string
   /** The collation of the type, where its subtype has one, and what the bounds carry beside it. */

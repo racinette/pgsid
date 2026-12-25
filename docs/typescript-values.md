@@ -25,8 +25,9 @@ share the string, and a double-precision float, a boolean and bytea are the
 plain language values. A range is a frozen value of a class typed by its bounds
 and its range type, and a multirange one of a class of its own. An array is a
 frozen value of a class typed by its elements and its number of dimensions. A
-composite value, and a relation's row, is an object of its fields. A timestamp
-and a timestamp with time zone are frozen values of a class each, holding the
+composite value, a relation's row used as one value included, is a frozen object
+of its fields, typed by them and by its type's name, and is made by its type's
+constructor. A timestamp and a timestamp with time zone are frozen values of a class each, holding the
 server's count of microseconds, infinities included. A timestamp gives its
 fields; an instant gives the microseconds since the Unix epoch, as a numeric,
 and is made from them, from a JavaScript date, from ISO 8601 text with an

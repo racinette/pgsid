@@ -3,3 +3,4 @@ export type * from "./tables.js";
 export type * from "./domains.js";
 export * from "./types.js";
 export * from "./zod.js";
+export * as rowTypes from "./row-types.js";

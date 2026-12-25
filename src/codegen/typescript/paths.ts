@@ -10,3 +10,16 @@ export const typescriptModuleSpecifier = (source: string, destination: string): 
 }
 export const typescriptSchemaDirectory = (schema: string): string =>
   encodeURIComponent(schema).replaceAll('.', '%2E')
+
+/** A type a schema's modules declare: a domain, an enum, a composite type or a relation's row type. */
+export type TypescriptNativeKind = 'domain' | 'enum' | 'composite' | 'row'
+
+const nativeModules: Readonly<Record<TypescriptNativeKind, string>> = {
+  domain: 'domains',
+  enum: 'enums',
+  composite: 'types',
+  row: 'row-types',
+}
+
+/** The module of a schema's directory that declares a type, without its extension. */
+export const typescriptNativeModule = (kind: TypescriptNativeKind): string => nativeModules[kind]

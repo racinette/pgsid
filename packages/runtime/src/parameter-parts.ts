@@ -1,4 +1,5 @@
 import { arrayParts, PgArray } from './array.js'
+import { compositeHeld } from './composite.js'
 import { isMultirange, isRange, rangeParts, type RangeParts } from './range.js'
 
 export type ParameterPartFailure =
@@ -36,7 +37,8 @@ export type ParameterPart =
       readonly dimensions: readonly number[]
       readonly element: ParameterPart
     }
-  | { readonly kind: 'record'; readonly fields: readonly (readonly [string, ParameterPart])[] }
+  // The fields are in the type's order.
+  | { readonly kind: 'record'; readonly fields: readonly ParameterPart[] }
   | {
       readonly kind: 'range'
       readonly subtype: ParameterPart
@@ -105,9 +107,10 @@ export function checkParameterParts(value: unknown, part: ParameterPart): Parame
     }
     case 'record': {
       if (value === null || value === undefined) return undefined
-      if (typeof value !== 'object' || Array.isArray(value)) return 'undecided'
-      for (const [name, field] of part.fields) {
-        const outcome = checkParameterParts((value as Record<string, unknown>)[name], field)
+      const held = compositeHeld(value)
+      if (held?.values.length !== part.fields.length) return 'undecided'
+      for (const [index, field] of part.fields.entries()) {
+        const outcome = checkParameterParts(held.values[index], field)
         if (outcome !== undefined && outcome !== 'undecided') return outcome
       }
       return undefined

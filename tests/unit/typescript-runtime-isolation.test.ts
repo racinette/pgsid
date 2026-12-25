@@ -185,12 +185,37 @@ describe('the modules of the package that need no evaluation', () => {
   it.each([
     ['queryable.js', ['queryable.js']],
     ['codecs.js', ['codecs.js', 'queryable.js']],
-    ['array-codec.js', ['array-codec.js', 'array.js', 'codecs.js', 'held-form.js', 'queryable.js']],
+    [
+      'array-codec.js',
+      ['array-codec.js', 'array.js', 'codecs.js', 'composite.js', 'held-form.js', 'queryable.js'],
+    ],
+    [
+      'composite-codec.js',
+      [
+        'array.js',
+        'codecs.js',
+        'composite-codec.js',
+        'composite.js',
+        'held-form.js',
+        'queryable.js',
+      ],
+    ],
     [
       'range-codec.js',
-      ['array.js', 'codecs.js', 'held-form.js', 'queryable.js', 'range-codec.js', 'range.js'],
+      [
+        'array.js',
+        'codecs.js',
+        'composite.js',
+        'held-form.js',
+        'queryable.js',
+        'range-codec.js',
+        'range.js',
+      ],
     ],
-    ['parameter-parts.js', ['array.js', 'held-form.js', 'parameter-parts.js', 'range.js']],
+    [
+      'parameter-parts.js',
+      ['array.js', 'composite.js', 'held-form.js', 'parameter-parts.js', 'range.js'],
+    ],
     ['check-refinements.js', ['check-refinements.js']],
   ])('%s loads no module of the evaluator', (entry, expected) => {
     expect(loaded(join(built, entry)).runtime).toEqual(expected)

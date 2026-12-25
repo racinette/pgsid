@@ -1,23 +1,27 @@
 import ts from 'typescript'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, EnumInfo } from '../../catalog/types.js'
-import { factory, intersectionType, parseType, unionType } from './ast.js'
+import { factory, intersectionType, parseType, propertyName, unionType } from './ast.js'
 import { typescriptTypeFromJsonSchema } from './json-schema.js'
 import type { TypescriptJsonSchemaTypes } from './json-schema-types.js'
 import { arrayDimensionsMapping, assertArrayDimensions } from '../shared/array-dimensions.js'
 import {
   typescriptCodec,
   typescriptCodecType,
+  typescriptComposite,
   typescriptJsonClass,
   typescriptJsonContainer,
   typescriptRangeClass,
+  typescriptRangeOrders,
+  type TypescriptComposite,
 } from './sql/codecs.js'
 import { printedTypeName, rangeSupport } from '../shared/range-support.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
+import type { TypescriptNativeKind } from './paths.js'
 
 export interface TypescriptTypeContext {
   inlineNative?: boolean
-  nativeModuleSpecifier?: (schema: string, kind: 'domain' | 'enum') => string
+  nativeModuleSpecifier?: (schema: string, kind: TypescriptNativeKind) => string
   jsonSchemaReference?: (name: string) => ts.TypeNode
   jsonSchemaTypes?: ReadonlyMap<string, TypescriptJsonSchemaTypes>
 }
@@ -91,7 +95,8 @@ export function resolveTypescriptPgType(
     item.schema === schema && item.name === name
   const domain = catalog?.domains.find((item) => (!array && item.oid === typeOid) || named(item))
   const enumeration = catalog?.enums.find(named)
-  const range = domain || enumeration ? null : rangeSupport(schema, name, catalog)
+  const range =
+    domain || enumeration ? null : rangeSupport(schema, name, catalog, typescriptRangeOrders)
   if (range) {
     // The bounds of a type over a domain or an enum are values of that type.
     const bound = resolveTypescriptPgType(range.subtype, config, catalog, undefined, context)
@@ -115,6 +120,21 @@ export function resolveTypescriptPgType(
       dimensions ?? 1,
     )
   }
+  const composite = domain || enumeration ? undefined : typescriptComposite(schema, name, catalog)
+  if (composite)
+    return arrayReference(
+      {
+        type: context?.nativeModuleSpecifier
+          ? importedTypescriptType(
+              context.nativeModuleSpecifier(composite.schema, composite.row ? 'row' : 'composite'),
+              typeName(composite.name),
+            )
+          : typescriptCompositeType(composite, config, catalog!, context),
+        imports: [],
+      },
+      array,
+      dimensions ?? 1,
+    )
   const native = domain
     ? domainReference(domain)
     : enumeration
@@ -126,6 +146,30 @@ export function resolveTypescriptPgType(
       : { type: parseType(typescriptCodecType(typescriptCodec(unmodified, catalog))), imports: [] }
   return arrayReference(resolved, array, dimensions ?? 1)
 }
+
+/** The type of a composite's values, over the types of its fields: what its alias stands for. */
+export const typescriptCompositeType = (
+  composite: TypescriptComposite,
+  config: Config,
+  catalog: CatalogSnapshot,
+  context?: TypescriptTypeContext,
+): ts.TypeNode =>
+  factory.createTypeReferenceNode(
+    factory.createQualifiedName(factory.createIdentifier('_PgsidPg'), 'Composite'),
+    [
+      factory.createTypeLiteralNode(
+        composite.fields.map((field) =>
+          factory.createPropertySignature(
+            undefined,
+            propertyName(field.name),
+            undefined,
+            resolveTypescriptPgType(field.type, config, catalog, undefined, context).type,
+          ),
+        ),
+      ),
+      factory.createLiteralTypeNode(factory.createStringLiteral(printedTypeName(composite))),
+    ],
+  )
 
 const contextualReference = (
   native: ResolvedTypescriptType,

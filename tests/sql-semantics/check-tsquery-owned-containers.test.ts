@@ -45,7 +45,9 @@ import { evaluating } from './check-evaluations.js'
 import { publicValueConstructors, withValues } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { arrayOf, listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
+const composites = compositesOf({ 'public.owned_vector_bundle': ['head', 'items'] })
 it('validates owned tsquery arrays and record fields through native INSERTs and public Go and TypeScript inputs', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-tsquery-owned-')),
@@ -275,7 +277,7 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
     const evaluate = (row: Record<string, unknown>): Record<string, unknown> =>
       Object.fromEntries(
         api
-          .evaluatePublicOwnedVectorsChecks(listedArraysOf(values(row)))
+          .evaluatePublicOwnedVectorsChecks(listedArraysOf(values(row), [], composites))
           .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
       )
     // Public tsqueries are the server's text, in arrays that start at 1 with the one dimension

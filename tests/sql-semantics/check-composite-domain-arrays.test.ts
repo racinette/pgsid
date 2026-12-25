@@ -28,7 +28,9 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
+import { compositesOf } from '../support/typescript-composites.js'
 
+const leaves = compositesOf({ 'public.leaf': ['n', 'phase', 'label'] })
 const input = (value: string | number | boolean | null) =>
   value === null ? { kind: 'Null' as const } : { kind: 'Value' as const, value }
 const outcome = (value: boolean | null): Outcome => ({
@@ -260,14 +262,14 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
       evaluate = (row: unknown) =>
         Object.fromEntries(
           (
-            generated.evaluatePublicBundlesChecks(listedArraysOf(row)) as {
+            generated.evaluatePublicBundlesChecks(listedArraysOf(row, [], leaves)) as {
               constraint: string
               result: CheckResult
             }[]
           ).map((c) => [c.constraint, c.result]),
         )
-    // Public records are objects of their fields; the server reads each element through the
-    // element domain, its NOT NULL and CHECK, and the field's typmod.
+    // The server reads each element through the element domain, its NOT NULL and CHECK. A label too
+    // long for the field's modifier is refused where the leaf is made, so no array holds one.
     const publicGood = [{ n: 2, phase: 'z', label: 'hi' }],
       expected = {
         first_score: { ok: true, value: true },
@@ -282,10 +284,9 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
     for (const [a, text] of [
       [publicGood, '{"(2,z,hi)"}'],
       [[{ n: 1, phase: 'a', label: 'hi' }], '{"(1,a,hi)"}'],
-      [[{}], '{"(,,)"}'],
+      [[{ n: null }], '{"(,,)"}'],
       [[null], '{NULL}'],
       [[{ n: 0, phase: 'z', label: 'hi' }], '{"(0,z,hi)"}'],
-      [[{ n: 2, phase: 'z', label: 'long' }], '{"(2,z,long)"}'],
     ] as const)
       mismatches.push(
         ...differingChecks(

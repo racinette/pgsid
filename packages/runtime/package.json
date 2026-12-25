@@ -43,6 +43,10 @@
       "types": "./dist/pg/range.d.ts",
       "default": "./dist/pg/range.js"
     },
+    "./pg/composite": {
+      "types": "./dist/pg/composite.d.ts",
+      "default": "./dist/pg/composite.js"
+    },
     "./pg/integer-ranges": {
       "types": "./dist/pg/integer-ranges.d.ts",
       "default": "./dist/pg/integer-ranges.js"

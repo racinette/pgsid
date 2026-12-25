@@ -1,6 +1,8 @@
 {
   "modules": {
     "ArrayReading": "array-codec",
+    "CompositeFieldReading": "composite-codec",
+    "CompositeReading": "composite-codec",
     "ParameterPart": "parameter-parts",
     "ParameterPartFailure": "parameter-parts",
     "ParameterPartOutcome": "parameter-parts",
@@ -33,7 +35,7 @@
     "decodeCid": "codecs",
     "decodeCidr": "network-codec",
     "decodeCircle": "geometry-codec",
-    "decodeComposite": "codecs",
+    "decodeComposite": "composite-codec",
     "decodeDate": "date-codec",
     "decodeFloat": "codecs",
     "decodeFloat4": "codecs",
@@ -101,7 +103,7 @@
     "encodeCid": "codecs",
     "encodeCidr": "network-codec",
     "encodeCircle": "geometry-codec",
-    "encodeComposite": "codecs",
+    "encodeComposite": "composite-codec",
     "encodeDate": "date-codec",
     "encodeFloat": "codecs",
     "encodeFloat4": "codecs",

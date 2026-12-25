@@ -12,7 +12,7 @@ import {
   typescriptCheckResultTypeStatements,
   renderTypescriptSchemaCheckArtifacts,
 } from './sql/catalog-checks.js'
-import { withTypescriptValueTypes } from './sql/codecs.js'
+import { typescriptRangeOrders, withTypescriptValueTypes } from './sql/codecs.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   exportModifier,
@@ -30,9 +30,9 @@ import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
 import { renderTypescriptColumns } from './columns.js'
 import {
   declaredElementTypes,
-  elementTypeName,
-  rangeTypeNames,
+  elementTypeNames,
   renderTypescriptElementTypes,
+  rowTypesName,
 } from './element-types.js'
 import { uncheckedRangeMessage, uncheckedRangeTypes } from '../shared/range-support.js'
 import { renderTypescriptZodSchemas } from './zod.js'
@@ -48,7 +48,7 @@ import {
   renderTypescriptJsonSchemaArtifacts,
 } from './jsonschemas.js'
 import { importedTypescriptType, type TypescriptTypeContext } from './type-mapping.js'
-import { typescriptModuleSpecifier } from './paths.js'
+import { typescriptModuleSpecifier, typescriptNativeModule } from './paths.js'
 import { typescriptEvaluationsModule } from './runtime-package.js'
 import { resolveTypescriptValueType } from './value-type.js'
 
@@ -141,7 +141,7 @@ export function renderTypescriptSchemaArtifacts(
     const message = checkTriggerWarning(table)
     if (message) diagnostics.push({ code: 'check-before-trigger', severity: 'warning', message })
   }
-  for (const range of uncheckedRangeTypes(catalog))
+  for (const range of uncheckedRangeTypes(catalog, typescriptRangeOrders))
     diagnostics.push({
       code: 'unchecked-range-type',
       severity: 'info',
@@ -175,6 +175,7 @@ export function renderTypescriptSchemaArtifacts(
     }
   }
   const elementTypes = declaredElementTypes(catalog)
+  const elementNames = elementTypeNames(elementTypes)
   const schemaNames = new Set([
     ...elementTypes.map((item) => item.schema),
     ...catalog.tables.filter((item) => item.relkind !== 'S').map((item) => item.schema),
@@ -242,6 +243,11 @@ export function renderTypescriptSchemaArtifacts(
           : [],
       ),
     )
+  // The module of a type another module of the schema names.
+  const nativeModuleOf =
+    (schema: string): NonNullable<TypescriptTypeContext['nativeModuleSpecifier']> =>
+    (sourceSchema, kind) =>
+      `${sourceSchema === schema ? '.' : `../${schemaDirectory(sourceSchema)}`}/${typescriptNativeModule(kind)}.js`
   for (const schema of [...schemaNames].sort(compareText)) {
     try {
       const tables = catalog.tables.filter((item) => item.schema === schema && item.relkind !== 'S')
@@ -264,10 +270,7 @@ export function renderTypescriptSchemaArtifacts(
         options.relations ?? {},
         {
           ...context,
-          nativeModuleSpecifier: (sourceSchema, kind) =>
-            sourceSchema === schema
-              ? `./${kind === 'domain' ? 'domains' : 'enums'}.js`
-              : `../${schemaDirectory(sourceSchema)}/${kind === 'domain' ? 'domains' : 'enums'}.js`,
+          nativeModuleSpecifier: nativeModuleOf(schema),
         },
       )
       const enumFile = printFile(
@@ -290,10 +293,7 @@ export function renderTypescriptSchemaArtifacts(
       const domainReferences = new Map<string, Set<string>>()
       const domainDeclarations = domains.sort(byName).map((item) => {
         const resolved = resolveTypescriptDomainBase(item, catalog, config, {
-          nativeModuleSpecifier: (sourceSchema, kind) =>
-            sourceSchema === schema
-              ? `./${kind === 'domain' ? 'domains' : 'enums'}.js`
-              : `../${schemaDirectory(sourceSchema)}/${kind === 'domain' ? 'domains' : 'enums'}.js`,
+          nativeModuleSpecifier: nativeModuleOf(schema),
         })
         collectTypeDependencies(schema, [resolved], domainImports, domainReferences, 'domain')
         return factory.createTypeAliasDeclaration(
@@ -324,23 +324,30 @@ export function renderTypescriptSchemaArtifacts(
             storedSemantics: (column) => storedColumnSemantics(column, catalog),
           })
         : ''
-      const ownElementTypes = elementTypes.filter((item) => item.schema === schema)
+      // A relation's name is the only one its row type has in its module.
+      const ownElementTypes = elementTypes.filter(
+        ({ schema: owner, type }) =>
+          owner === schema && !(type.kind === 'composite' && type.composite.row),
+      )
       assertUniqueNames(ownElementTypes, schema, 'type')
       const native: TypescriptTypeContext = {
-        nativeModuleSpecifier: (sourceSchema, kind) =>
-          sourceSchema === schema
-            ? `./${kind === 'domain' ? 'domains' : 'enums'}.js`
-            : `../${schemaDirectory(sourceSchema)}/${kind === 'domain' ? 'domains' : 'enums'}.js`,
+        nativeModuleSpecifier: nativeModuleOf(schema),
       }
-      const typesFile = renderTypescriptElementTypes(
-        schema,
-        elementTypes,
-        catalog,
-        config,
-        native,
-        (other) => `../${schemaDirectory(other)}/types.js`,
-        checkedDomains,
-      )
+      const elementTypesModule = (rows: boolean): string =>
+        withTypescriptValueTypes(
+          renderTypescriptElementTypes(
+            schema,
+            rows,
+            elementTypes,
+            catalog,
+            config,
+            native,
+            elementNames,
+            (other, otherRows) => nativeModuleOf(schema)(other, otherRows ? 'row' : 'composite'),
+            checkedDomains,
+          ),
+        )
+      const rowTypesFile = elementTypesModule(true)
       const files: [string, string][] = [
         ['tables.ts', withTypescriptValueTypes(tableFile)],
         ['enums.ts', enumFile],
@@ -352,7 +359,7 @@ export function renderTypescriptSchemaArtifacts(
             catalog,
           ),
         ],
-        ['types.ts', withTypescriptValueTypes(typesFile)],
+        ['types.ts', elementTypesModule(false)],
         ['checks.ts', checks.checks],
         ['zod.ts', withTypescriptValueTypes(zodFile)],
       ]
@@ -367,13 +374,18 @@ export function renderTypescriptSchemaArtifacts(
           ...domains.map((item) => ({ source: `domain ${schema}.${item.name}`, item })),
         ].map(({ source, item }) => ({ source, generated: typeName(item.name) })),
         ownElementTypes.flatMap((item) =>
-          ('support' in item.type
-            ? Object.values(rangeTypeNames(item.name))
-            : [elementTypeName(item.name)]
-          ).map((generated) => ({ source: `type ${schema}.${item.name}`, generated })),
+          Object.values(elementNames.get(item)!).map((generated) => ({
+            source: `type ${schema}.${item.name}`,
+            generated,
+          })),
         ),
         checks.generated ?? [],
       )
+      if (rowTypesFile)
+        artifacts.push({
+          path: join(outDir, schemaDirectory(schema), 'row-types.ts'),
+          content: rowTypesFile,
+        })
       for (const [name, content] of exported) {
         artifacts.push({ path: join(outDir, schemaDirectory(schema), name), content })
       }
@@ -388,6 +400,16 @@ export function renderTypescriptSchemaArtifacts(
               factory.createStringLiteral(`./${name.replace(/(?:\.d)?\.ts$/u, '.js')}`),
             ),
           ),
+          ...(rowTypesFile
+            ? [
+                factory.createExportDeclaration(
+                  undefined,
+                  false,
+                  factory.createNamespaceExport(factory.createIdentifier(rowTypesName)),
+                  factory.createStringLiteral('./row-types.js'),
+                ),
+              ]
+            : []),
           // A name two modules export is the one's that the schema's index names; the other stays
           // its own module's.
           ...reexported.map(([file, names]) =>
@@ -971,7 +993,11 @@ const assertTypescriptSchemaNames = (
     if (exporting.length < all.length && exporting.length === 1)
       reexported.set(exporting[0]!, [...(reexported.get(exporting[0]!) ?? []), name])
     if (exporting.length < 2) continue
-    const own = exporting.filter((file) => typeFiles.has(file) && objectSources.has(name))
+    const own = exporting.filter(
+      (file) =>
+        (typeFiles.has(file) && objectSources.has(name)) ||
+        (file === 'types.ts' && elementSources.has(name)),
+    )
     const runtime = exporting.filter((file) => file === 'checks.ts' && !owned.has(name))
     if (own.length === 1 && own.length + runtime.length === exporting.length) {
       reexported.set(own[0]!, [...(reexported.get(own[0]!) ?? []), name])

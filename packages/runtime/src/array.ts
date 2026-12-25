@@ -1,3 +1,4 @@
+import { compositeHeld } from './composite.js'
 import { heldForm, type HeldForms } from './held-form.js'
 import type { Collation } from './pg/collation.js'
 import type { ServerEncoding, Settings } from './settings.js'
@@ -44,7 +45,7 @@ export interface ArrayElementCodec {
   /** The element type's SQL name. */
   readonly type: string
   readonly delimiter: ',' | ';'
-  /** Whether a setting of the session changes the text the server writes for an element. */
+  /** Whether a setting of the session changes how the server writes or reads the text of an element. */
   readonly session: boolean
   /** An element of the text the server wrote for it. */
   readonly read: (text: string) => unknown
@@ -211,6 +212,13 @@ export function identical(left: unknown, right: unknown): boolean {
       left.length === right.length &&
       left.every((byte, index) => byte === right[index])
     )
+  // A field of a composite may be named as a method is, so its type tells it from every other value.
+  const [composite, against] = [compositeHeld(left), compositeHeld(right)]
+  if (composite || against)
+    return (
+      composite?.codec.type === against?.codec.type &&
+      composite!.values.every((value, index) => identical(value, against!.values[index]))
+    )
   const own = left as {
     readonly isIdentical?: (other: unknown) => boolean
     readonly equals?: (other: unknown) => boolean
@@ -220,16 +228,7 @@ export function identical(left: unknown, right: unknown): boolean {
   // A class whose equal values are the same prints them alike.
   if (left.toString !== Object.prototype.toString && !Array.isArray(left))
     return String(left) === String(right)
-  // A composite is a plain object of its fields.
-  const names = Object.keys(left)
-  return (
-    Array.isArray(left) === Array.isArray(right) &&
-    names.length === Object.keys(right).length &&
-    names.every(
-      (name) =>
-        Object.hasOwn(right, name) && identical(Reflect.get(left, name), Reflect.get(right, name)),
-    )
-  )
+  throw new TypeError('A container holds a value of no type it is told of')
 }
 
 /** An element's canonical text. */

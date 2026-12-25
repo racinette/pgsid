@@ -25,6 +25,8 @@ const entries: readonly (readonly [string, string])[] = [
   ['ranges over timestamp', 'pg/timestamp-ranges.js'],
   ['ranges over timestamptz', 'pg/timestamptz-ranges.js'],
   ['range codec', 'range-codec.js'],
+  ['composites', 'pg/composite.js'],
+  ['composite codec', 'composite-codec.js'],
   ['the element types', 'pg/element-types.js'],
   ['parameter readers', 'parameter-parts.js'],
   ['CHECK refinements', 'check-refinements.js'],
