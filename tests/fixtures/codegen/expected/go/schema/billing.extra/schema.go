@@ -14,6 +14,59 @@ func (EventId) Array_element() pgsid.ElementType {
 	}, pgsid.DomainParts[EventId]{Name: "event_id"})
 }
 
+type eventsRowType_held = pgsid.Composite[EventsRowType]
+
+// EventsRowType is the row type of billing.extra.events. The zero value has NULL for every field.
+type EventsRowType struct {
+	eventsRowType_held
+}
+
+// NewEventsRowType is the value of its fields, in the order of the relation's columns.
+func NewEventsRowType(settings pgsid.Settings, id pgsid.Null[EventId]) EventsRowType {
+	return pgsid.MustComposite(pgsid.NewComposite[EventsRowType](settings, id))
+}
+
+// ParseEventsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseEventsRowType(settings pgsid.Settings, text string) (EventsRowType, error) {
+	return pgsid.ParseComposite[EventsRowType](settings, text)
+}
+
+// MustParseEventsRowType is ParseEventsRowType for what is known to make one; it panics with the error on any other.
+func MustParseEventsRowType(settings pgsid.Settings, text string) EventsRowType {
+	return pgsid.MustComposite(ParseEventsRowType(settings, text))
+}
+func (value EventsRowType) Id() pgsid.Null[EventId] {
+	return pgsid.CompositeField[EventId](value.eventsRowType_held, 0)
+}
+func (EventsRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("billing.extra", "events", pgsid.FieldOf[EventId]("id"))
+}
+
+// EventsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func EventsRowTypeString(value EventsRowType) string {
+	return pgsid.CompositeString(value.eventsRowType_held)
+}
+
+// EventsRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func EventsRowTypeIsIdentical(left, right EventsRowType) bool {
+	return pgsid.CompositeIsIdentical(left.eventsRowType_held, right.eventsRowType_held)
+}
+
+// EventsRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func EventsRowTypeEqual(left, right EventsRowType) bool {
+	return pgsid.CompositeEqual(left.eventsRowType_held, right.eventsRowType_held)
+}
+
+// EventsRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func EventsRowTypeKey(value EventsRowType) string {
+	return pgsid.CompositeKey(value.eventsRowType_held)
+}
+
+// EventsRowTypeCompare is PostgreSQL's order, -1, 0 or 1: of the first field that differs, a NULL after every value. It panics where the order of a text's collation is not known here.
+func EventsRowTypeCompare(left, right EventsRowType) int {
+	return pgsid.CompositeCompare(left.eventsRowType_held, right.eventsRowType_held)
+}
+
 type Events struct {
 	Id EventId `db:"id"`
 }

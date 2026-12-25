@@ -94,12 +94,6 @@ func (s scanTargets) ScanRow(rows pgx.Rows) error {
 			}
 		}
 	}
-	for _, target := range targets {
-		if nullable, ok := target.(nullTarget); ok {
-			target = nullable.value
-		}
-		pgsid.SettleCollations(target)
-	}
 	for _, target := range s.targets {
 		if checked, ok := target.(columnTarget); ok {
 			if err := checked.bind(); err != nil {
@@ -362,7 +356,7 @@ func (p *jsonNullScanPlan) Scan(src []byte, target any) error {
 }
 func RegisterTypes(ctx context.Context, conn *pgx.Conn) error {
 	RegisterNulls(conn.TypeMap())
-	return nil
+	return registerTypesInOrder(ctx, conn, []string{"\"public\".\"items\""})
 }
 
 type DBTX = pgsid.DBTX

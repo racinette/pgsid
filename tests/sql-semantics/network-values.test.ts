@@ -148,7 +148,7 @@ CREATE TABLE held (
           mac: must(pg['macaddr']!('08:00:2b:01:02:03')),
           wide: must(pg['macaddr8']!('08:00:2b:01:02:03:04:05')),
         }),
-      go: 'public.Port{Host: some(pgsid.MustParseInet("10.0.0.1")), Net: some(pgsid.MustParseCidr("10.0.0.0/8")), Mac: some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), Wide: some(pgsid.MustParseMacaddr8("08:00:2b:01:02:03:04:05"))}',
+      go: 'public.NewPort(some(pgsid.MustParseInet("10.0.0.1")), some(pgsid.MustParseCidr("10.0.0.0/8")), some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), some(pgsid.MustParseMacaddr8("08:00:2b:01:02:03:04:05")))',
       rust: 'Port::new(Some(Inet::parse("10.0.0.1").unwrap()), Some(Cidr::parse("10.0.0.0/8").unwrap()), Some(Macaddr::from_bytes([8, 0, 0x2b, 1, 2, 3])), Some(Macaddr8::from_bytes([8, 0, 0x2b, 1, 2, 3, 4, 5])))',
     },
   },

@@ -284,7 +284,7 @@ func said(settings pgsid.Settings) map[string]any {
 			C: value(text), P: value(text), D: value(text), E: value(text), N: value(text),
 			Dc: pgsid.KnownCheckValue(db.Code(text)), Dd: pgsid.KnownCheckValue(db.Code(text)),
 			A: pgsid.KnownCheckValue(pgsid.MustNewArray1WithSettings(settings, []pgsid.Null[string]{some})),
-			F: pgsid.KnownCheckValue(db.Fields{C: some, P: some, E: some}),
+			F: pgsid.KnownCheckValue(db.MustNewFields(settings, some, some, some)),
 		}))
 		add(db.EvaluatePublicClashesChecks(settings, db.PublicClashesCheckInput{C: value(text), P: value(text)}))
 		add(db.EvaluatePublicEarlyDomainChecks(settings, db.PublicEarlyCheckInput{Value: pgsid.KnownCheckValue(db.Early(text))}))

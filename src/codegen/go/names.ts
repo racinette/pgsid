@@ -26,6 +26,8 @@ const goKeywords = new Set([
   'var',
 ])
 
+export const isGoKeyword = (word: string): boolean => goKeywords.has(word)
+
 export const goName = (name: string): string => {
   const words = name.split(/[^A-Za-z0-9]+/u).filter(Boolean)
   let result = words.map((word) => `${word[0]?.toUpperCase() ?? ''}${word.slice(1)}`).join('')
@@ -119,3 +121,11 @@ export const assertUniqueGoSchemaDirectories = (
     directories.set(directory, schema)
   }
 }
+
+export const byQualifiedName = <T extends { schema: string; name: string }>(
+  left: T,
+  right: T,
+): number => compareText(`${left.schema}.${left.name}`, `${right.schema}.${right.name}`)
+
+export const compareText = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0

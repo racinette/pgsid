@@ -179,7 +179,7 @@ func TestMoney(t *testing.T) {
 		}
 	}
 	least, most := pgsid.NewMoney(math.MinInt64), pgsid.NewMoney(math.MaxInt64)
-	price := public.Priced{Label: some("two"), Price: some(least)}
+	price := public.MustNewPriced(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, some("two"), some(least))
 	for _, row := range []InsertHeldParams{
 		{
 			N: 101, Amount: some(most), FloorAmount: some(least), Amounts: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Money]{some(least), none, some(most)})),

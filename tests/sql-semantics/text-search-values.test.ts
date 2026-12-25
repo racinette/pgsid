@@ -328,7 +328,7 @@ func exchange(t *testing.T, ctx context.Context, db pgsid.DBTX, first int32) {
 	if encoding != "UTF8" {
 		vector, query = fmt.Sprintf(wait, "tsvector"), fmt.Sprintf(wait, "tsquery")
 	}
-	for _, value := range []pgsid.Tsvector{row.Words.V, row.Doc.V, row.BothOf.V.V.V, row.Many.V.List()[1].V} {
+	for _, value := range []pgsid.Tsvector{row.Words.V, row.Doc.V, row.BothOf.V.V().V, row.Many.V.List()[1].V} {
 		if value.String() != "'a':2A 'é':1" {
 			t.Errorf("read as %s", value)
 		}
@@ -336,7 +336,7 @@ func exchange(t *testing.T, ctx context.Context, db pgsid.DBTX, first int32) {
 			t.Errorf("the lexemes are %s", got)
 		}
 	}
-	for _, value := range []pgsid.Tsquery{row.Search.V, row.BothOf.V.Q.V, row.Queries.V.List()[0].V} {
+	for _, value := range []pgsid.Tsquery{row.Search.V, row.BothOf.V.Q().V, row.Queries.V.List()[0].V} {
 		if value.String() != "'é' & 'b'" {
 			t.Errorf("read as %s", value)
 		}

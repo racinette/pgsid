@@ -7,7 +7,7 @@ import type { DescribedType } from '../../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
 import { catalogComposite } from '../../shared/catalog-composites.js'
 import type { ColumnCollation } from '../../shared/column-collations.js'
-import { printedTypeName, rangeSupport, type RangeOrders } from '../../shared/range-support.js'
+import { printedTypeName, rangeSupport } from '../../shared/range-support.js'
 import { splitQualifiedName } from '../../../catalog/qualified-name.js'
 
 // Generated queries exchange every value with the server as text the driver leaves untouched, so
@@ -443,9 +443,6 @@ export function typescriptDomainBase(type: string, catalog: CatalogSnapshot | un
   }
 }
 
-/** What the runtime package orders of a range's bounds. */
-export const typescriptRangeOrders: RangeOrders = { composites: true }
-
 const textTypes = new Set(['text', 'varchar', 'character varying', 'bpchar', 'character', 'name'])
 
 const arrayLeaf = (type: string, catalog: CatalogSnapshot | undefined): string => {
@@ -484,7 +481,7 @@ export function typescriptCodec(
       catalog,
       new Set([...seen, `${domain.schema}.${domain.name}`]),
     )
-  const range = rangeSupport(schema, plain, catalog, typescriptRangeOrders)
+  const range = rangeSupport(schema, plain, catalog)
   if (range)
     return {
       kind: range.kind,

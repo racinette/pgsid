@@ -22,8 +22,8 @@ func array[T any](values []T) pgsid.Null[pgsid.Array1[T]] {
 `
 
 /**
- * Go: alike is whether two values read alike: an array, a range or a multirange, or a wrapper of one, by its
- * text, as it keeps what it was read from beside its parts, and any other value by its fields.
+ * Go: alike is whether two values read alike: an array, a range, a multirange or a composite, or a wrapper of
+ * one, by its text, as it keeps what it was read from beside its parts, and any other value by its fields.
  */
 export const goAlike = `func alike(left, right any) bool {
 	type container interface {
@@ -35,7 +35,7 @@ export const goAlike = `func alike(left, right any) bool {
 		left, right = first.Field(0).Interface(), second.Field(0).Interface()
 	}
 	switch left.(type) {
-	case interface{ DimensionCount() int }, interface{ IsEmpty() bool }:
+	case interface{ DimensionCount() int }, interface{ IsEmpty() bool }, interface{ Composite_type() pgsid.CompositeType }:
 		return left.(container).String() == right.(container).String()
 	}
 	return reflect.DeepEqual(left, right)
@@ -55,6 +55,36 @@ export const goReceived = `func received[T ~string](values []T) pgsid.Null[pgsid
 	}
 	read := pgsid.Null[pgsid.Array1[T]]{Valid: true}
 	if err := types.Scan(pgtype.TextArrayOID, pgtype.BinaryFormatCode, raw, &read.V); err != nil {
+		panic(err)
+	}
+	return read
+}
+`
+
+/**
+ * Go: composite is a composite as a connection reads it, whose fields no constructor has checked. Each field
+ * is the name of its type and its value, and the types are a connection's. It needs pgtype and binary.
+ */
+export const goComposites = `func composite[C any](types *pgtype.Map, name string, fields ...any) C {
+	raw := binary.BigEndian.AppendUint32(nil, uint32(len(fields)/2))
+	for index := 0; index < len(fields); index += 2 {
+		field, ok := types.TypeForName(fields[index].(string))
+		if !ok {
+			panic(fields[index])
+		}
+		held, err := types.Encode(field.OID, pgtype.BinaryFormatCode, fields[index+1], []byte{})
+		if err != nil {
+			panic(err)
+		}
+		raw = binary.BigEndian.AppendUint32(raw, field.OID)
+		raw = append(binary.BigEndian.AppendUint32(raw, uint32(len(held))), held...)
+	}
+	kind, ok := types.TypeForName(name)
+	if !ok {
+		panic(name)
+	}
+	var read C
+	if err := types.Scan(kind.OID, pgtype.BinaryFormatCode, raw, &read); err != nil {
 		panic(err)
 	}
 	return read

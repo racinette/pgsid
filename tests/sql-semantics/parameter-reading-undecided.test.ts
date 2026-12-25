@@ -11,7 +11,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { listedArraysOf } from '../support/typescript-arrays.js'
-import { goArrays, goReceived } from '../support/go-arrays.js'
+import { goArrays, goComposites, goReceived } from '../support/go-arrays.js'
 import { compositesOf } from '../support/typescript-composites.js'
 
 // The server reads every parameter, in order, before the statement runs, and checks nothing of the
@@ -383,6 +383,7 @@ const goTest = (cases: string) => `package notes
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"testing"
@@ -398,6 +399,7 @@ import (
 
 ${goArrays}
 ${goReceived}
+${goComposites}
 
 type counting struct {
 	pgsidpgx.DBTX
@@ -437,12 +439,7 @@ func num(value uint32) *public.Num { item := public.Num(pgsid.NewOID(value)); re
 func word(value string) *public.Word { item := public.Word(value); return &item }
 func apptag(value string) *app.Tag { item := app.Tag(value); return &item }
 
-func bounded(d, v string) public.DynBounded {
-	return public.DynBounded{D: pgsid.NullFromPtr(dyn(d)), V: pgsid.NullFromPtr(text(v))}
-}
-
 var _ = text
-var _ = bounded
 var _ = dyn
 var _ = twofold
 var _ = num
@@ -465,6 +462,10 @@ func TestParameterReading(t *testing.T) {
 	long := "${long}"
 	one := int32(1)
 	var _ = one
+	bounded := func(d, v string) public.DynBounded {
+		return composite[public.DynBounded](conn.TypeMap(), "dyn_bounded", "dyn", d, "varchar", v)
+	}
+	var _ = bounded
 	for _, c := range []struct {
 		name      string
 		sql       string
@@ -521,8 +522,8 @@ const goClientUtf8Cases = `		{"text the server encoding decides", "INSERT INTO n
 			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]public.Word{"x\\x00", "1"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
 		{"passing domain elements", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"ok"}, pgsid.NullFromPtr(tag(long))},
 			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]public.Word{"ok"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
-		{"a domain field", "INSERT INTO notes (wd, a) VALUES ($1, $2)", []any{public.Worded{W: pgsid.NullFromPtr(word("1")), N: pgsid.NullFromPtr(&one)}, pgsid.NullFromPtr(tag(long))},
-			func(q *Queries) error { return q.InsertWdA(ctx, InsertWdAParams{Wd: pgsid.NullFromPtr(&public.Worded{W: pgsid.NullFromPtr(word("1")), N: pgsid.NullFromPtr(&one)}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
+		{"a domain field", "INSERT INTO notes (wd, a) VALUES ($1, $2)", []any{public.MustNewWorded(elementSettings(), pgsid.NullFromPtr(word("1")), pgsid.NullFromPtr(&one)), pgsid.NullFromPtr(tag(long))},
+			func(q *Queries) error { return q.InsertWdA(ctx, InsertWdAParams{Wd: pgsid.Null[public.Worded]{V: public.MustNewWorded(elementSettings(), pgsid.NullFromPtr(word("1")), pgsid.NullFromPtr(&one)), Valid: true}, A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
 		{"decided", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("ok"), tag(long)},
 			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: pgsid.NullFromPtr(text("ok")), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
 		{"a domain named like another", "INSERT INTO notes (a) VALUES ($1)", []any{tag(long)},

@@ -350,13 +350,16 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
     const goSchema = await read('go/schema/public/schema.go')
     expect(field(goSchema, 'type Bigint struct', 'N')).toMatch(/^N\s+int64\s/u)
     expect(field(goSchema, 'type Date struct', 'D')).toMatch(/^D\s+pgsid\.Date\s/u)
-    expect(field(goSchema, 'type Pair struct', 'A')).toMatch(/^A\s+pgsid\.Null\[pgsid\.Date\]\s/u)
-    expect(field(goSchema, 'type Pair struct', 'B')).toMatch(/^B\s+pgsid\.Null\[string\]\s/u)
-    // Go reads a relation's row type as any value.
-    expect(field(goSchema, 'type Uses struct', 'Rowd')).toMatch(/^Rowd\s+pgsid\.Null\[any\]\s/u)
+    expect(goSchema).toContain('func (value Pair) A() pgsid.Null[pgsid.Date] {')
+    expect(goSchema).toContain('func (value Pair) B() pgsid.Null[string] {')
+    expect(field(goSchema, 'type Uses struct', 'Rowd')).toMatch(
+      /^Rowd\s+pgsid\.Null\[DateRowType\]\s/u,
+    )
     const goQuery = await read('go/queries/q/q.go')
     expect(field(goQuery, 'type QRow struct', 'C1')).toMatch(/^C1\s+pgsid\.Date\s/u)
-    expect(field(goQuery, 'type QRow struct', 'Rowd')).toMatch(/^Rowd\s+pgsid\.Null\[any\]\s/u)
+    expect(field(goQuery, 'type QRow struct', 'Rowd')).toMatch(
+      /^Rowd\s+pgsid\.Null\[public\.DateRowType\]\s/u,
+    )
 
     const rustSchema = await read('rust/schema/public.rs')
     expect(field(rustSchema, 'pub struct Bigint {', 'n')).toBe('pub n: i64,')
@@ -422,7 +425,7 @@ SELECT $1::date AS v;
     const goQuery = await read('go/queries/q/q.go')
     expect(field(goQuery, 'type QRow struct', 'RealD')).toMatch(/^RealD\s+pgsid\.Date\s/u)
     expect(field(await read('go/queries/q/p.go'), 'type PRow struct', 'V')).toMatch(
-      /^V\s+pgsid\.Null\[any\]\s/u,
+      /^V\s+pgsid\.Null\[public\.DateRowType\]\s/u,
     )
   }, 180_000)
 })

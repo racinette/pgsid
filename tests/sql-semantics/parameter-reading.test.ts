@@ -10,7 +10,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { arraysOf } from '../support/typescript-arrays.js'
-import { goArrays, goReceived } from '../support/go-arrays.js'
+import { goArrays, goComposites, goReceived } from '../support/go-arrays.js'
 
 // The server reads every parameter, in order, before the statement runs: exec_bind_message
 // converts its text from the client's encoding (pg_client_to_server, refusing a NUL byte or bytes
@@ -175,6 +175,7 @@ const goTest = `package notes
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"regexp"
@@ -192,6 +193,7 @@ import (
 
 ${goArrays}
 ${goReceived}
+${goComposites}
 
 type counting struct {
 	pgsidpgx.DBTX
@@ -262,14 +264,28 @@ func TestParameterReading(t *testing.T) {
 	// A range whose bound is no bytes, which pgx refuses to send.
 	unbounded := public.MustNewKeyspan(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
 	one := int32(1)
-	keyed := public.Keyed{Keys: pgsid.NullFromPtr(&unbounded), N: pgsid.NullFromPtr(&one)}
-	labelled := func(label string) public.Labelled { return public.Labelled{Label: pgsid.NullFromPtr(&label), N: pgsid.NullFromPtr(&one)} }
+	keyed := public.NewKeyed(pgsid.NullFromPtr(&unbounded), pgsid.NullFromPtr(&one))
+	// A constructor refuses a field's value before a query is given it, as the server does reading it.
+	for value, want := range map[string]string{
+		"\\xff": "22021 invalid byte sequence for encoding \\"UTF8\\": 0xff",
+		"\\x00": "22021 invalid byte sequence for encoding \\"UTF8\\": 0x00",
+		"too long": "22001 value too long for type character varying(5)",
+	} {
+		_, err := public.NewLabelled(elementSettings(), pgsid.NullFromPtr(&value), pgsid.NullFromPtr(&one))
+		var refused *pgsid.SQLError
+		if !errors.As(err, &refused) || refused.SQLState()+" "+refused.Message() != want {
+			t.Errorf("a label %q is refused with %v, not %s", value, err, want)
+		}
+	}
+	labelled := func(label string) public.Labelled {
+		return composite[public.Labelled](conn.TypeMap(), "labelled", "varchar", label, "int4", one)
+	}
 	bundle := func(items []public.Labelled, note string) public.Bundle {
 		data, err := pgsid.ParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, "{}")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return public.Bundle{Items: array(items), Note: pgsid.NullFromPtr(&note), Data: pgsid.NullFromPtr(&data)}
+		return composite[public.Bundle](conn.TypeMap(), "bundle", "_labelled", elements(items), "text", note, "jsonb", data)
 	}
 	negative := pgsid.IntervalOf(0, -1, 0)
 	for _, c := range []struct {
@@ -304,7 +320,7 @@ func TestParameterReading(t *testing.T) {
 			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: received([]string{"a\\xe9"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"array read", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"ok", "é"}, tag(long)},
 			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: array([]string{"ok", "é"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
-		{"composite field", "INSERT INTO boxes (l, a) VALUES ($1, $2)", []string{"l", "a"}, []any{public.Labelled{Label: pgsid.NullFromPtr(text("\\xff")), N: pgsid.NullFromPtr(&one)}, tag(long)},
+		{"composite field", "INSERT INTO boxes (l, a) VALUES ($1, $2)", []string{"l", "a"}, []any{labelled("\\xff"), tag(long)},
 			func(q *Queries) error { l := labelled("\\xff"); return q.InsertLabelled(ctx, InsertLabelledParams{L: pgsid.NullFromPtr(&l), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"nested field", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}, tag(long)},
 			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}), A: pgsid.NullFromPtr(tag(long))}) }, ""},

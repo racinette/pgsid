@@ -159,7 +159,7 @@ func TestRoundTrip(t *testing.T) {
 		{N: 101, Span: span, Rest: some(pgsid.IntervalInfinity),
 			Spans:  some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Interval]{some(back), {}, some(pgsid.IntervalNegInfinity)})),
 			Period: some(public.MustNewSpanrange(pgsid.Inclusive(back), pgsid.Exclusive(span))),
-			Kept:   some(pgsid.IntervalOf(0, 30, 0)), Leg: some(public.Leg{Span: some(span), Note: some("slow")})},
+			Kept:   some(pgsid.IntervalOf(0, 30, 0)), Leg: some(public.MustNewLeg(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, some(span), some("slow")))},
 		{N: 102, Span: pgsid.IntervalNegInfinity},
 	}
 	for _, row := range rows {

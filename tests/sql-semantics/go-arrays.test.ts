@@ -219,8 +219,8 @@ func things(settings pgsid.Settings) public.Things {
 		Corners: some(pgsid.MustNewArray1([]pgsid.Null[public.Corner]{corner(1), {}, corner(2)})),
 		Tag:     some(words("x", "y z")),
 		Pairs: some(pgsid.MustNewArray1([]pgsid.Null[public.Pair]{
-			some(public.Pair{N: some[public.Digit](3), AWord: some("a (b), \\"c\\""), Words: some(words("w"))}),
-			some(public.Pair{N: some[public.Digit](4)}),
+			some(public.MustNewPair(settings, some[public.Digit](3), some("a (b), \\"c\\""), some(words("w")))),
+			some(public.MustNewPair(settings, some[public.Digit](4), pgsid.Null[string]{}, pgsid.Null[pgsid.Array1[string]]{})),
 			{},
 		})),
 		Spans: some(pgsid.MustNewArray1([]pgsid.Null[public.Span]{
@@ -302,7 +302,7 @@ func TestThings(t *testing.T) {
 	if box := back.Corners.V.At(3).V; !box.IsIdentical(row.Corners.V.At(3).V) {
 		t.Errorf("a corner %v", box)
 	}
-	if pair := back.Pairs.V.At(1).V; pair.N.V != 3 || pair.Words.V.At(1).V != "w" || back.Pairs.V.At(3).Valid {
+	if pair := back.Pairs.V.At(1).V; pair.N().V != 3 || pair.Words().V.At(1).V != "w" || back.Pairs.V.At(3).Valid {
 		t.Errorf("a pair %v", pair)
 	}
 }

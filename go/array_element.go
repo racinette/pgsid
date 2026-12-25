@@ -35,6 +35,15 @@ func (k textKind) String() string {
 	return []string{"", "text", "varchar", "bpchar", "name", "text"}[k]
 }
 
+func textKindOf(name string) textKind {
+	for _, kind := range []textKind{plainText, varcharText, bpcharText, nameText} {
+		if kind.String() == name {
+			return kind
+		}
+	}
+	return noText
+}
+
 func (k textKind) defaultCollation() Collation {
 	if k == nameText {
 		return CollationC()
@@ -74,7 +83,7 @@ type ElementType struct {
 	// domains it is over. Nil where text of the type is not read here.
 	parse func(settings Settings, text string, beneath bool) (any, error)
 	// The error refusing a value a constructor is given, and that refusing a NULL.
-	refuse     func(value any) error
+	refuse     func(settings Settings, value any) error
 	refuseNull func(settings Settings) error
 	// The text type, whether the type is a domain, and the collation of a domain with one of its own.
 	kind      textKind
@@ -85,8 +94,6 @@ type ElementType struct {
 	wrap   func(text string) any
 	// A copy of a value whose holder can change it in place, as Go's byte slices are; nil for the others.
 	owned func(value any) any
-	// Gives a value read, by its address, the collations of the types within it.
-	settle func(target any)
 	// Why the elements are not compared here, where the server may have the operators.
 	uncompared string
 }
@@ -319,6 +326,8 @@ func elementOf[T any]() ElementType {
 	switch value := any(zero).(type) {
 	case declaredElement:
 		return value.Array_element()
+	case declaredComposite:
+		return value.(interface{ elementType() ElementType }).elementType()
 	case ownElement:
 		element := value.arrayElement()
 		if array, ok := value.(parsedArray); ok {
@@ -569,7 +578,7 @@ func quotedPart(text, special string) string {
 }
 
 // EnumElement is the element type of an enum of these labels, in the enum's order. It is for generated
-// code, as are DomainElement and CompositeElement.
+// code, as is DomainElement.
 func EnumElement[E ~string](name string, labels ...E) ElementType {
 	refused := func(label E) error {
 		return NewSQLError("22P02", "invalid input value for enum "+name+`: "`+string(label)+`"`)
@@ -582,7 +591,7 @@ func EnumElement[E ~string](name string, labels ...E) ElementType {
 		}
 		panic(refused(value.(E)))
 	}
-	refuse := func(value any) error {
+	refuse := func(_ Settings, value any) error {
 		for _, label := range labels {
 			if label == value.(E) {
 				return nil
@@ -600,9 +609,9 @@ func EnumElement[E ~string](name string, labels ...E) ElementType {
 			first, second := place(left), place(right)
 			return boolIndex(first > second) - boolIndex(first < second)
 		},
-		parse: func(_ Settings, text string, _ bool) (any, error) {
+		parse: func(settings Settings, text string, _ bool) (any, error) {
 			value := E(text)
-			return value, refuse(value)
+			return value, refuse(settings, value)
 		},
 		refuse: refuse,
 	}
@@ -611,8 +620,9 @@ func EnumElement[E ~string](name string, labels ...E) ElementType {
 // DomainParts is what an array needs to know of a domain.
 type DomainParts[D any] struct {
 	Name string
-	// The text type the domain is over, where it is one.
-	Text string
+	// The text type the domain is over, where it is one, and the type modifier it is over it with.
+	Text     string
+	Modifier Null[int32]
 	// The error of the first constraint, of the domain or of one it is over, that refuses a value or a
 	// NULL; nil where none does. Nil itself where there is no constraint.
 	Refuse func(settings Settings, value Null[D]) error
@@ -642,6 +652,13 @@ func DomainElement[D, B any](toBase func(D) B, ofBase func(B) D, parts DomainPar
 			if err != nil {
 				return nil, err
 			}
+			if element.kind == nameText || parts.Modifier.Valid {
+				held, err := settledText(element.kind, parts.Modifier, settings, base.unwrap(read))
+				if err != nil {
+					return nil, err
+				}
+				read = base.wrap(held)
+			}
 			value := ofBase(read.(B))
 			if parts.Refuse != nil && !beneath {
 				err = parts.Refuse(settings, Null[D]{V: value, Valid: true})
@@ -650,7 +667,7 @@ func DomainElement[D, B any](toBase func(D) B, ofBase func(B) D, parts DomainPar
 		}
 	}
 	if base.refuse != nil {
-		element.refuse = func(value any) error { return base.refuse(of(value)) }
+		element.refuse = func(settings Settings, value any) error { return base.refuse(settings, of(value)) }
 	}
 	element.refuseNull = nil
 	if parts.Refuse != nil {
@@ -659,10 +676,8 @@ func DomainElement[D, B any](toBase func(D) B, ofBase func(B) D, parts DomainPar
 	if base.kind == plainText && !base.domain {
 		element.kind = unknownText
 	}
-	for _, kind := range []textKind{plainText, varcharText, bpcharText, nameText} {
-		if kind.String() == parts.Text {
-			element.kind = kind
-		}
+	if kind := textKindOf(parts.Text); kind != noText {
+		element.kind = kind
 	}
 	if parts.Collation.parts.Name != "" {
 		element.collation = Null[Collation]{V: parts.Collation, Valid: true}
@@ -673,13 +688,6 @@ func DomainElement[D, B any](toBase func(D) B, ofBase func(B) D, parts DomainPar
 	}
 	if base.owned != nil {
 		element.owned = func(value any) any { return ofBase(base.owned(of(value)).(B)) }
-	}
-	if base.settle != nil {
-		element.settle = func(target any) {
-			value := toBase(*target.(*D))
-			base.settle(&value)
-			*target.(*D) = ofBase(value)
-		}
 	}
 	return element
 }
@@ -705,112 +713,4 @@ func DomainRefusal(domain string, evaluations []CheckEvaluation, err error) erro
 		}
 	}
 	return nil
-}
-
-// ElementField is a field of a composite, by its address.
-type ElementField struct {
-	text      func() (string, bool)
-	identical func(other ElementField) bool
-	value     any
-	settle    func()
-	own       func()
-	session   bool
-}
-
-// FieldElement is a field of a composite, which may be NULL.
-func FieldElement[T any](field *Null[T]) ElementField {
-	item := elementOf[T]()
-	element := ElementField{
-		value:   field,
-		session: item.session,
-		text: func() (string, bool) {
-			if !field.Valid {
-				return "", false
-			}
-			return item.text(field.V), true
-		},
-		identical: func(other ElementField) bool {
-			against := other.value.(*Null[T])
-			return field.Valid == against.Valid && (!field.Valid || item.identical(field.V, against.V))
-		},
-	}
-	if item.owned != nil {
-		element.own = func() {
-			if field.Valid {
-				field.V = item.owned(field.V).(T)
-			}
-		}
-	}
-	if item.settle != nil {
-		element.settle = func() {
-			if field.Valid {
-				item.settle(&field.V)
-			}
-		}
-	}
-	return element
-}
-
-// TextArrayField is a field that is an array of text, whose collation the composite's type declares.
-func TextArrayField[T any](field *Null[T], collation Collation) ElementField {
-	element := FieldElement(field)
-	element.settle = func() { CarryCollation(field, collation) }
-	return element
-}
-
-// CompositeElement is the element type of a composite of these fields.
-func CompositeElement[C any](name string, fields func(*C) []ElementField) ElementType {
-	var none C
-	element := ElementType{
-		name:       name,
-		uncompared: "Composites are not compared here.",
-		text: func(value any) string {
-			held := value.(C)
-			parts := fields(&held)
-			texts := make([]string, len(parts))
-			for index, part := range parts {
-				if text, present := part.text(); present {
-					texts[index] = quotedPart(text, "")
-				}
-			}
-			return "(" + strings.Join(texts, ",") + ")"
-		},
-		identical: func(left, right any) bool {
-			first, second := left.(C), right.(C)
-			against := fields(&second)
-			for index, part := range fields(&first) {
-				if !part.identical(against[index]) {
-					return false
-				}
-			}
-			return true
-		},
-	}
-	settled, owned := false, false
-	for _, part := range fields(&none) {
-		element.session = element.session || part.session
-		settled = settled || part.settle != nil
-		owned = owned || part.own != nil
-	}
-	if owned {
-		element.owned = func(value any) any {
-			held := value.(C)
-			for _, part := range fields(&held) {
-				if part.own != nil {
-					part.own()
-				}
-			}
-			return held
-		}
-	}
-	if settled {
-		element.settle = func(target any) {
-			for _, part := range fields(target.(*C)) {
-				if part.settle != nil {
-					part.settle()
-				}
-			}
-		}
-	}
-	return element
 }

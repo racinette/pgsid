@@ -53,6 +53,11 @@ func (c *counting) Exec(ctx context.Context, sql string, args ...any) (pgconn.Co
 	return c.DBTX.Exec(ctx, sql, args...)
 }
 
+func numbered(number int32, area *pgsid.Polygon, keys *public.Keyspan) public.Numbered {
+	settings := pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}
+	return public.Numbered(public.MustNewAddress(settings, pgsid.Null[string]{}, pgsid.NullFromPtr(&number), pgsid.NullFromPtr(area), pgsid.NullFromPtr(keys)))
+}
+
 func TestDomainParameters(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
@@ -82,7 +87,7 @@ func TestDomainParameters(t *testing.T) {
 		{"bound of nothing", 1, nil, &unbounded, "unsent"},
 	} {
 		number := c.number
-		value := public.Numbered{Number: pgsid.NullFromPtr(&number), Area: pgsid.NullFromPtr(c.area), Keys: pgsid.NullFromPtr(c.keys)}
+		value := numbered(number, c.area, c.keys)
 		_, err := conn.Exec(ctx, "INSERT INTO people (id, mail) VALUES ($1, $2)", int32(1), value)
 		var pgErr *pgconn.PgError
 		got := "stored"
@@ -119,13 +124,13 @@ func TestDomainParameters(t *testing.T) {
 	// A value the base type reads meets the domain's check, as before.
 	number := int32(0)
 	db := &counting{DBTX: conn}
-	err = New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.NullFromPtr(&public.Numbered{Number: pgsid.NullFromPtr(&number)})})
+	err = New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.Null[public.Numbered]{V: numbered(number, nil, nil), Valid: true}})
 	var violation *pgsid.CheckViolation
 	if !errors.As(err, &violation) || violation.Constraint() != "numbered_check" || db.sent != 0 {
 		t.Errorf("failing check: %T %v, sent %d", err, err, db.sent)
 	}
 	number = 1
-	if err := New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.NullFromPtr(&public.Numbered{Number: pgsid.NullFromPtr(&number)})}); err != nil || db.sent != 1 {
+	if err := New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.Null[public.Numbered]{V: numbered(number, nil, nil), Valid: true}}); err != nil || db.sent != 1 {
 		t.Errorf("passing check: %v, sent %d", err, db.sent)
 	}
 }

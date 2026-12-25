@@ -44,7 +44,7 @@ func (e *ArrayDimensionError) Error() string {
 // ErrArrayNulls is why an array holding NULL is not sent as text.
 var ErrArrayNulls = errors.New("pgsid: an array holding NULL is not sent as text, where the server may read NULL as a string: the setting arrayNulls is not known to be on")
 
-// containerExchange is what the array and range codecs of one type map share: the settings of its connection's server,
+// containerExchange is what the codecs of arrays, ranges and composites of one type map share: the settings of its connection's server,
 // whether the server reads NULL in the text of an array as a NULL element, and the map the elements of
 // arrays and the bounds of ranges already read are read through. That one is a copy: a type map is for one goroutine at a time, and
 // an array may be read by any while its connection is used by another.
@@ -109,7 +109,7 @@ func newArrayCodec(exchange *containerExchange, element *pgtype.Type, base uint3
 	return &arrayCodec{plain, element, base, exchange}
 }
 
-// containerExchangeOf is what a type map's array and range codecs share, nil where it has none.
+// containerExchangeOf is what a type map's codecs of containers share, nil where it has none.
 func containerExchangeOf(m *pgtype.Map) *containerExchange {
 	if known, ok := m.TypeForOID(pgtype.Int4ArrayOID); ok {
 		if codec, ok := known.Codec.(*arrayCodec); ok {
@@ -134,7 +134,7 @@ func registerContainers(m *pgtype.Map) {
 		exchange = &containerExchange{}
 		m.TryWrapEncodePlanFuncs = append([]pgtype.TryWrapEncodePlanFunc{func(value any) (pgtype.WrappedEncodePlanNextSetter, any, bool) {
 			switch value.(type) {
-			case anyArray, sentRange:
+			case anyArray, sentRange, anyComposite:
 				return &containerTextPlan{m: m, exchange: exchange}, containerAsText{}, true
 			}
 			return nil, nil, false
@@ -217,7 +217,7 @@ func (p arrayPlan) Scan(raw []byte, target any) error {
 	}, p.m)
 }
 
-// containerTextPlan writes an array or a range as text where the type map has no codec of its type: the simple
+// containerTextPlan writes an array, a range or a composite as text where the type map has no codec of its type: the simple
 // protocol has no parameter type to plan by. The plan after it, of a value that is a text, writes what this
 // gives it.
 type containerTextPlan struct {
@@ -236,6 +236,14 @@ func (p *containerTextPlan) Encode(value any, to []byte) (written []byte, err er
 	case sentRange:
 		encoder.part = "a bound of a range"
 		written, err = value.appendRange(&encoder, nil)
+	case anyComposite:
+		kind := value.compositeType()
+		encoders := make([]elementEncoder, len(kind.fields))
+		for index, field := range kind.fields {
+			encoders[index] = encoder
+			encoders[index].part = "the field " + field.fieldName()
+		}
+		written, err = appendComposite(kind, value, encoders, pgtype.TextFormatCode, nil)
 	}
 	if err != nil {
 		return nil, err
@@ -400,7 +408,6 @@ func wrappedElements(element *pgtype.Type) bool {
 
 // elementReader reads the elements of an array and the bounds of a range, of the type given.
 func elementReader[T any](m *pgtype.Map, element *pgtype.Type, format int16) func(raw []byte) (Null[T], error) {
-	settle := elementOf[T]().settle
 	wrapped := wrappedElements(element)
 	planned := any(new(T))
 	if wrapped {
@@ -415,9 +422,6 @@ func elementReader[T any](m *pgtype.Map, element *pgtype.Type, format int16) fun
 		}
 		if err := plan.Scan(raw, target); err != nil {
 			return value, err
-		}
-		if settle != nil && value.Valid {
-			settle(&value.V)
 		}
 		return value, nil
 	}
@@ -780,32 +784,12 @@ func (c carriedSettings) defaultCollation() Collation {
 }
 
 // CarryCollation gives an array of text just read the collation of what it was read from. It is for
-// generated code, as is SettleCollations.
+// generated code.
 func CarryCollation(target any, collation Collation) {
 	if nullable, ok := target.(nullWrapperTarget); ok {
 		target = nullable.SQLTarget()
 	}
 	if target, ok := target.(collationTarget); ok {
 		target.carryCollation(collation)
-	}
-}
-
-// SettleCollations gives the arrays of text within a value just read the collations the types of its
-// composites declare.
-func SettleCollations(target any) {
-	if nullable, ok := target.(nullWrapperTarget); ok {
-		target = nullable.SQLTarget()
-	}
-	var element ElementType
-	switch target := target.(type) {
-	case declaredElement:
-		element = target.Array_element()
-	case ownElement:
-		element = target.arrayElement()
-	default:
-		return
-	}
-	if element.settle != nil {
-		element.settle(target)
 	}
 }

@@ -29,12 +29,6 @@ export interface RangeSupport {
   readonly unchecked: string | null
 }
 
-/** What a target orders beside the types every target does. */
-export interface RangeOrders {
-  // To be removed, and composites ordered for every target, once Go compares its composites.
-  readonly composites?: boolean
-}
-
 // Types the server orders whose values here have no order.
 const unorderedTypes = new Set([
   'jsonb',
@@ -132,26 +126,19 @@ const compositeFields = (
 }
 
 // Why the values of a type have no order here, or null.
-const unordered = (
-  type: string,
-  catalog: Catalog,
-  orders: RangeOrders,
-  seen: ReadonlySet<string>,
-): string | null => {
-  if (type.endsWith('[]')) return unordered(type.slice(0, -2), catalog, orders, seen)
+const unordered = (type: string, catalog: Catalog, seen: ReadonlySet<string>): string | null => {
+  if (type.endsWith('[]')) return unordered(type.slice(0, -2), catalog, seen)
   const { schema, name } = identityName(type.replace(/\([^)]*\)$/u, ''))
   const named = (item: { schema: string; name: string }) =>
     item.schema === schema && item.name === name
   if (catalog.enums.some(named)) return null
   const domain = catalog.domains.find(named)
-  if (domain) return unordered(domain.baseTypeName, catalog, orders, seen)
+  if (domain) return unordered(domain.baseTypeName, catalog, seen)
   const composite = compositeFields(schema, name, catalog)
-  if (composite && !orders.composites)
-    return `the order of the composite type ${printedTypeName({ schema, name })} is not implemented`
   if (composite) {
     for (const field of composite) {
       const reason =
-        unordered(field.type, catalog, orders, seen) ??
+        unordered(field.type, catalog, seen) ??
         (field.collation !== null && typeof field.collation !== 'string'
           ? `the order of the collation ${field.collation.name} is not implemented`
           : null)
@@ -159,10 +146,9 @@ const unordered = (
     }
     return null
   }
-  const range = supportOf(schema, name, catalog, orders, seen)
+  const range = supportOf(schema, name, catalog, seen)
   if (range) return range.unchecked
-  return schema === 'pg_catalog' &&
-    (unorderedTypes.has(name) || (orders.composites && incomparableTypes.has(name)))
+  return schema === 'pg_catalog' && (unorderedTypes.has(name) || incomparableTypes.has(name))
     ? `the order of ${name} is not implemented`
     : null
 }
@@ -172,13 +158,12 @@ const uncheckedReason = (
   subtype: string,
   collation: ColumnCollation | null,
   catalog: Catalog,
-  orders: RangeOrders,
   seen: ReadonlySet<string>,
 ): string | null => {
   if (!profile) return `the order of its subtype ${subtype} is not implemented`
   const { canonical, comparison } = rangeProfileSupport(profile)
   if (canonical === 0) return 'its canonical function is not implemented'
-  const order = unordered(subtype, catalog, orders, seen)
+  const order = unordered(subtype, catalog, seen)
   if (order) return order
   if (collation !== null && typeof collation !== 'string')
     return `the order of the collation ${collation.name} is not implemented`
@@ -192,14 +177,12 @@ export const rangeSupport = (
   schema: string | undefined,
   name: string,
   catalog: Catalog | undefined,
-  orders: RangeOrders = {},
-): RangeSupport | null => supportOf(schema, name, catalog, orders, new Set())
+): RangeSupport | null => supportOf(schema, name, catalog, new Set())
 
 function supportOf(
   schema: string | undefined,
   name: string,
   catalog: Catalog | undefined,
-  orders: RangeOrders,
   seen: ReadonlySet<string>,
 ): RangeSupport | null {
   const found = rangeSubtype(schema, name, catalog)
@@ -240,7 +223,6 @@ function supportOf(
           subtype,
           collation,
           catalog,
-          orders,
           new Set([...seen, identity]),
         ),
   }
@@ -249,10 +231,9 @@ function supportOf(
 /** Each range type of the project that only the server orders, with the reason. */
 export const uncheckedRangeTypes = (
   catalog: Catalog,
-  orders: RangeOrders = {},
 ): readonly { readonly type: string; readonly reason: string }[] =>
   (catalog.rangeTypes ?? []).flatMap((range) => {
-    const support = rangeSupport(range.schema, range.name, catalog, orders)
+    const support = rangeSupport(range.schema, range.name, catalog)
     return support?.unchecked
       ? [{ type: printedTypeName(support.range), reason: support.unchecked }]
       : []

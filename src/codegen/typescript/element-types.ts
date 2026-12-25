@@ -19,7 +19,7 @@ import {
 } from '../shared/type-operators.js'
 import { exportModifier, factory, printFile } from './ast.js'
 import { typescriptValuesModule } from './runtime-package.js'
-import { typescriptDomainBase, typescriptRangeOrders } from './sql/codecs.js'
+import { typescriptDomainBase } from './sql/codecs.js'
 import {
   resolveTypescriptPgType,
   typescriptCompositeType,
@@ -253,7 +253,7 @@ export function declaredElementTypes(catalog: CatalogSnapshot): readonly Declare
         { schema: range.schema, name: range.name },
         { schema: range.multirangeSchema, name: range.multirangeName },
       ].flatMap(({ schema, name }) => {
-        const support = rangeSupport(schema, name, catalog, typescriptRangeOrders)
+        const support = rangeSupport(schema, name, catalog)
         return support && schema !== 'pg_catalog'
           ? [
               {
@@ -307,7 +307,7 @@ export function renderTypescriptElementTypes(
   }
   const rules: TypeRules = {
     catalog,
-    orders: typescriptRangeOrders,
+    textArrays: 'own',
     domainReadsSettings: (domain) => checked(domain.schema).get(domain.name) === true,
   }
   // What is given for a value of a type: that of a domain's base.

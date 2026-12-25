@@ -93,7 +93,8 @@ where it is ordered under a collation whose order is not implemented. Equality
 does not need that order.
 
 A range is an element of an array like any other value, with its equality, its
-order and its reading from text.
+order and its reading from text. A range over a composite type compares as the
+composites do.
 
 ## Sending and checking
 

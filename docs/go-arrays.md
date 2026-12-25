@@ -46,15 +46,16 @@ be told from that type, so nothing of the domain is checked in an array.
 A third constructor reads PostgreSQL's array syntax under the settings, each
 element by its type's own reader, the constraints of its domain included. It
 panics on a NULL without quotes where the settings do not say whether the
-session reads one as a NULL element, and for an array of composites, whose text
-is not read here.
+session reads one as a NULL element.
 
 An array of text needs the settings: it holds the server's encoding and one
 collation for all its elements, the database's default unless another is given,
 and refuses a string the server's encoding cannot hold. Go has one string type,
 so the arrays of `varchar`, `bpchar` and `name` have constructors of their own.
-A domain over text brings its own text type and collation. A type modifier of a
-column or a domain is not applied: the server applies it, and so does a CHECK.
+A domain over text brings its own text type and collation. A column's type
+modifier is not applied: the server applies it, and so does a CHECK. That of a
+domain is applied to an element read from text, before the domain's constraints,
+and is not to one given as a value.
 
 ## Comparing arrays
 
@@ -71,9 +72,9 @@ An array read from a text column carries that column's collation. One computed
 by a query carries none, since the catalog does not tell it, and comparing it
 panics. So does comparing arrays of two encodings or of two collations other
 than the default, under a collation that is not deterministic, or in order under
-a collation whose order is not implemented. Composites are not compared in an
-array, and neither are ranges whose order is not implemented, and doing so
-panics too; arrays of them have only identity.
+a collation whose order is not implemented. Ranges whose order is not
+implemented are not compared in an array, nor are composites that hold a value
+of a mapped type, and doing so panics too; arrays of them have only identity.
 
 ## Sending and checking
 

@@ -1,6 +1,6 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
-import { printedTypeName, rangeSupport, type RangeOrders } from '../shared/range-support.js'
+import { printedTypeName, rangeSupport } from '../shared/range-support.js'
 import {
   builtinTypeName,
   builtinTypeOperators,
@@ -305,20 +305,17 @@ export const rustCompositeType = (
     ? rustDeclaredType(schema, name, context)
     : rustRowType(schema, name, context)
 
-/** What the runtime crate orders of a range's bounds. */
-export const rustRangeOrders: RangeOrders = { composites: true }
-
 /** The rules of a project's types, whose domains' checks may read any setting. */
 export const rustTypeRules = (catalog: CatalogSnapshot): TypeRules => ({
   catalog,
-  orders: rustRangeOrders,
+  textArrays: 'any',
   domainReadsSettings: (domain) =>
     domainChain(domain, catalog).some((layer) => layer.checks.length > 0),
 })
 
 // Whether the values of a type have no equality.
 const unequalType = (pgType: string, catalog: CatalogSnapshot): boolean =>
-  typeOperators(pgType, { catalog, orders: rustRangeOrders }) === 'none'
+  typeOperators(pgType, { catalog }) === 'none'
 
 /** Whether the server reads a value of the type, or the elements of its arrays, under a type modifier. */
 export const rustModifiedType = (pgType: string, typeMod: number): boolean => {
@@ -376,7 +373,7 @@ export function resolveRustType(
     return held(found, rustRowType(found.schema, found.name, context))
   }
   if (relation) return rowType(relation)
-  const range = rangeSupport(schema, name, catalog, rustRangeOrders)
+  const range = rangeSupport(schema, name, catalog)
   if (range) {
     // A range type over one that has no mapping has none either.
     resolveRustType(range.subtype, catalog, context)

@@ -106,7 +106,7 @@ func TestRoundTrip(t *testing.T) {
 	row, err := q.InsertSale(ctx, InsertSaleParams{
 		N: 101, Exact: number("-10000.50"), Maybe: some(number(largest)), Scaled: some(number("1.005")),
 		List: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Numeric]{some(number("0.00")), {}, some(number("NaN"))})), Cost: some(number("3")),
-		Entry: some(public.Item{Amount: some(number("1.50")), Label: some("x")}), Span: some(span("-1.50", "2.0")),
+		Entry: some(public.MustNewItem(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, some(number("1.50")), some("x"))), Span: some(span("-1.50", "2.0")),
 		Spans: some(pgsid.NewNumMultirange([]pgsid.NumRange{span("1.0", "2"), span("3.00", "Infinity")})),
 	})
 	if err != nil {
@@ -115,7 +115,7 @@ func TestRoundTrip(t *testing.T) {
 	// A nullable numeric column is a pgsid.Null of the numeric.
 	var maybe pgsid.Null[pgsid.Numeric] = row.Maybe
 	got := []string{
-		row.Exact.String(), row.Scaled.V.String(), row.List.V.List()[0].V.String(), row.List.V.List()[2].V.String(), row.Cost.V.String(), row.Entry.V.Amount.V.String(),
+		row.Exact.String(), row.Scaled.V.String(), row.List.V.List()[0].V.String(), row.List.V.List()[2].V.String(), row.Cost.V.String(), row.Entry.V.Amount().V.String(),
 		bound(row.Span.V.Lower()), bound(row.Span.V.Upper()), bound(row.Spans.V.Ranges()[1].Lower()), bound(row.Spans.V.Ranges()[1].Upper()),
 	}
 	want := []string{"-10000.50", "1.01", "0.00", "NaN", "3.00", "1.50", "-1.50", "2.0", "3.00", "Infinity"}
@@ -182,7 +182,7 @@ func TestChecks(t *testing.T) {
 		{InsertSaleParams{List: list("1e3")}, "list", "'{1000}'"},
 		{InsertSaleParams{Cost: some(number("-0.004"))}, "cost", "-0.004"},
 		{InsertSaleParams{Cost: some(number("-0.005"))}, "cost", "-0.005"},
-		{InsertSaleParams{Entry: some(public.Item{Amount: some(number("1000"))})}, "entry", "ROW(1000, NULL)"},
+		{InsertSaleParams{Entry: some(public.MustNewItem(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, some(number("1000")), pgsid.Null[string]{}))}, "entry", "ROW(1000, NULL)"},
 		{InsertSaleParams{Span: some(span("1", "1000"))}, "span", "'[1,1000)'"},
 		{InsertSaleParams{Span: some(sentRange[pgsid.NumRange](pgtype.NumrangeOID, lowerIncluded, boundBytes(pgtype.NumericOID, number("2")), boundBytes(pgtype.NumericOID, number("1"))))}, "span", "'[2,1)'"},
 	} {

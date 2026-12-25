@@ -12,6 +12,7 @@ import { goRuntimeModule, runtimeSource, runtimeSourceBody } from './runtime-sou
 import { withGeneratedHeader } from '../generated-header.js'
 import { goRowGroupLocal } from './row-groups.js'
 import { goName } from './names.js'
+import { goComposites } from './type-mapping.js'
 import { goMessageName } from './setting-parameter.js'
 import {
   domainMessageName,
@@ -73,7 +74,7 @@ export function goRegisteredTypeNames(catalog?: CatalogSnapshot): string[] {
         ? [
             ...catalog.domains,
             ...catalog.enums,
-            ...catalog.compositeTypes,
+            ...goComposites(catalog),
             ...catalog.rangeTypes.flatMap((range) => [
               range,
               { schema: range.multirangeSchema, name: range.multirangeName },

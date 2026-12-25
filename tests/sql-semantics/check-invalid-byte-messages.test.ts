@@ -240,12 +240,17 @@ ${goSettings('elementSettings', { serverEncoding: 'UTF8' })}func TestMessages(t 
   results := map[string]string{}
   for _, item := range []struct{ name, text string }{${cases({ ...texts, ...bytes })}} {
     text, one := item.text, int32(1)
-    input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(pgsid.NewRefcursor(text)), P: pgsid.KnownCheckValue(Pair{N: pgsid.NullFromPtr(&one), T: pgsid.NullFromPtr(&text)})}
+    input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(pgsid.NewRefcursor(text))}
     // An array holds no text the server refuses, whose message its constructor gives.
     list, err := pgsid.NewArray1WithSettings(elementSettings(), []pgsid.Null[string]{{V: "ok", Valid: true}, {V: text, Valid: true}})
     if refused := (*pgsid.SQLError)(nil); errors.As(err, &refused) {
       results[item.name+" ts"] = refused.SQLState() + " " + refused.Message()
     } else if err != nil { t.Fatal(item.name, err) } else { input.Ts = pgsid.KnownCheckValue(list) }
+    // Nor does a composite.
+    pair, err := NewPair(elementSettings(), pgsid.NullFromPtr(&one), pgsid.NullFromPtr(&text))
+    if refused := (*pgsid.SQLError)(nil); errors.As(err, &refused) {
+      results[item.name+" p"] = refused.SQLState() + " " + refused.Message()
+    } else if err != nil { t.Fatal(item.name, err) } else { input.P = pgsid.KnownCheckValue(pair) }
     // A JSON string holds no NUL byte.
     if !strings.Contains(text, "\\x00") {
       document, err := pgsid.ParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, "\\"" + text + "\\"")

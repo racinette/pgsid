@@ -174,7 +174,7 @@ func TestRoundTrip(t *testing.T) {
 			Locals:   some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timestamp]{some(local), {}, some(pgsid.TimestampInfinity)})),
 			Span:     some(stay), Spans: some(pgsid.NewTstzMultirange([]pgsid.TstzRange{stay})),
 			Plan:  some(pgsid.MustNewTsRange(pgsid.Exclusive(local), pgsid.Unbounded[pgsid.Timestamp]())),
-			First: some(seen), Visit: some(public.Visit{Seen: some(seen), Planned: some(planned)})},
+			First: some(seen), Visit: some(public.NewVisit(some(seen), some(planned)))},
 		{N: 102, Opened: pgsid.TimestamptzNegInfinity},
 	}
 	for _, row := range rows {

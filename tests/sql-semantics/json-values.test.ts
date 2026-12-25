@@ -287,7 +287,7 @@ func TestExchange(t *testing.T) {
 	texts := []string{${quoted(roundTexts)}}
 	row := func(n int, text string) InsertHeldParams {
 		j, b := some(pgsid.MustParseJSON[any](made, text)), some(pgsid.MustParseJSONB[any](made, text))
-		d, box := some(public.Tagged(b.V)), some(public.Boxed{X: b, Y: j})
+		d, box := some(public.Tagged(b.V)), some(public.NewBoxed(b, j))
 		return InsertHeldParams{
 			N: int32(n), J: j, B: b, D: d, Box: box, Js: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.JSON[any]]{{}, j})), Bs: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.JSONB[any]]{{}, b})),
 			Boxes: some(pgsid.MustNewArray1([]pgsid.Null[public.Boxed]{box})), Ds: some(pgsid.MustNewArray1([]pgsid.Null[public.Tagged]{{}, d})),
@@ -304,12 +304,12 @@ func TestExchange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, value := range []pgsid.JSON[any]{back.J.V, back.Box.V.Y.V, back.Js.V.List()[1].V, back.Boxes.V.List()[0].V.Y.V} {
+		for _, value := range []pgsid.JSON[any]{back.J.V, back.Box.V.Y().V, back.Js.V.List()[1].V, back.Boxes.V.List()[0].V.Y().V} {
 			if !value.IsIdentical(p.J.V) {
 				t.Errorf("json %q comes back as %q", text, value)
 			}
 		}
-		for _, value := range []pgsid.JSONB[any]{back.B.V, pgsid.JSONB[any](back.D.V), back.Box.V.X.V, back.Bs.V.List()[1].V, back.Boxes.V.List()[0].V.X.V, pgsid.JSONB[any](back.Ds.V.List()[1].V)} {
+		for _, value := range []pgsid.JSONB[any]{back.B.V, pgsid.JSONB[any](back.D.V), back.Box.V.X().V, back.Bs.V.List()[1].V, back.Boxes.V.List()[0].V.X().V, pgsid.JSONB[any](back.Ds.V.List()[1].V)} {
 			if !value.IsIdentical(p.B.V) || !value.Equal(p.B.V) || value.Key() != p.B.V.Key() {
 				t.Errorf("jsonb %q comes back as %q", text, value)
 			}
@@ -344,7 +344,7 @@ func TestExchange(t *testing.T) {
 	for want, params := range map[string]InsertHeldParams{
 		"no_none":     {N: 190, B: tagged},
 		"no_tag_none": {N: 190, D: some(public.Tagged(tagged.V))},
-		"box_full":    {N: 190, Box: some(public.Boxed{X: tagged})},
+		"box_full":    {N: 190, Box: some(public.NewBoxed(tagged, pgsid.Null[pgsid.JSON[any]]{}))},
 		"no_raw":      {N: 190, J: some(pgsid.MustParseJSON[any](made, " \\"raw\\""))},
 	} {
 		var violation interface{ SQLState() string; Constraint() string }

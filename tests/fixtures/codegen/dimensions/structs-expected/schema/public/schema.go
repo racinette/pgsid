@@ -14,6 +14,133 @@ func (UserId) Array_element() pgsid.ElementType {
 	}, pgsid.DomainParts[UserId]{Name: "user_id"})
 }
 
+type arrayViewRowType_held = pgsid.Composite[ArrayViewRowType]
+
+// ArrayViewRowType is the row type of public.array_view. The zero value has NULL for every field.
+type ArrayViewRowType struct {
+	arrayViewRowType_held
+}
+
+// NewArrayViewRowType is the value of its fields, in the order of the relation's columns.
+func NewArrayViewRowType(matrix pgsid.Null[pgsid.Array1[int32]], flexible pgsid.Null[pgsid.Array1[int32]]) ArrayViewRowType {
+	return pgsid.MustComposite(pgsid.NewComposite[ArrayViewRowType](pgsid.Settings{}, matrix, flexible))
+}
+
+// ParseArrayViewRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseArrayViewRowType(settings pgsid.Settings, text string) (ArrayViewRowType, error) {
+	return pgsid.ParseComposite[ArrayViewRowType](settings, text)
+}
+
+// MustParseArrayViewRowType is ParseArrayViewRowType for what is known to make one; it panics with the error on any other.
+func MustParseArrayViewRowType(settings pgsid.Settings, text string) ArrayViewRowType {
+	return pgsid.MustComposite(ParseArrayViewRowType(settings, text))
+}
+func (value ArrayViewRowType) Matrix() pgsid.Null[pgsid.Array1[int32]] {
+	return pgsid.CompositeField[pgsid.Array1[int32]](value.arrayViewRowType_held, 0)
+}
+func (value ArrayViewRowType) Flexible() pgsid.Null[pgsid.Array1[int32]] {
+	return pgsid.CompositeField[pgsid.Array1[int32]](value.arrayViewRowType_held, 1)
+}
+func (ArrayViewRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "array_view", pgsid.FieldOf[pgsid.Array1[int32]]("matrix"), pgsid.FieldOf[pgsid.Array1[int32]]("flexible"))
+}
+
+// ArrayViewRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func ArrayViewRowTypeString(value ArrayViewRowType) string {
+	return pgsid.CompositeString(value.arrayViewRowType_held)
+}
+
+// ArrayViewRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func ArrayViewRowTypeIsIdentical(left, right ArrayViewRowType) bool {
+	return pgsid.CompositeIsIdentical(left.arrayViewRowType_held, right.arrayViewRowType_held)
+}
+
+// ArrayViewRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func ArrayViewRowTypeEqual(left, right ArrayViewRowType) bool {
+	return pgsid.CompositeEqual(left.arrayViewRowType_held, right.arrayViewRowType_held)
+}
+
+// ArrayViewRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func ArrayViewRowTypeKey(value ArrayViewRowType) string {
+	return pgsid.CompositeKey(value.arrayViewRowType_held)
+}
+
+// ArrayViewRowTypeCompare is PostgreSQL's order, -1, 0 or 1: of the first field that differs, a NULL after every value. It panics where the order of a text's collation is not known here.
+func ArrayViewRowTypeCompare(left, right ArrayViewRowType) int {
+	return pgsid.CompositeCompare(left.arrayViewRowType_held, right.arrayViewRowType_held)
+}
+
+type arraysRowType_held = pgsid.Composite[ArraysRowType]
+
+// ArraysRowType is the row type of public.arrays. The zero value has NULL for every field.
+type ArraysRowType struct {
+	arraysRowType_held
+}
+
+// NewArraysRowType is the value of its fields, in the order of the relation's columns.
+func NewArraysRowType(id pgsid.Null[int32], ordinary pgsid.Null[pgsid.Array1[int32]], matrix pgsid.Null[pgsid.Array1[int32]], cube pgsid.Null[pgsid.Array1[int32]], flexible pgsid.Null[pgsid.Array1[int32]], optionalFlexible pgsid.Null[pgsid.Array1[int32]], owners pgsid.Null[pgsid.Array1[UserId]]) ArraysRowType {
+	return pgsid.MustComposite(pgsid.NewComposite[ArraysRowType](pgsid.Settings{}, id, ordinary, matrix, cube, flexible, optionalFlexible, owners))
+}
+
+// ParseArraysRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseArraysRowType(settings pgsid.Settings, text string) (ArraysRowType, error) {
+	return pgsid.ParseComposite[ArraysRowType](settings, text)
+}
+
+// MustParseArraysRowType is ParseArraysRowType for what is known to make one; it panics with the error on any other.
+func MustParseArraysRowType(settings pgsid.Settings, text string) ArraysRowType {
+	return pgsid.MustComposite(ParseArraysRowType(settings, text))
+}
+func (value ArraysRowType) Id() pgsid.Null[int32] {
+	return pgsid.CompositeField[int32](value.arraysRowType_held, 0)
+}
+func (value ArraysRowType) Ordinary() pgsid.Null[pgsid.Array1[int32]] {
+	return pgsid.CompositeField[pgsid.Array1[int32]](value.arraysRowType_held, 1)
+}
+func (value ArraysRowType) Matrix() pgsid.Null[pgsid.Array1[int32]] {
+	return pgsid.CompositeField[pgsid.Array1[int32]](value.arraysRowType_held, 2)
+}
+func (value ArraysRowType) Cube() pgsid.Null[pgsid.Array1[int32]] {
+	return pgsid.CompositeField[pgsid.Array1[int32]](value.arraysRowType_held, 3)
+}
+func (value ArraysRowType) Flexible() pgsid.Null[pgsid.Array1[int32]] {
+	return pgsid.CompositeField[pgsid.Array1[int32]](value.arraysRowType_held, 4)
+}
+func (value ArraysRowType) OptionalFlexible() pgsid.Null[pgsid.Array1[int32]] {
+	return pgsid.CompositeField[pgsid.Array1[int32]](value.arraysRowType_held, 5)
+}
+func (value ArraysRowType) Owners() pgsid.Null[pgsid.Array1[UserId]] {
+	return pgsid.CompositeField[pgsid.Array1[UserId]](value.arraysRowType_held, 6)
+}
+func (ArraysRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "arrays", pgsid.FieldOf[int32]("id"), pgsid.FieldOf[pgsid.Array1[int32]]("ordinary"), pgsid.FieldOf[pgsid.Array1[int32]]("matrix"), pgsid.FieldOf[pgsid.Array1[int32]]("cube"), pgsid.FieldOf[pgsid.Array1[int32]]("flexible"), pgsid.FieldOf[pgsid.Array1[int32]]("optional_flexible"), pgsid.FieldOf[pgsid.Array1[UserId]]("owners"))
+}
+
+// ArraysRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func ArraysRowTypeString(value ArraysRowType) string {
+	return pgsid.CompositeString(value.arraysRowType_held)
+}
+
+// ArraysRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func ArraysRowTypeIsIdentical(left, right ArraysRowType) bool {
+	return pgsid.CompositeIsIdentical(left.arraysRowType_held, right.arraysRowType_held)
+}
+
+// ArraysRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func ArraysRowTypeEqual(left, right ArraysRowType) bool {
+	return pgsid.CompositeEqual(left.arraysRowType_held, right.arraysRowType_held)
+}
+
+// ArraysRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func ArraysRowTypeKey(value ArraysRowType) string {
+	return pgsid.CompositeKey(value.arraysRowType_held)
+}
+
+// ArraysRowTypeCompare is PostgreSQL's order, -1, 0 or 1: of the first field that differs, a NULL after every value. It panics where the order of a text's collation is not known here.
+func ArraysRowTypeCompare(left, right ArraysRowType) int {
+	return pgsid.CompositeCompare(left.arraysRowType_held, right.arraysRowType_held)
+}
+
 type Arrays struct {
 	Id               int32                              `db:"id"`
 	Ordinary         pgsid.Array1[int32]                `db:"ordinary"`

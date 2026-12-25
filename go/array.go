@@ -170,7 +170,7 @@ func newArray[T any](declared int, dimensions []ArrayDimension, elements []Null[
 		if !item.Valid && element.refuseNull != nil {
 			err = element.refuseNull(settings)
 		} else if item.Valid && element.refuse != nil {
-			err = element.refuse(item.V)
+			err = element.refuse(settings, item.V)
 		}
 		if err != nil {
 			return array[T]{}, err

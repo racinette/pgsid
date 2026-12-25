@@ -1,4 +1,4 @@
-import type { DomainInfo, EnumInfo } from '../../../catalog/types.js'
+import type { CompositeTypeDefinition, DomainInfo, EnumInfo } from '../../../catalog/types.js'
 import {
   compositeFieldType,
   compositePhysicalType,
@@ -133,6 +133,10 @@ export interface GoCheckPublicContainerOptions {
   mapped: (type: string, valueType: string) => boolean
   // Whether a type mapping gives a type beneath the domain, whose range types are then over its base.
   mappedDomain: (domain: DomainInfo) => boolean
+  // Whether a type mapping gives a composite type itself, whose values then tell no fields.
+  mappedComposite: (type: { schema: string; name: string }) => boolean
+  // Whether a value of a type is or holds one of a Go type a type mapping gives.
+  holdsMapped: (type: { schema: string; name: string }) => boolean
 }
 
 /**
@@ -512,16 +516,41 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
   // Whether a value alone decides how it reads under given settings: a domain's checks may read more, so
   // an array or a range of values that hold a domain's keeps nothing it was read as.
   const readAlike = (type: string): boolean => {
-    if (type.includes('domain:') || compositeProfile(type)) return false
+    if (type.startsWith('domain:')) return false
+    const fields = compositeFields(type)
+    if (fields) return fields.every((field) => field.type !== null && readAlike(field.type))
     const item = isCatalogVectorType(type) ? null : arrayLikeElementType(type)
     if (item) return readAlike(item)
     const profile = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
     return !profile || (!domainNamed(profile.subtype) && readAlike(profile.elementType))
   }
+  // A composite type's fields in its order, each with its type, null where that is not read here.
+  const compositeFields = (type: string) => {
+    const profile = compositeProfile(type)
+    const definition = profile && compositePhysicalType(profile, profile.identity)
+    if (!definition) return null
+    const named = (identity: string): CompositeTypeDefinition | undefined => {
+      const found = profile.graph.definitions.find((item) => item.identity === identity)
+      return found?.element ? named(found.element) : found
+    }
+    return [...definition.fields]
+      .sort((left, right) => left.position - right.position)
+      .map((field) => {
+        const holder = named(field.type)
+        return {
+          type: compositeFieldType(profile, field.type, true),
+          // A composite was made of its fields as they are under their modifiers, where their Go types
+          // are this package's.
+          typeMod: holder && options.holdsMapped(holder) ? field.typeMod : -1,
+        }
+      })
+  }
   // The labels the enums a type reaches are read among, which tell apart the enums of one name.
   const enumLabels = (type: string): string => {
     const item = isCatalogVectorType(type) ? null : arrayLikeElementType(type)
     if (item) return enumLabels(item)
+    const fields = compositeFields(type)
+    if (fields) return fields.map((field) => enumLabels(field.type ?? '')).join('')
     const profile = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
     if (profile) return enumLabels(profile.elementType)
     if (!type.startsWith('enum:')) return ''
@@ -531,7 +560,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
   }
   // The name a value's form is kept under, empty where none is kept.
   const keptName = (type: string, typeMod = -1): string =>
-    readAlike(type) ? `${typeMod}:${type}${enumLabels(type)}` : ''
+    readAlike(type)
+      ? `${typeMod}:${compositeProfile(type)?.identity ?? type}${enumLabels(type)}`
+      : ''
   // An array's type modifier is its elements': array input reads each element through the
   // coercion an assignment uses, which refuses a value too long where an explicit cast cuts it.
   const arrayConverter = (type: string, counts: readonly number[] = [1], typeMod = -1): string =>
@@ -576,15 +607,17 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     )
   const compositeConverter = (type: string): string =>
     define(`composite\0${type}`, 'checkPublicComposite', 'CompositeValue', () => {
-      const profile = compositeProfile(type)
-      const definition = profile && compositePhysicalType(profile, profile.identity)
+      const fields = compositeFields(type)
       const root = compositeNodes(type)?.[0]
-      if (!profile || !definition || !root) return undecidedFor('CompositeValue')
-      const fields = [...definition.fields].sort((left, right) => left.position - right.position)
-      const converters = fields.map((field) => {
-        const fieldType = compositeFieldType(profile, field.type, true)
-        return fieldType ? elementConverter(fieldType, field.typeMod) : undecidedFor('ArrayElement')
-      })
+      const profile = compositeProfile(type)
+      const definition = profile?.graph.definitions.find(
+        (item) => item.identity === profile.identity,
+      )
+      if (!fields || !root || !definition || options.mappedComposite(definition))
+        return undecidedFor('CompositeValue')
+      const converters = fields.map((field) =>
+        field.type ? elementConverter(field.type, field.typeMod) : undecidedFor('ArrayElement'),
+      )
       if (converters.some(undecided)) return undecidedFor('CompositeValue')
       helpers.add('checkPublicComposite')
       const steps = partSteps('CompositeValue')
@@ -593,13 +626,11 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           value,
           go.string(root.typeName),
           go.composite(
-            go.slice(go.ident('string')),
-            fields.map((field) => go.string(goName(field.name))),
-          ),
-          go.composite(
             go.slice(go.functionType(anyParameter, converterResults('ArrayElement'))),
             converters.map((name) => go.ident(name)),
           ),
+          go.string(keptName(type)),
+          goSettings(),
         ]),
       )
       return [

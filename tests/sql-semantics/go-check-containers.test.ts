@@ -134,8 +134,8 @@ func valid() PublicContainersCheckInput {
 		Items:     pgsid.KnownCheckValue(elements([]int32{1, 2})),
 		Grid:      pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](pgsid.MustNewArray2([][]pgsid.Null[int32]{nulls([]int32{1, 2}), nulls([]int32{3, 4})})),
 		Positives: pgsid.KnownCheckValue(elements([]Positive{1, 2})),
-		Pairs:     pgsid.KnownCheckValue(elements([]Pair{{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](2)), Label: pgsid.NullFromPtr(ptr("abc"))}})),
-		One:       pgsid.KnownCheckValue(Pair{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](2)), Label: pgsid.NullFromPtr(ptr("ab"))}),
+		Pairs:     pgsid.KnownCheckValue(elements([]Pair{MustNewPair(elementSettings(), pgsid.NullFromPtr(ptr[int32](1)), pgsid.NullFromPtr(ptr[Positive](2)), pgsid.NullFromPtr(ptr("abc")))})),
+		One:       pgsid.KnownCheckValue(MustNewPair(elementSettings(), pgsid.NullFromPtr(ptr[int32](1)), pgsid.NullFromPtr(ptr[Positive](2)), pgsid.NullFromPtr(ptr("ab")))),
 		Short:     pgsid.KnownCheckValue("abc"),
 		Labels:    pgsid.KnownCheckValue(elements([]string{"abc"})),
 		Bypass:    pgsid.KnownCheckValue(false),
@@ -187,10 +187,7 @@ func TestServerOutcomes(t *testing.T) {
 		},
 		"domain element": func(input *PublicContainersCheckInput) { input.Positives = pgsid.KnownCheckValue(elements([]Positive{1, -1})) },
 		"domain field": func(input *PublicContainersCheckInput) {
-			input.Pairs = pgsid.KnownCheckValue(elements([]Pair{{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](-1))}}))
-		},
-		"long label": func(input *PublicContainersCheckInput) {
-			input.One = pgsid.KnownCheckValue(Pair{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](2)), Label: pgsid.NullFromPtr(ptr("abcd"))})
+			input.Pairs = pgsid.KnownCheckValue(elements([]Pair{MustNewPair(elementSettings(), pgsid.NullFromPtr(ptr[int32](1)), pgsid.NullFromPtr(ptr[Positive](-1)), pgsid.Null[string]{})}))
 		},
 		"long short past CASE": func(input *PublicContainersCheckInput) {
 			input.Short = pgsid.KnownCheckValue("abcd")
@@ -220,6 +217,10 @@ func TestServerOutcomes(t *testing.T) {
 	}
 	if _, err := pgsid.ParseArray2[int32](pgsid.Settings{}, "{{1,2},{3}}"); !errors.As(err, &ragged) || ragged.SQLState() != expected["ragged grid"] {
 		t.Errorf("a ragged text: %v", err)
+	}
+	// Nor does a label too long for its field make a composite.
+	if _, err := NewPair(elementSettings(), pgsid.NullFromPtr(ptr[int32](1)), pgsid.NullFromPtr(ptr[Positive](2)), pgsid.NullFromPtr(ptr("abcd"))); !errors.As(err, &ragged) || ragged.SQLState() != expected["long label"] {
+		t.Errorf("a long label: %v", err)
 	}
 	for name, apply := range cases {
 		input := valid()

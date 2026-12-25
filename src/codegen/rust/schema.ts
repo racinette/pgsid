@@ -29,7 +29,6 @@ import {
   rustArrayText,
   rustDomain,
   rustModifiedType,
-  rustRangeOrders,
   rustTextArray,
   rustTypeRules,
   rustTextType,
@@ -584,7 +583,7 @@ const declaredRanges = (
   catalog: CatalogSnapshot,
 ): (RangeSupport['range'] & { of: RangeSupport })[] =>
   catalog.rangeTypes.flatMap((range) => {
-    const of = rangeSupport(range.schema, range.name, catalog, rustRangeOrders)
+    const of = rangeSupport(range.schema, range.name, catalog)
     if (!of) return []
     try {
       resolveRustType(of.subtype, catalog, { depth: 0 })
@@ -756,16 +755,12 @@ function compositeItems(
     ...field,
     ...names.fields[index]!,
     rustType: resolveRustType(field.type, catalog, context, field.typeOid),
-    // An array of any text type is given for one of names, whose elements the settings tell how to cut.
-    checking:
-      rustArrayText(field.type, catalog, field.typeOid) === 'name'
-        ? { refuses: true, settings: true }
-        : fieldChecking(
-            field.type,
-            field.typeMod,
-            { ...rules, domainReadsSettings: () => false },
-            'own',
-          ),
+    checking: fieldChecking(
+      field.type,
+      field.typeMod,
+      { ...rules, domainReadsSettings: () => false },
+      'own',
+    ),
   }))
   const runtime = (...path: string[]): RustExpression =>
     rust.expressionPath(...rustRuntime, 'composite', ...path)

@@ -7,6 +7,62 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+type itemsRowType_held = pgsid.Composite[ItemsRowType]
+
+// ItemsRowType is the row type of public.items. The zero value has NULL for every field.
+type ItemsRowType struct {
+	itemsRowType_held
+}
+
+// NewItemsRowType is the value of its fields, in the order of the relation's columns.
+func NewItemsRowType(id pgsid.Null[int32], payload pgsid.Null[pgsid.JSONB[any]], unchecked pgsid.Null[pgsid.JSONB[any]], maybe pgsid.Null[pgsid.JSONB[any]], literal pgsid.Null[pgsid.JSON[any]], numbers pgsid.Null[pgsid.JSONB[any]], audit pgsid.Null[pgsid.JSONB[any]]) ItemsRowType {
+	return pgsid.MustComposite(pgsid.NewComposite[ItemsRowType](pgsid.Settings{}, id, payload, unchecked, maybe, literal, numbers, audit))
+}
+
+// ParseItemsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseItemsRowType(settings pgsid.Settings, text string) (ItemsRowType, error) {
+	return pgsid.ParseComposite[ItemsRowType](settings, text)
+}
+
+// MustParseItemsRowType is ParseItemsRowType for what is known to make one; it panics with the error on any other.
+func MustParseItemsRowType(settings pgsid.Settings, text string) ItemsRowType {
+	return pgsid.MustComposite(ParseItemsRowType(settings, text))
+}
+func (value ItemsRowType) Id() pgsid.Null[int32] {
+	return pgsid.CompositeField[int32](value.itemsRowType_held, 0)
+}
+func (value ItemsRowType) Payload() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.itemsRowType_held, 1)
+}
+func (value ItemsRowType) Unchecked() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.itemsRowType_held, 2)
+}
+func (value ItemsRowType) Maybe() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.itemsRowType_held, 3)
+}
+func (value ItemsRowType) Literal() pgsid.Null[pgsid.JSON[any]] {
+	return pgsid.CompositeField[pgsid.JSON[any]](value.itemsRowType_held, 4)
+}
+func (value ItemsRowType) Numbers() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.itemsRowType_held, 5)
+}
+func (value ItemsRowType) Audit() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.itemsRowType_held, 6)
+}
+func (ItemsRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "items", pgsid.FieldOf[int32]("id"), pgsid.FieldOf[pgsid.JSONB[any]]("payload"), pgsid.FieldOf[pgsid.JSONB[any]]("unchecked"), pgsid.FieldOf[pgsid.JSONB[any]]("maybe"), pgsid.FieldOf[pgsid.JSON[any]]("literal"), pgsid.FieldOf[pgsid.JSONB[any]]("numbers"), pgsid.FieldOf[pgsid.JSONB[any]]("audit"))
+}
+
+// ItemsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func ItemsRowTypeString(value ItemsRowType) string {
+	return pgsid.CompositeString(value.itemsRowType_held)
+}
+
+// ItemsRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func ItemsRowTypeIsIdentical(left, right ItemsRowType) bool {
+	return pgsid.CompositeIsIdentical(left.itemsRowType_held, right.itemsRowType_held)
+}
+
 type Items struct {
 	Id        int32                                        `db:"id"`
 	Payload   pgsid.JSONB[jsonschemas.Event]               `db:"payload"`

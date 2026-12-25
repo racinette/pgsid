@@ -1,7 +1,7 @@
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
 import { catalogComposite } from './catalog-composites.js'
-import { rangeSupport, type RangeOrders } from './range-support.js'
+import { rangeSupport } from './range-support.js'
 import { parsedUnderSettings } from './settings-read.js'
 
 // What the values of a type do, by the catalog alone: which operators of PostgreSQL they have, and for a
@@ -80,12 +80,13 @@ const unmodified = (type: string): string => type.replace(/\([^)]*\)/gu, '').tri
 /** What the rules of a type's values turn on beside its name. */
 export interface TypeRules {
   readonly catalog: CatalogSnapshot
-  readonly orders: RangeOrders
+  /** Whether an array says which text type its elements are of, or one of any is given for each. */
+  readonly textArrays: 'own' | 'any'
   /** Whether the checks of a domain, or of one it is over, read a setting. */
   readonly domainReadsSettings: (domain: DomainInfo) => boolean
 }
 
-function named(type: string, { catalog, orders }: Pick<TypeRules, 'catalog' | 'orders'>) {
+function named(type: string, { catalog }: Pick<TypeRules, 'catalog'>) {
   const { schema, name } = splitQualifiedName(unmodified(type))
   const matches = (item: { schema: string; name: string }) =>
     item.schema === schema && item.name === name
@@ -97,7 +98,7 @@ function named(type: string, { catalog, orders }: Pick<TypeRules, 'catalog' | 'o
     enumeration,
     domain,
     composite,
-    range: known ? null : rangeSupport(schema, name, catalog, orders),
+    range: known ? null : rangeSupport(schema, name, catalog),
     builtin:
       known || (schema !== undefined && schema !== 'pg_catalog') ? null : builtinTypeName(type),
   }
@@ -106,7 +107,7 @@ function named(type: string, { catalog, orders }: Pick<TypeRules, 'catalog' | 'o
 /** The operators the values of a type have here. A type that is not known has none. */
 export function typeOperators(
   type: string,
-  rules: Pick<TypeRules, 'catalog' | 'orders'>,
+  rules: Pick<TypeRules, 'catalog'>,
   seen: ReadonlySet<string> = new Set(),
 ): TypeOperators {
   if (type.endsWith('[]')) {
@@ -148,6 +149,9 @@ export function fieldChecking(
   domains: 'own' | 'base',
 ): FieldChecking {
   if (type.endsWith('[]')) {
+    // The settings tell how to cut the elements of an array of another text type to names.
+    if (rules.textArrays === 'any' && bottomType(type.slice(0, -2), rules) === 'name')
+      return { refuses: true, settings: true }
     const { builtin } = named(type.slice(0, -2), rules)
     const applied = typeMod >= 0 && builtin !== null
     return {
@@ -174,6 +178,13 @@ export function fieldChecking(
     refuses: text || (typeMod >= 0 && typeModifiers.get(builtin) === true),
     settings: text,
   }
+}
+
+// The built-in type beneath each domain a type is, or null.
+function bottomType(type: string, rules: Pick<TypeRules, 'catalog'>): string | null {
+  const { domain } = named(type, rules)
+  return named(domain ? domainChain(domain, rules.catalog).at(-1)!.baseTypeName : type, rules)
+    .builtin
 }
 
 /** A domain, and each it is over. */

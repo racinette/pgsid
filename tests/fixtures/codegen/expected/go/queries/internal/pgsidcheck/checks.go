@@ -238,23 +238,33 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
 	}
 	return array, checkReadNote{}, true
 }
-func checkPublicComposite(value any, typeName string, fields []string, convert []func(any) (checkruntime.ArrayElement, checkReadNote, bool)) (checkruntime.CompositeValue, checkReadNote, bool) {
-	native := reflect.ValueOf(value)
-	if native.Kind() != reflect.Struct {
+func checkPublicComposite(value any, typeName string, convert []func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.CompositeValue, checkReadNote, bool) {
+	fields, ok := pgsid.CompositeCells(value)
+	if !ok || len(fields) != len(convert) {
 		return checkruntime.CompositeValue{}, checkReadNote{}, false
 	}
-	composite := checkruntime.MakeCompositeFields(typeName)
 	var parts checkPublicParts
-	for index, name := range fields {
-		field := native.FieldByName(name)
-		if !field.IsValid() {
-			return checkruntime.CompositeValue{}, checkReadNote{}, false
+	wellFormed := true
+	form := func() (checkruntime.CompositeValue, bool) {
+		composite := checkruntime.MakeCompositeFields(typeName)
+		for index, field := range fields {
+			part, note, ok := convert[index](field)
+			if !ok {
+				wellFormed = false
+				return checkruntime.CompositeValue{}, false
+			}
+			composite = checkruntime.AppendCompositeField(composite, parts.read(part, note))
 		}
-		part, note, ok := convert[index](field.Interface())
-		if !ok {
-			return checkruntime.CompositeValue{}, checkReadNote{}, false
-		}
-		composite = checkruntime.AppendCompositeField(composite, parts.read(part, note))
+		return composite, !parts.failed
+	}
+	var composite checkruntime.CompositeValue
+	if kept != "" {
+		composite = pgsid.CompositeForm(value, kept, settings, form)
+	} else {
+		composite, _ = form()
+	}
+	if !wellFormed {
+		return checkruntime.CompositeValue{}, checkReadNote{}, false
 	}
 	if parts.failed {
 		if parts.kind == checkruntime.ArrayElementUnknown {
@@ -2045,14 +2055,9 @@ type ParameterPart struct {
 	kind                     byte
 	characters               int
 	parts                    []ParameterPart
-	fields                   []string
 	labels                   []string
 	domain, printed, compare string
 	notNull, checked, flag   bool
-}
-type ParameterField struct {
-	name string
-	part ParameterPart
 }
 
 func ParameterText(characters int) ParameterPart {
@@ -2124,16 +2129,8 @@ func ParameterDomain(domain, printed string, notNull, checked bool, part Paramet
 func ParameterArray(element ParameterPart) ParameterPart {
 	return ParameterPart{kind: 'a', parts: []ParameterPart{element}}
 }
-func ParameterRecordField(name string, part ParameterPart) ParameterField {
-	return ParameterField{name: name, part: part}
-}
-func ParameterRecord(fields ...ParameterField) ParameterPart {
-	record := ParameterPart{kind: 'r'}
-	for _, field := range fields {
-		record.fields = append(record.fields, field.name)
-		record.parts = append(record.parts, field.part)
-	}
-	return record
+func ParameterRecord(fields ...ParameterPart) ParameterPart {
+	return ParameterPart{kind: 'r', parts: fields}
 }
 
 type parameterDomainCheck struct {
@@ -2857,15 +2854,12 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		return walk(native, 0)
 	case 'r':
-		if native.Kind() != reflect.Struct || !parameterPlain(native) || native.NumField() != len(p.fields) {
+		fields, ok := pgsid.CompositeCells(rawVal)
+		if !ok || len(fields) != len(p.parts) {
 			return nil, false
 		}
-		for index, name := range p.fields {
-			field := native.Field(index)
-			if native.Type().Field(index).Name != name || !field.CanInterface() {
-				return nil, false
-			}
-			if failure, _ := p.parts[index].read(field.Interface(), binary, true, settings); failure != nil {
+		for index, field := range fields {
+			if failure, _ := p.parts[index].read(field, binary, true, settings); failure != nil {
 				return failure, true
 			}
 		}
@@ -2909,9 +2903,9 @@ func checkPublicDomain2(settings pgsid.Settings, value any) (checkruntime.ArrayE
 	}, 0)
 }
 func checkPublicComposite0(settings pgsid.Settings, value any) (checkruntime.CompositeValue, checkReadNote, bool) {
-	part0, message0, ok := checkPublicComposite(value, "billing.event_metadata", []string{"Event"}, []func(value any) (checkruntime.ArrayElement, checkReadNote, bool){func(value any) (checkruntime.ArrayElement, checkReadNote, bool) {
+	part0, message0, ok := checkPublicComposite(value, "billing.event_metadata", []func(value any) (checkruntime.ArrayElement, checkReadNote, bool){func(value any) (checkruntime.ArrayElement, checkReadNote, bool) {
 		return checkPublicDomain2(settings, value)
-	}})
+	}}, "", settings)
 	if !ok {
 		return checkruntime.CompositeValue{}, checkReadNote{}, false
 	}
@@ -2952,9 +2946,9 @@ func checkPublicElement7(value any) (checkruntime.ArrayElement, checkReadNote, b
 	return checkruntime.ArrayElementFromNumeric(checkPublicNumeric(part0)), checkReadNote{}, true
 }
 func checkPublicComposite5(settings pgsid.Settings, value any) (checkruntime.CompositeValue, checkReadNote, bool) {
-	part0, message0, ok := checkPublicComposite(value, "public.event_metadata", []string{"Source", "Confidence"}, []func(value any) (checkruntime.ArrayElement, checkReadNote, bool){func(value any) (checkruntime.ArrayElement, checkReadNote, bool) {
+	part0, message0, ok := checkPublicComposite(value, "public.event_metadata", []func(value any) (checkruntime.ArrayElement, checkReadNote, bool){func(value any) (checkruntime.ArrayElement, checkReadNote, bool) {
 		return checkPublicElement6(settings, value)
-	}, checkPublicElement7})
+	}, checkPublicElement7}, "-1:public.event_metadata", settings)
 	if !ok {
 		return checkruntime.CompositeValue{}, checkReadNote{}, false
 	}

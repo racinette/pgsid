@@ -104,6 +104,8 @@ import { assertUniqueGoNames, goName } from '../names.js'
 import {
   addGoNullImport,
   goDomainIsMapped,
+  goHoldsMapped,
+  goTypeIsMapped,
   GoValuePackageError,
   nullableGoType,
   resolveGoColumnType,
@@ -139,6 +141,7 @@ import {
   goMalformableAdapter,
   type GoCheckPublicConversion,
 } from './check-public-inputs.js'
+import { printedTypeName } from '../../shared/range-support.js'
 import { createGoCheckPublicContainers } from './check-public-containers.js'
 
 // Whether CHECK inputs name the schema packages' types: without them a domain is its base type and
@@ -846,6 +849,8 @@ export function renderGoSchemaCheckArtifacts(
           return goCheckMappedFamily(goCheckFamily(valueType, type), base)
         },
         mappedDomain: (domain) => goDomainIsMapped(domain, config, catalog),
+        mappedComposite: (type) => goTypeIsMapped(printedTypeName(type), config),
+        holdsMapped: (type) => goHoldsMapped(printedTypeName(type), config, catalog),
         domainGroup: (domain) => {
           const group = groups.find(
             (item) =>
@@ -3723,15 +3728,9 @@ type ParameterPart struct {
   kind byte
   characters int
   parts []ParameterPart
-  fields []string
   labels []string
   domain, printed, compare string
   notNull, checked, flag bool
-}
-// ParameterField is a field of a record part, as the Go struct pgx sends it from names it.
-type ParameterField struct {
-  name string
-  part ParameterPart
 }
 // ParameterText is text the server converts, which its input then refuses only beyond the
 // characters its type modifier allows, -1 for none.
@@ -3785,17 +3784,8 @@ func ParameterDomain(domain, printed string, notNull, checked bool, part Paramet
 }
 // ParameterArray is an array whose elements are read as element, first to last.
 func ParameterArray(element ParameterPart) ParameterPart { return ParameterPart{kind: 'a', parts: []ParameterPart{element}} }
-// ParameterRecordField is a record's field: its Go struct field's name and how it is read.
-func ParameterRecordField(name string, part ParameterPart) ParameterField { return ParameterField{name: name, part: part} }
-// ParameterRecord is a record whose fields are read in order.
-func ParameterRecord(fields ...ParameterField) ParameterPart {
-  record := ParameterPart{kind: 'r'}
-  for _, field := range fields {
-    record.fields = append(record.fields, field.name)
-    record.parts = append(record.parts, field.part)
-  }
-  return record
-}
+// ParameterRecord is a composite whose fields are read in order.
+func ParameterRecord(fields ...ParameterPart) ParameterPart { return ParameterPart{kind: 'r', parts: fields} }
 // parameterDomainCheck is a domain's generated checks as a part of a parameter meets them, with
 // how many lead their order as the server plans them, where it may fail.
 type parameterDomainCheck struct {
@@ -4300,11 +4290,10 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     }
     return walk(native, 0)
   case 'r':
-    if native.Kind() != reflect.Struct || !parameterPlain(native) || native.NumField() != len(p.fields) { return nil, false }
-    for index, name := range p.fields {
-      field := native.Field(index)
-      if native.Type().Field(index).Name != name || !field.CanInterface() { return nil, false }
-      if failure, _ := p.parts[index].read(field.Interface(), binary, true, settings); failure != nil { return failure, true }
+    fields, ok := pgsid.CompositeCells(rawVal)
+    if !ok || len(fields) != len(p.parts) { return nil, false }
+    for index, field := range fields {
+      if failure, _ := p.parts[index].read(field, binary, true, settings); failure != nil { return failure, true }
     }
     return nil, true
   }

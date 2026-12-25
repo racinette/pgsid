@@ -189,7 +189,6 @@ func expressionScan(settings pgsid.Settings, oid uint32, text string, target any
 	if err := types.Scan(oid, pgtype.TextFormatCode, []byte(text), target); err != nil {
 		return pgsid.NewConversionError(err)
 	}
-	pgsid.SettleCollations(target)
 	return nil
 }
 func expressionType(m *pgtype.Map, oid uint32) *pgtype.Type {
@@ -212,12 +211,12 @@ func expressionDomain(m *pgtype.Map, name string, oid, base uint32) {
 func expressionArray(m *pgtype.Map, name string, oid, element, base uint32) {
 	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: pgsid.ArrayCodec(m, expressionType(m, element), base)})
 }
-func expressionComposite(m *pgtype.Map, name string, oid uint32, names []string, types []uint32) {
+func expressionComposite(m *pgtype.Map, name string, oid uint32, names []string, types []uint32, schema, typeName string) {
 	fields := make([]pgtype.CompositeCodecField, len(names))
 	for i := range names {
 		fields[i] = pgtype.CompositeCodecField{Name: names[i], Type: expressionType(m, types[i])}
 	}
-	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: &pgtype.CompositeCodec{Fields: fields}})
+	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: pgsid.CompositeCodec(m, schema, typeName, fields)})
 }
 func expressionRange(m *pgtype.Map, name string, oid, subtype uint32, schema, typeName string) {
 	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: pgsid.RangeCodec(m, schema, typeName, expressionType(m, subtype))})
@@ -1082,6 +1081,7 @@ export function renderGoExpressionPackage(
               go.slice(id('uint32')),
               type.fields.map((field) => go.number(field.type)),
             ),
+            ...names(),
           )
         default:
           throw new Error(`No codec registration for ${type.name}`)

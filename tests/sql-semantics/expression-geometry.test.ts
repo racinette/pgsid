@@ -83,7 +83,7 @@ const contained: typeof cases = [
         route: make.path('[(0,0)]'),
         ring: make.circle('<(1,2),3>'),
       }),
-    go: 'public.Drawing{Spot: some(pgsid.NewPoint(1, 2)), Frame: some(pgsid.MustParseBox("(3,4),(1,2)")), Route: some(pgsid.MustParsePath("[(0,0)]")), Ring: some(pgsid.MustParseCircle("<(1,2),3>"))}',
+    go: 'public.NewDrawing(some(pgsid.NewPoint(1, 2)), some(pgsid.MustParseBox("(3,4),(1,2)")), some(pgsid.MustParsePath("[(0,0)]")), some(pgsid.MustParseCircle("<(1,2),3>")))',
   },
 ]
 const all = [...cases, ...contained]

@@ -26,16 +26,134 @@ func (UserId) Array_element() pgsid.ElementType {
 	}, pgsid.DomainParts[UserId]{Name: "user_id"})
 }
 
+type profile_held = pgsid.Composite[Profile]
+
+// Profile is the composite type public.profile. The zero value has NULL for every field.
 type Profile struct {
-	Id      pgsid.Null[UserId]           `db:"id"`
-	Label   pgsid.Null[string]           `db:"label"`
-	Payload pgsid.Null[pgsid.JSONB[any]] `db:"payload"`
+	profile_held
 }
 
-func (Profile) Array_element() pgsid.ElementType {
-	return pgsid.CompositeElement("profile", func(value *Profile) []pgsid.ElementField {
-		return []pgsid.ElementField{pgsid.FieldElement(&value.Id), pgsid.FieldElement(&value.Label), pgsid.FieldElement(&value.Payload)}
-	})
+// NewProfile is the value of its fields, in the order the type has them. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewProfile(settings pgsid.Settings, id pgsid.Null[UserId], label pgsid.Null[string], payload pgsid.Null[pgsid.JSONB[any]]) (Profile, error) {
+	return pgsid.NewComposite[Profile](settings, id, label, payload)
+}
+
+// MustNewProfile is NewProfile for what is known to make one; it panics with the error on any other.
+func MustNewProfile(settings pgsid.Settings, id pgsid.Null[UserId], label pgsid.Null[string], payload pgsid.Null[pgsid.JSONB[any]]) Profile {
+	return pgsid.MustComposite(NewProfile(settings, id, label, payload))
+}
+
+// ParseProfile reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseProfile(settings pgsid.Settings, text string) (Profile, error) {
+	return pgsid.ParseComposite[Profile](settings, text)
+}
+
+// MustParseProfile is ParseProfile for what is known to make one; it panics with the error on any other.
+func MustParseProfile(settings pgsid.Settings, text string) Profile {
+	return pgsid.MustComposite(ParseProfile(settings, text))
+}
+func (value Profile) Id() pgsid.Null[UserId] {
+	return pgsid.CompositeField[UserId](value.profile_held, 0)
+}
+func (value Profile) Label() pgsid.Null[string] {
+	return pgsid.CompositeField[string](value.profile_held, 1)
+}
+func (value Profile) Payload() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.profile_held, 2)
+}
+func (Profile) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "profile", pgsid.FieldOf[UserId]("id"), pgsid.FieldOf[string]("label").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[pgsid.JSONB[any]]("payload"))
+}
+
+// ProfileString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func ProfileString(value Profile) string {
+	return pgsid.CompositeString(value.profile_held)
+}
+
+// ProfileIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func ProfileIsIdentical(left, right Profile) bool {
+	return pgsid.CompositeIsIdentical(left.profile_held, right.profile_held)
+}
+
+// ProfileEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func ProfileEqual(left, right Profile) bool {
+	return pgsid.CompositeEqual(left.profile_held, right.profile_held)
+}
+
+// ProfileKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func ProfileKey(value Profile) string {
+	return pgsid.CompositeKey(value.profile_held)
+}
+
+type itemsRowType_held = pgsid.Composite[ItemsRowType]
+
+// ItemsRowType is the row type of public.items. The zero value has NULL for every field.
+type ItemsRowType struct {
+	itemsRowType_held
+}
+
+// NewItemsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewItemsRowType(settings pgsid.Settings, id pgsid.Null[int64], userId pgsid.Null[UserId], state pgsid.Null[State], payload pgsid.Null[pgsid.JSONB[any]], maybePayload pgsid.Null[pgsid.JSONB[any]], numbers pgsid.Null[pgsid.Array1[int64]], metadata pgsid.Null[Profile]) (ItemsRowType, error) {
+	return pgsid.NewComposite[ItemsRowType](settings, id, userId, state, payload, maybePayload, numbers, metadata)
+}
+
+// MustNewItemsRowType is NewItemsRowType for what is known to make one; it panics with the error on any other.
+func MustNewItemsRowType(settings pgsid.Settings, id pgsid.Null[int64], userId pgsid.Null[UserId], state pgsid.Null[State], payload pgsid.Null[pgsid.JSONB[any]], maybePayload pgsid.Null[pgsid.JSONB[any]], numbers pgsid.Null[pgsid.Array1[int64]], metadata pgsid.Null[Profile]) ItemsRowType {
+	return pgsid.MustComposite(NewItemsRowType(settings, id, userId, state, payload, maybePayload, numbers, metadata))
+}
+
+// ParseItemsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseItemsRowType(settings pgsid.Settings, text string) (ItemsRowType, error) {
+	return pgsid.ParseComposite[ItemsRowType](settings, text)
+}
+
+// MustParseItemsRowType is ParseItemsRowType for what is known to make one; it panics with the error on any other.
+func MustParseItemsRowType(settings pgsid.Settings, text string) ItemsRowType {
+	return pgsid.MustComposite(ParseItemsRowType(settings, text))
+}
+func (value ItemsRowType) Id() pgsid.Null[int64] {
+	return pgsid.CompositeField[int64](value.itemsRowType_held, 0)
+}
+func (value ItemsRowType) UserId() pgsid.Null[UserId] {
+	return pgsid.CompositeField[UserId](value.itemsRowType_held, 1)
+}
+func (value ItemsRowType) State() pgsid.Null[State] {
+	return pgsid.CompositeField[State](value.itemsRowType_held, 2)
+}
+func (value ItemsRowType) Payload() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.itemsRowType_held, 3)
+}
+func (value ItemsRowType) MaybePayload() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.itemsRowType_held, 4)
+}
+func (value ItemsRowType) Numbers() pgsid.Null[pgsid.Array1[int64]] {
+	return pgsid.CompositeField[pgsid.Array1[int64]](value.itemsRowType_held, 5)
+}
+func (value ItemsRowType) Metadata() pgsid.Null[Profile] {
+	return pgsid.CompositeField[Profile](value.itemsRowType_held, 6)
+}
+func (ItemsRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "items", pgsid.FieldOf[int64]("id"), pgsid.FieldOf[UserId]("user_id"), pgsid.FieldOf[State]("state"), pgsid.FieldOf[pgsid.JSONB[any]]("payload"), pgsid.FieldOf[pgsid.JSONB[any]]("maybe_payload"), pgsid.FieldOf[pgsid.Array1[int64]]("numbers"), pgsid.FieldOf[Profile]("metadata"))
+}
+
+// ItemsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func ItemsRowTypeString(value ItemsRowType) string {
+	return pgsid.CompositeString(value.itemsRowType_held)
+}
+
+// ItemsRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func ItemsRowTypeIsIdentical(left, right ItemsRowType) bool {
+	return pgsid.CompositeIsIdentical(left.itemsRowType_held, right.itemsRowType_held)
+}
+
+// ItemsRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func ItemsRowTypeEqual(left, right ItemsRowType) bool {
+	return pgsid.CompositeEqual(left.itemsRowType_held, right.itemsRowType_held)
+}
+
+// ItemsRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func ItemsRowTypeKey(value ItemsRowType) string {
+	return pgsid.CompositeKey(value.itemsRowType_held)
 }
 
 type Items struct {

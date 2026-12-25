@@ -271,7 +271,7 @@ func TestTheOptionDecidesContent(t *testing.T) {
 		}
 		value := pgsid.MustParseXMLContent(settings, c[1])
 		held := pgsid.Null[pgsid.XML]{V: value, Valid: true}
-		page, box := public.Leaf(value), public.Boxed{X: held}
+		page, box := public.Leaf(value), public.NewBoxed(held)
 		results, err := public.EvaluatePublicDirectChecks(settings, public.PublicDirectCheckInput{
 			Body: pgsid.KnownCheckValue(value), Page: pgsid.KnownCheckValue(page), Box: pgsid.KnownCheckValue(box),
 			Many: pgsid.KnownCheckValue(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, held})), Boxes: pgsid.KnownCheckValue(pgsid.MustNewArray1([]pgsid.Null[public.Boxed]{some(box)})),
@@ -344,7 +344,7 @@ func TestExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []pgsid.XML{row.Body.V, row.Page.V, row.Box.V.X.V, row.Many.V.List()[1].V} {
+	for _, value := range []pgsid.XML{row.Body.V, row.Page.V, row.Box.V.X().V, row.Many.V.List()[1].V} {
 		if shown(value) != "true|<a>é</a>" || !value.IsIdentical(pgsid.MustParseXMLContent(utf8, "<a>é</a>")) {
 			t.Errorf("read as %s", shown(value))
 		}
@@ -407,7 +407,7 @@ func TestExchange(t *testing.T) {
 
 	direct := func(n int, text string) InsertDirectParams {
 		value := some(content(text))
-		page, box := some(public.Leaf(value.V)), some(public.Boxed{X: value})
+		page, box := some(public.Leaf(value.V)), some(public.NewBoxed(value))
 		return InsertDirectParams{N: int32(n), Body: value, Page: page, Box: box, Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, value})), Boxes: some(pgsid.MustNewArray1([]pgsid.Null[public.Boxed]{box})), Pages: some(pgsid.MustNewArray1([]pgsid.Null[public.Leaf]{page}))}
 	}
 	binaryTexts, textOnly := []string{${goTexts(binaryTexts)}}, []string{${goTexts(textOnlyTexts)}}
@@ -463,11 +463,11 @@ func TestExchange(t *testing.T) {
 	for index, c := range []struct { params InsertHeldParams; want string }{
 		{InsertHeldParams{Body: some(parts)}, local("body")},
 		{InsertHeldParams{Page: some(public.Page(parts))}, local("page")},
-		{InsertHeldParams{Box: some(public.Boxed{X: some(parts)})}, server},
+		{InsertHeldParams{Box: some(public.NewBoxed(some(parts)))}, server},
 		{InsertHeldParams{Body: some(library)}, taken(server)},
 		{InsertHeldParams{Page: some(public.Page(library))}, taken(server)},
 		{InsertHeldParams{Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, some(whole), some(parts)}))}, server},
-		{InsertHeldParams{Body: some(whole), Page: some(public.Page(whole)), Box: some(public.Boxed{X: some(whole)}), Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, some(whole)}))}, "stored"},
+		{InsertHeldParams{Body: some(whole), Page: some(public.Page(whole)), Box: some(public.NewBoxed(some(whole))), Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, some(whole)}))}, "stored"},
 	} {
 		c.params.N = int32(170 + index)
 		if got := outcome(q.InsertHeld(ctx, c.params)); got != c.want {

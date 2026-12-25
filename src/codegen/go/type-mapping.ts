@@ -3,7 +3,6 @@ import { reachedTypes } from '../shared/reached-types.js'
 import type {
   CatalogSnapshot,
   ColumnInfo,
-  CompositeTypeInfo,
   DomainInfo,
   EnumInfo,
   RangeTypeInfo,
@@ -30,13 +29,19 @@ import { goRuntimeModule } from './runtime-source.js'
 import { goJsonSchemasImportPath } from './jsonschemas.js'
 import { createGoJsonSchemaTypes } from './json-schema-types.js'
 import { goName, goPackageName, goSchemaDirectory } from './names.js'
+import { goCompositeNames, type GoCompositeNames } from './composite-types.js'
+import {
+  catalogComposite,
+  catalogComposites,
+  type CatalogComposite,
+} from '../shared/catalog-composites.js'
 import {
   arrayDimensionsMapping,
   assertArrayDimensions,
   resolveArrayDimensions,
 } from '../shared/array-dimensions.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
-import { parsedUnderSettings } from '../shared/settings-read.js'
+import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
 import { goBuiltinRange } from './range-types.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
@@ -57,20 +62,86 @@ export interface GoTypeContext {
   // Where no schema package declares the catalog's types: the domains, each written as its base
   // type.
   baseDomains?: readonly DomainInfo[]
-  // Where no schema package declares the catalog's types: its enums, composites and range types, which
-  // the project's package declares.
+  // Where no schema package declares the catalog's types: its enums, composites, relations' row types and
+  // range types, which the project's package declares.
   valueTypes?: GoValueTypes
 }
 
-// The catalog's enums, composites and range types where the project's package declares them, and the
-// ones a render has named, which that package must declare; a multirange type is of its range type.
+// The catalog's enums, composites with their names, and range types where the project's package declares
+// them, and the ones a render has named, which that package must declare; a multirange type is of its range
+// type.
 export interface GoValueTypes {
   enums: readonly EnumInfo[]
-  composites: readonly CompositeTypeInfo[]
+  composites: ReadonlyMap<CatalogComposite, GoCompositeNames>
   ranges: readonly RangeTypeInfo[]
   named: Set<GoValueType>
 }
-export type GoValueType = EnumInfo | CompositeTypeInfo | RangeTypeInfo
+export type GoValueType = EnumInfo | CatalogComposite | RangeTypeInfo
+
+/** The catalog's types where the project's package declares them, none of them named yet. */
+export const goValueTypes = (catalog: CatalogSnapshot): GoValueTypes => {
+  const ranges = goProjectRanges(catalog)
+  return {
+    enums: catalog.enums,
+    composites: goCompositeNames(goComposites(catalog), [
+      ...catalog.enums.map(({ name }) => goName(name)),
+      ...ranges.flatMap((range) => [goName(range.name), goName(range.multirangeName)]),
+    ]),
+    ranges,
+    named: new Set(),
+  }
+}
+
+/** The composite types a project declares, and the row types of its relations. */
+export const goComposites = (catalog: CatalogSnapshot): readonly CatalogComposite[] =>
+  [...catalogComposites(catalog).values()].filter(
+    ({ schema, name, row }) =>
+      !row ||
+      !catalog.tables.some(
+        (table) => table.relkind === 'S' && table.schema === schema && table.name === name,
+      ),
+  )
+
+const namesOf = new WeakMap<
+  CatalogSnapshot,
+  WeakMap<Config, ReadonlyMap<CatalogComposite, GoCompositeNames>>
+>()
+
+/** The names of each composite type and row type in the package of its schema. */
+export const goSchemaCompositeNames = (
+  catalog: CatalogSnapshot,
+  config: Config,
+): ReadonlyMap<CatalogComposite, GoCompositeNames> => {
+  const known = namesOf.get(catalog)?.get(config)
+  if (known) return known
+  const composites = goComposites(catalog)
+  const ranges = goProjectRanges(catalog).map((range) => goRangeNames(range, config, catalog))
+  const names = new Map(
+    [...new Set(composites.map(({ schema }) => schema))].flatMap((schema) => {
+      const within = (item: { schema: string }) => item.schema === schema
+      return [
+        ...goCompositeNames(composites.filter(within), [
+          ...[
+            ...catalog.enums,
+            ...(config.sql.codegen?.go?.domains ? catalog.domains : []),
+            ...catalog.tables,
+            ...catalog.views,
+            ...catalog.materializedViews,
+          ]
+            .filter(within)
+            .map(({ name }) => goName(name)),
+          ...ranges
+            .filter(within)
+            .flatMap(({ range, multirange }) => [goName(range), goName(multirange)]),
+        ]),
+      ]
+    }),
+  )
+  const configured = namesOf.get(catalog) ?? new WeakMap()
+  configured.set(config, names)
+  namesOf.set(catalog, configured)
+  return names
+}
 
 /** The range types a project declares, which are not PostgreSQL's own. */
 export const goProjectRanges = ({
@@ -247,7 +318,7 @@ function goMappingOf(pgType: string, config: Config) {
 // The OIDs of the types whose values carry the encoding of the server they were read from: json, xml,
 // tsvector, tsquery and jsonb, which carries the database's default collation too.
 const encodedOids: ReadonlySet<number> = new Set([114, 142, 3614, 3615, 3802])
-// Those of text, varchar, bpchar and name, whose arrays and ranges carry the two for their values.
+// Those of text, varchar, bpchar and name, whose arrays, ranges and composites carry the two for their values.
 const textOids: ReadonlySet<number> = new Set([19, 25, 1042, 1043])
 
 /** Whether a value of a described type is or holds one that carries its server's encoding. */
@@ -265,7 +336,8 @@ export const goEncodedReached = (
     (type) =>
       encodedOids.has(type.oid) ||
       (type.kind === 'array' && textOids.has(baseOf(type.element))) ||
-      (type.kind === 'range' && textOids.has(baseOf(type.subtype))),
+      (type.kind === 'range' && textOids.has(baseOf(type.subtype))) ||
+      (type.kind === 'composite' && type.fields.some((field) => textOids.has(baseOf(field.type)))),
   )
 }
 
@@ -280,6 +352,23 @@ export const goTextType = (pgType: string, config: Config): string | null => {
 // Whether the config maps the type, or for an array its elements, to a Go type of its choice.
 export const goTypeIsMapped = (pgType: string, config: Config): boolean =>
   goMappingOf(pgType, config).mapping !== undefined
+
+/** Whether a value of a type is, or holds in a composite or an array, one of a Go type the config maps. */
+export const goHoldsMapped = (
+  pgType: string,
+  config: Config,
+  catalog: CatalogSnapshot,
+): boolean => {
+  if (goTypeIsMapped(pgType, config)) return true
+  const { schema, unqualified } = goMappingOf(pgType, config)
+  const domain = domainOf(pgType, config, catalog)
+  if (domain) return goHoldsMapped(domain.baseTypeName, config, catalog)
+  return (
+    catalogComposite(schema, unqualified, catalog)?.fields.some(({ type }) =>
+      goHoldsMapped(type, config, catalog),
+    ) ?? false
+  )
+}
 
 export function resolveGoPgType(
   pgType: string,
@@ -310,9 +399,9 @@ export function resolveGoPgType(
     catalog || !context?.valueTypes
       ? undefined
       : (findEnum(named, context.valueTypes.enums, typeOid) ??
-        context.valueTypes.composites.find(named))
+        [...context.valueTypes.composites.keys()].find(named))
   const enumeration = catalog ? findEnum(named, catalog.enums) : undefined
-  const composite = catalog ? catalog.compositeTypes.find(named) : undefined
+  const composite = catalogComposite(schema, unqualified, catalog)
   const range = rangeSubtype(
     schema,
     unqualified,
@@ -340,11 +429,20 @@ export function resolveGoPgType(
     if (!context?.nullsImportPath)
       throw new GoValuePackageError(`Go ${valueType.name} values require an import path context`)
     context.valueTypes!.named.add(valueType)
-    resolved = projectType(valueType.name, context.nullsImportPath)
+    resolved = projectType(
+      'fields' in valueType
+        ? context.valueTypes!.composites.get(valueType)!.type
+        : goName(valueType.name),
+      context.nullsImportPath,
+    )
   } else if (enumeration) {
     resolved = namedType(enumeration.name, enumeration.schema, context)
   } else if (composite) {
-    resolved = namedType(composite.name, composite.schema, context)
+    const names = goSchemaCompositeNames(catalog!, config).get(composite)
+    // A sequence's row type is the only one with no names.
+    resolved = names
+      ? goSchemaMember(names.type, composite.schema, context)
+      : { type: go.any(), imports: [] }
   } else if (projectRange) {
     if (catalog) {
       const {
@@ -357,7 +455,7 @@ export function resolveGoPgType(
       if (!context?.nullsImportPath)
         throw new GoValuePackageError(`Go ${unqualified} values require an import path context`)
       context.valueTypes!.named.add(projectRange)
-      resolved = projectType(unqualified, context.nullsImportPath)
+      resolved = projectType(goName(unqualified), context.nullsImportPath)
     }
   } else if (range) {
     if (!context?.nullsImportPath)
@@ -383,7 +481,7 @@ export function resolveGoPgType(
 
 // A type the project's package declares.
 const projectType = (name: string, nullsImportPath: string): ResolvedGoType => ({
-  type: go.selector(go.ident(goProjectAlias), goName(name)),
+  type: go.selector(go.ident(goProjectAlias), name),
   imports: [{ path: goProjectImportPath(nullsImportPath), as: goProjectAlias }],
 })
 
@@ -427,9 +525,8 @@ export const goRangeNames = (
       return schemaOf(domain.baseTypeName)
     if (
       domain ||
-      [...catalog.enums, ...catalog.compositeTypes].some(
-        (item) => item.schema === schema && item.name === unqualified,
-      )
+      catalog.enums.some((item) => item.schema === schema && item.name === unqualified) ||
+      catalogComposite(schema, unqualified, catalog)
     )
       return schema!
     const nested = goProjectRanges(catalog).find(
@@ -448,6 +545,31 @@ export const goRangeNames = (
     range: named(range.schema, range.name),
     multirange: named(range.multirangeSchema, range.multirangeName),
   }
+}
+
+/** What is known of a range type or a multirange type, whose bounds only the server orders where a composite of them holds a mapped type. */
+export const goRangeSupport = (
+  schema: string | undefined,
+  name: string,
+  config: Config,
+  catalog: CatalogSnapshot,
+): RangeSupport | null => {
+  const support = rangeSupport(schema, name, catalog)
+  return support && support.unchecked === null && boundHoldsMapped(support.subtype, config, catalog)
+    ? {
+        ...support,
+        unchecked: `the order of its subtype ${support.subtype}, which holds a mapped type, is not implemented`,
+      }
+    : support
+}
+const boundHoldsMapped = (type: string, config: Config, catalog: CatalogSnapshot): boolean => {
+  const { schema, unqualified } = goMappingOf(type, config)
+  const domain = domainOf(type, config, catalog)
+  if (domain) return boundHoldsMapped(domain.baseTypeName, config, catalog)
+  if (catalogComposite(schema, unqualified, catalog))
+    return goHoldsMapped(printedTypeName({ schema: schema!, name: unqualified }), config, catalog)
+  const range = rangeSubtype(schema, unqualified, catalog)
+  return range !== null && boundHoldsMapped(range.subtype, config, catalog)
 }
 
 /**
@@ -494,31 +616,6 @@ export const goBoundText = (
   const item = subtype.replace(/(\[\])+$/u, '')
   const domain = domainOf(item, config, catalog)
   return domain ? goBoundText(domain.baseTypeName, config, catalog) : goTextType(item, config)
-}
-
-/** Whether no setting changes how the text of a value of a type is read, as far as its type tells. */
-export function goTextSettled(
-  pgType: string,
-  config: Config,
-  catalog: CatalogSnapshot,
-  seen: ReadonlySet<string> = new Set(),
-): boolean {
-  // Whether NULL without quotes is a NULL element is a setting's.
-  if (pgType.endsWith('[]')) return false
-  if (seen.has(pgType)) return true
-  const inner = new Set([...seen, pgType])
-  const { schema, unqualified, alias } = goMappingOf(pgType, config)
-  const domain = domainOf(pgType, config, catalog)
-  if (domain)
-    return !domain.checks.length && goTextSettled(domain.baseTypeName, config, catalog, inner)
-  if (catalog.enums.some((item) => item.schema === schema && item.name === unqualified)) return true
-  const range = rangeSubtype(schema, unqualified, catalog)
-  if (range) return goTextSettled(range.subtype, config, catalog, inner)
-  return (
-    (schema === undefined || schema === 'pg_catalog') &&
-    (Object.hasOwn(pgsidTypes, alias) || Object.hasOwn(defaultTypes, alias)) &&
-    !parsedUnderSettings.has(alias)
-  )
 }
 
 function arrayType(
@@ -808,9 +905,16 @@ const namedType = (
   name: string,
   schema: string | undefined,
   context?: GoTypeContext,
+): ResolvedGoType => goSchemaMember(goName(name), schema, context)
+
+/** What a schema's package declares under a name of Go. */
+export const goSchemaMember = (
+  name: string,
+  schema: string | undefined,
+  context?: GoTypeContext,
 ): ResolvedGoType => {
   if (!context || context.localNames || (schema !== undefined && schema === context.schema))
-    return { type: go.ident(goName(name)), imports: [] }
+    return { type: go.ident(name), imports: [] }
   const directory =
     schema === undefined
       ? 'jsonschemas'
@@ -818,7 +922,7 @@ const namedType = (
   const preferred = schema === undefined ? 'jsonschemas' : goPackageName(directory)
   const alias = context.aliases?.[schema ?? ''] ?? preferred
   return {
-    type: go.selector(go.ident(alias), goName(name)),
+    type: go.selector(go.ident(alias), name),
     imports: [
       {
         path:
@@ -861,9 +965,10 @@ export const createGoTypeContext = (
     goProjectAlias,
     'pgsidpgx',
     'pgsidcheck',
-    // The parameters of functions that name the types of other packages.
+    // The parameters of functions that name the types and functions of other packages.
     'value',
     'base',
+    'settings',
     ...customImports.map((item) => item.as ?? item.path.split('/').at(-1)!),
   ])
   const names = [

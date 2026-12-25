@@ -85,7 +85,7 @@ func typeMap() *pgtype.Map {
 	id, _ := m.TypeForOID(90000)
 	text, _ := m.TypeForOID(pgtype.TextOID)
 	json, _ := m.TypeForOID(pgtype.JSONBOID)
-	m.RegisterType(&pgtype.Type{Name: "public.profile", OID: 90002, Codec: &pgtype.CompositeCodec{Fields: []pgtype.CompositeCodecField{{Name: "id", Type: id}, {Name: "label", Type: text}, {Name: "payload", Type: json}}}})
+	m.RegisterType(&pgtype.Type{Name: "public.profile", OID: 90002, Codec: pgsid.CompositeCodec(m, "public", "profile", []pgtype.CompositeCodecField{{Name: "id", Type: id}, {Name: "label", Type: text}, {Name: "payload", Type: json}})})
 	return m
 }
 func row(values [][]byte) *fakeRows {
@@ -105,7 +105,7 @@ func TestSQLNullsAndCodecs(t *testing.T) {
 	if payloadErr != nil || maybeErr != nil || nullableErr != nil {
 		t.Fatal(payloadErr, maybeErr, nullableErr)
 	}
-	if !got.UserId.Valid || got.UserId.V != 7 || !got.State.Valid || !got.Payload.Valid || payload.RequiredNullable.Valid || maybe.Valid || !got.NullableValue.Valid || nullable.Valid || !got.Numbers.Valid || got.Numbers.V.At(2).Valid || !got.Numbers.V.At(3).Valid || !got.Metadata.Valid || got.Metadata.V.Label.Valid || !got.Metadata.V.Payload.Valid || got.Metadata.V.Payload.V.String() != "null" {
+	if !got.UserId.Valid || got.UserId.V != 7 || !got.State.Valid || !got.Payload.Valid || payload.RequiredNullable.Valid || maybe.Valid || !got.NullableValue.Valid || nullable.Valid || !got.Numbers.Valid || got.Numbers.V.At(2).Valid || !got.Numbers.V.At(3).Valid || !got.Metadata.Valid || got.Metadata.V.Label().Valid || !got.Metadata.V.Payload().Valid || got.Metadata.V.Payload().V.String() != "null" {
 		t.Fatalf("wrong values: %+v", got)
 	}
 	encoded, err := d.rows.m.Encode(90002, pgtype.TextFormatCode, got.Metadata.V, nil)

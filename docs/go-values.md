@@ -8,7 +8,8 @@ another version, and generated code compiles against no other version. What a
 project declares itself is generated into a package of its own beside the
 schema, or beside the query support package when no schema is generated: the
 error type of each SQLSTATE an expression names, each expression's set of
-failures, and, without a schema output, the enums and composites its files name.
+failures, and, without a schema output, the enums, composites, row types and
+range types its files name.
 
 ## Dates and times of day
 
@@ -226,6 +227,15 @@ the null wrapper. In JSON a value is its document.
 An array is an immutable value of a type for its number of dimensions, generic
 over its elements. It holds each element in the null wrapper, the lower bound of
 each dimension, and for text the server's encoding and the collation.
+
+## Composites
+
+A value of a composite type, or of a relation's row type, is immutable. Its
+constructor takes every field and holds what the server stores of them, or gives
+the server's refusal: a value too long for its field, or a NULL a field's domain
+does not take. An accessor gives each field in the null wrapper, and the zero
+value has NULL for all of them. Equality, order, a key and the text are
+functions beside the type, since a field may have the name of any method.
 
 ## Expression failures
 

@@ -119,7 +119,7 @@ const cases: Case[] = [
     table: 'planned_records',
     text: { p: '(-1,1)' },
     row: { p: { x: -1, y: 1 } },
-    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{X: pgsid.NullFromPtr(ptr(OuterD(-1))), Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
+    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(MustNewPair(pgsid.Settings{}, pgsid.NullFromPtr(ptr(OuterD(-1))), pgsid.NullFromPtr(ptr(int32(1)))))})',
     rust: 'PlannedRecordsCheckInput { p: CheckValue::Value(Pair::new(&Settings::default(), Some(OuterD(BaseD(-1))), Some(1)).unwrap()) }.validate()',
   },
   {
@@ -127,7 +127,7 @@ const cases: Case[] = [
     table: 'planned_records',
     text: { p: '(,1)' },
     row: { p: { x: null, y: 1 } },
-    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
+    go: 'refused(NewPair(pgsid.Settings{}, pgsid.Null[OuterD]{}, pgsid.NullFromPtr(ptr(int32(1)))))',
     rust: 'refused(Pair::new(&Settings::default(), None, Some(1)))',
   },
   // A slice of values holds no NULL element.
@@ -217,7 +217,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', op: '(0,1)' },
     row: { id: 1, odd: 1, op: { x: 0, y: 1 } },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Op: pgsid.KnownCheckValue(OddPair{X: pgsid.NullFromPtr(ptr(OddDom(0))), Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Op: pgsid.KnownCheckValue(MustNewOddPair(pgsid.NullFromPtr(ptr(OddDom(0))), pgsid.NullFromPtr(ptr(int32(1)))))})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), op: CheckValue::Value(OddPair::new(Some(OddDom(0)), Some(1)).unwrap()), ..Default::default() }.validate()',
   },
   {
@@ -232,7 +232,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', pick: '(,1)' },
     row: { id: 1, odd: 1, pick: { x: null, y: 1 } },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Pick: pgsid.KnownCheckValue(Picked{Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
+    go: 'refused(NewPicked(pgsid.Null[SelectValue]{}, pgsid.NullFromPtr(ptr(int32(1)))))',
     rust: 'refused(Picked::new(None, Some(1)))',
   },
   {
@@ -480,7 +480,7 @@ func ptr[T any](value T) *T { return &value }
 
 ${goArrays}
 // Each case's violation of its table's own CHECK, or its error's SQLSTATE and message.
-func show(label, table string, failure pgsid.CheckValidationFailure) {
+func show(label, table string, failure error) {
 	var violation *pgsid.CheckViolation
 	var sql *pgsid.SQLError
 	switch {
@@ -496,6 +496,9 @@ func show(label, table string, failure pgsid.CheckValidationFailure) {
 		panic(failure)
 	}
 }
+
+// A composite that is not made, whose field its domain refuses.
+func refused[T any](_ T, err error) error { return err }
 
 func TestContainers(t *testing.T) {
 ${lines.join('\n')}

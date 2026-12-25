@@ -25,6 +25,8 @@ CREATE TABLE ledgers (
   item abox,
   items abox[]
 );
+CREATE TABLE ledgers_of_trees (id integer, tree pg_node_tree);
+CREATE TABLE trees_after (id integer, ledger ledgers);
 `
 const queries = `-- name: InsertLedger :exec
 INSERT INTO ledgers (id, span, spans, item, items) VALUES (@id, @span, @spans, @item, @items);
@@ -70,14 +72,24 @@ func TestRegisterTypes(t *testing.T) {
 			t.Errorf("%s is not registered", name)
 		}
 	}
+	// The rows of relations are types too, but for those of a column whose type pgx does not know.
+	for name, wants := range map[string]bool{"ledgers": true, "_ledgers": true, "trees_after": true, "ledgers_of_trees": false, "_ledgers_of_trees": false} {
+		if _, ok := conn.TypeMap().TypeForName("public." + name); ok != wants {
+			t.Errorf("%s is registered: %v", name, ok)
+		}
+	}
 	span := public.MustNewAmountRange(pgsid.Inclusive(num("1.5")), pgsid.Exclusive(num("3.5")))
 	later := public.MustNewAmountRange(pgsid.Inclusive(num("6.5")), pgsid.Unbounded[public.Amount]())
+	abox := func(label string, span *public.AmountRange) public.Abox {
+		return public.MustNewAbox(pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, pgsid.NullFromPtr(&label), pgsid.NullFromPtr(span))
+	}
+	one := abox("one", &span)
 	params := InsertLedgerParams{
 		Id:    1,
 		Span:  pgsid.NullFromPtr(&span),
 		Spans: pgsid.NullFromPtr(ptr(public.NewAmountMultirange([]public.AmountRange{span, later}))),
-		Item:  pgsid.NullFromPtr(&public.Abox{Label: pgsid.NullFromPtr(ptr("one")), Span: pgsid.NullFromPtr(&span)}),
-		Items: array([]public.Abox{{Label: pgsid.NullFromPtr(ptr("two")), Span: pgsid.NullFromPtr(&later)}, {Label: pgsid.NullFromPtr(ptr("three"))}}),
+		Item:  pgsid.NullFromPtr(&one),
+		Items: array([]public.Abox{abox("two", &later), abox("three", nil)}),
 	}
 	if err := New(conn).InsertLedger(ctx, params); err != nil {
 		t.Fatal(err)
@@ -86,8 +98,8 @@ func TestRegisterTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !row.Span.V.Equal(span) || !row.Spans.V.Equal(params.Spans.V) || row.Item.V.Label.V != "one" ||
-		!row.Item.V.Span.V.IsIdentical(span) || row.Items.V.String() != params.Items.V.String() {
+	if !row.Span.V.Equal(span) || !row.Spans.V.Equal(params.Spans.V) || row.Item.V.Label().V != "one" ||
+		!row.Item.V.Span().V.IsIdentical(span) || row.Items.V.String() != params.Items.V.String() {
 		t.Errorf("read back %+v from %+v", row, params)
 	}
 	t.Log("round-tripped")

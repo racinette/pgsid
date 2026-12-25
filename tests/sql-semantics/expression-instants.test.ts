@@ -484,7 +484,7 @@ func TestInstants(t *testing.T) {
 		}
 		{
 			value, err := Visited(settings, VisitedParams{Day: some(day), Local: some(local), At: some(at), Note: some("noted")})
-			add(shown(value.Day)+" "+shown(value.Local)+" "+shown(value.At)+" "+value.Note.V, err)
+			add(shown(value.Day())+" "+shown(value.Local())+" "+shown(value.At())+" "+value.Note().V, err)
 		}
 		for _, span := range []pgsid.Interval{lasting, pgsid.IntervalInfinity} {
 			add(shown(Lasting(LastingParams{Span: some(span)})), nil)
@@ -507,7 +507,7 @@ func TestInstants(t *testing.T) {
 		}
 		{
 			value, err := Stayed(settings, StayedParams{Span: some(lasting), Note: some("noted")})
-			add(shown(value.Span)+" "+value.Note.V, err)
+			add(shown(value.Span())+" "+value.Note().V, err)
 		}
 		{
 			value, err := Reread(settings, RereadParams{Text: some("${span},P1M")})

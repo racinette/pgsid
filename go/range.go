@@ -57,13 +57,7 @@ type RangeParts[B any] struct {
 }
 
 func (p RangeParts[B]) kind() *rangeKind {
-	kind := &rangeKind{name: p.Name, multirange: p.Multirange, collation: p.Collation}
-	for _, text := range []textKind{plainText, varcharText, bpcharText, nameText} {
-		if text.String() == p.Text {
-			kind.text = text
-		}
-	}
-	return kind
+	return &rangeKind{name: p.Name, multirange: p.Multirange, text: textKindOf(p.Text), collation: p.Collation}
 }
 
 // rangeKind is what the ranges of one type share.
@@ -341,7 +335,7 @@ func settledBounds[B any](kind *rangeKind, settings Settings, checked bool, boun
 			}
 		}
 		if checked && element.refuse != nil {
-			if err := element.refuse(bound.value); err != nil {
+			if err := element.refuse(settings, bound.value); err != nil {
 				return err
 			}
 		}

@@ -28,8 +28,9 @@ its length fails, and trailing spaces past it are dropped. Ranges, multiranges,
 arrays and records are built through the evaluator's copies of the server's
 constructors, so bounds are ordered and canonicalized and empty ranges dropped
 from a multirange.
-Each bound, element and field converts through its own type and modifier, one
-of a domain type through its base type under the modifier the bottom domain of
+Each bound, element and field converts through its own type and a bound or
+element through its modifier, which a composite's fields are under already; one
+of a domain type converts through its base type under the modifier the bottom domain of
 its chain declares, and then meets the domain's constraints, NOT NULL first and
 base domains before derived ones. The server reads a container's parts in
 order, so the first part it rejects fails the whole value, and a part that

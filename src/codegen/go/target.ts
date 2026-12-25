@@ -47,7 +47,7 @@ import {
 } from './jsonschemas.js'
 import {
   createGoTypeContext,
-  goProjectRanges,
+  goValueTypes,
   type GoTypeContext,
   type GoValueTypes,
 } from './type-mapping.js'
@@ -166,22 +166,11 @@ export function createGoCodegenTarget(
           : [{ directory: join(root, 'pgsid'), importPath: `${importPath}/pgsid` }]
       })
 
-  // Without a schema output the project package of each output declares the catalog's enums,
-  // composites and range types that the output names, so that a query, a CHECK input and an expression there take
+  // Without a schema output the project package of each output declares the catalog's enums, composites,
+  // row types and range types that the output names, so that a query, a CHECK input and an expression there take
   // one type for each; a render collects the ones it names.
   const valueTypes = (): GoValueTypes | undefined =>
-    !schemaOutDir &&
-    options.catalog &&
-    (options.catalog.enums.length ||
-      options.catalog.compositeTypes.length ||
-      goProjectRanges(options.catalog).length)
-      ? {
-          enums: options.catalog.enums,
-          composites: options.catalog.compositeTypes,
-          ranges: goProjectRanges(options.catalog),
-          named: new Set(),
-        }
-      : undefined
+    !schemaOutDir && options.catalog ? goValueTypes(options.catalog) : undefined
 
   // The type context a query helper's CHECK inputs are declared in: the schema's, else the value
   // package beside the helpers, which the queries' own values come from.
@@ -268,7 +257,7 @@ export function createGoCodegenTarget(
         const localContext = createGoTypeContext(rootImportPath, config)
         const outsideContext = localContext
         // Without a schema output a domain is written as its base type, as a query's is, and the
-        // project's package declares the enums, composites and range types the package names.
+        // project's package declares the enums, composites, row types and range types the package names.
         const types = valueTypes()
         const rendered = renderGoExpressionPackage(
           analyses,

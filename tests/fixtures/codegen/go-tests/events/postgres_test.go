@@ -48,7 +48,7 @@ func TestPostgresExecutor(t *testing.T) {
 
 	billingID := int64(9)
 	billingRow, err := admin.New(pgsidtest.Connection(conn, pgsid.Settings{})).GetEvent(ctx, admin.GetEventParams{Id: pgsid.NullFromPtr(&billingID)})
-	if err != nil || billingRow.Metadata.V.Event != (pgsid.Null[public.EventId]{V: 7, Valid: true}) {
+	if err != nil || billingRow.Metadata.V.Event() != (pgsid.Null[public.EventId]{V: 7, Valid: true}) {
 		t.Fatalf("composite got %#v, %v", billingRow, err)
 	}
 	missing := int64(999)

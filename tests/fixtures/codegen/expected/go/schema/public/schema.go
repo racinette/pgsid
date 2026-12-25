@@ -43,15 +43,399 @@ func (DefaultEventId) Array_element() pgsid.ElementType {
 	}})
 }
 
+type eventMetadata_held = pgsid.Composite[EventMetadata]
+
+// EventMetadata is the composite type public.event_metadata. The zero value has NULL for every field.
 type EventMetadata struct {
-	Source     pgsid.Null[string]        `db:"source"`
-	Confidence pgsid.Null[pgsid.Numeric] `db:"confidence"`
+	eventMetadata_held
 }
 
-func (EventMetadata) Array_element() pgsid.ElementType {
-	return pgsid.CompositeElement("event_metadata", func(value *EventMetadata) []pgsid.ElementField {
-		return []pgsid.ElementField{pgsid.FieldElement(&value.Source), pgsid.FieldElement(&value.Confidence)}
-	})
+// NewEventMetadata is the value of its fields, in the order the type has them. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewEventMetadata(settings pgsid.Settings, source pgsid.Null[string], confidence pgsid.Null[pgsid.Numeric]) (EventMetadata, error) {
+	return pgsid.NewComposite[EventMetadata](settings, source, confidence)
+}
+
+// MustNewEventMetadata is NewEventMetadata for what is known to make one; it panics with the error on any other.
+func MustNewEventMetadata(settings pgsid.Settings, source pgsid.Null[string], confidence pgsid.Null[pgsid.Numeric]) EventMetadata {
+	return pgsid.MustComposite(NewEventMetadata(settings, source, confidence))
+}
+
+// ParseEventMetadata reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseEventMetadata(settings pgsid.Settings, text string) (EventMetadata, error) {
+	return pgsid.ParseComposite[EventMetadata](settings, text)
+}
+
+// MustParseEventMetadata is ParseEventMetadata for what is known to make one; it panics with the error on any other.
+func MustParseEventMetadata(settings pgsid.Settings, text string) EventMetadata {
+	return pgsid.MustComposite(ParseEventMetadata(settings, text))
+}
+func (value EventMetadata) Source() pgsid.Null[string] {
+	return pgsid.CompositeField[string](value.eventMetadata_held, 0)
+}
+func (value EventMetadata) Confidence() pgsid.Null[pgsid.Numeric] {
+	return pgsid.CompositeField[pgsid.Numeric](value.eventMetadata_held, 1)
+}
+func (EventMetadata) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "event_metadata", pgsid.FieldOf[string]("source").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[pgsid.Numeric]("confidence"))
+}
+
+// EventMetadataString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func EventMetadataString(value EventMetadata) string {
+	return pgsid.CompositeString(value.eventMetadata_held)
+}
+
+// EventMetadataIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func EventMetadataIsIdentical(left, right EventMetadata) bool {
+	return pgsid.CompositeIsIdentical(left.eventMetadata_held, right.eventMetadata_held)
+}
+
+// EventMetadataEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func EventMetadataEqual(left, right EventMetadata) bool {
+	return pgsid.CompositeEqual(left.eventMetadata_held, right.eventMetadata_held)
+}
+
+// EventMetadataKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func EventMetadataKey(value EventMetadata) string {
+	return pgsid.CompositeKey(value.eventMetadata_held)
+}
+
+// EventMetadataCompare is PostgreSQL's order, -1, 0 or 1: of the first field that differs, a NULL after every value. It panics where the order of a text's collation is not known here.
+func EventMetadataCompare(left, right EventMetadata) int {
+	return pgsid.CompositeCompare(left.eventMetadata_held, right.eventMetadata_held)
+}
+
+type accountsRowType_held = pgsid.Composite[AccountsRowType]
+
+// AccountsRowType is the row type of public.accounts. The zero value has NULL for every field.
+type AccountsRowType struct {
+	accountsRowType_held
+}
+
+// NewAccountsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewAccountsRowType(settings pgsid.Settings, id pgsid.Null[int64], displayName pgsid.Null[string]) (AccountsRowType, error) {
+	return pgsid.NewComposite[AccountsRowType](settings, id, displayName)
+}
+
+// MustNewAccountsRowType is NewAccountsRowType for what is known to make one; it panics with the error on any other.
+func MustNewAccountsRowType(settings pgsid.Settings, id pgsid.Null[int64], displayName pgsid.Null[string]) AccountsRowType {
+	return pgsid.MustComposite(NewAccountsRowType(settings, id, displayName))
+}
+
+// ParseAccountsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseAccountsRowType(settings pgsid.Settings, text string) (AccountsRowType, error) {
+	return pgsid.ParseComposite[AccountsRowType](settings, text)
+}
+
+// MustParseAccountsRowType is ParseAccountsRowType for what is known to make one; it panics with the error on any other.
+func MustParseAccountsRowType(settings pgsid.Settings, text string) AccountsRowType {
+	return pgsid.MustComposite(ParseAccountsRowType(settings, text))
+}
+func (value AccountsRowType) Id() pgsid.Null[int64] {
+	return pgsid.CompositeField[int64](value.accountsRowType_held, 0)
+}
+func (value AccountsRowType) DisplayName() pgsid.Null[string] {
+	return pgsid.CompositeField[string](value.accountsRowType_held, 1)
+}
+func (AccountsRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "accounts", pgsid.FieldOf[int64]("id"), pgsid.FieldOf[string]("display_name").Text("text", pgsid.CollationDefault()))
+}
+
+// AccountsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func AccountsRowTypeString(value AccountsRowType) string {
+	return pgsid.CompositeString(value.accountsRowType_held)
+}
+
+// AccountsRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func AccountsRowTypeIsIdentical(left, right AccountsRowType) bool {
+	return pgsid.CompositeIsIdentical(left.accountsRowType_held, right.accountsRowType_held)
+}
+
+// AccountsRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func AccountsRowTypeEqual(left, right AccountsRowType) bool {
+	return pgsid.CompositeEqual(left.accountsRowType_held, right.accountsRowType_held)
+}
+
+// AccountsRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func AccountsRowTypeKey(value AccountsRowType) string {
+	return pgsid.CompositeKey(value.accountsRowType_held)
+}
+
+// AccountsRowTypeCompare is PostgreSQL's order, -1, 0 or 1: of the first field that differs, a NULL after every value. It panics where the order of a text's collation is not known here.
+func AccountsRowTypeCompare(left, right AccountsRowType) int {
+	return pgsid.CompositeCompare(left.accountsRowType_held, right.accountsRowType_held)
+}
+
+type eventDetailsRowType_held = pgsid.Composite[EventDetailsRowType]
+
+// EventDetailsRowType is the row type of public.event_details. The zero value has NULL for every field.
+type EventDetailsRowType struct {
+	eventDetailsRowType_held
+}
+
+// NewEventDetailsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewEventDetailsRowType(settings pgsid.Settings, id pgsid.Null[EventId], actor pgsid.Null[pgsid.JSONB[any]], accountId pgsid.Null[int64], displayName pgsid.Null[string]) (EventDetailsRowType, error) {
+	return pgsid.NewComposite[EventDetailsRowType](settings, id, actor, accountId, displayName)
+}
+
+// MustNewEventDetailsRowType is NewEventDetailsRowType for what is known to make one; it panics with the error on any other.
+func MustNewEventDetailsRowType(settings pgsid.Settings, id pgsid.Null[EventId], actor pgsid.Null[pgsid.JSONB[any]], accountId pgsid.Null[int64], displayName pgsid.Null[string]) EventDetailsRowType {
+	return pgsid.MustComposite(NewEventDetailsRowType(settings, id, actor, accountId, displayName))
+}
+
+// ParseEventDetailsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseEventDetailsRowType(settings pgsid.Settings, text string) (EventDetailsRowType, error) {
+	return pgsid.ParseComposite[EventDetailsRowType](settings, text)
+}
+
+// MustParseEventDetailsRowType is ParseEventDetailsRowType for what is known to make one; it panics with the error on any other.
+func MustParseEventDetailsRowType(settings pgsid.Settings, text string) EventDetailsRowType {
+	return pgsid.MustComposite(ParseEventDetailsRowType(settings, text))
+}
+func (value EventDetailsRowType) Id() pgsid.Null[EventId] {
+	return pgsid.CompositeField[EventId](value.eventDetailsRowType_held, 0)
+}
+func (value EventDetailsRowType) Actor() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.eventDetailsRowType_held, 1)
+}
+func (value EventDetailsRowType) AccountId() pgsid.Null[int64] {
+	return pgsid.CompositeField[int64](value.eventDetailsRowType_held, 2)
+}
+func (value EventDetailsRowType) DisplayName() pgsid.Null[string] {
+	return pgsid.CompositeField[string](value.eventDetailsRowType_held, 3)
+}
+func (EventDetailsRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "event_details", pgsid.FieldOf[EventId]("id"), pgsid.FieldOf[pgsid.JSONB[any]]("actor"), pgsid.FieldOf[int64]("account_id"), pgsid.FieldOf[string]("display_name").Text("text", pgsid.CollationDefault()))
+}
+
+// EventDetailsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func EventDetailsRowTypeString(value EventDetailsRowType) string {
+	return pgsid.CompositeString(value.eventDetailsRowType_held)
+}
+
+// EventDetailsRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func EventDetailsRowTypeIsIdentical(left, right EventDetailsRowType) bool {
+	return pgsid.CompositeIsIdentical(left.eventDetailsRowType_held, right.eventDetailsRowType_held)
+}
+
+// EventDetailsRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func EventDetailsRowTypeEqual(left, right EventDetailsRowType) bool {
+	return pgsid.CompositeEqual(left.eventDetailsRowType_held, right.eventDetailsRowType_held)
+}
+
+// EventDetailsRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func EventDetailsRowTypeKey(value EventDetailsRowType) string {
+	return pgsid.CompositeKey(value.eventDetailsRowType_held)
+}
+
+type eventTotalsRowType_held = pgsid.Composite[EventTotalsRowType]
+
+// EventTotalsRowType is the row type of public.event_totals. The zero value has NULL for every field.
+type EventTotalsRowType struct {
+	eventTotalsRowType_held
+}
+
+// NewEventTotalsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses.
+func NewEventTotalsRowType(state pgsid.Null[EventState], total pgsid.Null[int64]) (EventTotalsRowType, error) {
+	return pgsid.NewComposite[EventTotalsRowType](pgsid.Settings{}, state, total)
+}
+
+// MustNewEventTotalsRowType is NewEventTotalsRowType for what is known to make one; it panics with the error on any other.
+func MustNewEventTotalsRowType(state pgsid.Null[EventState], total pgsid.Null[int64]) EventTotalsRowType {
+	return pgsid.MustComposite(NewEventTotalsRowType(state, total))
+}
+
+// ParseEventTotalsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader.
+func ParseEventTotalsRowType(text string) (EventTotalsRowType, error) {
+	return pgsid.ParseComposite[EventTotalsRowType](pgsid.Settings{}, text)
+}
+
+// MustParseEventTotalsRowType is ParseEventTotalsRowType for what is known to make one; it panics with the error on any other.
+func MustParseEventTotalsRowType(text string) EventTotalsRowType {
+	return pgsid.MustComposite(ParseEventTotalsRowType(text))
+}
+func (value EventTotalsRowType) State() pgsid.Null[EventState] {
+	return pgsid.CompositeField[EventState](value.eventTotalsRowType_held, 0)
+}
+func (value EventTotalsRowType) Total() pgsid.Null[int64] {
+	return pgsid.CompositeField[int64](value.eventTotalsRowType_held, 1)
+}
+func (EventTotalsRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "event_totals", pgsid.FieldOf[EventState]("state"), pgsid.FieldOf[int64]("total"))
+}
+
+// EventTotalsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func EventTotalsRowTypeString(value EventTotalsRowType) string {
+	return pgsid.CompositeString(value.eventTotalsRowType_held)
+}
+
+// EventTotalsRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func EventTotalsRowTypeIsIdentical(left, right EventTotalsRowType) bool {
+	return pgsid.CompositeIsIdentical(left.eventTotalsRowType_held, right.eventTotalsRowType_held)
+}
+
+// EventTotalsRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func EventTotalsRowTypeEqual(left, right EventTotalsRowType) bool {
+	return pgsid.CompositeEqual(left.eventTotalsRowType_held, right.eventTotalsRowType_held)
+}
+
+// EventTotalsRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func EventTotalsRowTypeKey(value EventTotalsRowType) string {
+	return pgsid.CompositeKey(value.eventTotalsRowType_held)
+}
+
+// EventTotalsRowTypeCompare is PostgreSQL's order, -1, 0 or 1: of the first field that differs, a NULL after every value. It panics where the order of a text's collation is not known here.
+func EventTotalsRowTypeCompare(left, right EventTotalsRowType) int {
+	return pgsid.CompositeCompare(left.eventTotalsRowType_held, right.eventTotalsRowType_held)
+}
+
+type eventsRowType_held = pgsid.Composite[EventsRowType]
+
+// EventsRowType is the row type of public.events. The zero value has NULL for every field.
+type EventsRowType struct {
+	eventsRowType_held
+}
+
+// NewEventsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewEventsRowType(settings pgsid.Settings, id pgsid.Null[EventId], defaultId pgsid.Null[DefaultEventId], accountId pgsid.Null[int64], state pgsid.Null[EventState], states pgsid.Null[pgsid.Array1[EventState]], payload pgsid.Null[pgsid.JSONB[any]], audit pgsid.Null[pgsid.JSONB[any]], metadata pgsid.Null[EventMetadata], note pgsid.Null[string], createdAt pgsid.Null[pgsid.Timestamptz]) (EventsRowType, error) {
+	return pgsid.NewComposite[EventsRowType](settings, id, defaultId, accountId, state, states, payload, audit, metadata, note, createdAt)
+}
+
+// MustNewEventsRowType is NewEventsRowType for what is known to make one; it panics with the error on any other.
+func MustNewEventsRowType(settings pgsid.Settings, id pgsid.Null[EventId], defaultId pgsid.Null[DefaultEventId], accountId pgsid.Null[int64], state pgsid.Null[EventState], states pgsid.Null[pgsid.Array1[EventState]], payload pgsid.Null[pgsid.JSONB[any]], audit pgsid.Null[pgsid.JSONB[any]], metadata pgsid.Null[EventMetadata], note pgsid.Null[string], createdAt pgsid.Null[pgsid.Timestamptz]) EventsRowType {
+	return pgsid.MustComposite(NewEventsRowType(settings, id, defaultId, accountId, state, states, payload, audit, metadata, note, createdAt))
+}
+
+// ParseEventsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseEventsRowType(settings pgsid.Settings, text string) (EventsRowType, error) {
+	return pgsid.ParseComposite[EventsRowType](settings, text)
+}
+
+// MustParseEventsRowType is ParseEventsRowType for what is known to make one; it panics with the error on any other.
+func MustParseEventsRowType(settings pgsid.Settings, text string) EventsRowType {
+	return pgsid.MustComposite(ParseEventsRowType(settings, text))
+}
+func (value EventsRowType) Id() pgsid.Null[EventId] {
+	return pgsid.CompositeField[EventId](value.eventsRowType_held, 0)
+}
+func (value EventsRowType) DefaultId() pgsid.Null[DefaultEventId] {
+	return pgsid.CompositeField[DefaultEventId](value.eventsRowType_held, 1)
+}
+func (value EventsRowType) AccountId() pgsid.Null[int64] {
+	return pgsid.CompositeField[int64](value.eventsRowType_held, 2)
+}
+func (value EventsRowType) State() pgsid.Null[EventState] {
+	return pgsid.CompositeField[EventState](value.eventsRowType_held, 3)
+}
+func (value EventsRowType) States() pgsid.Null[pgsid.Array1[EventState]] {
+	return pgsid.CompositeField[pgsid.Array1[EventState]](value.eventsRowType_held, 4)
+}
+func (value EventsRowType) Payload() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.eventsRowType_held, 5)
+}
+func (value EventsRowType) Audit() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.eventsRowType_held, 6)
+}
+func (value EventsRowType) Metadata() pgsid.Null[EventMetadata] {
+	return pgsid.CompositeField[EventMetadata](value.eventsRowType_held, 7)
+}
+func (value EventsRowType) Note() pgsid.Null[string] {
+	return pgsid.CompositeField[string](value.eventsRowType_held, 8)
+}
+func (value EventsRowType) CreatedAt() pgsid.Null[pgsid.Timestamptz] {
+	return pgsid.CompositeField[pgsid.Timestamptz](value.eventsRowType_held, 9)
+}
+func (EventsRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "events", pgsid.FieldOf[EventId]("id"), pgsid.FieldOf[DefaultEventId]("default_id"), pgsid.FieldOf[int64]("account_id"), pgsid.FieldOf[EventState]("state"), pgsid.FieldOf[pgsid.Array1[EventState]]("states"), pgsid.FieldOf[pgsid.JSONB[any]]("payload"), pgsid.FieldOf[pgsid.JSONB[any]]("audit"), pgsid.FieldOf[EventMetadata]("metadata"), pgsid.FieldOf[string]("note").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[pgsid.Timestamptz]("created_at"))
+}
+
+// EventsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func EventsRowTypeString(value EventsRowType) string {
+	return pgsid.CompositeString(value.eventsRowType_held)
+}
+
+// EventsRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func EventsRowTypeIsIdentical(left, right EventsRowType) bool {
+	return pgsid.CompositeIsIdentical(left.eventsRowType_held, right.eventsRowType_held)
+}
+
+// EventsRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func EventsRowTypeEqual(left, right EventsRowType) bool {
+	return pgsid.CompositeEqual(left.eventsRowType_held, right.eventsRowType_held)
+}
+
+// EventsRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func EventsRowTypeKey(value EventsRowType) string {
+	return pgsid.CompositeKey(value.eventsRowType_held)
+}
+
+type labelsRowType_held = pgsid.Composite[LabelsRowType]
+
+// LabelsRowType is the row type of public.labels. The zero value has NULL for every field.
+type LabelsRowType struct {
+	labelsRowType_held
+}
+
+// NewLabelsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewLabelsRowType(settings pgsid.Settings, code pgsid.Null[string], title pgsid.Null[string], sorted pgsid.Null[string], slug pgsid.Null[string], aliases pgsid.Null[pgsid.Array1[string]]) (LabelsRowType, error) {
+	return pgsid.NewComposite[LabelsRowType](settings, code, title, sorted, slug, aliases)
+}
+
+// MustNewLabelsRowType is NewLabelsRowType for what is known to make one; it panics with the error on any other.
+func MustNewLabelsRowType(settings pgsid.Settings, code pgsid.Null[string], title pgsid.Null[string], sorted pgsid.Null[string], slug pgsid.Null[string], aliases pgsid.Null[pgsid.Array1[string]]) LabelsRowType {
+	return pgsid.MustComposite(NewLabelsRowType(settings, code, title, sorted, slug, aliases))
+}
+
+// ParseLabelsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseLabelsRowType(settings pgsid.Settings, text string) (LabelsRowType, error) {
+	return pgsid.ParseComposite[LabelsRowType](settings, text)
+}
+
+// MustParseLabelsRowType is ParseLabelsRowType for what is known to make one; it panics with the error on any other.
+func MustParseLabelsRowType(settings pgsid.Settings, text string) LabelsRowType {
+	return pgsid.MustComposite(ParseLabelsRowType(settings, text))
+}
+func (value LabelsRowType) Code() pgsid.Null[string] {
+	return pgsid.CompositeField[string](value.labelsRowType_held, 0)
+}
+func (value LabelsRowType) Title() pgsid.Null[string] {
+	return pgsid.CompositeField[string](value.labelsRowType_held, 1)
+}
+func (value LabelsRowType) Sorted() pgsid.Null[string] {
+	return pgsid.CompositeField[string](value.labelsRowType_held, 2)
+}
+func (value LabelsRowType) Slug() pgsid.Null[string] {
+	return pgsid.CompositeField[string](value.labelsRowType_held, 3)
+}
+func (value LabelsRowType) Aliases() pgsid.Null[pgsid.Array1[string]] {
+	return pgsid.CompositeField[pgsid.Array1[string]](value.labelsRowType_held, 4)
+}
+func (LabelsRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "labels", pgsid.FieldOf[string]("code").Text("text", pgsid.CollationC()), pgsid.FieldOf[string]("title").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[string]("sorted").Text("varchar", pgsid.MustNewCollation(pgsid.CollationParts{Name: "en_US.utf8", Deterministic: true})).Modified(24), pgsid.FieldOf[string]("slug").Text("name", pgsid.CollationC()), pgsid.FieldOf[pgsid.Array1[string]]("aliases").Text("text", pgsid.CollationC()))
+}
+
+// LabelsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func LabelsRowTypeString(value LabelsRowType) string {
+	return pgsid.CompositeString(value.labelsRowType_held)
+}
+
+// LabelsRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func LabelsRowTypeIsIdentical(left, right LabelsRowType) bool {
+	return pgsid.CompositeIsIdentical(left.labelsRowType_held, right.labelsRowType_held)
+}
+
+// LabelsRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func LabelsRowTypeEqual(left, right LabelsRowType) bool {
+	return pgsid.CompositeEqual(left.labelsRowType_held, right.labelsRowType_held)
+}
+
+// LabelsRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func LabelsRowTypeKey(value LabelsRowType) string {
+	return pgsid.CompositeKey(value.labelsRowType_held)
+}
+
+// LabelsRowTypeCompare is PostgreSQL's order, -1, 0 or 1: of the first field that differs, a NULL after every value. It panics where the order of a text's collation is not known here.
+func LabelsRowTypeCompare(left, right LabelsRowType) int {
+	return pgsid.CompositeCompare(left.labelsRowType_held, right.labelsRowType_held)
 }
 
 type Accounts struct {

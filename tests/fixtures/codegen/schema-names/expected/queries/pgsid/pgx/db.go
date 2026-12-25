@@ -94,12 +94,6 @@ func (s scanTargets) ScanRow(rows pgx.Rows) error {
 			}
 		}
 	}
-	for _, target := range targets {
-		if nullable, ok := target.(nullTarget); ok {
-			target = nullable.value
-		}
-		pgsid.SettleCollations(target)
-	}
 	for _, target := range s.targets {
 		if checked, ok := target.(columnTarget); ok {
 			if err := checked.bind(); err != nil {
@@ -362,7 +356,7 @@ func (p *jsonNullScanPlan) Scan(src []byte, target any) error {
 }
 func RegisterTypes(ctx context.Context, conn *pgx.Conn) error {
 	RegisterNulls(conn.TypeMap())
-	return registerTypesInOrder(ctx, conn, []string{"\"!!!\".\"event_id\"", "\"123billing\".\"event_id\"", "\"Billing\".\"event_id\"", "\"__proto__\".\"event_id\"", "\"_hidden\".\"event_id\"", "\"a/b\".\"event_id\"", "\"billing\".\"event_id\"", "\"billing-extra\".\"event_id\"", "\"billing.extra\".\"event_id\"", "\"billing_extra\".\"event_id\"", "\"café\".\"event_id\"", "\"café\".\"event_id\"", "\"con\".\"event_id\"", "\"public\".\"event_id\"", "\"schema_123billing\".\"event_id\"", "\"schema_custom\".\"event_id\"", "\"schema_e695b0e68dae\".\"event_id\"", "\"trailing.\".\"event_id\"", "\"type\".\"event_id\"", "\"with space\".\"event_id\"", "\"提供\".\"event_id\"", "\"数据\".\"event_id\"", "\"数据\".\"link\""})
+	return registerTypesInOrder(ctx, conn, []string{"\"!!!\".\"event_id\"", "\"!!!\".\"events\"", "\"123billing\".\"event_id\"", "\"123billing\".\"events\"", "\"Billing\".\"event_id\"", "\"Billing\".\"events\"", "\"__proto__\".\"event_id\"", "\"__proto__\".\"events\"", "\"_hidden\".\"event_id\"", "\"_hidden\".\"events\"", "\"a/b\".\"event_id\"", "\"a/b\".\"events\"", "\"billing\".\"event_id\"", "\"billing\".\"events\"", "\"billing-extra\".\"event_id\"", "\"billing-extra\".\"events\"", "\"billing.extra\".\"event_id\"", "\"billing.extra\".\"events\"", "\"billing_extra\".\"event_id\"", "\"billing_extra\".\"events\"", "\"café\".\"event_id\"", "\"café\".\"events\"", "\"café\".\"event_id\"", "\"café\".\"events\"", "\"con\".\"event_id\"", "\"con\".\"events\"", "\"public\".\"event_id\"", "\"public\".\"events\"", "\"schema_123billing\".\"event_id\"", "\"schema_123billing\".\"events\"", "\"schema_custom\".\"event_id\"", "\"schema_custom\".\"events\"", "\"schema_e695b0e68dae\".\"event_id\"", "\"schema_e695b0e68dae\".\"events\"", "\"trailing.\".\"event_id\"", "\"trailing.\".\"events\"", "\"type\".\"event_id\"", "\"type\".\"events\"", "\"with space\".\"event_id\"", "\"with space\".\"events\"", "\"提供\".\"event_id\"", "\"提供\".\"events\"", "\"数据\".\"event_id\"", "\"数据\".\"events\"", "\"数据\".\"link\""})
 }
 
 type DBTX = pgsid.DBTX

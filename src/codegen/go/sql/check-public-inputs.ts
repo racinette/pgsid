@@ -564,21 +564,27 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
 }`,
   },
   checkPublicComposite: {
+    values: ['CompositeCells', 'CompositeForm'],
     dependencies: ['checkPublicParts'],
-    packages: ['reflect'],
-    source: `// A composite is the struct of its fields, read in attribute order.
-func checkPublicComposite(value any, typeName string, fields []string, convert []func(any) (checkruntime.ArrayElement, checkReadNote, bool)) (checkruntime.CompositeValue, checkReadNote, bool) {
-  native := reflect.ValueOf(value)
-  if native.Kind() != reflect.Struct { return checkruntime.CompositeValue{}, checkReadNote{}, false }
-  composite := checkruntime.MakeCompositeFields(typeName)
+    source: `// A composite's fields are read in the type's order. It keeps what was made of it under the name kept, where
+// there is one, and gives it again under the same settings.
+func checkPublicComposite(value any, typeName string, convert []func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.CompositeValue, checkReadNote, bool) {
+  fields, ok := pgsid.CompositeCells(value)
+  if !ok || len(fields) != len(convert) { return checkruntime.CompositeValue{}, checkReadNote{}, false }
   var parts checkPublicParts
-  for index, name := range fields {
-    field := native.FieldByName(name)
-    if !field.IsValid() { return checkruntime.CompositeValue{}, checkReadNote{}, false }
-    part, note, ok := convert[index](field.Interface())
-    if !ok { return checkruntime.CompositeValue{}, checkReadNote{}, false }
-    composite = checkruntime.AppendCompositeField(composite, parts.read(part, note))
+  wellFormed := true
+  form := func() (checkruntime.CompositeValue, bool) {
+    composite := checkruntime.MakeCompositeFields(typeName)
+    for index, field := range fields {
+      part, note, ok := convert[index](field)
+      if !ok { wellFormed = false; return checkruntime.CompositeValue{}, false }
+      composite = checkruntime.AppendCompositeField(composite, parts.read(part, note))
+    }
+    return composite, !parts.failed
   }
+  var composite checkruntime.CompositeValue
+  if kept != "" { composite = pgsid.CompositeForm(value, kept, settings, form) } else { composite, _ = form() }
+  if !wellFormed { return checkruntime.CompositeValue{}, checkReadNote{}, false }
   if parts.failed {
     if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.CompositeUnknown(), parts.note, true }
     if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueUnimplemented}, checkReadNote{}, true }

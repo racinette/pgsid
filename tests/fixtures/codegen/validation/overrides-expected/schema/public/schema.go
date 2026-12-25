@@ -7,6 +7,66 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+type documentsRowType_held = pgsid.Composite[DocumentsRowType]
+
+// DocumentsRowType is the row type of public.documents. The zero value has NULL for every field.
+type DocumentsRowType struct {
+	documentsRowType_held
+}
+
+// NewDocumentsRowType is the value of its fields, in the order of the relation's columns.
+func NewDocumentsRowType(payload pgsid.Null[pgsid.JSONB[any]], unchecked pgsid.Null[pgsid.JSONB[any]], forced pgsid.Null[pgsid.JSONB[any]], maybe pgsid.Null[pgsid.JSONB[any]], strict pgsid.Null[pgsid.JSONB[any]]) DocumentsRowType {
+	return pgsid.MustComposite(pgsid.NewComposite[DocumentsRowType](pgsid.Settings{}, payload, unchecked, forced, maybe, strict))
+}
+
+// ParseDocumentsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
+func ParseDocumentsRowType(settings pgsid.Settings, text string) (DocumentsRowType, error) {
+	return pgsid.ParseComposite[DocumentsRowType](settings, text)
+}
+
+// MustParseDocumentsRowType is ParseDocumentsRowType for what is known to make one; it panics with the error on any other.
+func MustParseDocumentsRowType(settings pgsid.Settings, text string) DocumentsRowType {
+	return pgsid.MustComposite(ParseDocumentsRowType(settings, text))
+}
+func (value DocumentsRowType) Payload() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.documentsRowType_held, 0)
+}
+func (value DocumentsRowType) Unchecked() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.documentsRowType_held, 1)
+}
+func (value DocumentsRowType) Forced() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.documentsRowType_held, 2)
+}
+func (value DocumentsRowType) Maybe() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.documentsRowType_held, 3)
+}
+func (value DocumentsRowType) Strict() pgsid.Null[pgsid.JSONB[any]] {
+	return pgsid.CompositeField[pgsid.JSONB[any]](value.documentsRowType_held, 4)
+}
+func (DocumentsRowType) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "documents", pgsid.FieldOf[pgsid.JSONB[any]]("payload"), pgsid.FieldOf[pgsid.JSONB[any]]("unchecked"), pgsid.FieldOf[pgsid.JSONB[any]]("forced"), pgsid.FieldOf[pgsid.JSONB[any]]("maybe"), pgsid.FieldOf[pgsid.JSONB[any]]("strict"))
+}
+
+// DocumentsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
+func DocumentsRowTypeString(value DocumentsRowType) string {
+	return pgsid.CompositeString(value.documentsRowType_held)
+}
+
+// DocumentsRowTypeIsIdentical is whether each field is the other's, told apart where values that are equal differ.
+func DocumentsRowTypeIsIdentical(left, right DocumentsRowType) bool {
+	return pgsid.CompositeIsIdentical(left.documentsRowType_held, right.documentsRowType_held)
+}
+
+// DocumentsRowTypeEqual is PostgreSQL's equality: of each field, two NULLs being equal. It panics where the answer is not known here.
+func DocumentsRowTypeEqual(left, right DocumentsRowType) bool {
+	return pgsid.CompositeEqual(left.documentsRowType_held, right.documentsRowType_held)
+}
+
+// DocumentsRowTypeKey is a string two values share exactly when they are equal, the same in each language pgsid has values for.
+func DocumentsRowTypeKey(value DocumentsRowType) string {
+	return pgsid.CompositeKey(value.documentsRowType_held)
+}
+
 type Documents struct {
 	Payload   pgsid.JSONB[jsonschemas.Document]                  `db:"payload"`
 	Unchecked pgsid.JSONB[jsonschemas.Document]                  `db:"unchecked"`

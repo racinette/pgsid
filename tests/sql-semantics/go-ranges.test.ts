@@ -396,7 +396,7 @@ func TestEverySubtype(t *testing.T) {
 		Within:    some(within),
 		Withins:   some(public.NewWithins([]public.OtherWithin{within})),
 		Days:      some[public.OpenDays](days),
-		Span:      some(public.Span{Days: some(days), Moods: some(public.NewMoodmultirange([]public.Moodrange{moods}))}),
+		Span:      some(public.NewSpan(some(days), some(public.NewMoodmultirange([]public.Moodrange{moods})))),
 	}
 	if err := q.InsertKinds(ctx, sent); err != nil {
 		t.Fatal(err)
@@ -416,7 +416,7 @@ func TestEverySubtype(t *testing.T) {
 	same(t, "a range of ranges", back.Within.V.Equal(within), true)
 	same(t, "a multirange of ranges", back.Withins.V.Equal(sent.Withins.V), true)
 	same(t, "a domain", back.Days.V.Equal(days), true)
-	same(t, "a composite", back.Span.V.Days.V.Equal(days) && back.Span.V.Moods.V.Equal(sent.Span.V.Moods.V), true)
+	same(t, "a composite", back.Span.V.Days().V.Equal(days) && back.Span.V.Moods().V.Equal(sent.Span.V.Moods().V), true)
 
 	// What a domain or an enum refuses of a bound's text, as the server words it.
 	for _, item := range []struct {

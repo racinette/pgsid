@@ -146,6 +146,9 @@ describe('renderGoQueryArtifacts', () => {
       ],
       enums: [],
       compositeTypes: [],
+      tables: [],
+      views: [],
+      materializedViews: [],
     } as unknown as CatalogSnapshot
     const result = renderGoQueryArtifacts(
       [

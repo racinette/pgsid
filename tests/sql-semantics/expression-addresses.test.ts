@@ -100,7 +100,7 @@ const contained: typeof cases = [
         mac: make.macaddr('08:00:2b:01:02:03'),
         mask: make.varbit('01'),
       }),
-    go: 'public.Port{Host: some(pgsid.MustParseInet("10.0.0.1")), Mac: some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), Mask: some(pgsid.MustParseVarbit("01"))}',
+    go: 'public.NewPort(some(pgsid.MustParseInet("10.0.0.1")), some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), some(pgsid.MustParseVarbit("01")))',
   },
 ]
 const all = [...cases, ...contained]

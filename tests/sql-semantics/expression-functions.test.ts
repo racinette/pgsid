@@ -1127,7 +1127,7 @@ func called(function reflect.Value, params reflect.Value) (results []reflect.Val
 
 ${goSettings('serverSettings', settings)}
 
-// Whether two values are the same: a text search, xml or array value keeps what it was made from
+// Whether two values are the same: a text search, xml, array or composite value keeps what it was made from
 // beside its parts, so it is compared by its text.
 func same(a, b any) bool {
 	switch a := a.(type) {
@@ -1144,20 +1144,21 @@ func same(a, b any) bool {
 		b := b.(pgsid.Null[pgsid.Tsquery])
 		return a.Valid == b.Valid && a.V.String() == b.V.String()
 	}
-	if left, ok := array(a); ok {
-		right, _ := array(b)
+	if left, ok := container(a); ok {
+		right, _ := container(b)
 		return left == right
 	}
 	return reflect.DeepEqual(a, b)
 }
 
-// The text of an array, or of a wrapper of one, and "" for a NULL.
-func array(value any) (string, bool) {
+// The text of an array or a composite, or of a wrapper of one, and "" for a NULL.
+func container(value any) (string, bool) {
 	held, valid := reflect.ValueOf(value), true
 	if held.Kind() == reflect.Struct && held.NumField() == 2 && held.Type().Field(0).Name == "V" {
 		held, valid = held.Field(0), held.Field(1).Bool()
 	}
-	if !held.Type().Implements(reflect.TypeFor[interface{ DimensionCount() int }]()) {
+	if !held.Type().Implements(reflect.TypeFor[interface{ DimensionCount() int }]()) &&
+		!held.Type().Implements(reflect.TypeFor[interface{ Composite_type() pgsid.CompositeType }]()) {
 		return "", false
 	}
 	if !valid {

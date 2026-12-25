@@ -166,7 +166,7 @@ func TestRoundTrip(t *testing.T) {
 			Clocks: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Time]{some(pgsid.MustNewTime(24, 0, 0, 0)), {}})),
 			Zones:  some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timetz]{some(zoned), {}})),
 			Span:   some(quarter), Spans: some(pgsid.NewDateMultirange([]pgsid.DateRange{quarter})), Office: some(day(2026, 12, 21)),
-			Shift: some(public.Shift{Day: some(day(2026, 12, 21)), Opens: some(noon), Closes: some(zoned)})},
+			Shift: some(public.NewShift(some(day(2026, 12, 21)), some(noon), some(zoned)))},
 		{N: 102, Day: pgsid.DateNegInfinity},
 	}
 	for _, row := range rows {

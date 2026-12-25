@@ -129,15 +129,17 @@ type mood string
 
 func (mood) Array_element() pgsid.ElementType { return pgsid.EnumElement[mood]("mood", "sad", "happy") }
 
-type labelled struct {
-	Name pgsid.Null[string]
-	Tags pgsid.Null[pgsid.Array1[string]]
-}
+type labelled_held = pgsid.Composite[labelled]
+type labelled struct{ labelled_held }
 
-func (labelled) Array_element() pgsid.ElementType {
-	return pgsid.CompositeElement("labelled", func(value *labelled) []pgsid.ElementField {
-		return []pgsid.ElementField{pgsid.FieldElement(&value.Name), pgsid.TextArrayField(&value.Tags, pgsid.CollationC())}
-	})
+func (labelled) Composite_type() pgsid.CompositeType {
+	return pgsid.CompositeTypeOf("public", "labelled",
+		pgsid.FieldOf[string]("name").Text("text", pgsid.CollationDefault()),
+		pgsid.FieldOf[pgsid.Array1[string]]("tags").Text("text", pgsid.CollationC()),
+	)
+}
+func newLabelled(name pgsid.Null[string], tags pgsid.Null[pgsid.Array1[string]]) labelled {
+	return pgsid.MustComposite(pgsid.NewComposite[labelled](arraySettings(), name, tags))
 }
 
 func TestArraysOfLists(t *testing.T) {
@@ -305,9 +307,13 @@ func TestComparedArrays(t *testing.T) {
 	systemRefusal(t, err, "could not identify an equality operator for type point (SQLSTATE 42883)")
 	_, err = points.Compare(points)
 	systemRefusal(t, err, "could not identify a comparison function for type point (SQLSTATE 42883)")
-	// The server compares composites, and this package does not.
-	composites := pgsid.MustArray1FromSlice([]labelled{{}})
-	panics(t, "Composites are not compared here", func() { _, _ = composites.Equal(composites) })
+	// A composite has the operators all of its fields have.
+	composites := pgsid.MustArray1FromSlice([]labelled{newLabelled(given("a"), pgsid.Null[pgsid.Array1[string]]{}), {}})
+	expect(t, answered[bool](t)(composites.Equal(composites)), true)
+	expect(t, answered[string](t)(composites.Key()), `{"(\"a\",)","(,)"}`)
+	untold := pgsid.MustArray1FromSlice([]document{{}})
+	_, refused := untold.Equal(untold)
+	expect(t, fmt.Sprint(refused), "could not identify an equality operator for type document (SQLSTATE 42883)")
 }
 
 func TestComparedTextArrays(t *testing.T) {
@@ -566,7 +572,7 @@ func TestArraysOfAProjectsTypes(t *testing.T) {
 	nested := pgsid.MustArray1FromSlice([]pgsid.Array1[int32]{integers(int32(1), nil)})
 	expect(t, nested.String(), `{"{1,NULL}"}`)
 	expect(t, answered[bool](t)(nested.Equal(nested)), true)
-	composites := pgsid.MustArray1FromSlice([]labelled{{Name: given("a b"), Tags: given(textsC("x", nil))}, {}})
+	composites := pgsid.MustArray1FromSlice([]labelled{newLabelled(given("a b"), given(textsC("x", nil))), {}})
 	expect(t, composites.String(), `{"(\"a b\",\"{x,NULL}\")","(,)"}`)
 	expect(t, composites.IsIdentical(composites), true)
 }
@@ -633,7 +639,7 @@ func TestArraysReadByManyGoroutines(t *testing.T) {
 	pair := &pgtype.Type{Name: "labelled", OID: 90010}
 	text, _ := m.TypeForOID(pgtype.TextOID)
 	texts, _ := m.TypeForOID(pgtype.TextArrayOID)
-	pair.Codec = &pgtype.CompositeCodec{Fields: []pgtype.CompositeCodecField{{Name: "name", Type: text}, {Name: "tags", Type: texts}}}
+	pair.Codec = pgsid.CompositeCodec(m, "public", "labelled", []pgtype.CompositeCodecField{{Name: "name", Type: text}, {Name: "tags", Type: texts}})
 	m.RegisterType(pair)
 	m.RegisterType(&pgtype.Type{Name: "_labelled", OID: 90011, Codec: pgsid.ArrayCodec(m, pair, pair.OID)})
 	m.TryWrapScanPlanFuncs = append([]pgtype.TryWrapScanPlanFunc{scanNull}, m.TryWrapScanPlanFuncs...)
@@ -666,7 +672,7 @@ func TestArraysReadByManyGoroutines(t *testing.T) {
 		for range 4 {
 			all.Go(func() {
 				<-begin
-				tags := composites.At(1).V.Tags.V
+				tags := pgsid.CompositeField[pgsid.Array1[string]](composites.At(1).V.labelled_held, 1).V
 				if order, err := tags.Compare(tags); order != 0 || err != nil || tags.String() != "{x}" {
 					t.Error(order, err, tags)
 				}

@@ -33,18 +33,19 @@ func MultirangeCodec(m *pgtype.Map, schema, name string, rangeType *pgtype.Type)
 
 var plainName = regexp.MustCompile(`^[a-z_][a-z0-9_$]*$`)
 
-// printedTypeName is the name generated code gives a range type, with its schema's but for one of pg_catalog.
+// printedTypeName is the name generated code gives a range type or a composite type, with its schema's but for one of pg_catalog.
 func printedTypeName(schema, name string) string {
-	quoted := func(name string) string {
-		if plainName.MatchString(name) {
-			return name
-		}
-		return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
-	}
 	if schema == "pg_catalog" {
 		return name
 	}
-	return quoted(schema) + "." + quoted(name)
+	return quotedTypeName(schema) + "." + quotedTypeName(name)
+}
+
+func quotedTypeName(name string) string {
+	if plainName.MatchString(name) {
+		return name
+	}
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 func newRangeCodec(exchange *containerExchange, name string, subtype *pgtype.Type) *rangeCodec {

@@ -62,6 +62,8 @@ type Case = {
   row: Record<string, unknown>
   // The row as Go and Rust give it, where their types hold it.
   go?: string
+  // What Go's constructor makes no composite of.
+  goRefused?: string
   rust?: string
   // The elements of an array Rust does not make, as the domain refuses one of them.
   refused?: string
@@ -137,14 +139,14 @@ const cases: Case[] = [
     label: 'record field too long',
     text: { id: '1', h: '(abcd,{})' },
     row: { id: 1, h: { c: 'abcd', cs: [] } },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: pgsid.NullFromPtr(ptr(Code("abcd"))), Cs: array([]StrictCode{})})`,
+    goRefused: `NewHolder(elementSettings(), pgsid.NullFromPtr(ptr(Code("abcd"))), array([]StrictCode{}))`,
     rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder::new(declared_settings(), ${rustCode('abcd')}, Some(words(vec![]))).unwrap())`,
   },
   {
     label: 'element of a record field failing the domain CHECK',
     text: { id: '1', h: '(ok,{bad})' },
     row: { id: 1, h: { c: 'ok', cs: ['bad'] } },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: pgsid.NullFromPtr(ptr(Code("ok"))), Cs: array([]StrictCode{"bad"})})`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(MustNewHolder(elementSettings(), pgsid.NullFromPtr(ptr(Code("ok"))), array([]StrictCode{"bad"})))`,
     rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder::new(declared_settings(), ${rustCode('ok')}, Some(words(vec![${rustStrict('bad')}]))).unwrap())`,
   },
   {
@@ -157,7 +159,7 @@ const cases: Case[] = [
     label: 'valid array of records and another CHECK false',
     text: { id: '-1', hs: '{"(ok,{ok})"}' },
     row: { id: -1, hs: [{ c: 'ok', cs: ['ok'] }] },
-    go: `Id: pgsid.KnownCheckValue(int32(-1)), Hs: pgsid.KnownCheckValue(elements([]Holder{{C: pgsid.NullFromPtr(ptr(Code("ok"))), Cs: array([]StrictCode{"ok"})}}))`,
+    go: `Id: pgsid.KnownCheckValue(int32(-1)), Hs: pgsid.KnownCheckValue(elements([]Holder{MustNewHolder(elementSettings(), pgsid.NullFromPtr(ptr(Code("ok"))), array([]StrictCode{"ok"}))}))`,
     rust: `id: CheckValue::Value(-1), hs: CheckValue::Value(PgArray::new(vec![Some(Holder::new(declared_settings(), ${rustCode('ok')}, Some(words(vec![${rustStrict('ok')}]))).unwrap())]).unwrap())`,
   },
   {
@@ -529,10 +531,10 @@ describe('elements of a domain whose chain applies a type modifier', () => {
 
   it('fail as the server does in Go, with its message', async () => {
     const lines = cases
-      .filter((item) => item.go)
+      .filter((item) => item.go ?? item.goRefused)
       .map(
         (item) =>
-          `\tshow(${JSON.stringify(item.label)}, ${JSON.stringify(`public.${item.table ?? 'coded'}`)}, ValidatePublic${typeName(item.table ?? 'coded')}Checks(Public${typeName(item.table ?? 'coded')}CheckInput{${item.go}}))`,
+          `\tshow(${JSON.stringify(item.label)}, ${JSON.stringify(`public.${item.table ?? 'coded'}`)}, ${item.goRefused ? `refused(${item.goRefused})` : `ValidatePublic${typeName(item.table ?? 'coded')}Checks(Public${typeName(item.table ?? 'coded')}CheckInput{${item.go}})`})`,
       )
     await writeFile(
       join(root, 'generated/go/schema/public/modifiers_test.go'),
@@ -558,7 +560,7 @@ func num(text string) Amount {
 }
 
 // Each case's violation of its table's own CHECK, or its error's SQLSTATE and message.
-func show(label, table string, failure pgsid.CheckValidationFailure) {
+func show(label, table string, failure error) {
 	var violation *pgsid.CheckViolation
 	var sql *pgsid.SQLError
 	switch {
@@ -574,6 +576,9 @@ func show(label, table string, failure pgsid.CheckValidationFailure) {
 		panic(failure)
 	}
 }
+
+// A composite that is not made, as a value of its fields is refused.
+func refused[T any](_ T, err error) error { return err }
 
 func TestModifiers(t *testing.T) {
 ${lines.join('\n')}
@@ -598,7 +603,7 @@ ${lines.join('\n')}
     })
     await expectShown(
       result.stdout,
-      cases.filter((item) => item.go),
+      cases.filter((item) => item.go ?? item.goRefused),
     )
   }, 300_000)
 

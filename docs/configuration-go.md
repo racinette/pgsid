@@ -83,18 +83,18 @@ column is validated unless it sets its own. Example: `validate: false`.
 Type: object. Optional.
 
 Generates the schema packages. Unset, each query or expression output declares
-the enums and composites it names in its own package beneath its `pgsid`
-directory, as a schema package declares them, so that the queries,
-the CHECK inputs and the expressions of one output take one type for each; a
-domain is written as its base type. Example:
+the enums, composites and row types it names in its own package beneath its
+`pgsid` directory, as a schema package declares them, so that the queries, the
+CHECK inputs and the expressions of one output take one type for each; a domain
+is written as its base type. Example:
 `schema: { outDir: internal/db/schema }`.
 
 ### `sql.codegen.go.schema.outDir`
 
 Type: path. Required.
 
-A package per PostgreSQL schema: tables and views as structs, enums, domains,
-and the CHECK validators of its tables and domains. The project's own package
+A package per PostgreSQL schema: tables and views as structs, their row types,
+enums, composites, ranges, domains, and the CHECK validators of its tables and domains. The project's own package
 goes in its `pgsid` directory, and JSON Schema types in its `jsonschemas`
 directory, so a PostgreSQL schema whose directory would take one of those names
 needs another from `schema.names`. Example: `outDir: internal/db/schema`.

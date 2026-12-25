@@ -12,7 +12,7 @@ import {
   typescriptCheckResultTypeStatements,
   renderTypescriptSchemaCheckArtifacts,
 } from './sql/catalog-checks.js'
-import { typescriptRangeOrders, withTypescriptValueTypes } from './sql/codecs.js'
+import { withTypescriptValueTypes } from './sql/codecs.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   exportModifier,
@@ -141,7 +141,7 @@ export function renderTypescriptSchemaArtifacts(
     const message = checkTriggerWarning(table)
     if (message) diagnostics.push({ code: 'check-before-trigger', severity: 'warning', message })
   }
-  for (const range of uncheckedRangeTypes(catalog, typescriptRangeOrders))
+  for (const range of uncheckedRangeTypes(catalog))
     diagnostics.push({
       code: 'unchecked-range-type',
       severity: 'info',

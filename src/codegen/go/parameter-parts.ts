@@ -3,7 +3,6 @@ import type { DescribedType } from '../../contract-gate.js'
 import { go, type GoExpression } from './ast.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { rangeSupport } from '../shared/range-support.js'
-import { goName } from './names.js'
 import { goMessageName } from './setting-parameter.js'
 import {
   domainMessageName,
@@ -130,14 +129,11 @@ export function goParameterParts(
         return part(
           'ParameterRecord',
           type.fields.map((field) =>
-            part('ParameterRecordField', [
-              go.string(goName(field.name)),
-              read(
-                field.type,
-                definition?.fields.find((item) => item.name === field.name)?.typeMod ?? null,
-                inner,
-              ),
-            ]),
+            read(
+              field.type,
+              definition?.fields.find((item) => item.name === field.name)?.typeMod ?? null,
+              inner,
+            ),
           ),
         )
       }

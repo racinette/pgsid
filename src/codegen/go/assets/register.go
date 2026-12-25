@@ -54,7 +54,8 @@ SELECT t.oid, n.nspname, t.typname, t.typtype::text,
     SELECT a.atttypid FROM pg_catalog.pg_attribute AS a
     WHERE t.typtype = 'c' AND a.attrelid = t.typrelid AND a.attnum > 0 AND NOT a.attisdropped
     ORDER BY a.attnum
-  )
+  ),
+  EXISTS (SELECT FROM pg_catalog.pg_class AS r WHERE r.oid = t.typrelid AND r.relkind <> 'c')
 FROM reached
 JOIN pg_catalog.pg_type AS t ON t.oid = reached.oid
 JOIN pg_catalog.pg_namespace AS n ON n.oid = t.typnamespace`
@@ -63,12 +64,16 @@ type reachedType struct {
 	schema, name, kind string
 	needs, fieldTypes  []uint32
 	fields             []string
+	// Whether it is a relation's row type.
+	row bool
 }
 
 // registerTypesInOrder registers the named types and those they reach, each after every type it
 // needs, as a codec is made from those of the types it holds. Types without an order between them
 // register by name, so the order is the same every time. pgx's own loading of types is not used:
 // it takes each scalar type the catalog gives an element, such as point and name, for an array.
+// A relation whose row type needs a type pgx does not know has no codec for its rows, nor for arrays of
+// them, and the others register without it.
 func registerTypesInOrder(ctx context.Context, conn *pgx.Conn, names []string) error {
 	rows, err := conn.Query(ctx, registeredTypesSQL, names)
 	if err != nil {
@@ -81,7 +86,7 @@ func registerTypesInOrder(ctx context.Context, conn *pgx.Conn, names []string) e
 		var oid uint32
 		var scalar bool
 		var item reachedType
-		if err := rows.Scan(&oid, &item.schema, &item.name, &item.kind, &scalar, &item.needs, &item.fields, &item.fieldTypes); err != nil {
+		if err := rows.Scan(&oid, &item.schema, &item.name, &item.kind, &scalar, &item.needs, &item.fields, &item.fieldTypes, &item.row); err != nil {
 			rows.Close()
 			return err
 		}
@@ -142,10 +147,15 @@ func registerTypesInOrder(ctx context.Context, conn *pgx.Conn, names []string) e
 		byName(left)
 		order = append(order, left...)
 	}
+	unread := map[uint32]bool{}
 	for _, oid := range order {
 		item := reached[oid]
 		codec, err := reachedCodec(conn.TypeMap(), item, bases)
 		if err != nil {
+			if item.row || item.kind == "b" && len(item.needs) == 1 && unread[item.needs[0]] {
+				unread[oid] = true
+				continue
+			}
 			return err
 		}
 		conn.TypeMap().RegisterTypes([]*pgtype.Type{
@@ -177,7 +187,7 @@ func reachedCodec(m *pgtype.Map, item reachedType, bases map[uint32]uint32) (pgt
 			}
 			fields[index] = pgtype.CompositeCodecField{Name: name, Type: held}
 		}
-		return &pgtype.CompositeCodec{Fields: fields}, nil
+		return pgsid.CompositeCodec(m, item.schema, item.name, fields), nil
 	}
 	if len(item.needs) == 1 {
 		held, err := registered(item.needs[0])
