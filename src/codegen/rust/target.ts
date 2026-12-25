@@ -10,7 +10,7 @@ import { renderRustExpressionModule } from './expression.js'
 import { renderRustQueryModule, rustDimensionUnions, rustParameterReads } from './query.js'
 import { GeneratedRustNameCollisionError } from './names.js'
 import { renderRustSchemaArtifacts } from './schema.js'
-import { UnsupportedRustTypeError } from './type-mapping.js'
+import { rustRangeOrders, UnsupportedRustTypeError } from './type-mapping.js'
 import { uncheckedRangeMessage, uncheckedRangeTypes } from '../shared/range-support.js'
 
 export interface CreateRustCodegenTargetOptions {
@@ -149,7 +149,7 @@ export function createRustCodegenTarget(
                       )
                     : undefined,
                 ).map((artifact) => ({ ...artifact, kind: 'schema' })),
-                diagnostics: uncheckedRangeTypes(input.catalog).map((range) => ({
+                diagnostics: uncheckedRangeTypes(input.catalog, rustRangeOrders).map((range) => ({
                   code: 'unchecked-range-type',
                   severity: 'info',
                   queryId: '<schema>',

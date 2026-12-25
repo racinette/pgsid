@@ -2,20 +2,24 @@ import ts from 'typescript'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
+import { catalogComposites, type CatalogComposite } from '../shared/catalog-composites.js'
 import { domainMessageName } from '../shared/check-inputs.js'
 import { domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import { domainCollation, type ColumnCollation } from '../shared/column-collations.js'
 import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
-import { parsedUnderSettings } from '../shared/settings-read.js'
+import {
+  builtinTypeName,
+  domainChain,
+  fieldChecking,
+  parsingReadsSettings,
+  typeModifiers,
+  typeOperators,
+  type TypeOperators,
+  type TypeRules,
+} from '../shared/type-operators.js'
 import { exportModifier, factory, printFile } from './ast.js'
 import { typescriptValuesModule } from './runtime-package.js'
-import {
-  typescriptBuiltinName,
-  typescriptComposites,
-  typescriptDomainBase,
-  typescriptRangeOrders,
-  type TypescriptComposite,
-} from './sql/codecs.js'
+import { typescriptDomainBase, typescriptRangeOrders } from './sql/codecs.js'
 import {
   resolveTypescriptPgType,
   typescriptCompositeType,
@@ -28,124 +32,69 @@ import {
 // operations of each of its composite types, range types and multirange types. The row types of its
 // relations have a module of their own, as a relation's rows have a type of the same name.
 
-// What a container can do with a type's elements, and what its constructor takes for one where it is not
-// the element itself.
-interface Abilities {
-  readonly operators: 'none' | 'equality' | 'order' | 'text'
-  readonly given?: 'number' | 'bigint' | 'string'
-}
-interface ElementTypeUse extends Abilities {
+type Given = 'number' | 'bigint' | 'string'
+interface ElementTypeUse {
+  readonly operators: TypeOperators
+  // What an array's constructor takes for an element where it is not the element itself.
+  readonly given?: Given | undefined
   readonly value: ts.Expression
 }
 
-const ordered: Abilities = { operators: 'order' }
-const equal: Abilities = { operators: 'equality' }
-const plain: Abilities = { operators: 'none' }
-
-// The package's module of each built-in type's constant, and what its elements allow.
-const builtinModules: Readonly<Record<string, Readonly<Record<string, Abilities>>>> = {
-  aclitem: { aclitem: plain },
-  bits: { bit: ordered, varbit: ordered },
-  boolean: { bool: ordered },
-  bytes: { bytea: ordered },
-  date: { date: ordered },
-  floats: { float4: { ...ordered, given: 'number' }, float8: ordered },
-  geometry: {
-    point: plain,
-    line: plain,
-    lseg: plain,
-    box: plain,
-    path: plain,
-    polygon: plain,
-    circle: plain,
-  },
-  identifiers: {
-    oid: { ...ordered, given: 'number' },
-    xid: { ...equal, given: 'number' },
-    cid: { ...equal, given: 'number' },
-    xid8: { ...ordered, given: 'bigint' },
-  },
-  integers: {
-    int2: { ...ordered, given: 'number' },
-    int4: { ...ordered, given: 'number' },
-    int8: { ...ordered, given: 'bigint' },
-  },
-  interval: { interval: ordered },
-  json: { json: plain, jsonb: equal },
-  jsonpath: { jsonpath: plain },
-  macaddr: { macaddr: ordered, macaddr8: ordered },
-  money: { money: ordered },
-  network: { cidr: ordered, inet: ordered },
-  numeric: { numeric: ordered },
-  'oid-aliases': Object.fromEntries(
-    [
-      'regclass',
-      'regcollation',
-      'regconfig',
-      'regdictionary',
-      'regnamespace',
-      'regoper',
-      'regoperator',
-      'regproc',
-      'regprocedure',
-      'regrole',
-      'regtype',
-    ].map((name) => [name, plain]),
-  ),
-  system: {
-    char: ordered,
-    pg_lsn: ordered,
-    tid: ordered,
-    refcursor: plain,
-    pg_snapshot: plain,
-    txid_snapshot: plain,
-    int2vector: ordered,
-    oidvector: ordered,
-  },
-  text: Object.fromEntries(
-    ['bpchar', 'name', 'text', 'varchar'].map((name) => [
-      name,
-      { operators: 'text', given: 'string' } as const,
-    ]),
-  ),
-  'text-search': { tsvector: ordered, tsquery: plain },
-  time: { time: ordered },
-  timestamp: { timestamp: ordered },
-  timestamptz: { timestamptz: ordered },
-  timetz: { timetz: ordered },
-  uuid: { uuid: ordered },
-  xml: { xml: plain },
+// The built-in types each module of the package has a constant of.
+const builtinModules: Readonly<Record<string, string>> = {
+  aclitem: 'aclitem',
+  bits: 'bit varbit',
+  boolean: 'bool',
+  bytes: 'bytea',
+  date: 'date',
+  floats: 'float4 float8',
+  geometry: 'point line lseg box path polygon circle',
+  identifiers: 'oid xid cid xid8',
+  integers: 'int2 int4 int8',
+  interval: 'interval',
+  json: 'json jsonb',
+  jsonpath: 'jsonpath',
+  macaddr: 'macaddr macaddr8',
+  money: 'money',
+  network: 'cidr inet',
+  numeric: 'numeric',
+  'oid-aliases':
+    'regclass regcollation regconfig regdictionary regnamespace regoper regoperator regproc ' +
+    'regprocedure regrole regtype',
+  system: 'char pg_lsn tid refcursor pg_snapshot txid_snapshot int2vector oidvector',
+  text: 'bpchar name text varchar',
+  'text-search': 'tsvector tsquery',
+  time: 'time',
+  timestamp: 'timestamp',
+  timestamptz: 'timestamptz',
+  timetz: 'timetz',
+  uuid: 'uuid',
+  xml: 'xml',
+  'integer-ranges': 'int4range int4multirange int8range int8multirange',
+  'numeric-ranges': 'numrange nummultirange',
+  'date-ranges': 'daterange datemultirange',
+  'timestamp-ranges': 'tsrange tsmultirange',
+  'timestamptz-ranges': 'tstzrange tstzmultirange',
 }
-
-const rangeModule = (names: readonly string[]): Readonly<Record<string, Abilities>> =>
-  Object.fromEntries(
-    names.flatMap((name) => [
-      [`${name}range`, ordered],
-      [`${name}multirange`, ordered],
-    ]),
-  )
-const builtinTypes = new Map(
-  Object.entries({
-    ...builtinModules,
-    'integer-ranges': rangeModule(['int4', 'int8']),
-    'numeric-ranges': rangeModule(['num']),
-    'date-ranges': rangeModule(['date']),
-    'timestamp-ranges': rangeModule(['ts']),
-    'timestamptz-ranges': rangeModule(['tstz']),
-  }).flatMap(([module, types]) =>
-    Object.entries(types).map(([name, abilities]) => [name, { module, abilities }] as const),
+const givenTypes: Readonly<Record<string, Given>> = {
+  float4: 'number',
+  oid: 'number',
+  xid: 'number',
+  cid: 'number',
+  xid8: 'bigint',
+  int2: 'number',
+  int4: 'number',
+  int8: 'bigint',
+  bpchar: 'string',
+  name: 'string',
+  text: 'string',
+  varchar: 'string',
+}
+const moduleOfBuiltin = new Map(
+  Object.entries(builtinModules).flatMap(([module, names]) =>
+    names.split(' ').map((name) => [name, module] as const),
   ),
 )
-// The spellings of a built-in type whose constant has another name.
-const spelled: Readonly<Record<string, string>> = {
-  character: 'bpchar',
-  'character varying': 'varchar',
-  'bit varying': 'varbit',
-  'timestamp without time zone': 'timestamp',
-  'timestamp with time zone': 'timestamptz',
-  'time without time zone': 'time',
-  'time with time zone': 'timetz',
-}
 
 // The constant of a type, by the name of the type.
 const elementTypeName = (type: string): string => {
@@ -259,7 +208,7 @@ type Declared =
     }
   | {
       readonly kind: 'composite'
-      readonly composite: TypescriptComposite
+      readonly composite: CatalogComposite
     }
   | {
       readonly kind: 'range' | 'multirange'
@@ -292,7 +241,7 @@ export function declaredElementTypes(catalog: CatalogSnapshot): readonly Declare
         collation: domainCollation(domain, catalog),
       } as const,
     })),
-    ...[...typescriptComposites(catalog)]
+    ...[...catalogComposites(catalog)]
       .filter(([name]) => !sequences.has(name))
       .map(([, composite]) => ({
         schema: composite.schema,
@@ -330,20 +279,6 @@ const thunk = (body: ts.Expression): ts.ArrowFunction =>
     ts.isObjectLiteralExpression(body) ? factory.createParenthesizedExpression(body) : body,
   )
 
-// The built-in types the server applies a type modifier of, and whether the modifier may refuse a value.
-const modifiers = new Map([
-  ['bit', true],
-  ['bpchar', true],
-  ['interval', true],
-  ['numeric', true],
-  ['time', false],
-  ['timestamp', true],
-  ['timestamptz', true],
-  ['timetz', false],
-  ['varbit', true],
-  ['varchar', true],
-])
-
 export function renderTypescriptElementTypes(
   schema: string,
   // Whether the module is of the row types of the schema's relations, or of its other types.
@@ -370,30 +305,22 @@ export function renderTypescriptElementTypes(
     const { schema: owner, name } = splitQualifiedName(type)
     return owner === undefined ? undefined : byName.get(printedTypeName({ schema: owner, name }))
   }
-  // A built-in type's name, as its constant has it.
-  const builtinName = (type: string): string => {
-    const name = typescriptBuiltinName(type)
-    return spelled[name] ?? name
+  const rules: TypeRules = {
+    catalog,
+    orders: typescriptRangeOrders,
+    domainReadsSettings: (domain) => checked(domain.schema).get(domain.name) === true,
   }
-  const abilities = (type: string, seen: ReadonlySet<string> = new Set()): Abilities => {
-    if (type.endsWith('[]')) {
-      const { operators } = abilities(type.slice(0, -2), seen)
-      return { operators: operators === 'text' ? 'order' : operators }
-    }
-    const bare = unmodified(type)
-    const own = find(bare)
-    if (!own) return builtinTypes.get(builtinName(bare))?.abilities ?? plain
-    if (own.type.kind === 'enum') return ordered
-    // A composite has the operators all of its fields have.
-    if (own.type.kind === 'composite') {
-      const fields = own.type.composite.fields.map((field) => abilities(field.type, seen).operators)
-      return fields.includes('none') ? plain : fields.includes('equality') ? equal : ordered
-    }
-    if ('support' in own.type) return own.type.support.unchecked === null ? ordered : plain
-    return own.type.kind === 'domain' && !seen.has(bare)
-      ? abilities(own.type.base, new Set([...seen, bare]))
-      : plain
+  // What is given for a value of a type: that of a domain's base.
+  const givenFor = (type: string): Given | undefined => {
+    if (type.endsWith('[]')) return undefined
+    const own = find(unmodified(type))
+    if (!own) return givenTypes[builtinTypeName(type)]
+    return own.type.kind === 'domain' ? givenFor(own.type.base) : undefined
   }
+  const abilities = (type: string): Omit<ElementTypeUse, 'value'> => ({
+    operators: typeOperators(type, rules),
+    given: givenFor(type),
+  })
   const use = (type: string): ElementTypeUse => {
     if (type.endsWith('[]'))
       return {
@@ -421,18 +348,15 @@ export function renderTypescriptElementTypes(
         ),
       }
     }
-    const name = builtinName(bare)
-    const builtin = builtinTypes.get(name)
-    if (builtin)
+    const name = builtinTypeName(bare)
+    const module = moduleOfBuiltin.get(name)
+    if (module)
       return {
-        ...builtin.abilities,
-        value: imported(
-          builtinConstant(name),
-          `${typescriptValuesModule}/element-types/${builtin.module}`,
-        ),
+        ...abilities(type),
+        value: imported(builtinConstant(name), `${typescriptValuesModule}/element-types/${module}`),
       }
     return {
-      ...plain,
+      operators: 'none',
       value: factory.createCallExpression(maker('externalType'), undefined, [string(bare)]),
     }
   }
@@ -445,14 +369,14 @@ export function renderTypescriptElementTypes(
         undefined,
         [modified(type.slice(0, -2), typeMod)],
       )
-    const name = builtinName(unmodified(type))
+    const name = builtinTypeName(type)
     // A type of an extension is read by the server alone, its modifier with it.
-    if (find(unmodified(type)) || !modifiers.has(name)) return use(type).value
+    if (find(unmodified(type)) || !typeModifiers.has(name)) return use(type).value
     return factory.createCallExpression(maker('modifiedType'), undefined, [
       use(type).value,
       imported(
         `${name}Modifier`,
-        `${typescriptValuesModule}/element-types/${builtinTypes.get(name)!.module}`,
+        `${typescriptValuesModule}/element-types/${moduleOfBuiltin.get(name)!}`,
       ),
       factory.createNumericLiteral(typeMod),
     ])
@@ -463,87 +387,12 @@ export function renderTypescriptElementTypes(
       ? catalog.domains.find((item) => item.schema === own.schema && item.name === own.name)
       : undefined
   }
-  // A domain, and each it is over.
-  const domainChain = (domain: DomainInfo): readonly DomainInfo[] => {
-    const chain: DomainInfo[] = []
-    for (
-      let layer: DomainInfo | undefined = domain;
-      layer && !chain.includes(layer);
-      layer = domainOf(layer.baseTypeName)
-    )
-      chain.push(layer)
-    return chain
-  }
-  // Whether a composite's constructor may refuse a field given as a value of its type, and whether it reads
-  // the settings for one: a plain string is read as text is, a domain's constraints are checked, and a
-  // container was made by its own constructor.
-  const checking = (
-    type: string,
-    typeMod: number,
-  ): { readonly refuses: boolean; readonly settings: boolean } => {
-    if (type.endsWith('[]')) {
-      const element = builtinName(unmodified(type.slice(0, -2)))
-      const applied = typeMod >= 0 && !find(unmodified(type.slice(0, -2)))
-      return {
-        refuses: applied && modifiers.get(element) === true,
-        settings: applied && (element === 'varchar' || element === 'bpchar'),
-      }
-    }
-    const domain = domainOf(type)
-    if (domain) {
-      const base = checking(domain.baseTypeName, domain.baseTypeMod ?? -1)
-      return {
-        refuses: base.refuses || domain.notNull || domain.checks.length > 0,
-        settings: base.settings || checked(domain.schema).get(domain.name) === true,
-      }
-    }
-    if (find(unmodified(type))) return { refuses: false, settings: false }
-    const text = abilities(type).operators === 'text'
-    return {
-      refuses: text || (typeMod >= 0 && modifiers.get(builtinName(unmodified(type))) === true),
-      settings: text,
-    }
-  }
   const compositeMaker = (name: string): ts.Identifier =>
     imported(name, `${typescriptValuesModule}/composite`)
   const maker = (name: string): ts.Identifier =>
     imported(name, `${typescriptValuesModule}/element-types/project`)
   const rangeMaker = (name: string): ts.Identifier =>
     imported(name, `${typescriptValuesModule}/range`)
-  // Whether a type's constructor of a value, or its reader of a text, reads the settings.
-  const readsSettings = (
-    type: string,
-    reading: 'check' | 'parse',
-    seen: ReadonlySet<string> = new Set(),
-  ): boolean => {
-    // An array given as a value was made under its own settings, and a setting tells whether the word NULL in
-    // the text of one is a NULL element.
-    if (type.endsWith('[]')) return reading === 'parse'
-    const bare = unmodified(type)
-    if (seen.has(bare)) return false
-    const inner = new Set([...seen, bare])
-    const item = find(bare)
-    if (!item) return reading === 'parse' && parsedUnderSettings.has(builtinName(bare))
-    switch (item.type.kind) {
-      case 'enum':
-        return false
-      case 'domain':
-        return (
-          checked(item.schema).get(item.name) === true ||
-          readsSettings(item.type.base, reading, inner)
-        )
-      case 'composite':
-        return (
-          reading === 'parse' &&
-          item.type.composite.fields.some((field) => readsSettings(field.type, reading, inner))
-        )
-      default:
-        return (
-          reading === 'parse' &&
-          (item.type.support.collation !== null || readsSettings(item.type.subtype, reading, inner))
-        )
-    }
-  }
   const collation = (given: ColumnCollation): ts.Expression => {
     const module = `${typescriptValuesModule}/collation`
     if (typeof given === 'string')
@@ -567,7 +416,7 @@ export function renderTypescriptElementTypes(
     const domain = domainOf(type)
     const usual = domain
       ? domainCollation(domain, catalog)
-      : builtinName(unmodified(type)) === 'name'
+      : builtinTypeName(type) === 'name'
         ? 'C'
         : 'default'
     return own === null || JSON.stringify(own) === JSON.stringify(usual) ? null : own
@@ -611,12 +460,12 @@ export function renderTypescriptElementTypes(
                   check
                     ? modified(
                         typescriptDomainBase(type.base, catalog),
-                        domainChainTypeMod(domainChain(domain)) ?? -1,
+                        domainChainTypeMod(domainChain(domain, catalog)) ?? -1,
                       )
                     : modified(type.base, domain.baseTypeMod ?? -1),
                 ),
               ),
-              ...(domainChain(domain).some((layer) => layer.notNull)
+              ...(domainChain(domain, catalog).some((layer) => layer.notNull)
                 ? [
                     factory.createPropertyAssignment(
                       'notNull',
@@ -705,15 +554,15 @@ export function renderTypescriptElementTypes(
         ts.NodeFlags.Const,
       ),
     )
-  const givenType = (abilities: Abilities): ts.TypeNode[] =>
-    abilities.given
+  const givenType = (given: Given | undefined): ts.TypeNode[] =>
+    given
       ? [
           factory.createKeywordTypeNode(
             {
               number: ts.SyntaxKind.NumberKeyword,
               bigint: ts.SyntaxKind.BigIntKeyword,
               string: ts.SyntaxKind.StringKeyword,
-            }[abilities.given] as ts.KeywordTypeSyntaxKind,
+            }[given] as ts.KeywordTypeSyntaxKind,
           ),
         ]
       : []
@@ -741,8 +590,8 @@ export function renderTypescriptElementTypes(
       )
     const word = kind === 'range' ? 'Range' : 'Multirange'
     const parsing =
-      support.collation !== null || readsSettings(subtype, 'parse') ? 'WithSettings' : ''
-    const making = support.collation !== null || readsSettings(subtype, 'check')
+      support.collation !== null || parsingReadsSettings(subtype, rules) ? 'WithSettings' : ''
+    const making = support.collation !== null || fieldChecking(subtype, -1, rules, 'base').settings
     return [
       factory.createTypeAliasDeclaration([exportModifier], own.alias!, undefined, value),
       exported(
@@ -750,7 +599,7 @@ export function renderTypescriptElementTypes(
         pgType(`${title}${word}Type`, [
           bound,
           factory.createLiteralTypeNode(string(printedTypeName(support.range))),
-          ...givenType(abilities(subtype)),
+          ...givenType(givenFor(subtype)),
         ]),
         made(item, printed),
       ),
@@ -766,7 +615,7 @@ export function renderTypescriptElementTypes(
   // A composite type's alias, constant, constructor, parser and operations.
   const compositeDeclarations = (
     item: DeclaredElementType,
-    composite: TypescriptComposite,
+    composite: CatalogComposite,
     printed: string,
   ): ts.Statement[] => {
     const own = names.get(item)!
@@ -775,8 +624,10 @@ export function renderTypescriptElementTypes(
       factory.createCallExpression(compositeMaker(name), undefined, [
         factory.createIdentifier(own.constant),
       ])
-    const checks = composite.fields.map((field) => checking(field.type, field.typeMod))
-    const parsed = readsSettings(printed, 'parse')
+    const checks = composite.fields.map((field) =>
+      fieldChecking(field.type, field.typeMod, rules, 'base'),
+    )
+    const parsed = parsingReadsSettings(printed, rules)
     return [
       factory.createTypeAliasDeclaration(
         [exportModifier],
@@ -840,10 +691,7 @@ export function renderTypescriptElementTypes(
     }[operators]
     return exported(
       names.get(item)!.constant,
-      pgType(interfaceName, [
-        value,
-        ...(operators === 'text' ? [] : givenType(given ? { operators, given } : { operators })),
-      ]),
+      pgType(interfaceName, [value, ...(operators === 'text' ? [] : givenType(given))]),
       made(item, printed),
     )
   })

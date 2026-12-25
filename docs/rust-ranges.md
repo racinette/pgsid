@@ -71,9 +71,9 @@ Equality, order, hash and a key are the server's. The empty range comes first,
 then ranges by their lower bounds, then by their upper ones. Two ranges share a
 key exactly where they are equal, and the key is the same in every target.
 Comparing unchecked ranges does not compile, and neither does comparing a struct
-that holds one. A test of identity is there for every range, unchecked ones
-included, and tells apart bounds that are equal but not the same, such as 1.0
-and 1.00.
+that holds one. A range over a composite type compares as the composites do. A
+test of identity is there for every range, unchecked ones included, and tells
+apart bounds that are equal but not the same, such as 1.0 and 1.00.
 
 A range of text panics where it is compared with one of another encoding, and
 where it is ordered under a collation whose order is not implemented. Equality

@@ -1,8 +1,15 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
-import { rangeSupport } from '../shared/range-support.js'
-import { parsedUnderSettings } from '../shared/settings-read.js'
-import { oidAliasTypes } from '../../catalog/oid-alias-constant-storage.js'
+import { printedTypeName, rangeSupport, type RangeOrders } from '../shared/range-support.js'
+import {
+  builtinTypeName,
+  builtinTypeOperators,
+  domainChain,
+  parsingReadsSettings,
+  typeModifiers,
+  typeOperators,
+  type TypeRules,
+} from '../shared/type-operators.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { isRustStd, printRustType, rust, type RustAttribute, type RustType } from './ast.js'
 import { rustFieldName, rustTypeName } from './names.js'
@@ -175,36 +182,6 @@ export const rustDeclaredCopy =
     )
   }
 
-// Long SQL spellings of built-in types.
-const aliases: Readonly<Record<string, string>> = {
-  bigint: 'int8',
-  boolean: 'bool',
-  'character varying': 'varchar',
-  character: 'bpchar',
-  'double precision': 'float8',
-  integer: 'int4',
-  real: 'float4',
-  smallint: 'int2',
-  decimal: 'numeric',
-  'bit varying': 'varbit',
-  '"char"': 'char',
-  'timestamp with time zone': 'timestamptz',
-  'timestamp without time zone': 'timestamp',
-  'time with time zone': 'timetz',
-  'time without time zone': 'time',
-}
-
-// The type modifiers inside a name, as in timestamp(3) with time zone, and an interval's fields
-// do not change the value.
-const builtinName = (name: string): string => {
-  const plain = name
-    .replace(/\([^)]*\)/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim()
-  if (/^interval(?: |$)/u.test(plain)) return 'interval'
-  return aliases[plain] ?? plain
-}
-
 const relative = (context: RustTypeContext, ...path: string[]): RustType =>
   rust.path(...rootPath(context), ...path)
 
@@ -328,27 +305,30 @@ export const rustCompositeType = (
     ? rustDeclaredType(schema, name, context)
     : rustRowType(schema, name, context)
 
-// The values without a `PartialEq`: the server has no equality of a geometric type that is the
-// values' own, it calls two queries equal that differ, and has none of xml, json, a jsonpath, a snapshot
-// or a refcursor. That of an object's alias and of an aclitem compares identifiers the values may lack.
-const unequalValues: ReadonlySet<string> = new Set([
-  'point',
-  'line',
-  'lseg',
-  'box',
-  'path',
-  'polygon',
-  'circle',
-  'tsquery',
-  'xml',
-  'json',
-  'jsonpath',
-  'pg_snapshot',
-  'txid_snapshot',
-  'refcursor',
-  'aclitem',
-  ...oidAliasTypes.map((type) => type.slice('pg_catalog.'.length)),
-])
+/** What the runtime crate orders of a range's bounds. */
+export const rustRangeOrders: RangeOrders = { composites: true }
+
+/** The rules of a project's types, whose domains' checks may read any setting. */
+export const rustTypeRules = (catalog: CatalogSnapshot): TypeRules => ({
+  catalog,
+  orders: rustRangeOrders,
+  domainReadsSettings: (domain) =>
+    domainChain(domain, catalog).some((layer) => layer.checks.length > 0),
+})
+
+// Whether the values of a type have no equality.
+const unequalType = (pgType: string, catalog: CatalogSnapshot): boolean =>
+  typeOperators(pgType, { catalog, orders: rustRangeOrders }) === 'none'
+
+/** Whether the server reads a value of the type, or the elements of its arrays, under a type modifier. */
+export const rustModifiedType = (pgType: string, typeMod: number): boolean => {
+  const { schema, name } = splitQualifiedName(pgType.replace(/(\[\])+$/u, ''))
+  return (
+    typeMod >= 0 &&
+    (schema === undefined || schema === 'pg_catalog') &&
+    typeModifiers.has(builtinTypeName(name))
+  )
+}
 
 /** The derive attribute of a generated type, without `PartialEq` where a type it holds has none. */
 export function rustValueDerive(
@@ -383,20 +363,20 @@ export function resolveRustType(
     relation,
   } = namedType(pgType, catalog, typeOid)
   // A declared type has no equality where a value of it holds one of a type that has none.
-  const held = (type: RustType): RustType =>
-    type.kind === 'path' && unequalReached(pgType, catalog, typeOid)
+  const held = (of: { schema: string; name: string }, type: RustType): RustType =>
+    type.kind === 'path' && unequalType(printedTypeName(of), catalog)
       ? { ...type, unequal: true }
       : type
-  if (domain) return held(rustDeclaredType(domain.schema, domain.name, context))
+  if (domain) return held(domain, rustDeclaredType(domain.schema, domain.name, context))
   if (enumeration) return rustDeclaredType(enumeration.schema, enumeration.name, context)
-  if (composite) return held(rustDeclaredType(composite.schema, composite.name, context))
+  if (composite) return held(composite, rustDeclaredType(composite.schema, composite.name, context))
   const rowType = (found: TableInfo | ViewInfo): RustType => {
     if (!rustRowTypeDeclared(found, catalog))
       throw new UnsupportedRustTypeError(`Rust has no mapping for PostgreSQL type ${pgType}`)
-    return held(rustRowType(found.schema, found.name, context))
+    return held(found, rustRowType(found.schema, found.name, context))
   }
   if (relation) return rowType(relation)
-  const range = rangeSupport(schema, name, catalog)
+  const range = rangeSupport(schema, name, catalog, rustRangeOrders)
   if (range) {
     // A range type over one that has no mapping has none either.
     resolveRustType(range.subtype, catalog, context)
@@ -405,11 +385,11 @@ export function resolveRustType(
       : rustDeclaredType(schema!, name, context)
     return range.unchecked !== null && type.kind === 'path' ? { ...type, unequal: true } : type
   }
-  const alias = isBuiltin ? builtinName(name) : ''
+  const alias = isBuiltin ? builtinTypeName(name) : ''
   if (values[alias])
     return {
       ...rustValues(context, values[alias]),
-      ...(unequalValues.has(alias) ? { unequal: true } : {}),
+      ...(builtinTypeOperators.get(alias) === 'none' ? { unequal: true } : {}),
     }
   const type = builtin[alias]
   if (type) return type
@@ -430,37 +410,8 @@ function rustArray(
     typeof dimensions === 'number'
       ? rustValues(context, 'PgArray', item, { kind: 'number', value: dimensions })
       : rustValues(context, `Array${dimensions.join('Or')}`, item)
-  return type.kind === 'path' && unequalElement(element, catalog)
-    ? { ...type, unequal: true }
-    : type
+  return type.kind === 'path' && unequalType(element, catalog) ? { ...type, unequal: true } : type
 }
-
-// Whether an array of a type has no equality: where the type has none, and of a composite, whose fields the
-// values do not compare.
-function unequalElement(
-  pgType: string,
-  catalog: CatalogSnapshot,
-  seen: ReadonlySet<DomainInfo> = new Set(),
-): boolean {
-  if (pgType.endsWith('[]')) return unequalElement(pgType.slice(0, -2), catalog, seen)
-  const { schema, name, domain, composite, relation, builtin } = namedType(pgType, catalog)
-  if (domain)
-    return (
-      !seen.has(domain) && unequalElement(domain.baseTypeName, catalog, new Set([...seen, domain]))
-    )
-  return (
-    composite !== undefined ||
-    relation !== undefined ||
-    uncheckedRange({ schema, name }, catalog) ||
-    (builtin && unequalValues.has(builtinName(name)))
-  )
-}
-
-// Whether a type is a range or multirange type whose values have no operators.
-const uncheckedRange = (
-  { schema, name }: { schema?: string | undefined; name: string },
-  catalog: CatalogSnapshot,
-): boolean => (rangeSupport(schema, name, catalog)?.unchecked ?? null) !== null
 
 const textTypes: ReadonlySet<string> = new Set(['text', 'varchar', 'bpchar', 'name'])
 
@@ -475,7 +426,7 @@ export function rustTextType(
     if (pgType.endsWith('[]')) return null
     const { name, domain, builtin } = namedType(pgType, catalog, typeOid)
     if (!domain) {
-      const spelled = builtinName(name)
+      const spelled = builtinTypeName(name)
       return builtin && textTypes.has(spelled) ? spelled : null
     }
     if (seen.has(domain)) return null
@@ -492,8 +443,12 @@ export const rustTextArray = (
   typeOid?: number,
 ): boolean => rustArrayText(pgType, catalog, typeOid) !== null
 
-// The text type an array type, or a domain over one, has elements of; null for any other.
-function rustArrayText(pgType: string, catalog: CatalogSnapshot, typeOid?: number): string | null {
+/** The text type an array type, or a domain over one, has elements of; null for any other. */
+export function rustArrayText(
+  pgType: string,
+  catalog: CatalogSnapshot,
+  typeOid?: number,
+): string | null {
   const seen = new Set<DomainInfo>()
   for (;;) {
     if (pgType.endsWith('[]')) return rustTextType(pgType.slice(0, -2), catalog)
@@ -534,27 +489,29 @@ function typeReached(
   catalog: CatalogSnapshot,
   found: (named: ReturnType<typeof namedType>) => boolean,
   typeOid?: number,
-  // Whether an array of an element type is one the caller asks for.
-  array: (element: string) => boolean = () => false,
+  // Whether an array of an element type, or a composite with a field of a type, is one the caller asks for.
+  holder: (part: string, typeOid?: number) => boolean = () => false,
   seen: Set<string> = new Set(),
 ): boolean {
   if (pgType.endsWith('[]'))
     return (
-      array(pgType.slice(0, -2)) ||
-      typeReached(pgType.slice(0, -2), catalog, found, undefined, array, seen)
+      holder(pgType.slice(0, -2)) ||
+      typeReached(pgType.slice(0, -2), catalog, found, undefined, holder, seen)
     )
   const key = `${typeOid ?? ''} ${pgType}`
   if (seen.has(key)) return false
   seen.add(key)
   const reached = (type: string, oid?: number) =>
-    typeReached(type, catalog, found, oid, array, seen)
+    typeReached(type, catalog, found, oid, holder, seen)
   const named = namedType(pgType, catalog, typeOid)
   const { schema, name, domain, enumeration, composite, relation } = named
   if (domain) return reached(domain.baseTypeName, domain.baseTypeOid)
   if (enumeration) return false
-  if (composite)
-    return composite.attributes.some((attribute) => reached(attribute.typeName, attribute.typeOid))
-  if (relation) return relation.columns.some((column) => reached(column.typeName, column.typeOid))
+  const fields = composite?.attributes ?? relation?.columns
+  if (fields)
+    return fields.some(
+      (field) => holder(field.typeName, field.typeOid) || reached(field.typeName, field.typeOid),
+    )
   if (found(named)) return true
   const range = rangeSubtype(schema, name, catalog)
   return range !== null && range !== undefined && reached(range.subtype)
@@ -592,29 +549,19 @@ export function rustTextRange(
 }
 
 /** Whether no setting changes how the text of a value of a type is read, as far as its type tells. */
-export function rustTextSettled(
+export const rustTextSettled = (pgType: string, catalog: CatalogSnapshot): boolean =>
+  !parsingReadsSettings(pgType, rustTypeRules(catalog))
+
+/** The domain a name names, or an OID. */
+export const rustDomain = (
   pgType: string,
   catalog: CatalogSnapshot,
-  seen: ReadonlySet<string> = new Set(),
-): boolean {
-  // Whether NULL without quotes is a NULL element is a setting's.
-  if (pgType.endsWith('[]')) return false
-  if (seen.has(pgType)) return true
-  const inner = new Set([...seen, pgType])
-  const { schema, name, builtin, domain, enumeration, composite, relation } = namedType(
-    pgType,
-    catalog,
-  )
-  if (enumeration) return true
-  if (domain) return !domain.checks.length && rustTextSettled(domain.baseTypeName, catalog, inner)
-  if (composite || relation) return false
-  const range = rangeSubtype(schema, name, catalog)
-  if (range) return rustTextSettled(range.subtype, catalog, inner)
-  return builtin && !parsedUnderSettings.has(builtinName(name))
-}
+  typeOid?: number,
+): DomainInfo | undefined =>
+  pgType.endsWith('[]') ? undefined : namedType(pgType, catalog, typeOid).domain
 
 // The values that carry settings of the server, which the client gives as it reads them; an array of
-// text does too, and a range of either.
+// text does too, a composite with a field of text, and a range of any of them.
 const carryingValues: ReadonlySet<string> = new Set([
   'tsvector',
   'tsquery',
@@ -635,10 +582,10 @@ export const rustEncodedReached = (
     pgType,
     catalog,
     ({ schema, name, builtin }) =>
-      (builtin && carryingValues.has(builtinName(name))) ||
+      (builtin && carryingValues.has(builtinTypeName(name))) ||
       rustTextRange(schema, name, catalog) !== null,
     typeOid,
-    (element) => rustTextType(element, catalog) !== null,
+    (part, oid) => rustTextType(part, catalog, oid) !== null,
   )
 
 /** Whether a value of the type is or holds xml. */
@@ -650,19 +597,8 @@ export const rustXmlReached = (
   typeReached(
     pgType,
     catalog,
-    ({ name, builtin }) => builtin && builtinName(name) === 'xml',
+    ({ name, builtin }) => builtin && builtinTypeName(name) === 'xml',
     typeOid,
-  )
-
-const unequalReached = (pgType: string, catalog: CatalogSnapshot, typeOid?: number): boolean =>
-  typeReached(
-    pgType,
-    catalog,
-    ({ schema, name, builtin }) =>
-      (builtin && unequalValues.has(builtinName(name))) ||
-      uncheckedRange({ schema, name }, catalog),
-    typeOid,
-    (element) => unequalElement(element, catalog),
   )
 
 // A domain's base type, as the domain's newtype holds it.

@@ -138,14 +138,14 @@ const cases: Case[] = [
     text: { id: '1', h: '(abcd,{})' },
     row: { id: 1, h: { c: 'abcd', cs: [] } },
     go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: pgsid.NullFromPtr(ptr(Code("abcd"))), Cs: array([]StrictCode{})})`,
-    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder { c: ${rustCode('abcd')}, cs: Some(words(vec![])) })`,
+    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder::new(declared_settings(), ${rustCode('abcd')}, Some(words(vec![]))).unwrap())`,
   },
   {
     label: 'element of a record field failing the domain CHECK',
     text: { id: '1', h: '(ok,{bad})' },
     row: { id: 1, h: { c: 'ok', cs: ['bad'] } },
     go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: pgsid.NullFromPtr(ptr(Code("ok"))), Cs: array([]StrictCode{"bad"})})`,
-    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder { c: ${rustCode('ok')}, cs: Some(words(vec![${rustStrict('bad')}])) })`,
+    rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder::new(declared_settings(), ${rustCode('ok')}, Some(words(vec![${rustStrict('bad')}]))).unwrap())`,
   },
   {
     label: 'NULL element inside an array of records',
@@ -158,7 +158,7 @@ const cases: Case[] = [
     text: { id: '-1', hs: '{"(ok,{ok})"}' },
     row: { id: -1, hs: [{ c: 'ok', cs: ['ok'] }] },
     go: `Id: pgsid.KnownCheckValue(int32(-1)), Hs: pgsid.KnownCheckValue(elements([]Holder{{C: pgsid.NullFromPtr(ptr(Code("ok"))), Cs: array([]StrictCode{"ok"})}}))`,
-    rust: `id: CheckValue::Value(-1), hs: CheckValue::Value(PgArray::new(vec![Some(Holder { c: ${rustCode('ok')}, cs: Some(words(vec![${rustStrict('ok')}])) })]).unwrap())`,
+    rust: `id: CheckValue::Value(-1), hs: CheckValue::Value(PgArray::new(vec![Some(Holder::new(declared_settings(), ${rustCode('ok')}, Some(words(vec![${rustStrict('ok')}]))).unwrap())]).unwrap())`,
   },
   {
     label: 'range bound rounded by the modifier, then failing the domain CHECK',

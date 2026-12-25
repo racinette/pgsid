@@ -116,6 +116,14 @@ without its subtype, so a value of one moves through the client, which looks the
 subtype up the first time its types lack it, wherever such a value is read or
 written.
 
+## Composites
+
+A value of a composite type, or of a relation's row type, is immutable. Its
+constructor takes every field and holds what the server stores of them, or gives
+the server's refusal: a value too long for its field, or a NULL a field's domain
+does not take. An accessor gives each field. A composite whose fields have the
+server's equality has it too, with a hash and a key, and its order likewise.
+
 ## Geometric shapes
 
 Points, lines, segments, boxes, paths, polygons and circles are types of their

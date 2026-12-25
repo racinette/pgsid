@@ -52,7 +52,7 @@ panics.
 ## Enums, composite types and domains
 
 A PostgreSQL enum is a Rust enum with one variant for each label, and a
-composite type a struct with one optional field for each attribute, both
+composite type a struct made by its constructor and read by accessors, both
 matched to the server's names. A domain is a newtype over its base type. The
 server describes a parameter as the domain but a result column as its base
 type, so the newtype accepts either; a domain declared over another domain

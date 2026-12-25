@@ -302,7 +302,7 @@ async fn holds_every_subtype(client: &Db) {
         within: Some(within.clone()),
         withins: Some(Withins::new(vec![within.clone()])),
         days: Some(OpenDays(days.clone())),
-        span: Some(Span { days: Some(days.clone()), moods: Some(Moodmultirange::new(vec![moods.clone()])) }),
+        span: Some(Span::new(Some(days.clone()), Some(Moodmultirange::new(vec![moods.clone()])))),
     };
     q::insert_kinds(client, &sent).await.unwrap();
     let back = q::get_kinds(client, &q::GetKindsParams { id: Some(1) }).await.unwrap().unwrap();

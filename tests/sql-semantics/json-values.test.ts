@@ -422,7 +422,7 @@ async fn main() {
     for (index, text) in [${quoted(roundTexts)}].into_iter().enumerate() {
         let j: Option<Json> = Some(Json::parse(&made, text).unwrap());
         let b: Option<Jsonb> = Some(Jsonb::parse(&made, text).unwrap());
-        let (d, r#box) = (b.clone().map(Tagged), Some(Boxed { x: b.clone(), y: j.clone() }));
+        let (d, r#box) = (b.clone().map(Tagged), Some(Boxed::new(b.clone(), j.clone())));
         let params = q::InsertHeldParams {
             n: 200 + index as i32,
             j: j.clone(),
@@ -438,7 +438,7 @@ async fn main() {
         let back = q::get_held(&client, &q::GetHeldParams { n: Some(params.n) }).await.unwrap().unwrap();
         let (j, b) = (j.unwrap(), b.unwrap());
         let boxed = back.boxes.clone().unwrap().to_list()[0].clone().unwrap();
-        for value in [&back.j, &back.r#box.clone().unwrap().y, &back.js.clone().unwrap().to_list()[1], &boxed.y] {
+        for value in [&back.j, &back.r#box.clone().unwrap().y().cloned(), &back.js.clone().unwrap().to_list()[1], &boxed.y().cloned()] {
             if !value.as_ref().unwrap().is_identical(&j) {
                 failures.push(format!("json {text:?} comes back as {value:?}"));
             }
@@ -446,9 +446,9 @@ async fn main() {
         for value in [
             &back.b,
             &back.d.clone().map(|tagged| tagged.0),
-            &back.r#box.clone().unwrap().x,
+            &back.r#box.clone().unwrap().x().cloned(),
             &back.bs.clone().unwrap().to_list()[1],
-            &boxed.x,
+            &boxed.x().cloned(),
             &back.ds.clone().unwrap().to_list()[1].clone().map(|tagged| tagged.0),
         ] {
             let value = value.as_ref().unwrap();
@@ -477,7 +477,7 @@ async fn main() {
     for (want, params) in [
         ("no_none", q::InsertHeldParams { b: tagged.clone(), ..none.clone() }),
         ("no_tag_none", q::InsertHeldParams { d: tagged.clone().map(Tagged), ..none.clone() }),
-        ("box_full", q::InsertHeldParams { r#box: Some(Boxed { x: tagged, y: None }), ..none.clone() }),
+        ("box_full", q::InsertHeldParams { r#box: Some(Boxed::new(tagged, None)), ..none.clone() }),
         ("no_raw", q::InsertHeldParams { j: Some(Json::parse(&made, " \\"raw\\"").unwrap()), ..none.clone() }),
     ] {
         match q::insert_held(&client, &params).await {

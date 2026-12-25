@@ -58,7 +58,7 @@ async fn main() {
     let echo = q::EchoParams {
         vs: Some(::pgsid::PgArray::new(vec![Some(vector("b a:2 b:1")), None]).unwrap()),
         d: Some(Doc(vector("y x"))),
-        s: Some(Searchable { v: Some(vector("c:3A")), q: Some(query("c & !d")) }),
+        s: Some(Searchable::new(Some(vector("c:3A")), Some(query("c & !d")))),
         qs: Some(::pgsid::PgArray::new(vec![Some(query("a | b")), Some(query("x <-> y")), Some(query("é:*AB"))]).unwrap()),
         v: Some(vector("fat cat")),
         q: Some(query("cat")),
@@ -66,7 +66,7 @@ async fn main() {
     let row = q::echo(&client, &echo).await.unwrap().unwrap();
     assert_eq!(row.vs, Some(::pgsid::PgArray::new(vec![Some(vector("'a':2 'b':1")), None]).unwrap()));
     assert_eq!(row.d, Some(vector("'x' 'y'")));
-    same(row.s, Some(Searchable { v: Some(vector("'c':3A")), q: Some(query("'c' & !'d'")) }));
+    same(row.s, Some(Searchable::new(Some(vector("'c':3A")), Some(query("'c' & !'d'")))));
     // The client gives the values it reads its server's encoding, in a container too.
     let terms = row.qs.as_ref().unwrap().at([3]).unwrap();
     assert!(matches!(terms.root(), Some(pgsid::TsqueryNode::Term { text: "é", prefix: true, .. })));

@@ -28,15 +28,9 @@ import { domainMessageName } from '../shared/check-inputs.js'
 import { rangeComparisonSettings } from '../shared/check-settings.js'
 import { checkRustValueTypeOrNull } from '../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion, domainChainTypeMod } from '../shared/check-type-modifiers.js'
-import {
-  rust,
-  type RustExpression,
-  type RustItem,
-  type RustStatement,
-  type RustType,
-} from './ast.js'
+import { rust, type RustExpression, type RustItem, type RustType } from './ast.js'
 import { documentTypes, latin1TextExpression } from './checks.js'
-import { rustFieldName } from './names.js'
+import { rustCompositeNames } from './names.js'
 import {
   rustMessageName,
   rustSettingRead,
@@ -349,9 +343,15 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   // Whether an element's value alone decides how it reads under given settings: a domain's checks may
   // read more, so an array of values that hold a domain's keeps nothing it was read as.
   const readAlike = (type: string): boolean => {
-    if (type.includes('domain:') || compositeProfile(type)) return false
+    if (type.startsWith('domain:')) return false
     const item = arrayLikeElementType(type)
     if (item) return readAlike(item)
+    const composite = compositeProfile(type)
+    if (composite)
+      return (compositePhysicalType(composite, composite.identity)?.fields ?? []).every((field) => {
+        const fieldType = compositeFieldType(composite, field.type, true)
+        return fieldType !== null && readAlike(fieldType)
+      })
     const profile = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
     return !profile || (!subtypeDomain(profile) && readAlike(profile.elementType))
   }
@@ -529,53 +529,53 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       const parameter = publicType(type)
       if (!profile || !definition || !root || !plan || !parameter) return null
       const fields = [...definition.fields].sort((left, right) => left.position - right.position)
+      // A composite holds what its fields' type modifiers made of the values given for them.
       const converters = fields.map((field) => {
         const fieldType = compositeFieldType(profile, field.type, true)
-        return fieldType ? element(fieldType, field.typeMod) : null
+        return fieldType ? element(fieldType) : null
       })
       if (converters.some((item) => !item)) return null
-      const statements: RustStatement[] = [
-        rust.let('parts', call('parts'), undefined, true),
-        rust.let(
-          'composite',
-          call('make_composite_fields', rust.string(root.typeName)),
-          undefined,
-          true,
-        ),
-        ...fields.map((field, index): RustStatement =>
-          rust.expression({
-            kind: 'binary',
-            operator: '=',
-            left: rust.ident('composite'),
-            right: call(
-              'append_composite_field',
-              rust.ident('composite'),
-              call(
-                'part',
-                { kind: 'unary', operator: '&mut ', operand: rust.ident('parts') },
-                call(
-                  converters[index]!,
-                  rustSettings(),
-                  rust.method(rust.field(rust.ident('value'), rustFieldName(field.name)), 'as_ref'),
-                ),
-              ),
-            ),
-          }),
-        ),
-        rust.return(
-          call('parts_read', rust.ref_(rust.ident('parts')), {
-            kind: 'closure',
-            parameters: [],
-            body: call('composite_from_coerced_plan', rust.ident('composite'), plan),
-          }),
-        ),
-      ]
+      const accessors = rustCompositeNames(fields.map((field) => field.name)).fields
       return {
         kind: 'fn',
         name,
         parameters: [{ pattern: rust.binding('value'), type: rust.ref(parameter) }],
         result: result(rust.path('CompositeValue')),
-        body: statements,
+        body: [
+          rust.return(
+            call(
+              'composite',
+              rustSettings(),
+              rust.ident('value'),
+              rust.string(name),
+              rust.bool(readAlike(type)),
+              rust.string(root.typeName),
+              {
+                kind: 'closure',
+                parameters: [],
+                body: rust.macro(
+                  'vec',
+                  ...accessors.map(({ accessor }, index) =>
+                    call(
+                      converters[index]!,
+                      rustSettings(),
+                      // The accessor, which is the type's own function whatever a trait of it has.
+                      rust.call(
+                        rust.expressionPath(...(parameter as { path: string[] }).path, accessor),
+                        rust.ident('value'),
+                      ),
+                    ),
+                  ),
+                ),
+              },
+              {
+                kind: 'closure',
+                parameters: [{ pattern: rust.binding('composite') }],
+                body: call('composite_from_coerced_plan', rust.ident('composite'), plan),
+              },
+            ),
+          ),
+        ],
       }
     })
   /**

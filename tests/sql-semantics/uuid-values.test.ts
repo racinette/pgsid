@@ -217,14 +217,16 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap() });
+    let known = pgsid::Client::connect(&client, Default::default()).await.unwrap();
     let mut failures = 0;
     let made: Uuid = client.query_one("SELECT uuidv7()", &[]).await.unwrap().get(0);
     let zero = Uuid::parse("${zero}").unwrap();
     let ones = Uuid::parse("${ones}").unwrap();
     let sample = Uuid::parse("${sample}").unwrap();
+    let utf8 = pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() };
     let rows = vec![
-        Things { n: 401, id: zero, maybe: None, ids: Some(::pgsid::PgArray::new(vec![Some(ones), None]).unwrap()), owner: Some(Ident(sample)), pair: Some(Tagged { id: Some(made), label: Some("x".to_owned()) }) },
-        Things { n: 402, id: ones, maybe: Some(sample), ids: Some(::pgsid::PgArray::new(vec![]).unwrap()), owner: None, pair: Some(Tagged { id: None, label: None }) },
+        Things { n: 401, id: zero, maybe: None, ids: Some(::pgsid::PgArray::new(vec![Some(ones), None]).unwrap()), owner: Some(Ident(sample)), pair: Some(Tagged::new(&utf8, Some(made), Some("x".to_owned())).unwrap()) },
+        Things { n: 402, id: ones, maybe: Some(sample), ids: Some(::pgsid::PgArray::new(vec![]).unwrap()), owner: None, pair: Some(Tagged::new(&utf8, None, None).unwrap()) },
         Things { n: 403, id: made, maybe: Some(zero), ids: None, owner: Some(Ident(Uuid::v7())), pair: None },
     ];
     for row in rows {
@@ -235,7 +237,7 @@ async fn main() {
             )
             .await
             .unwrap();
-        let back = Things::from_row(&client.query_one("SELECT n, id, maybe, ids, owner, pair FROM things WHERE n = $1", &[&row.n]).await.unwrap()).unwrap();
+        let back = Things::from_row(&known, &client.query_one("SELECT n, id, maybe, ids, owner, pair FROM things WHERE n = $1", &[&row.n]).await.unwrap()).unwrap();
         // A nullable uuid column is an Option of the uuid.
         let maybe: Option<Uuid> = back.maybe;
         let text: String = client.query_one("SELECT id::text FROM things WHERE n = $1", &[&row.n]).await.unwrap().get(0);

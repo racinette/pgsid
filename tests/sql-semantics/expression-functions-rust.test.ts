@@ -387,7 +387,7 @@ const cases: [string, Parameter[]][] = [
     'Echoed2',
     [
       {
-        rust: 'Some(db::public::Pair { left_side: Some(5), right_side: Some("a\\0b".to_owned()) })',
+        rust: 'record("pair", vec![("left_side", Type::INT4, Some(&[0, 0, 0, 5])), ("right_side", Type::TEXT, Some(b"a\\0b"))])',
       },
     ],
   ],
@@ -414,7 +414,14 @@ const cases: [string, Parameter[]][] = [
   ['Excluded', ['5', '{2,0}']],
   ['Excluded', ['3', '{2,NULL}']],
   ['Unequal', ['5', '{2,0}']],
-  ['Coded', [{ rust: 'Some(db::public::Tagged { code: Some("abcd".to_owned()), n: Some(1) })' }]],
+  [
+    'Coded',
+    [
+      {
+        rust: 'record("tagged", vec![("code", Type::VARCHAR, Some(b"abcd")), ("n", Type::INT4, Some(&[0, 0, 0, 1]))])',
+      },
+    ],
+  ],
   ['Spanned', ['{2024-01-01,infinity}']],
   ['Built', ['1', 'one']],
   ['Built', [null, 'one']],
@@ -489,7 +496,7 @@ const cases: [string, Parameter[]][] = [
     'Flags',
     [
       {
-        rust: 'Some(db::public::Flagged { f: Some(db::pgsid::Bit::from_bools(&[true, false]).unwrap()), v: None })',
+        rust: 'record("flagged", vec![("f", Type::BIT, Some(&[0, 0, 0, 2, 0x80])), ("v", Type::VARBIT, None)])',
       },
     ],
   ],
@@ -497,7 +504,7 @@ const cases: [string, Parameter[]][] = [
     'Flags',
     [
       {
-        rust: 'Some(db::public::Flagged { f: None, v: Some(db::pgsid::Varbit::from_bools(&[true, false, true]).unwrap()) })',
+        rust: 'record("flagged", vec![("f", Type::BIT, None), ("v", Type::VARBIT, Some(&[0, 0, 0, 3, 0xa0]))])',
       },
     ],
   ],
@@ -607,7 +614,7 @@ const cases: [string, Parameter[]][] = [
     'Nested',
     [
       {
-        rust: 'Some(db::public::Nest { p: None, items: None, span: None, tags: received(&[Some("long")]) })',
+        rust: 'Some(db::public::Nest::new(None, None, None, received(&[Some("long")])))',
       },
     ],
   ],
@@ -770,7 +777,7 @@ mod queries {
 
 use db::pgsid::{Client, ExpressionError, CarriesSettings, QueryError};
 use expressions::values as e;
-use postgres_types::{FromSqlOwned, Kind, ToSql, Type};
+use postgres_types::{Field, FromSqlOwned, Kind, ToSql, Type};
 use queries::values as q;
 
 // The comparisons run their SQL directly, through the client, which looks up the multirange the
@@ -845,6 +852,28 @@ fn spans(ranges: &[&[u8]]) -> Vec<u8> {
     (ranges.len() as i32).to_be_bytes().into_iter().chain(sized).collect()
 }
 
+// A composite as a server would send it, of fields its constructor refuses.
+fn record<V: FromSqlOwned + CarriesSettings>(name: &str, fields: Vec<(&str, Type, Option<&[u8]>)>) -> Option<V> {
+    let mut raw = (fields.len() as i32).to_be_bytes().to_vec();
+    for (_, ty, value) in &fields {
+        raw.extend(ty.oid().to_be_bytes());
+        raw.extend(value.map_or(-1, |value| value.len() as i32).to_be_bytes());
+        raw.extend(value.unwrap_or_default());
+    }
+    let fields = fields.into_iter().map(|(name, ty, _)| Field::new(name.to_owned(), ty)).collect();
+    let value = V::from_sql(&declared(name, Kind::Composite(fields)), &raw).unwrap();
+    Some(pgsid::server_encoding::carried(&pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() }, value))
+}
+// What the constructor of a composite refuses, and what the server does of the same fields.
+async fn refused<V: std::fmt::Debug>(client: &Client<&tokio_postgres::Client>, made: Result<V, pgsid::SqlError>, sql: &str, failures: &mut Vec<String>) {
+    let ours = made.map_err(|error| (error.code().to_owned(), error.message().to_owned()));
+    let theirs = client.query_one(sql, &[]).await.unwrap_err();
+    let theirs = theirs.as_db_error().map(|error| (error.code().code().to_owned(), error.message().to_owned()));
+    if ours.as_ref().err() != theirs.as_ref() {
+        failures.push(format!("{sql}: made {ours:?}, the server gave {theirs:?}"));
+    }
+}
+
 async fn compare<V: FromSqlOwned + std::fmt::Debug>(
     client: &Client<&tokio_postgres::Client>,
     name: &str,
@@ -906,6 +935,14 @@ async fn main() {
     assert_eq!(pos, Some(true));
     let q_err = e::quotient(&e::QuotientParams { a: Some(1), b: Some(0) }).unwrap_err();
     assert!(matches!(q_err, e::QuotientError::Sql { code: e::QuotientSqlCode::Code22012, .. }));
+    // The composites of the sweep whose fields the server refuses are refused as they are made.
+    let bits = |bits: &[bool]| (db::pgsid::Bit::from_bools(bits).ok(), db::pgsid::Varbit::from_bools(bits).ok());
+    let nul = db::public::Pair::new(&settings, Some(5), Some("a\\0b".to_owned())).unwrap_err();
+    assert_eq!((nul.code(), nul.message()), ("22021", "invalid byte sequence for encoding \\"UTF8\\": 0x00"));
+    let long = db::public::Tagged::new(&settings, Some("abcd".to_owned()), Some(1));
+    refused(&client, long, "SELECT '(abcd,1)'::tagged", &mut failures).await;
+    refused(&client, db::public::Flagged::new(bits(&[true, false]).0, None), "SELECT '(10,)'::flagged", &mut failures).await;
+    refused(&client, db::public::Flagged::new(None, bits(&[true, false, true]).1), "SELECT '(,101)'::flagged", &mut failures).await;
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
 ${cases.map(([name, parameters]) => block(name, parameters, `compare(&client, NAME, SQL, &[SENT], CALL, ${unequal.has(name) ? 'shown' : encoded.has(name) ? 'alike' : 'PartialEq::eq'}, &mut failures, &mut outcomes).await;`)).join('\n')}
 ${undecided.map(([name, parameters]) => block(name, parameters, 'unanswered(NAME, FUNCTION, || drop(CALL), &mut failures);')).join('\n')}

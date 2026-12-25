@@ -338,7 +338,7 @@ async fn main() {
         span: Some(quarter.clone()),
         spans: Some(DateMultirange::new(vec![quarter])),
         office: Some(Workday(day(2026, 12, 21))),
-        shift: Some(Shift { day: Some(day(2026, 12, 21)), opens: Some(clock), closes: Some(zoned) }),
+        shift: Some(Shift::new(Some(day(2026, 12, 21)), Some(clock), Some(zoned))),
         ..plan(501, day(2026, 12, 21))
     };
     for row in [full, plan(502, Date::NEG_INFINITY)] {

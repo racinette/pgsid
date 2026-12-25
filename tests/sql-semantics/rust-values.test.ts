@@ -81,7 +81,7 @@ async fn main() {
             Things {
                 id: 1,
                 feeling: Some(Mood::TwoWords),
-                couple: Some(Pair { left_side: Some(7), label: Some("a, \\"b\\"".to_owned()) }),
+                couple: Some(Pair::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(7), Some("a, \\"b\\"".to_owned())).unwrap()),
                 amount: Some(Positive(5)),
                 nested: Some(NestedPositive(Positive(6))),
                 instant: Some(instant),
@@ -112,7 +112,7 @@ async fn main() {
         (
             Things {
                 id: 2,
-                feeling: None, couple: Some(Pair { left_side: None, label: None }), amount: None, nested: None,
+                feeling: None, couple: Some(Pair::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, None, None).unwrap()), amount: None, nested: None,
                 instant: Some(Timestamptz::INFINITY), local: Some(Timestamp::NEG_INFINITY), day: Some(Date::INFINITY),
                 gap: Some(Interval::NEG_INFINITY), span: Some(Int4Range::EMPTY), stamps: None, many: Some(Int4Multirange::new(vec![])),
                 doc: Some(Jsonb::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "null").unwrap()), plain: None, items: Some(::pgsid::PgArray::new(vec![]).unwrap()), words: None, flag: false,
@@ -172,10 +172,11 @@ async fn main() {
     }
     // A table's row type is a composite of its columns, each of which may be null whatever the
     // table's constraints say, and a whole row of the table reads as it.
+    let utf8 = &::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() };
     let holder = TaskHolders {
         id: 1,
-        held: Some(row_types::Tasks { id: Some(2), status: None, level: Some(-1), urgency: Some(Priority::Low) }),
-        many: Some(::pgsid::PgArray::new(vec![None, Some(row_types::Tasks { id: None, status: Some("done".to_owned()), level: None, urgency: None })]).unwrap()),
+        held: Some(row_types::Tasks::new(utf8, Some(2), None, Some(-1), Some(Priority::Low)).unwrap()),
+        many: Some(::pgsid::PgArray::new(vec![None, Some(row_types::Tasks::new(utf8, None, Some("done".to_owned()), None, None).unwrap())]).unwrap()),
     };
     client
         .execute("INSERT INTO task_holders (id, held, many) VALUES ($1, $2, $3)", &[&holder.id, &holder.held, &holder.many])
@@ -186,13 +187,14 @@ async fn main() {
         eprintln!("holder stored as {stored:?}");
         failures += 1;
     }
-    let back = TaskHolders::from_row(&client.query_one("SELECT id, held, many FROM task_holders WHERE id = 1", &[]).await.unwrap()).unwrap();
+    let known = db::pgsid::Client::connect(&client, Default::default()).await.unwrap();
+    let back = TaskHolders::from_row(&known, &client.query_one("SELECT id, held, many FROM task_holders WHERE id = 1", &[]).await.unwrap()).unwrap();
     if back.held != holder.held || !back.many.as_ref().unwrap().is_identical(holder.many.as_ref().unwrap()) {
         eprintln!("holder read back as {back:?}");
         failures += 1;
     }
     let whole: row_types::Tasks = client.query_one("SELECT t FROM tasks t WHERE id = 1", &[]).await.unwrap().get(0);
-    if whole != (row_types::Tasks { id: Some(1), status: Some("in progress".to_owned()), level: Some(-1), urgency: Some(Priority::High) }) {
+    if whole != row_types::Tasks::new(utf8, Some(1), Some("in progress".to_owned()), Some(-1), Some(Priority::High)).unwrap() {
         eprintln!("whole task row read as {whole:?}");
         failures += 1;
     }

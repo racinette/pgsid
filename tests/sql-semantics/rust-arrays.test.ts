@@ -127,8 +127,8 @@ async fn things(failures: &mut Failures, client: &Client<Db>, settings: &Setting
         tag: Some(Tags(words(&["x", "y z"]))),
         pairs: Some(
             PgArray::new(vec![
-                Some(Pair { n: Some(Digit(Positive(3))), a_word: Some("a (b), \\"c\\"".to_owned()), words: Some(words(&["w"])) }),
-                Some(Pair { n: Some(Digit(Positive(4))), a_word: None, words: None }),
+                Some(Pair::new(settings, Some(Digit(Positive(3))), Some("a (b), \\"c\\"".to_owned()), Some(words(&["w"]))).unwrap()),
+                Some(Pair::new(settings, Some(Digit(Positive(4))), None, None).unwrap()),
                 None,
             ])
             .unwrap(),
@@ -192,7 +192,7 @@ async fn things(failures: &mut Failures, client: &Client<Db>, settings: &Setting
     check(failures, "the rows", client.query_one(&distinct, &[]).await.unwrap().get::<_, i64>(0), 1);
     // The fields of a composite have the collations of their columns, and the domain its own.
     let pairs = read.pairs.unwrap().to_list();
-    check(failures, "a field", &pairs[0].as_ref().unwrap().words, &Some(words(&["w"])));
+    check(failures, "a field", &pairs[0].as_ref().unwrap().words().cloned(), &Some(words(&["w"])));
     check(failures, "a domain", read.tag.as_ref().unwrap().0 < words(&["y"]), true);
 }
 

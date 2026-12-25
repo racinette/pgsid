@@ -5,15 +5,14 @@ import { factory, intersectionType, parseType, propertyName, unionType } from '.
 import { typescriptTypeFromJsonSchema } from './json-schema.js'
 import type { TypescriptJsonSchemaTypes } from './json-schema-types.js'
 import { arrayDimensionsMapping, assertArrayDimensions } from '../shared/array-dimensions.js'
+import { catalogComposite, type CatalogComposite } from '../shared/catalog-composites.js'
 import {
   typescriptCodec,
   typescriptCodecType,
-  typescriptComposite,
   typescriptJsonClass,
   typescriptJsonContainer,
   typescriptRangeClass,
   typescriptRangeOrders,
-  type TypescriptComposite,
 } from './sql/codecs.js'
 import { printedTypeName, rangeSupport } from '../shared/range-support.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
@@ -120,7 +119,7 @@ export function resolveTypescriptPgType(
       dimensions ?? 1,
     )
   }
-  const composite = domain || enumeration ? undefined : typescriptComposite(schema, name, catalog)
+  const composite = domain || enumeration ? undefined : catalogComposite(schema, name, catalog)
   if (composite)
     return arrayReference(
       {
@@ -149,7 +148,7 @@ export function resolveTypescriptPgType(
 
 /** The type of a composite's values, over the types of its fields: what its alias stands for. */
 export const typescriptCompositeType = (
-  composite: TypescriptComposite,
+  composite: CatalogComposite,
   config: Config,
   catalog: CatalogSnapshot,
   context?: TypescriptTypeContext,

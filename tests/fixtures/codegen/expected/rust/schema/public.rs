@@ -61,98 +61,35 @@ impl ::pgsid::element::Declared for EventState {
 }
 
 /// The composite type public.event_metadata.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub struct EventMetadata {
-    pub source: ::core::option::Option<::std::string::String>,
-    pub confidence: ::core::option::Option<::pgsid::Numeric>,
+    held: ::pgsid::composite::Held,
+    source: ::core::option::Option<::std::string::String>,
+    confidence: ::core::option::Option<::pgsid::Numeric>,
 }
 
-impl<'a> postgres_types::FromSql<'a> for EventMetadata {
-    fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EventMetadata, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        let mut source: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
-        let mut confidence: ::core::option::Option<::pgsid::Numeric> = ::core::option::Option::None;
-        for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
-            match field.name() {
-                "source" => source = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                "confidence" => confidence = <::core::option::Option<::pgsid::Numeric> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.event_metadata").into()),
-            };
-        }
-        ::core::result::Result::Ok(Self {
+#[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::too_many_arguments, clippy::wrong_self_convention)]
+impl EventMetadata {
+    /// The value of its fields, in the order the type has them. A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.
+    #[track_caller]
+    pub fn new(settings: &::pgsid::Settings, source: ::core::option::Option<::std::string::String>, confidence: ::core::option::Option<::pgsid::Numeric>) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        ::pgsid::composite::checked(settings, Self {
+            held: ::pgsid::composite::Held::new(),
             source,
             confidence,
         })
     }
 
-    fn accepts(ty: &postgres_types::Type) -> bool {
-        if ty.name() == "event_metadata" && ty.schema() == "public" {
-            match ty.kind() {
-                postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
-                    "source" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                    "confidence" => <::core::option::Option<::pgsid::Numeric> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                    _ => false,
-                }),
-                _ => false,
-            }
-        } else {
-            false
-        }
+    pub fn source(&self) -> ::core::option::Option<&::std::string::String> {
+        self.source.as_ref()
+    }
+
+    pub fn confidence(&self) -> ::core::option::Option<&::pgsid::Numeric> {
+        self.confidence.as_ref()
     }
 }
 
-impl postgres_types::ToSql for EventMetadata {
-    fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        let fields = match ty.kind() {
-            postgres_types::Kind::Composite(fields) => fields,
-            _ => return ::core::result::Result::Err(format!("expected composite type, got {ty}").into()),
-        };
-        out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
-        for field in fields {
-            match field.name() {
-                "source" => ::pgsid::write_composite_field(&self.source, field.type_(), out)?,
-                "confidence" => ::pgsid::write_composite_field(&self.confidence, field.type_(), out)?,
-                other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.event_metadata").into()),
-            };
-        }
-        ::core::result::Result::Ok(postgres_types::IsNull::No)
-    }
-
-    fn accepts(ty: &postgres_types::Type) -> bool {
-        if ty.name() == "event_metadata" && ty.schema() == "public" {
-            match ty.kind() {
-                postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
-                    "source" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
-                    "confidence" => <::core::option::Option<::pgsid::Numeric> as postgres_types::ToSql>::accepts(field.type_()),
-                    _ => false,
-                }),
-                _ => false,
-            }
-        } else {
-            false
-        }
-    }
-
-    fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        if !<Self as postgres_types::ToSql>::accepts(ty) {
-            return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
-        };
-        postgres_types::ToSql::to_sql(self, ty, out)
-    }
-}
-
-impl ::pgsid::PlainElement for EventMetadata {
-
-}
-
-impl ::pgsid::Element for EventMetadata {
-    fn element_text(&self) -> ::std::string::String {
-        ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.source), ::pgsid::element::field_text(&self.confidence)])
-    }
-
-    fn is_identical_element(&self, other: &Self) -> bool {
-        ::pgsid::element::identical_fields(&self.source, &other.source) && ::pgsid::element::identical_fields(&self.confidence, &other.confidence)
-    }
-}
+::pgsid::composite_type!(EventMetadata, "public", "event_metadata", held, ordered, settings, [(source, ::pgsid::composite::FieldType::text("source", ::pgsid::element::TextKind::Text, ::pgsid::Collation::DEFAULT)), (confidence, ::pgsid::composite::FieldType::new("confidence"))]);
 
 /// The domain public.default_event_id.
 #[derive(Debug, Clone, PartialEq)]
@@ -388,7 +325,7 @@ impl Events {
             states: row.try_get("states")?,
             payload: client.carried(row.try_get("payload")?),
             audit: client.carried(row.try_get("audit")?),
-            metadata: row.try_get("metadata")?,
+            metadata: client.carried(row.try_get("metadata")?),
             note: row.try_get("note")?,
             created_at: row.try_get("created_at")?,
         })
@@ -551,142 +488,59 @@ impl Labels {
 
 pub mod row_types {
     /// The row type of public.accounts.
-    #[derive(Debug, Clone, PartialEq)]
+    #[derive(Clone)]
     pub struct Accounts {
-        pub id: ::core::option::Option<i64>,
-        pub display_name: ::core::option::Option<::std::string::String>,
+        held: ::pgsid::composite::Held,
+        id: ::core::option::Option<i64>,
+        display_name: ::core::option::Option<::std::string::String>,
     }
 
-    impl<'a> postgres_types::FromSql<'a> for Accounts {
-        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<Accounts, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let mut id: ::core::option::Option<i64> = ::core::option::Option::None;
-            let mut display_name: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
-            for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
-                match field.name() {
-                    "id" => id = <::core::option::Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "display_name" => display_name = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.accounts").into()),
-                };
-            }
-            ::core::result::Result::Ok(Self {
+    #[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::too_many_arguments, clippy::wrong_self_convention)]
+    impl Accounts {
+        /// The value of its fields, in the order of the relation's columns. A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.
+        #[track_caller]
+        pub fn new(settings: &::pgsid::Settings, id: ::core::option::Option<i64>, display_name: ::core::option::Option<::std::string::String>) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+            ::pgsid::composite::checked(settings, Self {
+                held: ::pgsid::composite::Held::new(),
                 id,
                 display_name,
             })
         }
 
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "accounts" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
-                        "id" => <::core::option::Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "display_name" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
+        pub fn id(&self) -> ::core::option::Option<&i64> {
+            self.id.as_ref()
+        }
+
+        pub fn display_name(&self) -> ::core::option::Option<&::std::string::String> {
+            self.display_name.as_ref()
         }
     }
 
-    impl postgres_types::ToSql for Accounts {
-        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let fields = match ty.kind() {
-                postgres_types::Kind::Composite(fields) => fields,
-                _ => return ::core::result::Result::Err(format!("expected composite type, got {ty}").into()),
-            };
-            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
-            for field in fields {
-                match field.name() {
-                    "id" => ::pgsid::write_composite_field(&self.id, field.type_(), out)?,
-                    "display_name" => ::pgsid::write_composite_field(&self.display_name, field.type_(), out)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.accounts").into()),
-                };
-            }
-            ::core::result::Result::Ok(postgres_types::IsNull::No)
-        }
-
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "accounts" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
-                        "id" => <::core::option::Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
-                        "display_name" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
-        }
-
-        fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            if !<Self as postgres_types::ToSql>::accepts(ty) {
-                return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
-            };
-            postgres_types::ToSql::to_sql(self, ty, out)
-        }
-    }
-
-    impl ::pgsid::PlainElement for Accounts {
-
-    }
-
-    impl ::pgsid::Element for Accounts {
-        fn element_text(&self) -> ::std::string::String {
-            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.id), ::pgsid::element::field_text(&self.display_name)])
-        }
-
-        fn is_identical_element(&self, other: &Self) -> bool {
-            ::pgsid::element::identical_fields(&self.id, &other.id) && ::pgsid::element::identical_fields(&self.display_name, &other.display_name)
-        }
-    }
+    ::pgsid::composite_type!(Accounts, "public", "accounts", held, ordered, settings, [(id, ::pgsid::composite::FieldType::new("id")), (display_name, ::pgsid::composite::FieldType::text("display_name", ::pgsid::element::TextKind::Text, ::pgsid::Collation::DEFAULT))]);
 
     /// The row type of public.events.
-    #[derive(Debug, Clone, PartialEq)]
+    #[derive(Clone)]
     pub struct Events {
-        pub id: ::core::option::Option<super::super::public::EventId>,
-        pub default_id: ::core::option::Option<super::super::public::DefaultEventId>,
-        pub account_id: ::core::option::Option<i64>,
-        pub state: ::core::option::Option<super::super::public::EventState>,
-        pub states: ::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>>,
-        pub payload: ::core::option::Option<::pgsid::Jsonb>,
-        pub audit: ::core::option::Option<::pgsid::Jsonb>,
-        pub metadata: ::core::option::Option<super::super::public::EventMetadata>,
-        pub note: ::core::option::Option<::std::string::String>,
-        pub created_at: ::core::option::Option<::pgsid::Timestamptz>,
+        held: ::pgsid::composite::Held,
+        id: ::core::option::Option<super::super::public::EventId>,
+        default_id: ::core::option::Option<super::super::public::DefaultEventId>,
+        account_id: ::core::option::Option<i64>,
+        state: ::core::option::Option<super::super::public::EventState>,
+        states: ::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>>,
+        payload: ::core::option::Option<::pgsid::Jsonb>,
+        audit: ::core::option::Option<::pgsid::Jsonb>,
+        metadata: ::core::option::Option<super::super::public::EventMetadata>,
+        note: ::core::option::Option<::std::string::String>,
+        created_at: ::core::option::Option<::pgsid::Timestamptz>,
     }
 
-    impl<'a> postgres_types::FromSql<'a> for Events {
-        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<Events, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let mut id: ::core::option::Option<super::super::public::EventId> = ::core::option::Option::None;
-            let mut default_id: ::core::option::Option<super::super::public::DefaultEventId> = ::core::option::Option::None;
-            let mut account_id: ::core::option::Option<i64> = ::core::option::Option::None;
-            let mut state: ::core::option::Option<super::super::public::EventState> = ::core::option::Option::None;
-            let mut states: ::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>> = ::core::option::Option::None;
-            let mut payload: ::core::option::Option<::pgsid::Jsonb> = ::core::option::Option::None;
-            let mut audit: ::core::option::Option<::pgsid::Jsonb> = ::core::option::Option::None;
-            let mut metadata: ::core::option::Option<super::super::public::EventMetadata> = ::core::option::Option::None;
-            let mut note: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
-            let mut created_at: ::core::option::Option<::pgsid::Timestamptz> = ::core::option::Option::None;
-            for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
-                match field.name() {
-                    "id" => id = <::core::option::Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "default_id" => default_id = <::core::option::Option<super::super::public::DefaultEventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "account_id" => account_id = <::core::option::Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "state" => state = <::core::option::Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "states" => states = <::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "payload" => payload = <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "audit" => audit = <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "metadata" => metadata = <::core::option::Option<super::super::public::EventMetadata> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "note" => note = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "created_at" => created_at = <::core::option::Option<::pgsid::Timestamptz> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.events").into()),
-                };
-            }
-            ::core::result::Result::Ok(Self {
+    #[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::too_many_arguments, clippy::wrong_self_convention)]
+    impl Events {
+        /// The value of its fields, in the order of the relation's columns. A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.
+        #[track_caller]
+        pub fn new(settings: &::pgsid::Settings, id: ::core::option::Option<super::super::public::EventId>, default_id: ::core::option::Option<super::super::public::DefaultEventId>, account_id: ::core::option::Option<i64>, state: ::core::option::Option<super::super::public::EventState>, states: ::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>>, payload: ::core::option::Option<::pgsid::Jsonb>, audit: ::core::option::Option<::pgsid::Jsonb>, metadata: ::core::option::Option<super::super::public::EventMetadata>, note: ::core::option::Option<::std::string::String>, created_at: ::core::option::Option<::pgsid::Timestamptz>) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+            ::pgsid::composite::checked(settings, Self {
+                held: ::pgsid::composite::Held::new(),
                 id,
                 default_id,
                 account_id,
@@ -700,141 +554,67 @@ pub mod row_types {
             })
         }
 
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "events" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 10 && fields.iter().all(|field| match field.name() {
-                        "id" => <::core::option::Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "default_id" => <::core::option::Option<super::super::public::DefaultEventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "account_id" => <::core::option::Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "state" => <::core::option::Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "states" => <::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "payload" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "audit" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "metadata" => <::core::option::Option<super::super::public::EventMetadata> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "note" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "created_at" => <::core::option::Option<::pgsid::Timestamptz> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
+        pub fn id(&self) -> ::core::option::Option<&super::super::public::EventId> {
+            self.id.as_ref()
+        }
+
+        pub fn default_id(&self) -> ::core::option::Option<&super::super::public::DefaultEventId> {
+            self.default_id.as_ref()
+        }
+
+        pub fn account_id(&self) -> ::core::option::Option<&i64> {
+            self.account_id.as_ref()
+        }
+
+        pub fn state(&self) -> ::core::option::Option<&super::super::public::EventState> {
+            self.state.as_ref()
+        }
+
+        pub fn states(&self) -> ::core::option::Option<&::pgsid::PgArray<super::super::public::EventState, 1>> {
+            self.states.as_ref()
+        }
+
+        pub fn payload(&self) -> ::core::option::Option<&::pgsid::Jsonb> {
+            self.payload.as_ref()
+        }
+
+        pub fn audit(&self) -> ::core::option::Option<&::pgsid::Jsonb> {
+            self.audit.as_ref()
+        }
+
+        pub fn metadata(&self) -> ::core::option::Option<&super::super::public::EventMetadata> {
+            self.metadata.as_ref()
+        }
+
+        pub fn note(&self) -> ::core::option::Option<&::std::string::String> {
+            self.note.as_ref()
+        }
+
+        pub fn created_at(&self) -> ::core::option::Option<&::pgsid::Timestamptz> {
+            self.created_at.as_ref()
         }
     }
 
-    impl postgres_types::ToSql for Events {
-        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let fields = match ty.kind() {
-                postgres_types::Kind::Composite(fields) => fields,
-                _ => return ::core::result::Result::Err(format!("expected composite type, got {ty}").into()),
-            };
-            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
-            for field in fields {
-                match field.name() {
-                    "id" => ::pgsid::write_composite_field(&self.id, field.type_(), out)?,
-                    "default_id" => ::pgsid::write_composite_field(&self.default_id, field.type_(), out)?,
-                    "account_id" => ::pgsid::write_composite_field(&self.account_id, field.type_(), out)?,
-                    "state" => ::pgsid::write_composite_field(&self.state, field.type_(), out)?,
-                    "states" => ::pgsid::write_composite_field(&self.states, field.type_(), out)?,
-                    "payload" => ::pgsid::write_composite_field(&self.payload, field.type_(), out)?,
-                    "audit" => ::pgsid::write_composite_field(&self.audit, field.type_(), out)?,
-                    "metadata" => ::pgsid::write_composite_field(&self.metadata, field.type_(), out)?,
-                    "note" => ::pgsid::write_composite_field(&self.note, field.type_(), out)?,
-                    "created_at" => ::pgsid::write_composite_field(&self.created_at, field.type_(), out)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.events").into()),
-                };
-            }
-            ::core::result::Result::Ok(postgres_types::IsNull::No)
-        }
-
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "events" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 10 && fields.iter().all(|field| match field.name() {
-                        "id" => <::core::option::Option<super::super::public::EventId> as postgres_types::ToSql>::accepts(field.type_()),
-                        "default_id" => <::core::option::Option<super::super::public::DefaultEventId> as postgres_types::ToSql>::accepts(field.type_()),
-                        "account_id" => <::core::option::Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
-                        "state" => <::core::option::Option<super::super::public::EventState> as postgres_types::ToSql>::accepts(field.type_()),
-                        "states" => <::core::option::Option<::pgsid::PgArray<super::super::public::EventState, 1>> as postgres_types::ToSql>::accepts(field.type_()),
-                        "payload" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::ToSql>::accepts(field.type_()),
-                        "audit" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::ToSql>::accepts(field.type_()),
-                        "metadata" => <::core::option::Option<super::super::public::EventMetadata> as postgres_types::ToSql>::accepts(field.type_()),
-                        "note" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
-                        "created_at" => <::core::option::Option<::pgsid::Timestamptz> as postgres_types::ToSql>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
-        }
-
-        fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            if !<Self as postgres_types::ToSql>::accepts(ty) {
-                return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
-            };
-            postgres_types::ToSql::to_sql(self, ty, out)
-        }
-    }
-
-    impl ::pgsid::CarriesSettings for Events {
-        fn carry_settings(&mut self, settings: &::pgsid::Settings) {
-            ::pgsid::CarriesSettings::carry_settings(&mut self.payload, settings);
-            ::pgsid::CarriesSettings::carry_settings(&mut self.audit, settings);
-        }
-    }
-
-    impl ::pgsid::PlainElement for Events {
-
-    }
-
-    impl ::pgsid::Element for Events {
-        const CARRIES: bool = true;
-
-        fn element_text(&self) -> ::std::string::String {
-            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.id), ::pgsid::element::field_text(&self.default_id), ::pgsid::element::field_text(&self.account_id), ::pgsid::element::field_text(&self.state), ::pgsid::element::field_text(&self.states), ::pgsid::element::field_text(&self.payload), ::pgsid::element::field_text(&self.audit), ::pgsid::element::field_text(&self.metadata), ::pgsid::element::field_text(&self.note), ::pgsid::element::field_text(&self.created_at)])
-        }
-
-        fn is_identical_element(&self, other: &Self) -> bool {
-            ::pgsid::element::identical_fields(&self.id, &other.id) && ::pgsid::element::identical_fields(&self.default_id, &other.default_id) && ::pgsid::element::identical_fields(&self.account_id, &other.account_id) && ::pgsid::element::identical_fields(&self.state, &other.state) && ::pgsid::element::identical_fields(&self.states, &other.states) && ::pgsid::element::identical_fields(&self.payload, &other.payload) && ::pgsid::element::identical_fields(&self.audit, &other.audit) && ::pgsid::element::identical_fields(&self.metadata, &other.metadata) && ::pgsid::element::identical_fields(&self.note, &other.note) && ::pgsid::element::identical_fields(&self.created_at, &other.created_at)
-        }
-
-        fn carry(&mut self, settings: &::pgsid::Settings) {
-            ::pgsid::CarriesSettings::carry_settings(self, settings);
-        }
-    }
+    ::pgsid::composite_type!(Events, "public", "events", held, equal, settings, [(id, ::pgsid::composite::FieldType::new("id")), (default_id, ::pgsid::composite::FieldType::new("default_id")), (account_id, ::pgsid::composite::FieldType::new("account_id")), (state, ::pgsid::composite::FieldType::new("state")), (states, ::pgsid::composite::FieldType::new("states")), (payload, ::pgsid::composite::FieldType::new("payload")), (audit, ::pgsid::composite::FieldType::new("audit")), (metadata, ::pgsid::composite::FieldType::new("metadata")), (note, ::pgsid::composite::FieldType::text("note", ::pgsid::element::TextKind::Text, ::pgsid::Collation::DEFAULT)), (created_at, ::pgsid::composite::FieldType::new("created_at"))]);
 
     /// The row type of public.labels.
-    #[derive(Debug, Clone, PartialEq)]
+    #[derive(Clone)]
     pub struct Labels {
-        pub code: ::core::option::Option<::std::string::String>,
-        pub title: ::core::option::Option<::std::string::String>,
-        pub sorted: ::core::option::Option<::std::string::String>,
-        pub slug: ::core::option::Option<::std::string::String>,
-        pub aliases: ::core::option::Option<::pgsid::PgArray<::std::string::String, 1>>,
+        held: ::pgsid::composite::Held,
+        code: ::core::option::Option<::std::string::String>,
+        title: ::core::option::Option<::std::string::String>,
+        sorted: ::core::option::Option<::std::string::String>,
+        slug: ::core::option::Option<::std::string::String>,
+        aliases: ::core::option::Option<::pgsid::PgArray<::std::string::String, 1>>,
     }
 
-    impl<'a> postgres_types::FromSql<'a> for Labels {
-        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<Labels, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let mut code: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
-            let mut title: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
-            let mut sorted: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
-            let mut slug: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
-            let mut aliases: ::core::option::Option<::pgsid::PgArray<::std::string::String, 1>> = ::core::option::Option::None;
-            for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
-                match field.name() {
-                    "code" => code = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "title" => title = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "sorted" => sorted = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "slug" => slug = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "aliases" => aliases = <::core::option::Option<::pgsid::PgArray<::std::string::String, 1>> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.labels").into()),
-                };
-            }
-            ::core::result::Result::Ok(Self {
+    #[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::too_many_arguments, clippy::wrong_self_convention)]
+    impl Labels {
+        /// The value of its fields, in the order of the relation's columns. A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.
+        #[track_caller]
+        pub fn new(settings: &::pgsid::Settings, code: ::core::option::Option<::std::string::String>, title: ::core::option::Option<::std::string::String>, sorted: ::core::option::Option<::std::string::String>, slug: ::core::option::Option<::std::string::String>, aliases: ::core::option::Option<::pgsid::PgArray<::std::string::String, 1>>) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+            ::pgsid::composite::checked(settings, Self {
+                held: ::pgsid::composite::Held::new(),
                 code,
                 title,
                 sorted,
@@ -843,123 +623,46 @@ pub mod row_types {
             })
         }
 
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "labels" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 5 && fields.iter().all(|field| match field.name() {
-                        "code" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "title" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "sorted" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "slug" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "aliases" => <::core::option::Option<::pgsid::PgArray<::std::string::String, 1>> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
+        pub fn code(&self) -> ::core::option::Option<&::std::string::String> {
+            self.code.as_ref()
+        }
+
+        pub fn title(&self) -> ::core::option::Option<&::std::string::String> {
+            self.title.as_ref()
+        }
+
+        pub fn sorted(&self) -> ::core::option::Option<&::std::string::String> {
+            self.sorted.as_ref()
+        }
+
+        pub fn slug(&self) -> ::core::option::Option<&::std::string::String> {
+            self.slug.as_ref()
+        }
+
+        pub fn aliases(&self) -> ::core::option::Option<&::pgsid::PgArray<::std::string::String, 1>> {
+            self.aliases.as_ref()
         }
     }
 
-    impl postgres_types::ToSql for Labels {
-        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let fields = match ty.kind() {
-                postgres_types::Kind::Composite(fields) => fields,
-                _ => return ::core::result::Result::Err(format!("expected composite type, got {ty}").into()),
-            };
-            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
-            for field in fields {
-                match field.name() {
-                    "code" => ::pgsid::write_composite_field(&self.code, field.type_(), out)?,
-                    "title" => ::pgsid::write_composite_field(&self.title, field.type_(), out)?,
-                    "sorted" => ::pgsid::write_composite_field(&self.sorted, field.type_(), out)?,
-                    "slug" => ::pgsid::write_composite_field(&self.slug, field.type_(), out)?,
-                    "aliases" => ::pgsid::write_composite_field(&self.aliases, field.type_(), out)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.labels").into()),
-                };
-            }
-            ::core::result::Result::Ok(postgres_types::IsNull::No)
-        }
-
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "labels" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 5 && fields.iter().all(|field| match field.name() {
-                        "code" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
-                        "title" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
-                        "sorted" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
-                        "slug" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
-                        "aliases" => <::core::option::Option<::pgsid::PgArray<::std::string::String, 1>> as postgres_types::ToSql>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
-        }
-
-        fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            if !<Self as postgres_types::ToSql>::accepts(ty) {
-                return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
-            };
-            postgres_types::ToSql::to_sql(self, ty, out)
-        }
-    }
-
-    impl ::pgsid::CarriesSettings for Labels {
-        fn carry_settings(&mut self, settings: &::pgsid::Settings) {
-            ::pgsid::CarriesSettings::carry_collation(&mut self.aliases, ::pgsid::Collation::C);
-            ::pgsid::CarriesSettings::carry_settings(&mut self.aliases, settings);
-        }
-    }
-
-    impl ::pgsid::PlainElement for Labels {
-
-    }
-
-    impl ::pgsid::Element for Labels {
-        const CARRIES: bool = true;
-
-        fn element_text(&self) -> ::std::string::String {
-            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.code), ::pgsid::element::field_text(&self.title), ::pgsid::element::field_text(&self.sorted), ::pgsid::element::field_text(&self.slug), ::pgsid::element::field_text(&self.aliases)])
-        }
-
-        fn is_identical_element(&self, other: &Self) -> bool {
-            ::pgsid::element::identical_fields(&self.code, &other.code) && ::pgsid::element::identical_fields(&self.title, &other.title) && ::pgsid::element::identical_fields(&self.sorted, &other.sorted) && ::pgsid::element::identical_fields(&self.slug, &other.slug) && ::pgsid::element::identical_fields(&self.aliases, &other.aliases)
-        }
-
-        fn carry(&mut self, settings: &::pgsid::Settings) {
-            ::pgsid::CarriesSettings::carry_settings(self, settings);
-        }
-    }
+    ::pgsid::composite_type!(Labels, "public", "labels", held, ordered, settings, [(code, ::pgsid::composite::FieldType::text("code", ::pgsid::element::TextKind::Text, ::pgsid::Collation::C)), (title, ::pgsid::composite::FieldType::text("title", ::pgsid::element::TextKind::Text, ::pgsid::Collation::DEFAULT)), (sorted, ::pgsid::composite::FieldType::text("sorted", ::pgsid::element::TextKind::Varchar, ::pgsid::Collation::named("en_US.utf8", true)).modified(24)), (slug, ::pgsid::composite::FieldType::text("slug", ::pgsid::element::TextKind::Name, ::pgsid::Collation::C)), (aliases, ::pgsid::composite::FieldType::texts("aliases", ::pgsid::element::TextKind::Text, ::pgsid::Collation::C))]);
 
     /// The row type of public.event_details.
-    #[derive(Debug, Clone, PartialEq)]
+    #[derive(Clone)]
     pub struct EventDetails {
-        pub id: ::core::option::Option<super::super::public::EventId>,
-        pub actor: ::core::option::Option<::pgsid::Jsonb>,
-        pub account_id: ::core::option::Option<i64>,
-        pub display_name: ::core::option::Option<::std::string::String>,
+        held: ::pgsid::composite::Held,
+        id: ::core::option::Option<super::super::public::EventId>,
+        actor: ::core::option::Option<::pgsid::Jsonb>,
+        account_id: ::core::option::Option<i64>,
+        display_name: ::core::option::Option<::std::string::String>,
     }
 
-    impl<'a> postgres_types::FromSql<'a> for EventDetails {
-        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EventDetails, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let mut id: ::core::option::Option<super::super::public::EventId> = ::core::option::Option::None;
-            let mut actor: ::core::option::Option<::pgsid::Jsonb> = ::core::option::Option::None;
-            let mut account_id: ::core::option::Option<i64> = ::core::option::Option::None;
-            let mut display_name: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
-            for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
-                match field.name() {
-                    "id" => id = <::core::option::Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "actor" => actor = <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "account_id" => account_id = <::core::option::Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "display_name" => display_name = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.event_details").into()),
-                };
-            }
-            ::core::result::Result::Ok(Self {
+    #[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::too_many_arguments, clippy::wrong_self_convention)]
+    impl EventDetails {
+        /// The value of its fields, in the order of the relation's columns. A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.
+        #[track_caller]
+        pub fn new(settings: &::pgsid::Settings, id: ::core::option::Option<super::super::public::EventId>, actor: ::core::option::Option<::pgsid::Jsonb>, account_id: ::core::option::Option<i64>, display_name: ::core::option::Option<::std::string::String>) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+            ::pgsid::composite::checked(settings, Self {
+                held: ::pgsid::composite::Held::new(),
                 id,
                 actor,
                 account_id,
@@ -967,185 +670,52 @@ pub mod row_types {
             })
         }
 
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "event_details" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 4 && fields.iter().all(|field| match field.name() {
-                        "id" => <::core::option::Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "actor" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "account_id" => <::core::option::Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "display_name" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
+        pub fn id(&self) -> ::core::option::Option<&super::super::public::EventId> {
+            self.id.as_ref()
+        }
+
+        pub fn actor(&self) -> ::core::option::Option<&::pgsid::Jsonb> {
+            self.actor.as_ref()
+        }
+
+        pub fn account_id(&self) -> ::core::option::Option<&i64> {
+            self.account_id.as_ref()
+        }
+
+        pub fn display_name(&self) -> ::core::option::Option<&::std::string::String> {
+            self.display_name.as_ref()
         }
     }
 
-    impl postgres_types::ToSql for EventDetails {
-        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let fields = match ty.kind() {
-                postgres_types::Kind::Composite(fields) => fields,
-                _ => return ::core::result::Result::Err(format!("expected composite type, got {ty}").into()),
-            };
-            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
-            for field in fields {
-                match field.name() {
-                    "id" => ::pgsid::write_composite_field(&self.id, field.type_(), out)?,
-                    "actor" => ::pgsid::write_composite_field(&self.actor, field.type_(), out)?,
-                    "account_id" => ::pgsid::write_composite_field(&self.account_id, field.type_(), out)?,
-                    "display_name" => ::pgsid::write_composite_field(&self.display_name, field.type_(), out)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.event_details").into()),
-                };
-            }
-            ::core::result::Result::Ok(postgres_types::IsNull::No)
-        }
-
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "event_details" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 4 && fields.iter().all(|field| match field.name() {
-                        "id" => <::core::option::Option<super::super::public::EventId> as postgres_types::ToSql>::accepts(field.type_()),
-                        "actor" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::ToSql>::accepts(field.type_()),
-                        "account_id" => <::core::option::Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
-                        "display_name" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
-        }
-
-        fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            if !<Self as postgres_types::ToSql>::accepts(ty) {
-                return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
-            };
-            postgres_types::ToSql::to_sql(self, ty, out)
-        }
-    }
-
-    impl ::pgsid::CarriesSettings for EventDetails {
-        fn carry_settings(&mut self, settings: &::pgsid::Settings) {
-            ::pgsid::CarriesSettings::carry_settings(&mut self.actor, settings);
-        }
-    }
-
-    impl ::pgsid::PlainElement for EventDetails {
-
-    }
-
-    impl ::pgsid::Element for EventDetails {
-        const CARRIES: bool = true;
-
-        fn element_text(&self) -> ::std::string::String {
-            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.id), ::pgsid::element::field_text(&self.actor), ::pgsid::element::field_text(&self.account_id), ::pgsid::element::field_text(&self.display_name)])
-        }
-
-        fn is_identical_element(&self, other: &Self) -> bool {
-            ::pgsid::element::identical_fields(&self.id, &other.id) && ::pgsid::element::identical_fields(&self.actor, &other.actor) && ::pgsid::element::identical_fields(&self.account_id, &other.account_id) && ::pgsid::element::identical_fields(&self.display_name, &other.display_name)
-        }
-
-        fn carry(&mut self, settings: &::pgsid::Settings) {
-            ::pgsid::CarriesSettings::carry_settings(self, settings);
-        }
-    }
+    ::pgsid::composite_type!(EventDetails, "public", "event_details", held, equal, settings, [(id, ::pgsid::composite::FieldType::new("id")), (actor, ::pgsid::composite::FieldType::new("actor")), (account_id, ::pgsid::composite::FieldType::new("account_id")), (display_name, ::pgsid::composite::FieldType::text("display_name", ::pgsid::element::TextKind::Text, ::pgsid::Collation::DEFAULT))]);
 
     /// The row type of public.event_totals.
-    #[derive(Debug, Clone, PartialEq)]
+    #[derive(Clone)]
     pub struct EventTotals {
-        pub state: ::core::option::Option<super::super::public::EventState>,
-        pub total: ::core::option::Option<i64>,
+        held: ::pgsid::composite::Held,
+        state: ::core::option::Option<super::super::public::EventState>,
+        total: ::core::option::Option<i64>,
     }
 
-    impl<'a> postgres_types::FromSql<'a> for EventTotals {
-        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EventTotals, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let mut state: ::core::option::Option<super::super::public::EventState> = ::core::option::Option::None;
-            let mut total: ::core::option::Option<i64> = ::core::option::Option::None;
-            for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
-                match field.name() {
-                    "state" => state = <::core::option::Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "total" => total = <::core::option::Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.event_totals").into()),
-                };
-            }
-            ::core::result::Result::Ok(Self {
+    #[allow(clippy::new_without_default, clippy::should_implement_trait, clippy::too_many_arguments, clippy::wrong_self_convention)]
+    impl EventTotals {
+        /// The value of its fields, in the order of the relation's columns.
+        pub fn new(state: ::core::option::Option<super::super::public::EventState>, total: ::core::option::Option<i64>) -> Self {
+            ::pgsid::composite::made(Self {
+                held: ::pgsid::composite::Held::new(),
                 state,
                 total,
             })
         }
 
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "event_totals" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
-                        "state" => <::core::option::Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "total" => <::core::option::Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
+        pub fn state(&self) -> ::core::option::Option<&super::super::public::EventState> {
+            self.state.as_ref()
+        }
+
+        pub fn total(&self) -> ::core::option::Option<&i64> {
+            self.total.as_ref()
         }
     }
 
-    impl postgres_types::ToSql for EventTotals {
-        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            let fields = match ty.kind() {
-                postgres_types::Kind::Composite(fields) => fields,
-                _ => return ::core::result::Result::Err(format!("expected composite type, got {ty}").into()),
-            };
-            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
-            for field in fields {
-                match field.name() {
-                    "state" => ::pgsid::write_composite_field(&self.state, field.type_(), out)?,
-                    "total" => ::pgsid::write_composite_field(&self.total, field.type_(), out)?,
-                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.event_totals").into()),
-                };
-            }
-            ::core::result::Result::Ok(postgres_types::IsNull::No)
-        }
-
-        fn accepts(ty: &postgres_types::Type) -> bool {
-            if ty.name() == "event_totals" && ty.schema() == "public" {
-                match ty.kind() {
-                    postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
-                        "state" => <::core::option::Option<super::super::public::EventState> as postgres_types::ToSql>::accepts(field.type_()),
-                        "total" => <::core::option::Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
-                        _ => false,
-                    }),
-                    _ => false,
-                }
-            } else {
-                false
-            }
-        }
-
-        fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-            if !<Self as postgres_types::ToSql>::accepts(ty) {
-                return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
-            };
-            postgres_types::ToSql::to_sql(self, ty, out)
-        }
-    }
-
-    impl ::pgsid::PlainElement for EventTotals {
-
-    }
-
-    impl ::pgsid::Element for EventTotals {
-        fn element_text(&self) -> ::std::string::String {
-            ::pgsid::element::composite_text(&[::pgsid::element::field_text(&self.state), ::pgsid::element::field_text(&self.total)])
-        }
-
-        fn is_identical_element(&self, other: &Self) -> bool {
-            ::pgsid::element::identical_fields(&self.state, &other.state) && ::pgsid::element::identical_fields(&self.total, &other.total)
-        }
-    }
+    ::pgsid::composite_type!(EventTotals, "public", "event_totals", held, ordered, settled, [(state, ::pgsid::composite::FieldType::new("state")), (total, ::pgsid::composite::FieldType::new("total"))]);
 }

@@ -303,6 +303,7 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap() });
+    let known = pgsid::Client::connect(&client, Settings::default()).await.unwrap();
     let mut failures = 0;
     let (span, back) = (Interval::of(1, 2, 3), Interval::of(-14, 40, -91806500000));
     let full = Trips {
@@ -310,7 +311,7 @@ async fn main() {
         spans: Some(PgArray::new(vec![Some(back), None, Some(Interval::NEG_INFINITY)]).unwrap()),
         period: Some(Spanrange::new(Bound::Included(back), Bound::Excluded(span)).unwrap()),
         kept: Some(Brief(Interval::of(0, 30, 0))),
-        leg: Some(Leg { span: Some(span), note: Some("slow".to_owned()) }),
+        leg: Some(Leg::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(span), Some("slow".to_owned())).unwrap()),
         ..trip(501, span)
     };
     for row in [full, trip(502, Interval::NEG_INFINITY)] {
@@ -319,7 +320,7 @@ async fn main() {
         for style in [${styles.map(goText).join(', ')}] {
             client.batch_execute(&format!("SET IntervalStyle = {style}")).await.unwrap();
             let back = client.query_one(&format!("SELECT {COLUMNS} FROM trips WHERE n = $1"), &[&row.n]).await.unwrap();
-            let back = Trips::from_row(&back).unwrap();
+            let back = Trips::from_row(&known, &back).unwrap();
             // Equal intervals can differ, and their texts do not.
             if back != row || format!("{back:?}") != format!("{row:?}") {
                 eprintln!("{} read back as {back:?} under {style}", row.n);

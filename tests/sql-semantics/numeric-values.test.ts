@@ -223,7 +223,8 @@ async fn insert(client: &tokio_postgres::Client, row: &Sales) -> Result<Sales, t
     let stored = client
         .query_one(&sql, &[&row.n, &row.exact, &row.maybe, &row.scaled, &row.list, &row.cost, &row.entry, &row.span, &row.spans])
         .await?;
-    Ok(Sales::from_row(&stored).unwrap())
+    let known = pgsid::Client::connect(client, Default::default()).await.unwrap();
+    Ok(Sales::from_row(&known, &stored).unwrap())
 }
 
 #[tokio::main]
@@ -241,7 +242,7 @@ async fn main() {
         scaled: Some(number("1.005")),
         list: Some(::pgsid::PgArray::new(vec![Some(number("0.00")), None, Some(number("NaN"))]).unwrap()),
         cost: Some(Price(number("3"))),
-        entry: Some(Item { amount: Some(number("1.50")), label: Some("x".to_owned()) }),
+        entry: Some(Item::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(number("1.50")), Some("x".to_owned())).unwrap()),
         span: Some(ranges.get(0)),
         spans: Some(ranges.get(1)),
         ..empty(401)
@@ -256,7 +257,7 @@ async fn main() {
         list[0].clone().unwrap().to_string(),
         list[2].clone().unwrap().to_string(),
         back.cost.clone().unwrap().0.to_string(),
-        back.entry.clone().unwrap().amount.unwrap().to_string(),
+        back.entry.clone().unwrap().amount().unwrap().to_string(),
     ];
     if texts != ["-10000.50", "1.01", "0.00", "NaN", "3.00", "1.50"] || maybe.unwrap().to_string() != largest || list[1].is_some() || back.span != row.span || back.spans != row.spans {
         eprintln!("read back {texts:?}");
@@ -289,7 +290,7 @@ async fn main() {
         Sales { list: Some(::pgsid::PgArray::new(vec![Some(number("1e3"))]).unwrap()), ..empty(507) },
         Sales { cost: Some(Price(number("-0.004"))), ..empty(508) },
         Sales { cost: Some(Price(number("-0.005"))), ..empty(509) },
-        Sales { entry: Some(Item { amount: Some(number("1000")), label: None }), ..empty(510) },
+        Sales { entry: Some(Item::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(number("1000")), None).unwrap()), ..empty(510) },
         Sales { span: Some(span("[1,1000)").await), ..empty(511) },
     ];
     for row in cases {

@@ -17,6 +17,7 @@ import {
 import {
   assertUniqueRustNames,
   GeneratedRustNameCollisionError,
+  rustCompositeNames,
   rustEnumVariants,
   rustFieldName,
   rustTypeName,
@@ -25,7 +26,12 @@ import {
 import {
   nullableRustType,
   rustArrayBound,
+  rustArrayText,
+  rustDomain,
+  rustModifiedType,
+  rustRangeOrders,
   rustTextArray,
+  rustTypeRules,
   rustTextType,
   resolveRustColumnType,
   resolveRustType,
@@ -49,17 +55,32 @@ import {
   rustValueDerive,
   rustEncodedReached,
 } from './type-mapping.js'
-import { rustMessageName, rustSettings, rustSettingsParameter } from './setting-parameter.js'
+import {
+  rustMessageName,
+  rustSettings,
+  rustSettingsParameter,
+  type RustSettingReads,
+} from './setting-parameter.js'
 import { rustValueArtifacts } from './values.js'
 import { rustVersionAssertion } from './version.js'
 import {
+  catalogComposite,
+  type CatalogComposite,
+  type CatalogCompositeField,
+} from '../shared/catalog-composites.js'
+import {
   columnCollation,
-  compositeFieldCollation,
   domainCollation,
   type ColumnCollation,
 } from '../shared/column-collations.js'
 import { domainMessageName } from '../shared/check-inputs.js'
-import { rangeSupport, type RangeSupport } from '../shared/range-support.js'
+import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
+import {
+  domainChain,
+  fieldChecking,
+  parsingReadsSettings,
+  typeOperators,
+} from '../shared/type-operators.js'
 import { generatorVersion } from '../shared/generator-version.js'
 import {
   planRustChecks,
@@ -480,6 +501,49 @@ function domainElement(
         ),
       ],
     })
+  const modified = domain.baseTypeMod ?? -1
+  if (rustModifiedType(domain.baseTypeName, modified))
+    functions.push({
+      kind: 'fn',
+      name: 'modifier',
+      parameters: [],
+      result: rust.option({
+        kind: 'tuple',
+        items: [runtimeType('element', 'TextKind'), rust.path('i32')],
+      }),
+      body: [
+        rust.return(
+          rust.call(rust.stdValue('Some'), {
+            kind: 'tuple',
+            items: [
+              textKind(
+                textType ??
+                  rustArrayText(domain.baseTypeName, catalog, domain.baseTypeOid) ??
+                  'text',
+              ),
+              rust.number(modified),
+            ],
+          }),
+        ),
+      ],
+    })
+  if (rustTextArray(domain.baseTypeName, catalog, domain.baseTypeOid))
+    functions.push({
+      kind: 'fn',
+      name: 'texts',
+      receiver: '&mut self',
+      parameters: [],
+      result: rust.option({ kind: 'reference', mutable: true, type: base }),
+      body: [
+        rust.return(
+          rust.call(rust.stdValue('Some'), {
+            kind: 'unary',
+            operator: '&mut ',
+            operand: rust.field(rust.ident('self'), '0'),
+          }),
+        ),
+      ],
+    })
   if (textType) {
     if (!literals)
       functions.push({
@@ -514,106 +578,13 @@ function domainElement(
   })
 }
 
-// A composite as an array's element, whose text is made of its fields'.
-function compositeElement(type: RustType, fields: readonly string[], carries: boolean): RustItem[] {
-  const element = (name: string) => rust.expressionPath(...rustRuntime, 'element', name)
-  const own = (field: string) => rust.ref_(rust.field(rust.ident('self'), field))
-  return [
-    { kind: 'impl', trait: runtimeType('PlainElement'), type, items: [] },
-    {
-      kind: 'impl',
-      trait: runtimeType('Element'),
-      type,
-      items: [
-        ...(carries
-          ? [
-              {
-                kind: 'const' as const,
-                name: 'CARRIES',
-                type: rust.path('bool'),
-                value: rust.bool(true),
-              },
-            ]
-          : []),
-        {
-          kind: 'fn',
-          name: 'element_text',
-          receiver: '&self',
-          parameters: [],
-          result: rust.std('String'),
-          body: [
-            rust.return(
-              rust.call(
-                element('composite_text'),
-                rust.ref_({
-                  kind: 'array',
-                  items: fields.map((field) => rust.call(element('field_text'), own(field))),
-                }),
-              ),
-            ),
-          ],
-        },
-        {
-          kind: 'fn',
-          name: 'is_identical_element',
-          receiver: '&self',
-          parameters: [
-            {
-              pattern: rust.binding(fields.length ? 'other' : '_other'),
-              type: rust.ref(rust.path('Self')),
-            },
-          ],
-          result: rust.path('bool'),
-          body: [
-            rust.return(
-              fields
-                .map((field) =>
-                  rust.call(
-                    element('identical_fields'),
-                    own(field),
-                    rust.ref_(rust.field(rust.ident('other'), field)),
-                  ),
-                )
-                .reduce<RustExpression | null>(
-                  (left, right) => (left ? { kind: 'binary', operator: '&&', left, right } : right),
-                  null,
-                ) ?? rust.bool(true),
-            ),
-          ],
-        },
-        ...(carries
-          ? [
-              {
-                kind: 'fn' as const,
-                name: 'carry',
-                receiver: '&mut self' as const,
-                parameters: [
-                  { pattern: rust.binding('settings'), type: rust.ref(runtimeType('Settings')) },
-                ],
-                body: [
-                  rust.expression(
-                    rust.call(
-                      rust.expressionPath(...rustRuntime, 'CarriesSettings', 'carry_settings'),
-                      rust.ident('self'),
-                      rust.ident('settings'),
-                    ),
-                  ),
-                ],
-              },
-            ]
-          : []),
-      ],
-    },
-  ]
-}
-
 // The range types and multirange types the schema modules declare: a project's, each over a type that has a
 // mapping.
 const declaredRanges = (
   catalog: CatalogSnapshot,
 ): (RangeSupport['range'] & { of: RangeSupport })[] =>
   catalog.rangeTypes.flatMap((range) => {
-    const of = rangeSupport(range.schema, range.name, catalog)
+    const of = rangeSupport(range.schema, range.name, catalog, rustRangeOrders)
     if (!of) return []
     try {
       resolveRustType(of.subtype, catalog, { depth: 0 })
@@ -702,6 +673,14 @@ function rangeMarker(
   ]
 }
 
+const textKind = (name: string): RustExpression =>
+  rust.expressionPath(
+    ...rustRuntime,
+    'element',
+    'TextKind',
+    `${name[0]!.toUpperCase()}${name.slice(1)}`,
+  )
+
 // A function giving the text type of a domain or of a range's bounds, and its collation.
 const textFunction = (
   textType: string,
@@ -719,15 +698,7 @@ const textFunction = (
     rust.return(
       rust.call(rust.stdValue('Some'), {
         kind: 'tuple',
-        items: [
-          rust.expressionPath(
-            ...rustRuntime,
-            'element',
-            'TextKind',
-            `${textType[0]!.toUpperCase()}${textType.slice(1)}`,
-          ),
-          collationValue(collation, context),
-        ],
+        items: [textKind(textType), collationValue(collation, context)],
       }),
     ),
   ],
@@ -737,394 +708,187 @@ const textFunction = (
 const quotedName = (name: string): string =>
   /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
 
-function compositeItems(
-  schema: string,
-  name: string,
-  attributes: readonly { name: string; typeName: string; typeOid: number }[],
+// What the runtime crate is told of a composite's field: its name, for text the text type and the collation, and
+// the type modifier the server reads it under.
+function fieldDeclaration(
+  field: CatalogCompositeField,
   catalog: CatalogSnapshot,
   context: RustTypeContext,
-  doc = `The composite type ${schema}.${name}.`,
+): RustExpression {
+  const fieldType = (name: string, ...given: RustExpression[]): RustExpression =>
+    rust.call(
+      rust.expressionPath(...rustRuntime, 'composite', 'FieldType', name),
+      rust.string(field.name),
+      ...given,
+    )
+  const text = rustTextType(field.type, catalog, field.typeOid)
+  const texts = text ? null : rustArrayText(field.type, catalog, field.typeOid)
+  const kind = text ?? texts
+  const declared = kind
+    ? fieldType(
+        text ? 'text' : 'texts',
+        textKind(kind),
+        collationValue(field.collation ?? (kind === 'name' ? 'C' : 'default'), context),
+      )
+    : fieldType('new')
+  return rustModifiedType(field.type, field.typeMod)
+    ? rust.method(declared, 'modified', rust.number(field.typeMod))
+    : declared
+}
+
+// A composite type's struct, whose fields are private: its constructor holds what the server makes of the
+// values given, and an accessor gives each field. The rest of it is the runtime crate's.
+function compositeItems(
+  composite: CatalogComposite,
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+  reads: RustSettingReads,
 ): RustItem[] {
+  const { schema, name } = composite
   assertUniqueRustNames(
-    attributes.map((attribute) => ({
-      source: attribute.name,
-      generated: rustFieldName(attribute.name),
-    })),
+    composite.fields.map((field) => ({ source: field.name, generated: rustFieldName(field.name) })),
     `attribute in composite ${schema}.${name}`,
   )
   const typeName = rustTypeName(name)
-  const self = rust.path(typeName)
-  const fields = attributes.map((attribute) => ({
-    pgName: attribute.name,
-    rustName: rustFieldName(attribute.name),
-    type: rust.option(resolveRustType(attribute.typeName, catalog, context, attribute.typeOid)),
+  const names = rustCompositeNames(composite.fields.map((field) => field.name))
+  const rules = rustTypeRules(catalog)
+  const fields = composite.fields.map((field, index) => ({
+    ...field,
+    ...names.fields[index]!,
+    rustType: resolveRustType(field.type, catalog, context, field.typeOid),
+    // An array of any text type is given for one of names, whose elements the settings tell how to cut.
+    checking:
+      rustArrayText(field.type, catalog, field.typeOid) === 'name'
+        ? { refuses: true, settings: true }
+        : fieldChecking(
+            field.type,
+            field.typeMod,
+            { ...rules, domainReadsSettings: () => false },
+            'own',
+          ),
   }))
-  const fromSql: RustType = {
-    kind: 'path',
-    path: ['postgres_types', 'FromSql'],
-    generics: [{ kind: 'lifetime', name: 'a' }],
-  }
-  const toSql = rust.path('postgres_types', 'ToSql')
-  const boxError = rust.boxError()
-  const typeParameter = {
-    pattern: rust.binding('ty'),
-    type: rust.ref(rust.path('postgres_types', 'Type')),
-  }
-  const compositeFieldsFn = {
-    kind: 'path' as const,
-    path: (rustValues(context, 'composite_fields') as { path: string[] }).path,
-  }
-  const writeCompositeFieldFn = {
-    kind: 'path' as const,
-    path: (rustValues(context, 'write_composite_field') as { path: string[] }).path,
-  }
-  const acceptsMethod = (trait: RustType) => ({
-    kind: 'fn' as const,
-    name: 'accepts',
-    parameters: [typeParameter],
-    result: rust.path('bool'),
-    body: [
-      rust.return({
-        kind: 'if' as const,
-        condition: {
-          kind: 'binary' as const,
-          operator: '&&',
-          left: {
-            kind: 'binary' as const,
-            operator: '==',
-            left: rust.method(rust.ident('ty'), 'name'),
-            right: rust.string(name),
-          },
-          right: {
-            kind: 'binary' as const,
-            operator: '==',
-            left: rust.method(rust.ident('ty'), 'schema'),
-            right: rust.string(schema),
-          },
-        },
-        then: [
-          rust.return({
-            kind: 'match' as const,
-            value: rust.method(rust.ident('ty'), 'kind'),
-            arms: [
-              {
-                pattern: {
-                  kind: 'tuple-struct' as const,
-                  path: ['postgres_types', 'Kind', 'Composite'],
-                  items: [rust.binding('fields')],
-                },
-                body: {
-                  kind: 'binary' as const,
-                  operator: '&&',
-                  left: {
-                    kind: 'binary' as const,
-                    operator: '==',
-                    left: rust.method(rust.ident('fields'), 'len'),
-                    right: rust.number(fields.length),
-                  },
-                  right:
-                    fields.length === 0
-                      ? rust.bool(true)
-                      : rust.method(rust.method(rust.ident('fields'), 'iter'), 'all', {
-                          kind: 'closure' as const,
-                          parameters: [{ pattern: rust.binding('field') }],
-                          body: {
-                            kind: 'match' as const,
-                            value: rust.method(rust.ident('field'), 'name'),
-                            arms: [
-                              ...fields.map((field) => ({
-                                pattern: {
-                                  kind: 'literal' as const,
-                                  value: rust.string(field.pgName),
-                                },
-                                body: rust.call(
-                                  {
-                                    kind: 'qualified' as const,
-                                    type: field.type,
-                                    trait,
-                                    name: 'accepts',
-                                  },
-                                  rust.method(rust.ident('field'), 'type_'),
-                                ),
-                              })),
-                              { pattern: { kind: 'wild' as const }, body: rust.bool(false) },
-                            ],
-                          },
-                        }),
-                },
-              },
-              { pattern: { kind: 'wild' as const }, body: rust.bool(false) },
-            ],
-          }),
-        ],
-        else: [rust.return(rust.bool(false))],
-      }),
+  const runtime = (...path: string[]): RustExpression =>
+    rust.expressionPath(...rustRuntime, 'composite', ...path)
+  const refuses = fields.some(({ checking }) => checking.refuses)
+  const value: RustExpression = {
+    kind: 'struct',
+    path: ['Self'],
+    fields: [
+      { name: names.held, value: rust.call(runtime('Held', 'new')) },
+      ...fields.map(({ field, parameter }) => ({
+        name: field,
+        ...(parameter === field ? {} : { value: rust.ident(parameter) }),
+      })),
     ],
-  })
-
-  const fromSqlBody: RustStatement[] =
-    fields.length === 0
-      ? [
-          rust.expression(
-            rust.try(rust.call(compositeFieldsFn, rust.ident('ty'), rust.ident('raw'))),
-          ),
-          rust.return(
-            rust.call(rust.stdValue('Ok'), { kind: 'struct', path: ['Self'], fields: [] }),
-          ),
-        ]
-      : [
-          ...fields.map((field): RustStatement => ({
-            kind: 'let',
-            pattern: { kind: 'ident', name: field.rustName, mutable: true },
-            type: field.type,
-            value: rust.stdValue('None'),
-          })),
-          {
-            kind: 'for',
-            pattern: {
-              kind: 'tuple',
-              items: [rust.binding('field'), rust.binding('raw_field')],
-            },
-            iterable: rust.try(rust.call(compositeFieldsFn, rust.ident('ty'), rust.ident('raw'))),
-            body: [
-              rust.expression({
-                kind: 'match',
-                value: rust.method(rust.ident('field'), 'name'),
-                arms: [
-                  ...fields.map((field) => ({
-                    pattern: { kind: 'literal' as const, value: rust.string(field.pgName) },
-                    body: {
-                      kind: 'binary' as const,
-                      operator: '=',
-                      left: rust.ident(field.rustName),
-                      right: rust.try(
-                        rust.call(
-                          {
-                            kind: 'qualified' as const,
-                            type: field.type,
-                            trait: fromSql,
-                            name: 'from_sql_nullable',
-                          },
-                          rust.method(rust.ident('field'), 'type_'),
-                          rust.ident('raw_field'),
-                        ),
-                      ),
-                    },
-                  })),
-                  {
-                    pattern: rust.binding('other'),
-                    body: {
-                      kind: 'return' as const,
-                      value: rust.call(
-                        rust.stdValue('Err'),
-                        rust.method(
-                          rust.macro(
-                            'format',
-                            rust.string(`unexpected composite field {other} in ${schema}.${name}`),
-                          ),
-                          'into',
-                        ),
-                      ),
-                    },
-                  },
-                ],
-              }),
-            ],
-          },
-          rust.return(
-            rust.call(rust.stdValue('Ok'), {
-              kind: 'struct',
-              path: ['Self'],
-              fields: fields.map((field) => ({ name: field.rustName })),
-            }),
-          ),
-        ]
-
-  const toSqlBody: RustStatement[] = [
-    {
-      kind: 'let',
-      pattern: rust.binding('fields'),
-      value: {
-        kind: 'match',
-        value: rust.method(rust.ident('ty'), 'kind'),
-        arms: [
-          {
-            pattern: {
-              kind: 'tuple-struct',
-              path: ['postgres_types', 'Kind', 'Composite'],
-              items: [rust.binding('fields')],
-            },
-            body: rust.ident('fields'),
-          },
-          {
-            pattern: { kind: 'wild' },
-            body: {
-              kind: 'return',
-              value: rust.call(
-                rust.stdValue('Err'),
-                rust.method(
-                  rust.macro('format', rust.string('expected composite type, got {ty}')),
-                  'into',
-                ),
-              ),
-            },
-          },
-        ],
-      },
-    },
-    rust.expression(
-      rust.method(
-        rust.ident('out'),
-        'extend_from_slice',
-        rust.ref_(
-          rust.method(
-            {
-              kind: 'paren',
-              value: {
-                kind: 'cast',
-                value: rust.method(rust.ident('fields'), 'len'),
-                type: rust.path('i32'),
-              },
-            },
-            'to_be_bytes',
-          ),
-        ),
+  }
+  // Whether the constructor takes the settings is known once every domain's checks are generated.
+  const reading = `composite ${schema}.${name}${composite.row ? ' row' : ''}`
+  reads.record(reading, [
+    ...(fields.some(({ checking }) => checking.settings)
+      ? [rust.expressionPath('setting_arguments')]
+      : []),
+    ...fields.flatMap(({ type, typeOid }) => {
+      const domain = rustDomain(type, catalog, typeOid)
+      return domain && domainChain(domain, catalog).some((layer) => layer.checks.length)
+        ? [rust.expressionPath(rustTypeName(domain.name), 'check_constraints')]
+        : []
+    }),
+  ])
+  const own = rust.path('Self')
+  const constructor = {
+    kind: 'fn' as const,
+    name: 'new',
+    visibility: 'pub' as const,
+    doc:
+      `The value of its fields, in the order ${composite.row ? "of the relation's columns" : 'the type has them'}.` +
+      (refuses
+        ? ' A field the server refuses is refused with its error, and one it rounds, pads or cuts is held so.'
+        : ''),
+    parameters: fields.map(({ parameter, rustType }) => ({
+      pattern: rust.binding(parameter),
+      type: rust.option(rustType),
+    })),
+    result: refuses ? rust.result(own, runtimeType('SqlError')) : own,
+    // A setting that is not known is the caller's to give.
+    attributes: refuses ? [{ path: 'track_caller' }] : [],
+    body: [
+      rust.return(
+        refuses
+          ? rust.call(runtime('checked'), rustSettings(), value)
+          : rust.call(runtime('made'), value),
       ),
-    ),
-    ...(fields.length === 0
-      ? []
-      : [
-          {
-            kind: 'for' as const,
-            pattern: rust.binding('field'),
-            iterable: rust.ident('fields'),
-            body: [
-              rust.expression({
-                kind: 'match',
-                value: rust.method(rust.ident('field'), 'name'),
-                arms: [
-                  ...fields.map((field) => ({
-                    pattern: { kind: 'literal' as const, value: rust.string(field.pgName) },
-                    body: rust.try(
-                      rust.call(
-                        writeCompositeFieldFn,
-                        rust.ref_(rust.field(rust.ident('self'), field.rustName)),
-                        rust.method(rust.ident('field'), 'type_'),
-                        rust.ident('out'),
-                      ),
-                    ),
-                  })),
-                  {
-                    pattern: rust.binding('other'),
-                    body: {
-                      kind: 'return' as const,
-                      value: rust.call(
-                        rust.stdValue('Err'),
-                        rust.method(
-                          rust.macro(
-                            'format',
-                            rust.string(`unexpected composite field {other} in ${schema}.${name}`),
-                          ),
-                          'into',
-                        ),
-                      ),
-                    },
-                  },
-                ],
-              }),
-            ],
-          },
-        ]),
-    rust.return(
-      rust.call(rust.stdValue('Ok'), rust.expressionPath('postgres_types', 'IsNull', 'No')),
-    ),
-  ]
-
+    ],
+  }
+  const operators = typeOperators(printedTypeName(composite), rules)
   return [
     {
       kind: 'struct',
       name: typeName,
       visibility: 'pub',
-      attributes: [
-        rustValueDerive(
-          fields.map(({ type }) => type),
-          'Debug',
-          'Clone',
-          'PartialEq',
-        ),
-      ],
-      doc,
+      attributes: [rust.derive('Clone')],
+      doc: composite.row
+        ? `The row type of ${schema}.${name}.`
+        : `The composite type ${schema}.${name}.`,
       fields: {
         kind: 'struct',
-        items: fields.map((field) => ({
-          name: field.rustName,
-          visibility: 'pub',
-          type: field.type,
-        })),
+        items: [
+          { name: names.held, type: runtimeType('composite', 'Held') },
+          ...fields.map(({ field, rustType }) => ({ name: field, type: rust.option(rustType) })),
+        ],
       },
     },
     {
       kind: 'impl',
-      generics: [{ name: 'a', lifetime: true }],
-      trait: fromSql,
-      type: self,
-      items: [
+      type: rust.path(typeName),
+      // A field has any name, and a type any number of them.
+      attributes: [
         {
-          kind: 'fn',
-          name: 'from_sql',
-          parameters: [
-            typeParameter,
-            {
-              pattern: rust.binding('raw'),
-              type: rust.ref({ kind: 'slice', type: rust.path('u8') }, 'a'),
-            },
-          ],
-          result: rust.result(self, boxError),
-          body: fromSqlBody,
+          path: 'allow',
+          arguments: [
+            'new_without_default',
+            'should_implement_trait',
+            'too_many_arguments',
+            'wrong_self_convention',
+          ].map((lint) => `clippy::${lint}`),
         },
-        acceptsMethod(fromSql),
+      ],
+      items: [
+        refuses ? reads.public(reading, constructor) : constructor,
+        ...fields.map(({ name: source, field, accessor, rustType }) => ({
+          kind: 'fn' as const,
+          name: accessor,
+          visibility: 'pub' as const,
+          ...(accessor === field ? {} : { doc: `The field ${JSON.stringify(source)}.` }),
+          receiver: '&self' as const,
+          parameters: [],
+          result: rust.option(rust.ref(rustType)),
+          body: [rust.return(rust.method(rust.field(rust.ident('self'), field), 'as_ref'))],
+        })),
       ],
     },
     {
-      kind: 'impl',
-      trait: toSql,
-      type: self,
-      items: [
+      kind: 'macro',
+      path: [...rustRuntime, 'composite_type'],
+      arguments: [
+        rust.ident(typeName),
+        rust.string(schema),
+        rust.string(name),
+        rust.ident(names.held),
+        rust.ident(
+          { none: 'none', equality: 'equal', order: 'ordered', text: 'ordered' }[operators],
+        ),
+        rust.ident(
+          parsingReadsSettings(printedTypeName(composite), rules) ? 'settings' : 'settled',
+        ),
         {
-          kind: 'fn',
-          name: 'to_sql',
-          receiver: '&self',
-          parameters: [
-            typeParameter,
-            {
-              pattern: rust.binding('out'),
-              type: { kind: 'reference', mutable: true, type: rust.path('bytes', 'BytesMut') },
-            },
-          ],
-          result: rust.result(rust.path('postgres_types', 'IsNull'), boxError),
-          body: toSqlBody,
+          kind: 'array',
+          items: fields.map((field) => ({
+            kind: 'tuple',
+            items: [rust.ident(field.field), fieldDeclaration(field, catalog, context)],
+          })),
         },
-        acceptsMethod(toSql),
-        toSqlChecked(),
       ],
     },
-    ...carryingItems(
-      self,
-      attributes.map((attribute) => ({
-        ...attribute,
-        name: rustFieldName(attribute.name),
-        collation: compositeFieldCollation({ schema, name }, attribute, catalog),
-      })),
-      catalog,
-      context,
-    ),
-    ...compositeElement(
-      self,
-      fields.map((field) => field.rustName),
-      attributes.some((attribute) =>
-        rustEncodedReached(attribute.typeName, catalog, attribute.typeOid),
-      ),
-    ),
   ]
 }
 
@@ -2123,7 +1887,12 @@ export function renderRustSchemaArtifacts(
         .filter((item) => item.schema === schema)
         .map((item) => ({
           source: `composite ${item.schema}.${item.name}`,
-          items: compositeItems(schema, item.name, item.attributes, catalog, context),
+          items: compositeItems(
+            catalogComposite(schema, item.name, catalog)!,
+            catalog,
+            context,
+            checkPlan.reads,
+          ),
         })),
       ...catalog.domains
         .filter((item) => item.schema === schema)
@@ -2217,12 +1986,10 @@ export function renderRustSchemaArtifacts(
         visibility: 'pub',
         items: schemaRowTypes.flatMap((item) =>
           compositeItems(
-            schema,
-            item.name,
-            item.columns,
+            catalogComposite(schema, item.name, catalog)!,
             catalog,
             innerContext,
-            `The row type of ${schema}.${item.name}.`,
+            checkPlan.reads,
           ),
         ),
       })

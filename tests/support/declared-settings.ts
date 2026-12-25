@@ -218,11 +218,14 @@ const declareGoQueries = (source: string, declared: CheckExecutionContext): stri
         `func New(db pgsid.DBTX) *Queries {\n\tconn := pgsidtest.Connection(db, ${goDeclared(declared)})`,
     )
 
-/** A Rust schema module whose public functions use the declared settings in place of a parameter. */
+/**
+ * A Rust schema module whose public functions, but a composite's constructor, use the declared settings in
+ * place of a parameter.
+ */
 const declareRust = (source: string, module: string): string =>
   source
     .replace(
-      /^( *)(pub fn \w+\()((?:&self, )?)settings: &::pgsid::Settings(?:, )?(.*\{)$/gmu,
+      /^( *)(pub fn (?!new\()\w+\()((?:&self, )?)settings: &::pgsid::Settings(?:, )?(.*\{)$/gmu,
       (_, indent: string, name: string, self: string, rest: string) =>
         `${indent}${name}${rest.startsWith(')') ? self.replace(', ', '') : self}${rest}\n${indent}    let settings = ${module}::declared_settings();\n${indent}    let _ = settings;`,
     )

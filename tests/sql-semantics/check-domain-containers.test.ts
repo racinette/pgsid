@@ -120,7 +120,7 @@ const cases: Case[] = [
     text: { p: '(-1,1)' },
     row: { p: { x: -1, y: 1 } },
     go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{X: pgsid.NullFromPtr(ptr(OuterD(-1))), Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
-    rust: 'PlannedRecordsCheckInput { p: CheckValue::Value(Pair { x: Some(OuterD(BaseD(-1))), y: Some(1) }) }.validate()',
+    rust: 'PlannedRecordsCheckInput { p: CheckValue::Value(Pair::new(&Settings::default(), Some(OuterD(BaseD(-1))), Some(1)).unwrap()) }.validate()',
   },
   {
     label: 'record with a NULL field',
@@ -128,7 +128,7 @@ const cases: Case[] = [
     text: { p: '(,1)' },
     row: { p: { x: null, y: 1 } },
     go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
-    rust: 'PlannedRecordsCheckInput { p: CheckValue::Value(Pair { x: None, y: Some(1) }) }.validate()',
+    rust: 'refused(Pair::new(&Settings::default(), None, Some(1)))',
   },
   // A slice of values holds no NULL element.
   {
@@ -218,7 +218,7 @@ const cases: Case[] = [
     text: { id: '1', odd: '1', op: '(0,1)' },
     row: { id: 1, odd: 1, op: { x: 0, y: 1 } },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Op: pgsid.KnownCheckValue(OddPair{X: pgsid.NullFromPtr(ptr(OddDom(0))), Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), op: CheckValue::Value(OddPair { x: Some(OddDom(0)), y: Some(1) }), ..Default::default() }.validate()',
+    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), op: CheckValue::Value(OddPair::new(Some(OddDom(0)), Some(1)).unwrap()), ..Default::default() }.validate()',
   },
   {
     label: 'NULL in an array of a NOT NULL keyword domain',
@@ -233,7 +233,7 @@ const cases: Case[] = [
     text: { id: '1', odd: '1', pick: '(,1)' },
     row: { id: 1, odd: 1, pick: { x: null, y: 1 } },
     go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Pick: pgsid.KnownCheckValue(Picked{Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
-    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), pick: CheckValue::Value(Picked { x: None, y: Some(1) }), ..Default::default() }.validate()',
+    rust: 'refused(Picked::new(None, Some(1)))',
   },
   {
     label: 'domain range bound',
@@ -558,8 +558,8 @@ fn show(label: &str, table: &str, result: Result<(), CheckError>) {
     }
 }
 
-// An array that is not made, whose element its domain refuses.
-fn refused<T: Element>(made: Result<PgArray<T, 1>, SqlError>) -> Result<(), CheckError> {
+// An array or a composite that is not made, whose element or field its domain refuses.
+fn refused<T>(made: Result<T, SqlError>) -> Result<(), CheckError> {
     made.map(|_| ()).map_err(|error| CheckError::Evaluation { owner: "", constraint: "", error })
 }
 

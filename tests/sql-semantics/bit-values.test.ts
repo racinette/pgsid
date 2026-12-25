@@ -97,7 +97,7 @@ CREATE TABLE held (
           loose: must(pg['varbit']!('')),
         }),
       go: 'public.Mark{Mask: some(pgsid.MustParseBit("101")), Loose: some(pgsid.MustParseVarbit(""))}',
-      rust: 'Mark { mask: Some(Bit::parse("101").unwrap()), loose: Some(Varbit::parse("").unwrap()) }',
+      rust: 'Mark::new(Some(Bit::parse("101").unwrap()), Some(Varbit::parse("").unwrap())).unwrap()',
     },
   },
   judged: [

@@ -81,7 +81,7 @@ async fn main() {
         f: Some(f.clone()),
         m: Some(m.clone()),
         fs: Some(::pgsid::PgArray::new(vec![Some(f.clone()), None, Some(Floatmultirange::new(vec![]))]).unwrap()),
-        s: Some(Spanned { f: Some(f.clone()), label: Some("x".to_owned()) }),
+        s: Some(Spanned::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(f.clone()), Some("x".to_owned())).unwrap()),
         d: Some(CalmSpans(f.clone())),
     };
     let echoed = |row: q::EchoRow| {
@@ -89,7 +89,7 @@ async fn main() {
         assert_eq!(row.ft.as_deref(), Some("{(,1],[5.5,9]}"));
         assert_eq!(row.m, Some(m.clone()));
         assert_eq!(row.fs.map(|fs| fs.to_list()), Some(vec![Some(sorted.clone()), None, Some(Floatmultirange::new(vec![]))]));
-        assert_eq!(row.s, Some(Spanned { f: Some(sorted.clone()), label: Some("x".to_owned()) }));
+        assert_eq!(row.s, Some(Spanned::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some(sorted.clone()), Some("x".to_owned())).unwrap()));
         assert_eq!(row.d, Some(sorted.clone()));
         assert_eq!(row.dt.as_deref(), Some("{(,1],[5.5,9]}"));
     };

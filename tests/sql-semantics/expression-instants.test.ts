@@ -641,14 +641,14 @@ fn main() {
         let spans = TstzMultirange::new(vec![TstzRange::new(Bound::Included(ancient), Bound::Excluded(at)).unwrap()]);
         println!("{}", periods(&PeriodsParams { spans: Some(spans) }).unwrap().unwrap().ranges().iter().map(period).collect::<Vec<_>>().join(" "));
         let visit = visited(&settings, &VisitedParams { day: Some(day), local: Some(local), at: Some(at), note: Some("noted".to_owned()) }).unwrap();
-        println!("{} {} {} {}", shown(visit.day), shown(visit.local), shown(visit.at), shown(visit.note));
+        println!("{} {} {} {}", shown(visit.day().copied()), shown(visit.local().copied()), shown(visit.at().copied()), shown(visit.note().cloned()));
         println!("{}", shown(self::lasting(&LastingParams { span: Some(lasting) }).unwrap()));
         println!("{}", shown(self::lasting(&LastingParams { span: Some(Interval::INFINITY) }).unwrap()));
         println!("{}", shown(longer(&LongerParams { span: Some(lasting) }).unwrap()));
         println!("{}", shown(brief(&settings, &BriefParams { span: Some(Brief(lasting)) }).unwrap()));
         println!("{}", lengths(&LengthsParams { spans: Some(::pgsid::PgArray::new(vec![Some(lasting), None, Some(Interval::NEG_INFINITY)]).unwrap()) }).unwrap().unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
         let stay = stayed(&settings, &StayedParams { span: Some(lasting), note: Some("noted".to_owned()) }).unwrap();
-        println!("{} {}", shown(stay.span), shown(stay.note));
+        println!("{} {}", shown(stay.span().copied()), shown(stay.note().cloned()));
         println!("{}", reread(&settings, &RereadParams { text: Some("${span},P1M".to_owned()) }).unwrap().unwrap().to_list().into_iter().map(shown).collect::<Vec<_>>().join(" "));
         assert!(brief(&settings, &BriefParams { span: Some(Brief(Interval::of(1, 0, 1))) }).is_err());
         assert_eq!(same(&SameParams { at: None }).unwrap(), None);

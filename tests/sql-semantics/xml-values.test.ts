@@ -543,7 +543,7 @@ async fn main() {
     for [option, text, want] in given {
         let settings = Settings { xml_option: option.parse().ok(), ..under("UTF8") };
         let value = Xml::content(&settings, &text).unwrap();
-        let (page, boxed) = (Leaf(value.clone()), Boxed { x: Some(value.clone()) });
+        let (page, boxed) = (Leaf(value.clone()), Boxed::new(Some(value.clone())));
         let input = DirectCheckInput {
             n: CheckValue::Omitted,
             body: CheckValue::Value(value.clone()),
@@ -583,7 +583,7 @@ async fn main() {
     for value in [
         row.body.clone().unwrap(),
         row.page.clone().unwrap().0,
-        row.r#box.clone().unwrap().x.unwrap(),
+        row.r#box.as_ref().unwrap().x().cloned().unwrap(),
         row.many.clone().unwrap().to_list()[1].clone().unwrap(),
     ] {
         if shown(&value) != "true|<a>é</a>" || !value.is_identical(&Xml::content(&under("UTF8"), "<a>é</a>").unwrap()) {
@@ -617,7 +617,7 @@ async fn main() {
     }
     let direct = |n: i32, text: &str| {
         let body = Some(content(text));
-        let (page, r#box) = (body.clone().map(Leaf), Some(Boxed { x: body.clone() }));
+        let (page, r#box) = (body.clone().map(Leaf), Some(Boxed::new(body.clone())));
         q::InsertDirectParams {
             n,
             body: body.clone(),
@@ -720,7 +720,7 @@ async fn main() {
     for (index, (params, want)) in [
         (q::InsertHeldParams { body: Some(parts.clone()), ..none.clone() }, local("body")),
         (q::InsertHeldParams { page: Some(Page(parts.clone())), ..none.clone() }, local("page")),
-        (q::InsertHeldParams { r#box: Some(Boxed { x: Some(parts.clone()) }), ..none.clone() }, server()),
+        (q::InsertHeldParams { r#box: Some(Boxed::new(Some(parts.clone()))), ..none.clone() }, server()),
         (q::InsertHeldParams { body: Some(library.clone()), ..none.clone() }, taken("server 2200M").to_owned()),
         (q::InsertHeldParams { page: Some(Page(library.clone())), ..none.clone() }, taken("server 2200M").to_owned()),
         (q::InsertHeldParams { page: Some(Page(marked.clone())), ..none.clone() }, takes_mark("server 2200M").to_owned()),
@@ -732,7 +732,7 @@ async fn main() {
             q::InsertHeldParams {
                 body: Some(whole.clone()),
                 page: Some(Page(whole.clone())),
-                r#box: Some(Boxed { x: Some(whole.clone()) }),
+                r#box: Some(Boxed::new(Some(whole.clone()))),
                 many: Some(::pgsid::PgArray::new(vec![None, Some(whole.clone())]).unwrap()),
                 ..none.clone()
             },

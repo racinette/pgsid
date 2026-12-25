@@ -1,13 +1,16 @@
-//! What a container does with its elements, by their type: an array reads, prints and compares each
-//! element through these.
+//! What a container does with the values in it, by their type: an array reads, prints and compares each
+//! element through these, a range each bound and a composite each field.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use postgres_types::{Kind, Type};
 
+use super::array::BoxError;
 use super::check::{refusal, CheckEvaluation, CheckFailure};
+use super::composite::FieldType;
 use super::evaluator::{checkruntime as runtime, pg_catalog as operations};
+use super::held::checked_text;
 use super::server_encoding::CarriesSettings;
 use super::settings::XmlOption;
 use super::{setting_arguments, text_arguments, text_values, unanswered, unwrap, wrap};
@@ -16,7 +19,7 @@ use super::{
     Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Oidvector, Path, PgLsn, PgSnapshot, Point, Polygon,
     Refcursor, Regclass, Regcollation, Regconfig, Regdictionary, Regnamespace, Regoper, Regoperator, Regproc, Regprocedure,
     Regrole, Regtype, Settings, SqlError, Tid, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, TxidSnapshot, Uuid,
-    Varbit, Xid, Xid8, Xml,
+    ServerEncoding, Varbit, Xid, Xid8, Xml,
 };
 
 /// The text types, whose values are all strings.
@@ -104,6 +107,34 @@ pub trait Element: Sized {
     /// Gives a value of text a shorter string, as a name the server cuts has.
     #[doc(hidden)]
     fn cut(&mut self, _: String) {}
+    /// Makes of a value what the server makes of one it reads for a field of a composite: text its encoding
+    /// holds, a name cut, and the value under the field's type modifier.
+    #[doc(hidden)]
+    #[track_caller]
+    fn hold(&mut self, field: &FieldType, settings: &Settings) -> Result<(), SqlError> {
+        let kind = field.collated().map_or(TextKind::Text, |(kind, _)| *kind);
+        if Self::own_text().is_some() {
+            checked_text(kind.name(), settings, kind, self)?;
+        }
+        if field.modifier() < 0 {
+            return Ok(());
+        }
+        self.modify(kind, field.modifier(), settings)
+    }
+    /// Applies a type modifier, as the server does to a parameter of a type that has one.
+    #[doc(hidden)]
+    #[track_caller]
+    fn modify(&mut self, _: TextKind, _: i32, _: &Settings) -> Result<(), SqlError> {
+        Ok(())
+    }
+    /// Gives an array of text the collation of the field that holds it.
+    #[doc(hidden)]
+    fn under_collation(&mut self, _: &Collation) {}
+    /// An error where the type on the server holds a composite of other fields than the generated type's.
+    #[doc(hidden)]
+    fn readable(_: &Type) -> Result<(), BoxError> {
+        Ok(())
+    }
 }
 /// An element type whose arrays are made without settings: each but text.
 pub trait PlainElement: Element {}
@@ -228,14 +259,47 @@ macro_rules! carrying {
     };
 }
 printed! {
-    i16 i32 i64 Oid Xid Cid Xid8 Date Time Timetz Timestamp Timestamptz Uuid Inet Cidr Macaddr Macaddr8 Bit Varbit Money Char
-    PgLsn Tid Int2vector Oidvector
+    i16 i32 i64 Oid Xid Cid Xid8 Date Uuid Inet Cidr Macaddr Macaddr8 Money Char PgLsn Tid Int2vector
+    Oidvector
 }
 identical! {
-    Numeric Interval Point Line Lseg Path Polygon Circle PgSnapshot TxidSnapshot Refcursor Regproc Regprocedure Regoper
+    Point Line Lseg Path Polygon Circle PgSnapshot TxidSnapshot Refcursor Regproc Regprocedure Regoper
     Regoperator Regclass Regtype Regconfig Regdictionary Regnamespace Regrole Regcollation
 }
 carrying! { Tsquery Xml Jsonpath Aclitem }
+// Types a type modifier rounds, pads or refuses a value of.
+macro_rules! modified {
+    ($($type:ty: $same:path, $kind:ident $wrap:ident $coerce:ident($($argument:expr)?);)*) => {
+        elements! {
+            $($type {
+                fn element_text(&self) -> String {
+                    self.to_string()
+                }
+                fn is_identical_element(&self, other: &Self) -> bool {
+                    $same(self, other)
+                }
+                fn modify(&mut self, _: TextKind, modifier: i32, _: &Settings) -> Result<(), SqlError> {
+                    match operations::$coerce(wrap::$wrap(self), runtime::Int4Value::Value(modifier) $(, $argument)?) {
+                        runtime::$kind::Value(payload) => *self = unwrap::$wrap(payload),
+                        runtime::$kind::Error(error) => return Err(refusal(error)),
+                        _ => unanswered(stringify!($wrap), "What the type modifier makes of the value is not known.", &[], None),
+                    }
+                    Ok(())
+                }
+            })*
+        }
+    };
+}
+modified! {
+    Numeric: Numeric::is_identical, NumericValue numeric sql__pg_catalog__numeric__879l();
+    Bit: PartialEq::eq, BitValue bit sql__pg_catalog__bit__eqck(runtime::BoolValue::Value(false));
+    Varbit: PartialEq::eq, BitValue varbit sql__pg_catalog__varbit__7ap7(runtime::BoolValue::Value(false));
+    Time: PartialEq::eq, TimeValue time sql__pg_catalog__time__bg2r();
+    Timetz: PartialEq::eq, TimetzValue timetz sql__pg_catalog__timetz__7slr();
+    Timestamp: PartialEq::eq, TimestampValue timestamp sql__pg_catalog__timestamp__akly();
+    Timestamptz: PartialEq::eq, TimestamptzValue timestamptz sql__pg_catalog__timestamptz__uwsx();
+    Interval: Interval::is_identical, IntervalValue interval sql__pg_catalog__interval__drcl();
+}
 
 elements! {
     bool {
@@ -327,6 +391,31 @@ impl Element for String {
     }
     fn cut(&mut self, string: String) {
         *self = string;
+    }
+    // The server counts characters of its encoding, which under SQL_ASCII are bytes. Those a modifier cuts are
+    // spaces, so what is left of the bytes is the text of them.
+    fn modify(&mut self, kind: TextKind, modifier: i32, settings: &Settings) -> Result<(), SqlError> {
+        let (name, coerce): (_, fn(_, _, _) -> _) = match kind {
+            TextKind::Varchar => ("varchar", operations::sql__pg_catalog__varchar__2rhn),
+            TextKind::Bpchar => ("bpchar", operations::sql__pg_catalog__bpchar__2uas),
+            TextKind::Text | TextKind::Name => return Ok(()),
+        };
+        let bytes = !self.is_ascii()
+            && match settings.server_encoding {
+                None => unanswered(name, "The server's encoding is not known.", &["serverEncoding"], None),
+                Some(encoding) => encoding == ServerEncoding::SqlAscii,
+            };
+        let given = if bytes { self.bytes().map(char::from).collect() } else { std::mem::take(self) };
+        match coerce(wrap::text(&given), runtime::Int4Value::Value(modifier), runtime::BoolValue::Value(false)) {
+            runtime::TextValue::Value(made) if bytes => {
+                let made = made.chars().map(|byte| byte as u8).collect();
+                *self = String::from_utf8(made).expect("spaces alone are cut or added");
+            }
+            runtime::TextValue::Value(made) => *self = made,
+            runtime::TextValue::Error(error) => return Err(refusal(error)),
+            _ => unanswered(name, "What the type modifier makes of the value is not known.", &[], None),
+        }
+        Ok(())
     }
 }
 impl TextElement for String {
@@ -555,6 +644,14 @@ pub trait Declared: Sized {
     fn text() -> Option<(TextKind, Collation)> {
         None
     }
+    /// The type modifier of a domain's base type, and which text type that is or is an array of.
+    fn modifier() -> Option<(TextKind, i32)> {
+        None
+    }
+    /// The array of text a domain is over.
+    fn texts(&mut self) -> Option<&mut Self::Base> {
+        None
+    }
 }
 impl<D: Declared> Element for D {
     const DELIMITER: char = D::Base::DELIMITER;
@@ -576,6 +673,23 @@ impl<D: Declared> Element for D {
     }
     fn cut(&mut self, string: String) {
         self.cut_declared(string);
+    }
+    fn hold(&mut self, field: &FieldType, settings: &Settings) -> Result<(), SqlError> {
+        if let Some(array) = self.texts() {
+            return array.hold(field, settings);
+        }
+        match D::text() {
+            Some((kind, _)) => checked_text(kind.name(), settings, kind, self),
+            None => Ok(()),
+        }
+    }
+    fn under_collation(&mut self, collation: &Collation) {
+        if let Some(array) = self.texts() {
+            array.under_collation(collation);
+        }
+    }
+    fn readable(ty: &Type) -> Result<(), BoxError> {
+        D::Base::readable(super::domain_base(ty))
     }
 }
 impl<D: Declared<Base: PlainElement>> PlainElement for D {}
@@ -609,7 +723,14 @@ impl<D: Declared<Base: ParsedElement>> ParsedElement for D {
         value.refused(settings).map_or(Ok(value), Err)
     }
     fn parse_beneath(settings: &Settings, text: &str, domain: &'static str) -> Result<Self, SqlError> {
-        D::from_base(settings, D::Base::parse_beneath(settings, text, domain)?, domain)
+        let mut base = D::Base::parse_beneath(settings, text, domain)?;
+        if let Some((kind, modifier)) = D::modifier() {
+            base.modify(kind, modifier, settings)?;
+        }
+        if let Some((TextKind::Name, _)) = D::text() {
+            checked_text(TextKind::Name.name(), settings, TextKind::Name, &mut base)?;
+        }
+        D::from_base(settings, base, domain)
     }
 }
 
@@ -674,19 +795,7 @@ pub(crate) fn part(text: String, special: &[char]) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\"\""))
 }
 
-/// PostgreSQL's text of a composite, over the texts of its fields.
-#[doc(hidden)]
-pub fn composite_text(fields: &[Option<String>]) -> String {
-    let fields: Vec<String> = fields.iter().map(|field| field.clone().map_or_else(String::new, |text| part(text, &[]))).collect();
-    format!("({})", fields.join(","))
-}
-/// A field of a composite as [`composite_text`] takes it.
-#[doc(hidden)]
-pub fn field_text<T: Element>(field: &Option<T>) -> Option<String> {
-    field.as_ref().map(Element::element_text)
-}
-#[doc(hidden)]
-pub fn identical_fields<T: Element>(left: &Option<T>, right: &Option<T>) -> bool {
+pub(crate) fn identical_fields<T: Element>(left: &Option<T>, right: &Option<T>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => left.is_identical_element(right),
         _ => left.is_none() && right.is_none(),

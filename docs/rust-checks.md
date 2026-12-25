@@ -31,22 +31,22 @@ not known to be UTF8, leaves those checks undecided.
 
 ## Containers
 
-Arrays, ranges, multiranges and composite values are read part by part, as
-the server's input reads them: every element, bound or field goes through its
-own type's input, a part of a domain type through the domain's NOT NULL and
-CHECK constraints too, base domains first, and the evaluator's own
-constructors then build the value, so a range is ordered and made canonical
-and a multirange sorted and merged as the server would. The parts are read in
-order: the first part the server would refuse fails the whole value with its
-error, a part a domain's NOT NULL or CHECK refuses failing as that domain's
-constraint, as the server reports it, and a part whose reading is undecided
-leaves the whole value undecided,
-since it may be the part refused. An array has the dimension counts its
-column declares, and is read with its own lower bounds. A column's type modifier applies to each element through
-the coercion an assignment uses, which refuses a value too long where an
-explicit cast would cut it. A part of a domain type is read through its base
-type under the modifier the bottom domain of its chain declares, before the
-domain's constraints.
+Arrays, ranges, multiranges and composite values are read part by part, as the
+server's input reads them: every element, bound or field goes through its own
+type's input, a part of a domain type through the domain's NOT NULL and CHECK
+constraints too, base domains first, and the evaluator's own constructors then
+build the value, so a range is ordered and made canonical and a multirange
+sorted and merged as the server would. The parts are read in order: the first
+part the server would refuse fails the whole value with its error, a part a
+domain's NOT NULL or CHECK refuses failing as that domain's constraint, as the
+server reports it, and a part whose reading is undecided leaves the whole value
+undecided, since it may be the part refused. An array has the dimension counts
+its column declares, and is read with its own lower bounds. A column's type
+modifier applies to each element through the coercion an assignment uses, which
+refuses a value too long where an explicit cast would cut it. A composite holds
+its fields under their modifiers already. A part of a domain type is read
+through its base type under the modifier the bottom domain of its chain
+declares, before the domain's constraints.
 
 ## Results
 

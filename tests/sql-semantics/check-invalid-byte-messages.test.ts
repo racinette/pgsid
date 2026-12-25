@@ -322,17 +322,22 @@ fn main() {
         if let Err(error) = &list {
             println!("{name}\\tts\\t{} {}", error.code(), error.message());
         }
-        let refused = list.is_err();
+        // Nor does a composite.
+        let pair = Pair::new(&settings, Some(1), Some(text.clone()));
+        if let Err(error) = &pair {
+            println!("{name}\\tp\\t{} {}", error.code(), error.message());
+        }
+        let refused = [(list.is_err(), "ts_check"), (pair.is_err(), "p_check")];
         let row = Refused {
             t: Some(text.clone()),
             n: Some(text.clone()),
             r: Some(Refcursor::new(text.clone())),
             ts: list.ok(),
-            p: Some(Pair { n: Some(1), t: Some(text.clone()) }),
+            p: pair.ok(),
             j: None,
         };
         for evaluation in RefusedCheckInput::from(&row).evaluate() {
-            if refused && evaluation.constraint == "ts_check" {
+            if refused.contains(&(true, evaluation.constraint)) {
                 continue;
             }
             let result = match &evaluation.result {

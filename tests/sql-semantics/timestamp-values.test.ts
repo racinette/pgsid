@@ -367,7 +367,7 @@ async fn main() {
         spans: Some(TstzMultirange::new(vec![span])),
         plan: Some(TsRange::new(Bound::Excluded(local), Bound::Unbounded).unwrap()),
         first: Some(Modern(seen)),
-        visit: Some(Visit { seen: Some(seen), planned: Some(Timestamp::new(2026, 12, 20, 9, 30, 0, 1).unwrap()) }),
+        visit: Some(Visit::new(Some(seen), Some(Timestamp::new(2026, 12, 20, 9, 30, 0, 1).unwrap()))),
         ..stay(501, seen)
     };
     for row in [full, stay(502, Timestamptz::NEG_INFINITY)] {

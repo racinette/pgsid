@@ -5,11 +5,8 @@ import { generatedHeaderLine } from '../../generated-header.js'
 import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
 import type { DescribedType } from '../../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
-import {
-  columnCollation,
-  compositeFieldCollation,
-  type ColumnCollation,
-} from '../../shared/column-collations.js'
+import { catalogComposite } from '../../shared/catalog-composites.js'
+import type { ColumnCollation } from '../../shared/column-collations.js'
 import { printedTypeName, rangeSupport, type RangeOrders } from '../../shared/range-support.js'
 import { splitQualifiedName } from '../../../catalog/qualified-name.js'
 
@@ -456,74 +453,6 @@ const arrayLeaf = (type: string, catalog: CatalogSnapshot | undefined): string =
   return base.endsWith('[]') ? arrayLeaf(base.slice(0, -2), catalog) : typescriptBuiltinName(base)
 }
 
-export interface TypescriptComposite {
-  readonly schema: string
-  readonly name: string
-  // Whether it is the row type of a relation.
-  readonly row: boolean
-  readonly fields: readonly {
-    readonly name: string
-    readonly type: string
-    // The type modifier the server applies reading the field, or -1.
-    readonly typeMod: number
-    readonly collation: ColumnCollation | null
-  }[]
-}
-
-// The composite types of the project and the row types of its relations, by the catalog they are of, since a
-// query's types are looked up one by one.
-const compositesOf = new WeakMap<CatalogSnapshot, ReadonlyMap<string, TypescriptComposite>>()
-
-/** The composite types of the project and its relations' row types, whose fields are in attribute order. */
-export function typescriptComposites(
-  catalog: CatalogSnapshot,
-): ReadonlyMap<string, TypescriptComposite> {
-  const found = compositesOf.get(catalog)
-  if (found) return found
-  const composites = [
-    ...catalog.compositeTypes.map((item) => {
-      const definition = catalog.compositeTypeGraph?.definitions.find(
-        (type) => type.schema === item.schema && type.name === item.name,
-      )
-      return {
-        schema: item.schema,
-        name: item.name,
-        row: false,
-        fields: item.attributes.map((field) => ({
-          name: field.name,
-          type: field.typeName,
-          typeMod: definition?.fields.find(({ name }) => name === field.name)?.typeMod ?? -1,
-          collation: compositeFieldCollation(item, field, catalog),
-        })),
-      }
-    }),
-    ...[...catalog.tables, ...catalog.views, ...catalog.materializedViews].map((item) => ({
-      schema: item.schema,
-      name: item.name,
-      row: true,
-      fields: item.columns.map((column) => ({
-        name: column.name,
-        type: column.typeName,
-        typeMod: column.typeMod ?? -1,
-        collation: columnCollation(column, catalog),
-      })),
-    })),
-  ]
-  const named = new Map(composites.map((item) => [printedTypeName(item), item]))
-  compositesOf.set(catalog, named)
-  return named
-}
-
-/** The composite type or the relation's row type of a name, as the snapshot prints it. */
-export const typescriptComposite = (
-  schema: string | undefined,
-  name: string,
-  catalog: CatalogSnapshot | undefined,
-): TypescriptComposite | undefined =>
-  catalog && schema !== undefined
-    ? typescriptComposites(catalog).get(printedTypeName({ schema, name }))
-    : undefined
-
 // The wire value follows the type the server reports, which for a domain is its base type and for
 // an enum is its label.
 export function typescriptCodec(
@@ -565,7 +494,7 @@ export function typescriptCodec(
       unchecked: range.unchecked !== null,
       collation: range.collation,
     }
-  const composite = typescriptComposite(schema, plain, catalog)
+  const composite = catalogComposite(schema, plain, catalog)
   const identity = composite && `${composite.schema}.${composite.name}`
   if (identity && !seen.has(identity)) {
     const inner = new Set([...seen, identity])

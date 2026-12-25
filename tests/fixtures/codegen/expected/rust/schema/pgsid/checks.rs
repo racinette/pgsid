@@ -794,6 +794,28 @@ pub fn array<A: ::pgsid::array::AnyArray>(
     parts_read(&parts, || read)
 }
 
+/// A composite, each of its `fields` read as the field type's input reads it, and `made` applied to the
+/// whole. The composite keeps its form as an array does.
+pub fn composite<C: ::pgsid::Composite>(
+    settings: &::pgsid::Settings,
+    value: &C,
+    name: &'static str,
+    kept: bool,
+    type_name: &str,
+    fields: impl FnOnce() -> Vec<Result<ArrayElement, Fault>>,
+    made: impl FnOnce(CompositeValue) -> CompositeValue,
+) -> Result<CompositeValue, Fault> {
+    let mut parts = parts();
+    let read = ::pgsid::Composite::held(value).form((module_path!(), name), Some(settings), || {
+        let mut composite = make_composite_fields(type_name);
+        for field in fields() {
+            composite = append_composite_field(composite, part(&mut parts, field));
+        }
+        (made(composite), kept && parts.fault.is_none())
+    });
+    parts_read(&parts, || read)
+}
+
 const NOT_NULL_VIOLATION: u32 = 3505682;
 
 /// A part of a domain type, read through the domain's input. The server plans the domain's CHECKs
@@ -852,10 +874,7 @@ fn part_2(settings: &::pgsid::Settings, value: ::core::option::Option<&super::su
 }
 
 fn part_1(settings: &::pgsid::Settings, value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
-    let mut parts = parts();
-    let mut composite = make_composite_fields("billing.event_metadata");
-    composite = append_composite_field(composite, part(&mut parts, part_2(settings, value.event.as_ref())));
-    parts_read(&parts, || composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
+    composite(settings, value, "part_1", false, "billing.event_metadata", || vec![part_2(settings, super::super::billing::EventMetadata::event(value))], |composite| composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
         nodes: vec![CompositeTypeNode {
             type_name: "billing.event_metadata".to_owned(),
             kind: 44,
@@ -918,11 +937,7 @@ fn part_9(_settings: &::pgsid::Settings, value: ::core::option::Option<&::pgsid:
 }
 
 fn part_7(settings: &::pgsid::Settings, value: &super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
-    let mut parts = parts();
-    let mut composite = make_composite_fields("public.event_metadata");
-    composite = append_composite_field(composite, part(&mut parts, part_8(settings, value.source.as_ref())));
-    composite = append_composite_field(composite, part(&mut parts, part_9(settings, value.confidence.as_ref())));
-    parts_read(&parts, || composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
+    composite(settings, value, "part_7", true, "public.event_metadata", || vec![part_8(settings, super::super::public::EventMetadata::source(value)), part_9(settings, super::super::public::EventMetadata::confidence(value))], |composite| composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
         nodes: vec![CompositeTypeNode {
             type_name: "public.event_metadata".to_owned(),
             kind: 44,

@@ -256,18 +256,19 @@ async fn main() {
         let row = client.query_one("SELECT $1::money, $1::money::numeric::text, cash_send($1)", &[&value]).await.unwrap();
         assert_eq!((row.get::<_, Money>(0), row.get::<_, &str>(1), row.get::<_, &[u8]>(2)), (value, decimal, &units.to_be_bytes()[..]));
     }
+    let known = pgsid::Client::connect(&client, Default::default()).await.unwrap();
     let (least, most) = (Money::new(i64::MIN), Money::new(i64::MAX));
     let mut full = bare(501);
     full.amount = Some(most);
     full.floor_amount = Some(least);
     full.amounts = Some(::pgsid::PgArray::new(vec![Some(least), None, Some(most)]).unwrap());
-    full.price = Some(Priced { label: Some("two".to_owned()), price: Some(least) });
+    full.price = Some(Priced::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, Some("two".to_owned()), Some(least)).unwrap());
     full.cost = Some(Cost(most));
     full.described = Some(least);
     for row in [full, bare(502)] {
         assert_eq!(insert(&client, &row).await, "stored");
         let back = client.query_one(&format!("SELECT {COLUMNS} FROM held WHERE n = $1"), &[&row.n]).await.unwrap();
-        assert_eq!(Held::from_row(&back).unwrap(), row);
+        assert_eq!(Held::from_row(&known, &back).unwrap(), row);
     }
     let settings = pgsid::Settings::default();
     for (index, (amount, floor_amount, cost, described, expected)) in [${judged

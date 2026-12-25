@@ -210,6 +210,15 @@ func TestHeld(t *testing.T) {
 }
 `
 
+// The arrays read with one of another type's value in place of the one read.
+const listsWith = (changed: string, value: string): string =>
+  `Lists::new(${held
+    .map(([type]) =>
+      type === changed
+        ? `Some(::pgsid::PgArray::new(vec![Some(${value})]).unwrap())`
+        : `lists.a_${nameOf(type)}().cloned()`,
+    )
+    .join(', ')})`
 const rustMain = `mod db;
 
 use db::public::*;
@@ -251,9 +260,9 @@ async fn main() {
         assert!(evaluations.len() >= 4);
     }
     let one = read[0].one.as_ref().unwrap();
-    assert_eq!(one.a_regclass.as_ref().unwrap().oid(), Some(Oid::new(1259)));
-    assert!(one.a_regclass.as_ref().unwrap().name().is_none());
-    assert_eq!(one.a_pg_lsn.unwrap().to_string(), "16/B374D848");
+    assert_eq!(one.a_regclass().unwrap().oid(), Some(Oid::new(1259)));
+    assert!(one.a_regclass().unwrap().name().is_none());
+    assert_eq!(one.a_pg_lsn().unwrap().to_string(), "16/B374D848");
 
     // A value the binary format does not carry is sent as text alone or in a domain, and fails inside a
     // record's arrays before anything is sent.
@@ -265,8 +274,8 @@ async fn main() {
     assert!(kept);
     let lists = read[1].lists.clone().unwrap();
     for (name, lists) in [
-        ("regclass", Lists { a_regclass: Some(::pgsid::PgArray::new(vec![Some(Regclass::from_name("pg_class"))]).unwrap()), ..lists.clone() }),
-        ("int2vector", Lists { a_int2vector: Some(::pgsid::PgArray::new(vec![Some(Int2vector::new(vec![]))]).unwrap()), ..lists.clone() }),
+        ("regclass", ${listsWith('regclass', 'Regclass::from_name("pg_class")')}),
+        ("int2vector", ${listsWith('int2vector', 'Int2vector::new(vec![])')}),
     ] {
         let error = insert(&client, 52, &Held { lists: Some(lists), ..read[2].clone() }).await.unwrap_err();
         let error = format!("{error:?}");

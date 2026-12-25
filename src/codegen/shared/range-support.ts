@@ -31,7 +31,7 @@ export interface RangeSupport {
 
 /** What a target orders beside the types every target does. */
 export interface RangeOrders {
-  // To be removed, and composites ordered for every target, once Rust and Go compare their composites.
+  // To be removed, and composites ordered for every target, once Go compares its composites.
   readonly composites?: boolean
 }
 

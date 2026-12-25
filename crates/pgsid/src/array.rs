@@ -11,6 +11,7 @@ use postgres_protocol::types as protocol;
 use postgres_types::{to_sql_checked, FromSql, IsNull, Kind, ToSql, Type};
 
 use super::check::refusal;
+use super::composite::FieldType;
 use super::element::{
     kind_of, Compared, Element, EqualElement, OrderedElement, ParsedElement, PlainElement, TextElement, TextKind,
 };
@@ -235,6 +236,17 @@ impl<T: Element> Held<T> {
             }
             parts
         })
+    }
+
+    // Changes each element that is not NULL, after which the array is no longer the one the server sent.
+    #[track_caller]
+    fn change(&mut self, mut change: impl FnMut(&mut T) -> Result<(), SqlError>) -> Result<(), SqlError> {
+        self.parts();
+        let parts = self.parts.get_mut().expect("the parts are made");
+        parts.elements.iter_mut().flatten().try_for_each(&mut change)?;
+        self.received = None;
+        self.form = Form::new();
+        Ok(())
     }
 
     /// Each dimension's lower bound and length.
@@ -928,6 +940,7 @@ impl<T: Element, const D: usize> CarriesSettings for PgArray<T, D> {
 impl<'a, T: Element + for<'x> FromSql<'x>, const D: usize> FromSql<'a> for PgArray<T, D> {
     fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, BoxError> {
         let element = element(ty).ok_or("not an array type")?;
+        T::readable(element)?;
         let count = dimension_count(raw)?;
         if count != 0 && count != D {
             return Err(Box::new(DimensionError { found: count, declared: Self::DECLARED }));
@@ -971,6 +984,34 @@ impl<T: Element, const D: usize> Element for PgArray<T, D> {
     }
     fn carry(&mut self, settings: &Settings) {
         self.carry_settings(settings);
+    }
+    fn hold(&mut self, field: &FieldType, settings: &Settings) -> Result<(), SqlError> {
+        let kind = field.collated().map_or(TextKind::Text, |(kind, _)| *kind);
+        if let (Some(text), Some((_, collation))) = (&mut self.held.text, field.collated()) {
+            let other = std::mem::replace(&mut text.kind, kind) != kind;
+            self.under_collation(&collation.within(settings));
+            if other && kind == TextKind::Name {
+                self.held.change(|item| checked_text(kind.name(), settings, kind, item))?;
+            }
+        }
+        if field.modifier() < 0 {
+            return Ok(());
+        }
+        self.modify(kind, field.modifier(), settings)
+    }
+    fn modify(&mut self, kind: TextKind, modifier: i32, settings: &Settings) -> Result<(), SqlError> {
+        self.held.change(|item| item.modify(kind, modifier, settings))
+    }
+    fn under_collation(&mut self, collation: &Collation) {
+        if let Some(text) = &mut self.held.text {
+            let own = text.collation.as_ref().is_some_and(|own| own.name == collation.name && own.is_default == collation.is_default);
+            if !own {
+                text.collation = Some(collation.clone());
+            }
+        }
+    }
+    fn readable(ty: &Type) -> Result<(), BoxError> {
+        element(ty).map_or(Ok(()), T::readable)
     }
 }
 impl<T: Element, const D: usize> PlainElement for PgArray<T, D> {}

@@ -756,6 +756,7 @@ macro_rules! containers {
         impl<'a, B: Element + for<'x> FromSql<'x>, M: RangeType<Bound = B>> FromSql<'a> for $range<B, M> {
             fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, BoxError> {
                 let item = subtype(ty, M::RANGE).ok_or("not the range type")?;
+                B::readable(item)?;
                 let received = Received { item: item.clone(), bytes: raw.to_vec(), read: |ty, raw| B::from_sql_nullable(ty, raw) };
                 Ok(Self::of(HeldRange::received(M::RANGE, M::text(), received)))
             }
@@ -784,6 +785,12 @@ macro_rules! containers {
             }
             fn carry(&mut self, settings: &Settings) {
                 self.carry_settings(settings);
+            }
+            fn readable(ty: &Type) -> Result<(), BoxError> {
+                match ty.kind() {
+                    Kind::Range(subtype) | Kind::Multirange(subtype) => B::readable(subtype),
+                    _ => Ok(()),
+                }
             }
         }
         impl<B: ParsedElement, M: $of<Bound = B>> ParsedElement for $range<B, M> {
@@ -867,6 +874,7 @@ macro_rules! containers {
         impl<'a, B: Element + for<'x> FromSql<'x>, M: RangeType<Bound = B>> FromSql<'a> for $multirange<B, M> {
             fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, BoxError> {
                 let item = subtype(ty, M::MULTIRANGE).ok_or("not the multirange type")?;
+                B::readable(item)?;
                 let received = Received {
                     item: item.clone(),
                     bytes: raw.to_vec(),
@@ -903,6 +911,12 @@ macro_rules! containers {
             }
             fn carry(&mut self, settings: &Settings) {
                 self.carry_settings(settings);
+            }
+            fn readable(ty: &Type) -> Result<(), BoxError> {
+                match ty.kind() {
+                    Kind::Range(subtype) | Kind::Multirange(subtype) => B::readable(subtype),
+                    _ => Ok(()),
+                }
             }
         }
         impl<B: ParsedElement, M: $of<Bound = B>> ParsedElement for $multirange<B, M> {

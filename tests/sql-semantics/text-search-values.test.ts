@@ -529,7 +529,7 @@ async fn main() {
     let vectors = [
         row.words.clone().unwrap(),
         row.doc.clone().unwrap().0,
-        both.v.clone().unwrap(),
+        both.v().cloned().unwrap(),
         row.many.clone().unwrap().to_list()[1].clone().unwrap(),
     ];
     for value in &vectors {
@@ -538,7 +538,7 @@ async fn main() {
             failures.push(format!("a vector reads as {got:?}"));
         }
     }
-    for value in [row.search.clone().unwrap(), both.q.clone().unwrap(), row.queries.clone().unwrap().to_list()[0].clone().unwrap()] {
+    for value in [row.search.clone().unwrap(), both.q().cloned().unwrap(), row.queries.clone().unwrap().to_list()[0].clone().unwrap()] {
         let got = (value.to_string(), answered(|| tree_of(&value)));
         if got != ("'é' & 'b'".to_owned(), query.clone()) {
             failures.push(format!("a query reads as {got:?}"));
@@ -554,7 +554,7 @@ async fn main() {
                 words: row.words.clone(),
                 search: row.search.clone(),
                 doc: row.doc.clone(),
-                both_of: Some(Searchable { v: both.v.clone(), q: both.q.clone() }),
+                both_of: Some(Searchable::new(both.v().cloned(), both.q().cloned())),
                 many: row.many.clone(),
                 queries: row.queries.clone(),
                 ..none.clone()

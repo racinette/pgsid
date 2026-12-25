@@ -1058,6 +1058,28 @@ pub fn array<A: ::pgsid::array::AnyArray>(
     parts_read(&parts, || read)
 }
 
+/// A composite, each of its `fields` read as the field type's input reads it, and `made` applied to the
+/// whole. The composite keeps its form as an array does.
+pub fn composite<C: ::pgsid::Composite>(
+    settings: &::pgsid::Settings,
+    value: &C,
+    name: &'static str,
+    kept: bool,
+    type_name: &str,
+    fields: impl FnOnce() -> Vec<Result<ArrayElement, Fault>>,
+    made: impl FnOnce(CompositeValue) -> CompositeValue,
+) -> Result<CompositeValue, Fault> {
+    let mut parts = parts();
+    let read = ::pgsid::Composite::held(value).form((module_path!(), name), Some(settings), || {
+        let mut composite = make_composite_fields(type_name);
+        for field in fields() {
+            composite = append_composite_field(composite, part(&mut parts, field));
+        }
+        (made(composite), kept && parts.fault.is_none())
+    });
+    parts_read(&parts, || read)
+}
+
 /// A range's bounds go through the subtype's input, then the evaluator's range constructor orders
 /// and canonicalizes them as range input does. The range keeps its form as an array does.
 pub fn range<R: ::pgsid::range::AnyRange>(

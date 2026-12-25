@@ -157,7 +157,9 @@ async fn main() {
         }
     }
     let day = |year, month, date| Date::new(year, month, date).unwrap();
-    let pair = |n: i32, label: &str, p: i32| Pair { n: Some(n), label: Some(label.to_owned()), p: Some(Positive(p)) };
+    let utf8 = &::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() };
+    let made = |n: i32, label: &str, p: i32| Pair::new(utf8, Some(n), Some(label.to_owned()), Some(Positive(p)));
+    let pair = |n: i32, label: &str, p: i32| made(n, label, p).unwrap();
     let full = |id: i32| Boxes {
         id,
         nums: Some(PgArray::new(vec![Some(1), None]).unwrap()),
@@ -185,10 +187,9 @@ async fn main() {
         ("early days", Boxes { days: Some(DateRange::new(Bound::Excluded(day(1999, 12, 31)), Bound::Unbounded).unwrap()), ..full(9) }),
         ("canonical lower bound", Boxes { days: Some(DateRange::new(Bound::Excluded(day(2000, 1, 1)), Bound::Unbounded).unwrap()), ..full(10) }),
         ("empty multirange", Boxes { many: Some(Int4Multirange::new(vec![Int4Range::EMPTY])), ..full(11) }),
-        ("label beyond its length in a record", Boxes { couple: Some(pair(1, "abcd", 1)), ..full(12) }),
         ("domain field outside its CHECK", Boxes { couple: Some(pair(1, "a", 0)), ..full(13) }),
         ("non-positive record", Boxes { couple: Some(pair(0, "a", 1)), ..full(14) }),
-        ("NULL record field", Boxes { couple: Some(Pair { n: None, label: None, p: None }), ..full(15) }),
+        ("NULL record field", Boxes { couple: Some(Pair::new(utf8, None, None, None).unwrap()), ..full(15) }),
         ("many records", Boxes { couples: Some(PgArray::new(vec![None, None, None]).unwrap()), ..full(16) }),
         ("domain field in an array of records", Boxes { couples: Some(PgArray::new(vec![Some(pair(1, "a", -1))]).unwrap()), ..full(17) }),
         ("sad first", Boxes { moods: Some(PgArray::new(vec![Some(Mood::Sad), Some(Mood::Ok)]).unwrap()), ..full(18) }),
@@ -197,10 +198,11 @@ async fn main() {
         ("element padded to its length", Boxes { labels: Some(PgArray::varchar(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, vec![Some("ab  ".to_owned())]).unwrap()), ..full(21) }),
         ("empty range of a declared type", Boxes { ratios: Some(Floatrange::new(Bound::Included(1.5), Bound::Excluded(1.5)).unwrap()), ..full(22) }),
     ];
-    // A range whose bounds are reversed is refused as it is made, as the server refuses its text.
+    // A range whose bounds are reversed, and a label beyond its length in a record, is refused as it is made, as the server refuses its text.
     let refusals = [
         ("SELECT '[5,1]'::int4range", Int4Range::new(Bound::Included(5), Bound::Included(1)).err()),
         ("SELECT '[2,1]'::floatrange", Floatrange::new(Bound::Included(2.0), Bound::Included(1.0)).err()),
+        ("SELECT '(1,abcd,1)'::pair", made(1, "abcd", 1).err()),
     ];
     for (sql, refused) in refusals {
         let server = client.simple_query(sql).await.unwrap_err();
