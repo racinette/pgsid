@@ -385,7 +385,7 @@ export function checkRustEnum(row: object, name: string, clientUtf8: boolean, _s
         return _checkRust.enumNull();
     const order = labels.indexOf(input.value);
     if (order < 0)
-        return _checkRust.enumUnknown();
+        return checkRustInvalid(name);
     return checkRustTextRefusal(input.value, name, clientUtf8, true) ?? _checkRust.makeEnumValue(order);
 }
 const checkUnsupportedReason = "An evaluated expression is not supported by the evaluator.";

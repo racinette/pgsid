@@ -14,15 +14,17 @@ CREATE TABLE payments (
 ```
 
 ```ts
-type Row = { status: 'closed' | 'open'; kind: PayKind; paid_at: string | null } & (
-  { kind: 'paid'; paid_at: string } | { kind: 'pending' | 'refunded'; paid_at: null }
+type Row = { status: 'closed' | 'open'; kind: PayKind; paid_at: Date | null } & (
+  | { kind: PayKind.paid; paid_at: Date }
+  | { kind: PayKind.pending | PayKind.refunded; paid_at: null }
 )
 ```
 
 A column whose CHECKs admit only some literals takes their union. CHECKs that
 tie columns together add one union per group of columns, intersected with the
 flat row type the way outer-join presence groups are, so testing `kind` narrows
-`paid_at` and leaves other groups alone.
+`paid_at` and leaves other groups alone. An enum's labels are members of its
+type, which a test of a label's text or of its constant tells apart.
 
 ## Where the types apply
 
@@ -56,9 +58,9 @@ never mention behave alike and share one, NULL is one more, and a value no row
 can hold is none:
 
 ```ts
-| { kind: 'paid'; since: string }
-| { kind: 'pending'; since: null }
-| { kind: 'refunded'; since: string | null }   // matched by no CASE branch
+| { state: 'paid'; since: Date }
+| { state: 'pending'; since: null }
+| { state: 'refunded'; since: Date | null }   // matched by no CASE branch
 ```
 
 Without such a column, which columns are NULL may tell the members apart, as

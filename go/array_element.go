@@ -69,6 +69,9 @@ type ElementType struct {
 	name string
 	// Whether a setting of the session changes the text the server writes for a value.
 	session bool
+	// Whether the server may send a value the type does not hold, as it does the label an enum was given since
+	// its code was generated, so that one is read with the row that holds it, whose reading it fails.
+	partial bool
 	// Whether an array separates its elements by semicolons.
 	semicolons bool
 	// The canonical text of a value, which no setting changes.
@@ -575,46 +578,6 @@ func quotedPart(text, special string) string {
 		return text
 	}
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `""`).Replace(text) + `"`
-}
-
-// EnumElement is the element type of an enum of these labels, in the enum's order. It is for generated
-// code, as is DomainElement.
-func EnumElement[E ~string](name string, labels ...E) ElementType {
-	refused := func(label E) error {
-		return NewSQLError("22P02", "invalid input value for enum "+name+`: "`+string(label)+`"`)
-	}
-	place := func(value any) int {
-		for index, label := range labels {
-			if label == value.(E) {
-				return index
-			}
-		}
-		panic(refused(value.(E)))
-	}
-	refuse := func(_ Settings, value any) error {
-		for _, label := range labels {
-			if label == value.(E) {
-				return nil
-			}
-		}
-		return refused(value.(E))
-	}
-	return ElementType{
-		name:      name,
-		text:      func(value any) string { return string(value.(E)) },
-		identical: func(left, right any) bool { return left == right },
-		equal:     func(left, right any, _ comparison) bool { return left == right },
-		key:       func(value any, _ comparison) string { return string(value.(E)) },
-		compare: func(left, right any, _ comparison) int {
-			first, second := place(left), place(right)
-			return boolIndex(first > second) - boolIndex(first < second)
-		},
-		parse: func(settings Settings, text string, _ bool) (any, error) {
-			value := E(text)
-			return value, refuse(settings, value)
-		},
-		refuse: refuse,
-	}
 }
 
 // DomainParts is what an array needs to know of a domain.

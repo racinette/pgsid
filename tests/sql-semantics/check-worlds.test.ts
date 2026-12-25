@@ -702,6 +702,7 @@ const publicValueSource = `import { decodeInt8, decodeXid8, decodeBool, decodeBo
 import { decodeArray, encodeArray } from '@pgsid/runtime/internal/array-codec'
 import { decodeComposite, encodeComposite } from '@pgsid/runtime/internal/composite-codec'
 import { printComposite } from '@pgsid/runtime/internal/container-text'
+import { decodeEnum, encodeEnum } from '@pgsid/runtime/internal/enum-codec'
 import { decodeMultirange, decodeRange, encodeMultirange, encodeRange, type RangeReading } from '@pgsid/runtime/internal/range-codec'
 import { decodeInterval, encodeInterval } from '@pgsid/runtime/internal/interval-codec'
 import { decodeJsonb, encodeJsonb } from '@pgsid/runtime/internal/json-codec'
@@ -726,6 +727,7 @@ if (!encoding.ok) throw encoding.error
 const utf8 = { serverEncoding: encoding.value }
 type Codec =
   | { kind: 'scalar'; name: string }
+  | { kind: 'enum'; type: string; labels: readonly string[] }
   | { kind: 'array'; element: Codec; delimiter: ',' | ';'; dimensions: readonly number[]; setting: string }
   | { kind: 'range' | 'multirange'; element: Codec; type: string; range: string; unchecked: boolean; collation: RangeReading['collation'] | null }
   | { kind: 'composite'; type: string; fields: readonly { name: string; text: boolean; codec: Codec }[] }
@@ -733,6 +735,7 @@ const scalarDecoders: Record<string, (value: string | null) => unknown> = { Bool
 const scalarEncoders: Record<string, (value: unknown, name: string) => string | null | { readonly refused: string }> = { Bool: encodeBool, Int2: encodeInt2, Int4: encodeInt4, Oid: encodeOid, Xid: encodeXid, Cid: encodeCid, Int8: encodeInt8, Xid8: encodeXid8, Float: encodeFloat, Float4: encodeFloat4, Numeric: encodeNumeric, Text: encodeText, Bytea: encodeBytea, Json: encodeJson, Jsonb: encodeJsonb, Money: encodeMoney, Date: encodeDate, Timestamp: encodeTimestamp, Timestamptz: encodeTimestamptz, Time: encodeTime, Timetz: encodeTimetz, Interval: encodeInterval, Point: encodePoint, Line: encodeLine, Lseg: encodeLseg, Box: encodeBox, Path: encodePath, Polygon: encodePolygon, Circle: encodeCircle, Uuid: encodeUuid, Inet: encodeInet, Cidr: encodeCidr, Macaddr: encodeMacaddr, Macaddr8: encodeMacaddr8, Bit: encodeBit, Varbit: encodeVarbit, Tsvector: encodeTsvector, Tsquery: encodeTsquery, Xml: encodeXml, PgLsn: encodePgLsn, Tid: encodeTid, Char: encodeChar, PgSnapshot: encodePgSnapshot, TxidSnapshot: encodeTxidSnapshot, Jsonpath: encodeJsonpath, Refcursor: encodeRefcursor, Int2vector: encodeInt2vector, Oidvector: encodeOidvector, Regclass: encodeRegclass, Regcollation: encodeRegcollation, Regconfig: encodeRegconfig, Regdictionary: encodeRegdictionary, Regnamespace: encodeRegnamespace, Regoper: encodeRegoper, Regoperator: encodeRegoperator, Regproc: encodeRegproc, Regprocedure: encodeRegprocedure, Regrole: encodeRegrole, Regtype: encodeRegtype, Aclitem: encodeAclitem }
 export function publicDecoder(codec: Codec): (value: string | null) => unknown {
   if (codec.kind === 'scalar') return scalarDecoders[codec.name]!
+  if (codec.kind === 'enum') return (value) => decodeEnum(value, codec.type, codec.labels)
   if (codec.kind === 'composite') {
     const fields = codec.fields.map((field) => field.codec.kind === 'composite'
       ? [field.name, publicDecoder(field.codec), printComposite] as const
@@ -753,6 +756,7 @@ export function publicDecoder(codec: Codec): (value: string | null) => unknown {
 }
 export function publicEncoder(codec: Codec): (value: unknown, name: string) => string | null | { readonly refused: string } {
   if (codec.kind === 'scalar') return scalarEncoders[codec.name]!
+  if (codec.kind === 'enum') return (value, name) => encodeEnum(value, codec.type, codec.labels, name)
   if (codec.kind === 'composite') {
     const fields = codec.fields.map((field) => publicEncoder(field.codec))
     return (value, name) => encodeComposite(value, codec.type, fields, name)

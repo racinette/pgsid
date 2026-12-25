@@ -33,7 +33,8 @@ constraint of the domain, since such a value tells nothing of it.
 
 Where no field can be refused, the constructor returns the value alone. That is
 so of fields without a modifier, a constrained domain, an enum or text, whatever
-arrays and ranges they hold, since those were checked when they were made.
+arrays and ranges they hold, since those were checked when they were made. An
+enum is among those for its zero value alone, which is none of its labels.
 
 A second function reads PostgreSQL's text of a composite, each field by its own
 type's reader. A wrong number of fields and an unclosed quote are refused as the

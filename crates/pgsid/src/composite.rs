@@ -96,6 +96,7 @@ pub trait Value: Any {
     fn hold(&mut self, field: &FieldType, settings: &Settings) -> Result<(), SqlError>;
     fn carry(&mut self, field: &FieldType, settings: &Settings);
     fn accepts(&self, ty: &Type) -> bool;
+    fn may_refuse(&self) -> bool;
     fn receive(&mut self, ty: &Type, raw: Option<&[u8]>) -> Result<(), BoxError>;
     fn send(&self, ty: &Type, out: &mut BytesMut) -> Result<IsNull, BoxError>;
 }
@@ -131,6 +132,9 @@ impl<T: Element + ToSql + for<'x> FromSql<'x> + 'static> Value for Option<T> {
     }
     fn accepts(&self, ty: &Type) -> bool {
         <T as FromSql>::accepts(ty)
+    }
+    fn may_refuse(&self) -> bool {
+        T::may_refuse()
     }
     fn receive(&mut self, ty: &Type, raw: Option<&[u8]>) -> Result<(), BoxError> {
         *self = raw.map(|raw| T::from_sql(ty, raw)).transpose()?;
@@ -404,6 +408,11 @@ pub fn readable<C: Composite>(ty: &Type) -> Result<&[postgres_types::Field], Box
     )
     .into())
 }
+/// Whether a field's type is one whose values the server may send others of.
+#[doc(hidden)]
+pub fn may_refuse<C: Composite>() -> bool {
+    C::none().values().iter().any(|value| value.may_refuse())
+}
 fn accepted<C: Composite>(value: &dyn Value, field: &postgres_types::Field) -> Result<(), BoxError> {
     if value.accepts(field.type_()) {
         return Ok(());
@@ -572,6 +581,9 @@ macro_rules! composite_type {
             fn readable(ty: &$crate::array::postgres_types::Type) -> ::core::result::Result<(), $crate::array::BoxError> {
                 $crate::composite::readable::<Self>(ty)
                     .map(|_| ())
+            }
+            fn may_refuse() -> bool {
+                $crate::composite::may_refuse::<Self>()
             }
         }
         impl $crate::ParsedElement for $type {

@@ -47,6 +47,10 @@
       "types": "./dist/pg/composite.d.ts",
       "default": "./dist/pg/composite.js"
     },
+    "./pg/enum": {
+      "types": "./dist/pg/enum.d.ts",
+      "default": "./dist/pg/enum.js"
+    },
     "./pg/integer-ranges": {
       "types": "./dist/pg/integer-ranges.d.ts",
       "default": "./dist/pg/integer-ranges.js"

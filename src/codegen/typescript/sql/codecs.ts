@@ -14,6 +14,7 @@ import { splitQualifiedName } from '../../../catalog/qualified-name.js'
 // each PostgreSQL type has one public TypeScript shape and native conversions to and from it.
 export type TypescriptCodec =
   | { kind: 'scalar'; name: TypescriptScalarCodec }
+  | TypescriptEnumCodec
   | {
       kind: 'array'
       element: TypescriptCodec
@@ -30,6 +31,13 @@ export type TypescriptCodec =
     }
   | TypescriptRangeCodec
   | TypescriptCompositeCodec
+
+export interface TypescriptEnumCodec {
+  kind: 'enum'
+  // The type's SQL name, and its labels in its order.
+  type: string
+  labels: readonly string[]
+}
 
 export interface TypescriptCompositeCodec {
   kind: 'composite'
@@ -450,8 +458,7 @@ const arrayLeaf = (type: string, catalog: CatalogSnapshot | undefined): string =
   return base.endsWith('[]') ? arrayLeaf(base.slice(0, -2), catalog) : typescriptBuiltinName(base)
 }
 
-// The wire value follows the type the server reports, which for a domain is its base type and for
-// an enum is its label.
+// The wire value follows the type the server reports, which for a domain is its base type.
 export function typescriptCodec(
   type: string,
   catalog: CatalogSnapshot | undefined,
@@ -481,6 +488,9 @@ export function typescriptCodec(
       catalog,
       new Set([...seen, `${domain.schema}.${domain.name}`]),
     )
+  const enumeration = catalog?.enums.find((item) => item.name === plain && item.schema === schema)
+  if (enumeration)
+    return { kind: 'enum', type: printedTypeName(enumeration), labels: enumeration.values }
   const range = rangeSupport(schema, plain, catalog)
   if (range)
     return {
@@ -543,7 +553,7 @@ export const typescriptRangeClass = ({
 
 export function typescriptCodecType(codec: TypescriptCodec): string {
   if (codec.kind === 'scalar') return typescriptScalarTypes[codec.name]
-  if (codec.kind === 'composite')
+  if (codec.kind === 'composite' || codec.kind === 'enum')
     throw new Error(`The type of ${codec.type} is named by its module`)
   const element = typescriptCodecType(codec.element)
   if (codec.kind === 'array') return typescriptArrayType(element, codec.dimensions)
@@ -552,15 +562,13 @@ export function typescriptCodecType(codec: TypescriptCodec): string {
 
 // How the server's input reads the text the generated code sends for a parameter of a described
 // type: refusing nothing that encoder sends; by the type's own rules where the generated code ports
-// them, such as a date's; as an enum's label, of which a captured one is read and another may have
-// been added since; or undecided. A domain's input reads its base type's under the domain's type
+// them, such as a date's; or undecided. A domain's input reads its base type's under the domain's type
 // modifier, which may refuse more.
 export type ParameterInputReading =
   | { readonly kind: 'accepts' }
   | { readonly kind: 'date' }
   | { readonly kind: 'timestamp'; readonly type: 'timestamp' | 'timestamptz' }
   | { readonly kind: 'circle' }
-  | { readonly kind: 'label'; readonly labels: readonly string[] }
   | { readonly kind: 'undecided' }
 
 // The pg_catalog input functions whose reading of what the codecs send is ported, by name. Text
@@ -635,7 +643,8 @@ export function parameterInputReading(
     const base = type.base
     type = types?.find((item) => item.oid === base)
   }
-  if (type?.kind === 'enum') return { kind: 'label', labels: type.labels }
+  // An enum's value is one of its labels.
+  if (type?.kind === 'enum') return { kind: 'accepts' }
   if (type?.kind !== 'base') return undecided
   const input = builtinTypeIO(type.name)?.input
   const callable = input ? builtinCallable(input) : null

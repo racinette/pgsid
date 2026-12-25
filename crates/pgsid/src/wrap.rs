@@ -3,14 +3,15 @@
 //! character, which PostgreSQL text cannot.
 
 use pgsid_check_evaluator::checkruntime::{
-    convert_client_text, make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
+    convert_client_text, make_bool_value, make_cid_value, make_enum_value, make_float4_bits, make_float8_bits, make_int2_value,
     make_int4_value, make_int8_value, make_name_text_value, make_oid_value, make_polygon_points,
     make_text_value, make_xid8_bits, make_xid_value, make_xml_knowledge, AclitemValue, ArrayValue, BitValue, BoolValue, BoxValue,
-    ByteaValue, CidValue, CircleValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, InternalCharValue, IntervalValue, JsonValue, JsonbValue, JsonpathValue, LineValue, LsegValue, Macaddr8Value, MacaddrValue, MoneyValue, NetworkValue, NumericValue, OidValue, PathValue, PgLsnValue, PointValue, PolygonValue, SnapshotValue,
+    ByteaValue, CidValue, CircleValue, DateValue, EnumValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, InternalCharValue, IntervalValue, JsonValue, JsonbValue, JsonpathValue, LineValue, LsegValue, Macaddr8Value, MacaddrValue, MoneyValue, NetworkValue, NumericValue, OidValue, PathValue, PgLsnValue, PointValue, PolygonValue, SnapshotValue,
     TextConversion, TextValue, TidValue, TimeValue, TimestampValue, TimestamptzValue, TimetzValue, TsqueryValue, TsvectorValue, UuidValue, Xid8Value, XidValue, XmlValue, TEXT_ENCODING_LATIN1,
     TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
+use crate::enumeration::Enumeration;
 use crate::settings::XmlOption;
 use crate::text_arguments::TextArgument;
 use crate::{Aclitem, Bit, Box as PgBox, Char, Cid, Cidr, Circle, Date, Inet, Int2vector, Interval, Json, Jsonb, Jsonpath, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, OidAlias, Oidvector, Path, PgLsn, PgSnapshot, Point, Polygon, ServerEncoding, Settings, Tid, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, TxidSnapshot, Uuid, Varbit, Xid, Xid8, Xml};
@@ -36,6 +37,10 @@ pub fn float8(value: &f64) -> Float8Value {
 }
 pub fn bytea(value: &[u8]) -> ByteaValue {
     ByteaValue::Value(value.to_vec())
+}
+/// A label's place among those of its type.
+pub fn enumeration<E: Enumeration>(value: &E) -> EnumValue {
+    make_enum_value(i32::try_from(value.place()).expect("an enum has fewer labels"))
 }
 pub fn oid(value: &Oid) -> OidValue {
     make_oid_value(i64::from(value.to_u32()))

@@ -33,7 +33,6 @@ import { rustCheckInputItems, rustSourceItems, type RustSourceModule } from './e
 import { createRustCheckContainers, type RustCheckContainers } from './check-containers.js'
 import { isCatalogVectorType } from '../../sql-semantics/expressions.js'
 import { rustDeclaredType, rustValueDerive, rustXmlReached } from './type-mapping.js'
-import { rustEnumVariants } from './names.js'
 import {
   rustAbsentSettings,
   rustHint,
@@ -475,27 +474,17 @@ export function payload(
       return isCatalogVectorType(input.type)
         ? wrap(input.type.slice('pg_catalog.'.length), reference)
         : null
-    case 'EnumValue': {
-      const definition = input.enum
-      const enumeration =
-        definition &&
-        subject.catalog.enums.find(
-          (item) => item.schema === definition.schema && item.name === definition.name,
-        )
-      if (!definition || !enumeration) return null
-      const variants = rustEnumVariants(enumeration.values)
-      const enumPath = (
-        subject.enumType(enumeration.schema, enumeration.name) as { path: string[] }
-      ).path
-      return checks('enumeration', {
-        kind: 'match',
-        value: base,
-        arms: enumeration.values.map((label, index) => ({
-          pattern: { kind: 'path', path: [...enumPath, variants[index]!] } as RustPattern,
-          body: rust.number(definition.values.indexOf(label)),
-        })),
-      })
-    }
+    case 'EnumValue':
+      return input.enum
+        ? rust.call(
+            {
+              kind: 'path',
+              path: [...subject.values, 'wrap', 'enumeration'],
+              generics: [subject.enumType(input.enum.schema, input.enum.name)],
+            },
+            reference,
+          )
+        : null
   }
   return null
 }

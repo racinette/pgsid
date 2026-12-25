@@ -65,7 +65,12 @@ import {
   unionType,
   synthesizedStatements,
 } from './ast.js'
-import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
+import {
+  checkCaseRefinements,
+  checkLiteralType,
+  type CheckNarrowedType,
+} from './check-case-types.js'
+import { enumDeclarations, type DeclaredEnums, type LabelsType } from './enum-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
 import {
   typescriptJsonSchemaLineageValidatorDeclaration,
@@ -78,6 +83,7 @@ import {
   importedTypescriptType,
   typeName,
   type TypescriptTypeContext,
+  type ResolvedTypescriptType,
 } from './type-mapping.js'
 import { resolveTypescriptValueType, type ResolvedTypescriptValueType } from './value-type.js'
 
@@ -290,7 +296,8 @@ const containedJson = (container: 'Json' | 'Jsonb', field: ts.TypeNode): ts.Type
   )
 
 // Containers convert their public value for the CHECK evaluator as scalars do.
-const publicContainer = (codec: TypescriptCodec): boolean => codec.kind !== 'scalar'
+const publicContainer = (codec: TypescriptCodec): boolean =>
+  codec.kind !== 'scalar' && codec.kind !== 'enum'
 
 export function renderTypescriptQueryArtifacts(
   analyses: readonly QueryAnalysisItem[],
@@ -302,9 +309,11 @@ export function renderTypescriptQueryArtifacts(
   const target = config.sql.codegen?.typescript
   if (!target) return { types: null, runtime: null, checkRust: null, diagnostics }
   const bindings = typescriptJsonSchemaBindings(config, schemas)
+  const declaredEnums: DeclaredEnums = new Map()
   const context: TypescriptTypeContext = {
-    inlineNative: !options.nativeModuleSpecifier,
-    nativeModuleSpecifier: options.nativeModuleSpecifier,
+    ...(options.nativeModuleSpecifier
+      ? { nativeModuleSpecifier: options.nativeModuleSpecifier }
+      : { inlineNative: declaredEnums }),
     ...(options.jsonSchemasModuleSpecifier
       ? {
           jsonSchemaReference: (name: string) =>
@@ -405,6 +414,7 @@ export function renderTypescriptQueryArtifacts(
           declaration.attributes,
         ),
       ),
+      ...enumDeclarations(declaredEnums, pascalCase(ordered[0]?.query.name ?? '')),
       ...rendered.flatMap((query) => query.typeDeclarations),
     ]),
   )
@@ -542,6 +552,19 @@ export function renderTypescriptQueryArtifacts(
     checkRustParts: options.emitRuntime === false ? null : (checkRuntime.rustParts ?? null),
     checkModule: options.emitRuntime === false || !sharedChecks ? null : checkModule,
     diagnostics,
+  }
+}
+
+// The labels of a parameter written to several columns, whose type is that of all of them.
+const sharedLabels = (types: readonly ResolvedTypescriptType[]): { labels?: LabelsType } => {
+  const [first] = types
+  if (!first || !types.some(({ labels }) => labels)) return {}
+  const type = intersectionType(types.map((item) => item.type))
+  return {
+    labels:
+      first.labels && printNode(type) === printNode(first.type)
+        ? first.labels
+        : { type, members: false },
   }
 }
 
@@ -692,7 +715,7 @@ const renderQuery = (
     )
   }
   // Each column's non-NULL type, narrowed to its CHECK literals.
-  const baseTypes: ts.TypeNode[] = []
+  const baseTypes: CheckNarrowedType[] = []
   const rowTypes = outputNames.map((name, index) => {
     const declared = declaredDimensions(
       analysis.query.definition,
@@ -726,8 +749,8 @@ const renderQuery = (
       )
     imports.push(...resolved.imports)
     const claim = analysis.contract.outputs[index]
-    const base = checkLiteralType(resolved.type, analysis.contract.outputCases?.literals[index])
-    baseTypes.push(base)
+    const base = checkLiteralType(resolved, analysis.contract.outputCases?.literals[index])
+    baseTypes.push({ ...resolved, type: base })
     const type = claim?.alwaysNull
       ? factory.createLiteralTypeNode(factory.createNull())
       : nullableType(base, claim?.notNull ?? false)
@@ -844,7 +867,7 @@ const renderQuery = (
   const parameterCases = options.checkCases
     ? checkInputCases(checkInputs, options.checkCases, analysis.contract.params.length)
     : undefined
-  const parameterBases: ts.TypeNode[] = []
+  const parameterBases: CheckNarrowedType[] = []
   // The parameters that take a typed value, by number.
   const typedParameters = new Set<number>()
   const paramTypes = analysis.contract.params.map((param, index) => {
@@ -872,6 +895,7 @@ const renderQuery = (
         ? {
             type: intersectionType(destinationTypes.map((item) => item.type)),
             imports: destinationTypes.flatMap((item) => item.imports),
+            ...sharedLabels(destinationTypes),
           }
         : resolveTypescriptPgType(
             parameterTypes[index] ?? 'unknown',
@@ -881,8 +905,8 @@ const renderQuery = (
             context,
           )
     imports.push(...resolved.imports)
-    const base = checkLiteralType(resolved.type, parameterCases?.literals[index])
-    parameterBases.push(base)
+    const base = checkLiteralType(resolved, parameterCases?.literals[index])
+    parameterBases.push({ ...resolved, type: base })
     // A parameter of a native type takes its plain value or the typed value of its own type, and
     // a nullable one also that type's NULL; one of a domain or a literal set takes its own values.
     const typed = typescriptTypedParameter(parameterTypes[index])
@@ -1048,7 +1072,7 @@ const renderQuery = (
                     return {
                       key: name ?? index,
                       codec: parameterCodecs[index]!,
-                      base: parameterBases[index]!,
+                      base: parameterBases[index]!.type,
                       notNull: param.notNull,
                       typed: typedParameters.has(index + 1),
                       literals:
@@ -1069,7 +1093,7 @@ const renderQuery = (
                   outputCodecs.map(({ name, codec }, index) => ({
                     key: name,
                     codec,
-                    base: baseTypes[index]!,
+                    base: baseTypes[index]!.type,
                     notNull: analysis.contract.outputs[index]?.notNull ?? false,
                     alwaysNull: analysis.contract.outputs[index]?.alwaysNull ?? false,
                     literals:
@@ -1157,7 +1181,7 @@ const renderParams = (
   queryName: string,
   analysis: QueryAnalysisItem,
   types: readonly ts.TypeNode[],
-  bases: readonly ts.TypeNode[],
+  bases: readonly CheckNarrowedType[],
   caseGroups: NonNullable<QueryAnalysisItem['contract']['outputCases']>['groups'],
 ): ts.TypeAliasDeclaration => {
   const named = analysis.query.definition.parameters
@@ -1726,8 +1750,7 @@ const renderWrapper = (
       analysis.description?.types,
       domains,
     )
-    if (reading.kind === 'accepts' || reading.kind === 'label' || reading.kind === 'undecided')
-      return []
+    if (reading.kind === 'accepts' || reading.kind === 'undecided') return []
     const [reader, code] =
       reading.kind === 'date'
         ? ['dateRefusal', '22008']
@@ -2043,7 +2066,7 @@ const renderWrapper = (
   })
   inputStatements.push(...readStatements)
   // The row its columns' text decodes to, or the error of a column whose text is not read under the
-  // session's settings.
+  // session's settings or holds a label the code was not generated with.
   const decodedRow = (values: ts.Expression): ts.Statement[] => {
     const read = factory.createObjectLiteralExpression(
       outputCodecs.map(({ name, codec }, index) =>
@@ -2057,7 +2080,8 @@ const renderWrapper = (
         ),
       ),
     )
-    if (!outputCodecs.some(({ codec }) => readsStyle(codec))) return [rowDeclaration(read)]
+    if (!outputCodecs.some(({ codec }) => readsStyle(codec) || holdsLabel(codec)))
+      return [rowDeclaration(read)]
     const decoded = factory.createIdentifier('decoded')
     return [
       constant(
@@ -2301,7 +2325,9 @@ const codecName = (codec: TypescriptCodec, direction: 'decode' | 'encode'): stri
           ? 'Range'
           : codec.kind === 'multirange'
             ? 'Multirange'
-            : 'Composite'
+            : codec.kind === 'enum'
+              ? 'Enum'
+              : 'Composite'
   }`
 
 // A container converts its elements through a function, so a nested codec becomes a closure.
@@ -2371,38 +2397,47 @@ const codecArguments = (
 ) =>
   codec.kind === 'scalar'
     ? []
-    : codec.kind === 'composite'
+    : codec.kind === 'enum'
       ? [
           factory.createStringLiteral(codec.type),
           factory.createArrayLiteralExpression(
-            codec.fields.map((field) => {
-              const read = codecFunction(field.codec, direction, settings, carried)
-              const print = direction === 'decode' ? elementPrinter(field.codec) : undefined
-              return direction === 'encode'
-                ? read
-                : factory.createArrayLiteralExpression([
-                    factory.createStringLiteral(field.name),
-                    read,
-                    ...(print ? [factory.createIdentifier(print)] : []),
-                  ])
-            }),
+            codec.labels.map((label) => factory.createStringLiteral(label)),
           ),
-          // One with a text field carries the encoding and the default collation.
-          ...(direction === 'decode' && codec.fields.some((field) => field.text)
-            ? [
-                factory.createObjectLiteralExpression([
-                  factory.createPropertyAssignment('text', factory.createTrue()),
-                  ...(carried ? [factory.createPropertyAssignment('settings', carried())] : []),
-                ]),
-              ]
-            : []),
         ]
-      : [
-          ...(direction === 'decode' && codec.kind !== 'array' ? rangeNames(codec) : []),
-          codecFunction(codec.element, direction, settings, carried),
-          ...(codec.kind === 'array' ? [dimensionCounts(codec.dimensions)] : []),
-          ...(direction === 'decode' && codec.kind !== 'array' ? rangeReading(codec, carried) : []),
-        ]
+      : codec.kind === 'composite'
+        ? [
+            factory.createStringLiteral(codec.type),
+            factory.createArrayLiteralExpression(
+              codec.fields.map((field) => {
+                const read = codecFunction(field.codec, direction, settings, carried)
+                const print = direction === 'decode' ? elementPrinter(field.codec) : undefined
+                return direction === 'encode'
+                  ? read
+                  : factory.createArrayLiteralExpression([
+                      factory.createStringLiteral(field.name),
+                      read,
+                      ...(print ? [factory.createIdentifier(print)] : []),
+                    ])
+              }),
+            ),
+            // One with a text field carries the encoding and the default collation.
+            ...(direction === 'decode' && codec.fields.some((field) => field.text)
+              ? [
+                  factory.createObjectLiteralExpression([
+                    factory.createPropertyAssignment('text', factory.createTrue()),
+                    ...(carried ? [factory.createPropertyAssignment('settings', carried())] : []),
+                  ]),
+                ]
+              : []),
+          ]
+        : [
+            ...(direction === 'decode' && codec.kind !== 'array' ? rangeNames(codec) : []),
+            codecFunction(codec.element, direction, settings, carried),
+            ...(codec.kind === 'array' ? [dimensionCounts(codec.dimensions)] : []),
+            ...(direction === 'decode' && codec.kind !== 'array'
+              ? rangeReading(codec, carried)
+              : []),
+          ]
 
 // Whether a parameter or an output of the query holds money, alone or in a type built from it.
 const exchangesMoney = (analysis: QueryAnalysisItem): boolean =>
@@ -2424,18 +2459,25 @@ const codecStyle = (codec: TypescriptCodec): string | undefined =>
 const writesStyle = (codec: TypescriptCodec): boolean =>
   codec.kind === 'scalar' && codec.name === 'Money'
 const readsStyle = (codec: TypescriptCodec): boolean =>
-  codec.kind === 'scalar'
+  codec.kind === 'scalar' || codec.kind === 'enum'
     ? codecStyle(codec) !== undefined
     : codec.kind === 'composite'
       ? codec.fields.some((field) => readsStyle(field.codec))
       : readsStyle(codec.element)
+
+// Whether a value is or holds a label, which may be one the code was not generated with.
+const holdsLabel = (codec: TypescriptCodec): boolean =>
+  codec.kind === 'enum' ||
+  (codec.kind === 'composite'
+    ? codec.fields.some((field) => holdsLabel(field.codec))
+    : codec.kind !== 'scalar' && holdsLabel(codec.element))
 
 // Whether a value holds an array beneath it, in whose text a session reads the word NULL its own way.
 const holdsArray = (codec: TypescriptCodec): boolean =>
   codec.kind === 'array' ||
   (codec.kind === 'composite'
     ? codec.fields.some((field) => holdsArray(field.codec))
-    : codec.kind !== 'scalar' && holdsArray(codec.element))
+    : codec.kind !== 'scalar' && codec.kind !== 'enum' && holdsArray(codec.element))
 
 const rangeNames = ({ kind, type, range }: TypescriptRangeCodec): ts.Expression[] => [
   factory.createStringLiteral(type),
@@ -2508,6 +2550,7 @@ const elementPrinter = (element: TypescriptCodec): string | undefined => {
           : undefined
     case 'composite':
       return 'printComposite'
+    case 'enum':
     case 'range':
     case 'multirange':
     case 'array':
@@ -2534,7 +2577,7 @@ const arrayReading = (
     ...(readsStyle(element) || holdsArray(element)
       ? [factory.createPropertyAssignment('session', factory.createTrue())]
       : []),
-    ...(readsStyle(element) && settings
+    ...((readsStyle(element) && settings) || holdsLabel(element)
       ? [factory.createPropertyAssignment('eager', factory.createTrue())]
       : []),
     ...(print ? [factory.createPropertyAssignment('print', factory.createIdentifier(print))] : []),

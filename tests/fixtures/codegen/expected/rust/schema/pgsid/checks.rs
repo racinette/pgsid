@@ -711,10 +711,6 @@ pub fn timestamptz(value: &::pgsid::Timestamptz) -> TimestamptzValue {
     }
 }
 
-pub fn enumeration(ordinal: i32) -> EnumValue {
-    make_enum_value(ordinal)
-}
-
 /// The server reads a container's parts in order: the first part its input refuses fails the whole
 /// value, and an undecided part leaves it undecided as that part is, since that part may be the one
 /// refused. A converter gives a part's value, or how reading the part fails the value it is in.
@@ -913,11 +909,7 @@ pub fn part_0(settings: &::pgsid::Settings, value: &super::super::billing::Event
 }
 
 fn part_5(_settings: &::pgsid::Settings, value: ::core::option::Option<&super::super::public::EventState>) -> ::core::result::Result<ArrayElement, Fault> {
-    cell(value, |value| ::core::result::Result::Ok(array_element_from_enum(self::enumeration(match value {
-        super::super::public::EventState::Ready => 0,
-        super::super::public::EventState::InProgress => 1,
-        super::super::public::EventState::Done => 2,
-    }))))
+    cell(value, |value| ::core::result::Result::Ok(array_element_from_enum(::pgsid::wrap::enumeration::<super::super::public::EventState>(&value))))
 }
 
 fn part_4(settings: &::pgsid::Settings, value: &impl ::pgsid::array::AnyArray<Item = super::super::public::EventState>) -> ::core::result::Result<ArrayValue, Fault> {

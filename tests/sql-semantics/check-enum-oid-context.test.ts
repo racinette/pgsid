@@ -155,7 +155,7 @@ import (
  schema "example.com/pgsid-fixture/generated/schema/public"
 )
 func TestEnumCatalogUnavailable(t *testing.T) {
- stage:=schema.ExportStatus("ready");hash:=int32(${a.hash});seeded:=int64(${a.seeded})
+ stage:=schema.ExportStatusReady;hash:=int32(${a.hash});seeded:=int64(${a.seeded})
  input:=pgsidcheck.PublicEnumExportsCheckInput{Stage:values.KnownCheckValue(stage),Expected:values.KnownCheckValue(hash),ExpectedSeeded:values.KnownCheckValue(seeded)}
  count:=0
  checks, e := pgsidcheck.EvaluatePublicEnumExportsChecks(input); if e != nil {panic(e)}

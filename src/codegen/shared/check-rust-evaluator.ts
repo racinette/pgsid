@@ -1,3 +1,4 @@
+import { quotedIdentifier } from '../../catalog/type-lookup.js'
 import { UnsupportedCheckRustExpression } from './check-rust-unsupported.js'
 import type { RegexCharacterProfileFacts } from './check-regex-profile.js'
 import { isTextFormatCallable } from '../../sql-semantics/text-format-callables.js'
@@ -266,9 +267,6 @@ type Input = {
 const copyRustTypes = new Set(['bool', 'i32', 'i64', 'u32', 'usize', 'f64', '&str'])
 const ownedRustType = (kind: string): boolean => !copyRustTypes.has(kind)
 
-const quoteSimpleSqlIdent = (ident: string): string =>
-  /^[a-z_][a-z0-9_$]*$/.test(ident) ? ident : `"${ident.replaceAll('"', '""')}"`
-
 const unquoteSqlIdent = (part: string): string =>
   part.startsWith('"') && part.endsWith('"') ? part.slice(1, -1).replaceAll('""', '"') : part
 
@@ -297,8 +295,8 @@ export const formatSqlTypeBe = (type: string): string => {
   if (type.startsWith('enum:[')) {
     const [schema, name] = JSON.parse(type.slice(5)) as [string, string]
     return schema === 'public'
-      ? quoteSimpleSqlIdent(name)
-      : `${quoteSimpleSqlIdent(schema)}.${quoteSimpleSqlIdent(name)}`
+      ? quotedIdentifier(name)
+      : `${quotedIdentifier(schema)}.${quotedIdentifier(name)}`
   }
   const range = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
   if (range && range.identity !== type) return formatSqlTypeBe(range.identity)
@@ -309,8 +307,8 @@ export const formatSqlTypeBe = (type: string): string => {
     const domain = domainElementDefinition(type)
     if (domain) {
       return domain.schema === 'public'
-        ? quoteSimpleSqlIdent(domain.name)
-        : `${quoteSimpleSqlIdent(domain.schema)}.${quoteSimpleSqlIdent(domain.name)}`
+        ? quotedIdentifier(domain.name)
+        : `${quotedIdentifier(domain.schema)}.${quotedIdentifier(domain.name)}`
     }
   }
   const match = type.match(/^("(?:[^"]|"")*"|[^."]+)\.("(?:[^"]|"")*"|[^."]+)$/)
@@ -321,10 +319,10 @@ export const formatSqlTypeBe = (type: string): string => {
       if (name.startsWith('_')) {
         return `${formatSqlTypeBe(`pg_catalog.${name.slice(1)}`)}[]`
       }
-      return BUILTIN_FORMAT_TYPE_BE[name] ?? quoteSimpleSqlIdent(name)
+      return BUILTIN_FORMAT_TYPE_BE[name] ?? quotedIdentifier(name)
     }
-    if (schema === 'public') return quoteSimpleSqlIdent(name)
-    return `${quoteSimpleSqlIdent(schema)}.${quoteSimpleSqlIdent(name)}`
+    if (schema === 'public') return quotedIdentifier(name)
+    return `${quotedIdentifier(schema)}.${quotedIdentifier(name)}`
   }
   return type
 }

@@ -135,6 +135,12 @@ pub trait Element: Sized {
     fn readable(_: &Type) -> Result<(), BoxError> {
         Ok(())
     }
+    /// Whether the server may send a value the type does not hold, such as a label an enum was given since
+    /// its code was generated. A container of the type then reads its values as it arrives.
+    #[doc(hidden)]
+    fn may_refuse() -> bool {
+        false
+    }
 }
 /// An element type whose arrays are made without settings: each but text.
 pub trait PlainElement: Element {}
@@ -691,6 +697,9 @@ impl<D: Declared> Element for D {
     fn readable(ty: &Type) -> Result<(), BoxError> {
         D::Base::readable(super::domain_base(ty))
     }
+    fn may_refuse() -> bool {
+        D::Base::may_refuse()
+    }
 }
 impl<D: Declared<Base: PlainElement>> PlainElement for D {}
 impl<D: Declared<Base: TextElement>> TextElement for D {
@@ -731,53 +740,6 @@ impl<D: Declared<Base: ParsedElement>> ParsedElement for D {
             checked_text(TextKind::Name.name(), settings, TextKind::Name, &mut base)?;
         }
         D::from_base(settings, base, domain)
-    }
-}
-
-/// An enum's label and its place among the labels, which orders it; a label read of text has none.
-#[doc(hidden)]
-#[derive(Clone)]
-pub struct EnumLabel {
-    place: usize,
-    label: Cow<'static, str>,
-}
-impl EnumLabel {
-    pub const fn new(place: usize, label: &'static str) -> Self {
-        Self { place, label: Cow::Borrowed(label) }
-    }
-    pub fn label(&self) -> &str {
-        &self.label
-    }
-    /// The server's refusal of text that is no label of the enum.
-    pub fn refused(&self, enumeration: &str) -> SqlError {
-        SqlError::new("22P02".to_owned(), format!("invalid input value for enum {enumeration}: \"{}\"", self.label))
-    }
-}
-impl PlainElement for EnumLabel {}
-impl Element for EnumLabel {
-    fn element_text(&self) -> String {
-        self.label.clone().into_owned()
-    }
-    fn is_identical_element(&self, other: &Self) -> bool {
-        self.label == other.label
-    }
-}
-impl EqualElement for EnumLabel {
-    fn equals_element(&self, other: &Self, _: Option<Compared<'_>>) -> bool {
-        self.label == other.label
-    }
-    fn element_key(&self, _: Option<Compared<'_>>) -> String {
-        self.element_text()
-    }
-}
-impl OrderedElement for EnumLabel {
-    fn compare_element(&self, other: &Self, _: Option<Compared<'_>>) -> Ordering {
-        self.place.cmp(&other.place)
-    }
-}
-impl ParsedElement for EnumLabel {
-    fn parse_element(_: &Settings, text: &str) -> Result<Self, SqlError> {
-        Ok(Self { place: 0, label: Cow::Owned(text.to_owned()) })
     }
 }
 

@@ -292,14 +292,7 @@ export function typescriptParameterParts(
         return kindObject('domain', extra)
       }
       case 'enum':
-        return kindObject('label', [
-          property(
-            'labels',
-            factory.createArrayLiteralExpression(
-              type.labels.map((label) => factory.createStringLiteral(label)),
-            ),
-          ),
-        ])
+        return kindObject('accepts')
       case 'base': {
         const input = builtinTypeIO(type.name)?.input
         const callable = input ? builtinCallable(input) : null
@@ -335,15 +328,6 @@ export function typescriptParameterParts(
           case 'circle':
             readers.add('circleRefusal')
             return scalarCallback('circleRefusal', '22P02')
-          case 'label':
-            return kindObject('label', [
-              property(
-                'labels',
-                factory.createArrayLiteralExpression(
-                  reading.labels.map((label) => factory.createStringLiteral(label)),
-                ),
-              ),
-            ])
           case 'undecided':
             return other()
         }

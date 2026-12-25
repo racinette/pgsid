@@ -333,7 +333,7 @@ func declaration(node *wireNode) (ast.Decl, error) {
 		}
 		result.Doc = comment(node.Doc)
 		return result, nil
-	case "const":
+	case "const", "var":
 		value, err := expression(node.Expression)
 		if err != nil {
 			return nil, err
@@ -345,7 +345,11 @@ func declaration(node *wireNode) (ast.Decl, error) {
 				return nil, err
 			}
 		}
-		return &ast.GenDecl{Tok: token.CONST, Specs: []ast.Spec{spec}}, nil
+		kind := token.CONST
+		if node.Kind == "var" {
+			kind = token.VAR
+		}
+		return &ast.GenDecl{Tok: kind, Specs: []ast.Spec{spec}}, nil
 	case "type":
 		value, err := expression(node.Type)
 		if err != nil {

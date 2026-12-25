@@ -5,7 +5,7 @@ import type { OutputCheckCases, OutputLiterals } from '../../query/check-cases.j
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { arrayDimensionsMapping } from '../shared/array-dimensions.js'
 import { notNullColumns } from '../shared/check-inputs.js'
-import { exportModifier, factory, globalType, identifier, printUsedFile } from './ast.js'
+import { exportModifier, factory, globalType, identifier, printUsedFile, unionType } from './ast.js'
 import { encodeExpression } from './query.js'
 import { typescriptArrayDimensions, typescriptCodec } from './sql/codecs.js'
 import { typeName } from './type-mapping.js'
@@ -72,6 +72,21 @@ export const literalSchema = (literals: OutputLiterals): ts.Expression =>
           ),
         ])
 
+// The schema of an enum's labels, which reads their plain texts and gives values of the enum.
+export const labelSchema = (labels: readonly string[], type: ts.TypeNode): ts.Expression =>
+  factory.createAsExpression(
+    factory.createAsExpression(
+      literalSchema({ kind: 'string', values: [...labels] }),
+      factory.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword),
+    ),
+    factory.createTypeReferenceNode(factory.createQualifiedName(identifier('z'), 'ZodType'), [
+      type,
+      unionType(
+        labels.map((label) => factory.createLiteralTypeNode(factory.createStringLiteral(label))),
+      ),
+    ]),
+  )
+
 // An evaluator that takes settings, as a function of the row alone.
 const underSettings = (evaluator: string, settings: ts.Expression): ts.Expression => {
   const row = identifier('row')
@@ -125,7 +140,7 @@ export function renderTypescriptZodSchemas(input: {
   const mappings = input.config.sql.codegen?.typescript?.mappings.column ?? {}
   const domainEvaluators = new Set<string>()
   let settingsNamed = false
-  let custom = false
+  let tableTypes = false
   const declarations: ts.Statement[] = []
   const evaluators: string[] = []
   for (const table of [...input.tables].sort((left, right) => compare(left.name, right.name))) {
@@ -183,10 +198,26 @@ export function renderTypescriptZodSchemas(input: {
         arrayDimensionsMapping(mapping)?.dimensions,
         `sql.codegen.typescript.mappings.column[${JSON.stringify(key)}].dimensions`,
       )
+      const helper = { select: 'InferSelect', insert: 'InferInsert', update: 'InferUpdate' }[
+        operation
+      ]
+      const fieldType = globalType('NonNullable', [
+        factory.createIndexedAccessTypeNode(
+          factory.createTypeReferenceNode(helper, [
+            factory.createTypeReferenceNode(
+              factory.createQualifiedName(identifier('tables'), tableType),
+            ),
+          ]),
+          factory.createLiteralTypeNode(factory.createStringLiteral(column.name)),
+        ),
+      ])
       // A domain's values are branded, so only a check typed as the column's own type yields them.
       if (!domain) {
+        if (enumType) {
+          tableTypes = true
+          return labelSchema(literals?.values ?? enumType.values, fieldType)
+        }
         if (literals) return literalSchema(literals)
-        if (enumType) return literalSchema({ kind: 'string', values: enumType.values })
         if (codec.kind === 'scalar') {
           const native = { Bool: 'boolean', Int: 'int', Bigint: 'bigint', Text: 'string' }[
             codec.name as string
@@ -194,7 +225,7 @@ export function renderTypescriptZodSchemas(input: {
           if (native) return nativeSchema(native)
         }
       }
-      custom = true
+      tableTypes = true
       const value = identifier('value')
       const accepted = factory.createCallExpression(identifier('pgsidAccepts'), undefined, [
         factory.createArrowFunction(
@@ -237,26 +268,9 @@ export function renderTypescriptZodSchemas(input: {
             accepted,
           )
         : accepted
-      const helper =
-        operation === 'select'
-          ? 'InferSelect'
-          : operation === 'insert'
-            ? 'InferInsert'
-            : 'InferUpdate'
       return factory.createCallExpression(
         factory.createPropertyAccessExpression(identifier('z'), 'custom'),
-        [
-          globalType('NonNullable', [
-            factory.createIndexedAccessTypeNode(
-              factory.createTypeReferenceNode(helper, [
-                factory.createTypeReferenceNode(
-                  factory.createQualifiedName(identifier('tables'), tableType),
-                ),
-              ]),
-              factory.createLiteralTypeNode(factory.createStringLiteral(column.name)),
-            ),
-          ]),
-        ],
+        [fieldType],
         [
           factory.createArrowFunction(
             undefined,
@@ -473,7 +487,7 @@ export function renderTypescriptZodSchemas(input: {
       ),
       factory.createStringLiteral('zod/v4'),
     ),
-    ...(custom
+    ...(tableTypes
       ? [
           factory.createImportDeclaration(
             undefined,

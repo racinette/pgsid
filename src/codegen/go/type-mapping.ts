@@ -165,6 +165,8 @@ export interface ResolvedGoType {
   // type of its elements.
   arrayDimensions?: readonly number[]
   arrayElementType?: GoExpression
+  // Whether it is the type of an enum, or of a domain over one.
+  enumeration?: boolean
 }
 
 const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImport[] }>> = {
@@ -423,20 +425,24 @@ export function resolveGoPgType(
       ? {
           ...namedType(domain.name, domain.schema, context),
           ...(base.arrayDimensions ? { arrayDimensions: base.arrayDimensions } : {}),
+          ...(base.enumeration ? { enumeration: true } : {}),
         }
       : base
   } else if (valueType) {
     if (!context?.nullsImportPath)
       throw new GoValuePackageError(`Go ${valueType.name} values require an import path context`)
     context.valueTypes!.named.add(valueType)
-    resolved = projectType(
-      'fields' in valueType
-        ? context.valueTypes!.composites.get(valueType)!.type
-        : goName(valueType.name),
-      context.nullsImportPath,
-    )
+    resolved = {
+      ...projectType(
+        'fields' in valueType
+          ? context.valueTypes!.composites.get(valueType)!.type
+          : goName(valueType.name),
+        context.nullsImportPath,
+      ),
+      enumeration: 'values' in valueType,
+    }
   } else if (enumeration) {
-    resolved = namedType(enumeration.name, enumeration.schema, context)
+    resolved = { ...namedType(enumeration.name, enumeration.schema, context), enumeration: true }
   } else if (composite) {
     const names = goSchemaCompositeNames(catalog!, config).get(composite)
     // A sequence's row type is the only one with no names.
@@ -681,6 +687,7 @@ export function resolveGoDomainBase(
       ? {
           ...namedType(nested.name, nested.schema, context),
           ...(base.arrayDimensions ? { arrayDimensions: base.arrayDimensions } : {}),
+          ...(base.enumeration ? { enumeration: true } : {}),
         }
       : base
   }

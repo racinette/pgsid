@@ -514,16 +514,9 @@ fn native_w_${nativeIndex}()->CompositeValue {${rustWrapper(sample.w?.value ?? n
       expect(() => evaluate(bad)).toThrow(TypeError)
       expect(() => evaluate({ ...bad, bypass: true })).toThrow(TypeError)
     }
-    // A label outside the captured ones may have been added since, so it decides nothing.
+    // A text that is no label is no value of the enum.
     const added = { ...base, v: { ...base.v, child: { ...good.public, phase: 'added' } } }
-    expect(evaluate(added).phase).toMatchObject({
-      ok: false,
-      error: expect.objectContaining({ kind: 'database' }),
-    })
-    expect(evaluate(added).json_phase).toMatchObject({
-      ok: false,
-      error: expect.objectContaining({ kind: 'database' }),
-    })
+    expect(() => evaluate(added)).toThrow(new TypeError('CHECK input v holds a malformed value'))
     // Stored composites go to the evaluator entries directly: range hints the caller forged, an
     // ordinal outside the type's labels and a record missing a field.
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)

@@ -75,7 +75,20 @@ const signatures = async (path: string): Promise<string[]> =>
 
 // The lines of a Go file that declare a type, a constant or a function.
 const declarations = async (path: string): Promise<string[]> =>
-  (await readFile(path, 'utf8')).split('\n').filter((line) => /^(?:type|const|func) /u.test(line))
+  (await readFile(path, 'utf8'))
+    .split('\n')
+    .filter((line) => /^(?:type|const|var|func) /u.test(line))
+
+const moodDeclarations = [
+  'type Mood struct {',
+  'type mood_held = pgsid.Enum[Mood]',
+  'var mood_enum = pgsid.EnumTypeOf("public", "mood", "mood", "calm", "loud")',
+  'func (Mood) Enum_type() pgsid.EnumType {',
+  'var MoodCalm = pgsid.EnumLabel[Mood](1)',
+  'var MoodLoud = pgsid.EnumLabel[Mood](2)',
+  'func ParseMood(text string) (Mood, error) {',
+  'func MustParseMood(text string) Mood {',
+]
 
 describe('Go enums and composites without a schema output', () => {
   it('take one type in queries, CHECK inputs and expressions', async () => {
@@ -154,10 +167,7 @@ sql:
         .filter((line) => /\bany\b/u.test(line)),
     ).toEqual([])
     expect(await declarations(join(generated, 'pgsid/db/catalog.go'))).toEqual([
-      'type Mood string',
-      'const MoodCalm Mood = "calm"',
-      'const MoodLoud Mood = "loud"',
-      'func (Mood) Array_element() pgsid.ElementType {',
+      ...moodDeclarations,
       'type pair_held = pgsid.Composite[Pair]',
       'type Pair struct {',
       'func NewPair(leftSide pgsid.Null[int32], rightSide pgsid.Null[Mood]) (Pair, error) {',
@@ -264,10 +274,7 @@ sql:
 `,
     })
     expect(await declarations(join(root, 'app/generated/pgsid/db/catalog.go'))).toEqual([
-      'type Mood string',
-      'const MoodCalm Mood = "calm"',
-      'const MoodLoud Mood = "loud"',
-      'func (Mood) Array_element() pgsid.ElementType {',
+      ...moodDeclarations,
       'type pair_held = pgsid.Composite[Pair]',
       'type Pair struct {',
       'func NewPair(leftSide pgsid.Null[int32], rightSide pgsid.Null[Mood]) (Pair, error) {',
@@ -298,10 +305,7 @@ sql:
       'func StampedCompare(left, right Stamped) int {',
     ])
     expect(await declarations(join(root, 'lib/generated/pgsid/db/catalog.go'))).toEqual([
-      'type Mood string',
-      'const MoodCalm Mood = "calm"',
-      'const MoodLoud Mood = "loud"',
-      'func (Mood) Array_element() pgsid.ElementType {',
+      ...moodDeclarations,
     ])
     expect(await signatures(join(root, 'app/generated/stamps/stamp.go'))).toEqual([
       'S pgsid.Null[pgsiddb.Stamped] `db:"s"`',

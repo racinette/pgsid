@@ -104,6 +104,8 @@ afterAll(async () => {
 const array = (type: ElementType, list: readonly unknown[]) =>
   pg.array(settings, type, list as never)
 
+const level = (text: string) =>
+  pg.must((app['parseLevel'] as unknown as (text: string) => Result<unknown, SqlError>)(text))
 const day = () => pg.must(pg.date(2024, 2, 29))
 const number = (text: string) => pg.must(pg.numeric(text))
 const box = (x: number) => pg.box(pg.point(x, x), pg.point(0, 0))
@@ -117,7 +119,7 @@ const pair = (fields: object) =>
     fields,
   )
 const rows = () => ({
-  levels: array(app['levelType']!, ['high', null, 'a "b"']),
+  levels: array(app['levelType']!, [level('high'), null, level('a "b"')]),
   digits: array(app['digitType']!, [1, 9]),
   amounts: array(app['amountType']!, [number('1.50'), null]),
   labels: array(app['labelType']!, ['NULL', 'é', 'a,b']),
@@ -129,7 +131,7 @@ const rows = () => ({
   ]),
   spans: array(app['spanType']!, [span('1.5', '3'), app['spanEmpty']!, null]),
   multi: array(app['spanMultirangeType']!, [spans(span('5', '6'), span('1', '2')), spans()]),
-  odd: array(app['oddNameType']!, ['x']),
+  odd: array(app['oddNameType']!, [(app['oddName'] as unknown as { x: unknown }).x]),
 })
 
 describe("the constants of a project's types", () => {
@@ -166,6 +168,7 @@ describe("the constants of a project's types", () => {
       ['level', ['none'], '{none}'],
       ['positive', [0], '{0}'],
       ['positive', [2147483648], '{2147483648}'],
+      // A label is refused where it is read.
       // The constraints of the domain beneath are checked first.
       ['digit', [0], '{0}'],
       ['digit', [10], '{10}'],
@@ -175,7 +178,15 @@ describe("the constants of a project's types", () => {
       ['pair', [{ n: 11, 'a word': null, at: null }], '{"(11,,)"}'],
       ['pair', [{ n: null, 'a word': null, at: null }], '{"(,,)"}'],
     ] as const) {
-      const made = (type === 'pair' ? pair(list[0]) : array(app[`${type}Type`]!, list)) as {
+      const parse = (value: unknown) =>
+        (app['parseLevel'] as unknown as (value: unknown) => unknown)(value)
+      const made = (
+        type === 'pair'
+          ? pair(list[0])
+          : type === 'level'
+            ? parse(list[0])
+            : array(app[`${type}Type`]!, list)
+      ) as {
         ok: boolean
         error: SqlError
       }
@@ -229,7 +240,7 @@ import type { Settings } from '@pgsid/runtime'
 import * as app from './generated/schema/public/index.js'
 declare const settings: Settings
 type Thing = app.Things['select']
-const levels: Thing['levels'] = pg.must(pg.array(settings, app.levelType, ['low', null]))
+const levels: Thing['levels'] = pg.must(pg.array(settings, app.levelType, [app.level.low, null]))
 const digits: Thing['digits'] = pg.must(pg.array(settings, app.digitType, [1]))
 const pairs: Thing['pairs'] = pg.must(pg.array(settings, app.pairType, []))
 const spans: Thing['spans'] = pg.must(pg.array(settings, app.spanType, [app.spanEmpty]))
@@ -237,7 +248,9 @@ const multi: Thing['multi'] = pg.must(pg.array(settings, app.spanMultirangeType,
 const made: app.Span = pg.must(app.span(null, pg.must(pg.numeric('1.5')), '(]'))
 const read: app.SpanMultirange = pg.must(app.parseSpanMultirange('{[1,2)}'))
 // @ts-expect-error a label of another enum
-pg.array(settings, app.levelType, ['x'])
+pg.array(settings, app.levelType, [app.oddName.x])
+// @ts-expect-error a label's text
+pg.array(settings, app.levelType, ['low'])
 // @ts-expect-error an array of integers is none of a domain over them
 const wrong: Thing['digits'] = pg.must(pg.array(pg.int4Type, [1]))
 // @ts-expect-error a range type over the same subtype is another

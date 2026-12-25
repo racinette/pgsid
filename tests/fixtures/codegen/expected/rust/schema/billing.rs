@@ -3,57 +3,13 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
 /// The enum billing.event_state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, postgres_types::FromSql)]
-#[postgres(name = "event_state")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum EventState {
-    #[postgres(name = "pending")]
     Pending,
-    #[postgres(name = "paid")]
     Paid,
 }
 
-impl postgres_types::ToSql for EventState {
-    fn to_sql(&self, _ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        out.extend_from_slice(match *self {
-            Self::Pending => "pending",
-            Self::Paid => "paid",
-        }.as_bytes());
-        ::core::result::Result::Ok(postgres_types::IsNull::No)
-    }
-
-    fn accepts(ty: &postgres_types::Type) -> bool {
-        ty.name() == "event_state" && match ty.kind() {
-            postgres_types::Kind::Enum(labels) => labels.len() == 2 && labels.iter().all(|label| ["pending", "paid"].contains(&label.as_str())),
-            _ => false,
-        }
-    }
-
-    fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        if !<Self as postgres_types::ToSql>::accepts(ty) {
-            return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
-        };
-        postgres_types::ToSql::to_sql(self, ty, out)
-    }
-}
-
-impl ::pgsid::element::Declared for EventState {
-    type Base = ::pgsid::element::EnumLabel;
-
-    fn base(&self) -> ::std::borrow::Cow<'_, ::pgsid::element::EnumLabel> {
-        ::std::borrow::Cow::Owned(match *self {
-            Self::Pending => ::pgsid::element::EnumLabel::new(0, "pending"),
-            Self::Paid => ::pgsid::element::EnumLabel::new(1, "paid"),
-        })
-    }
-
-    fn from_base(_settings: &::pgsid::Settings, base: ::pgsid::element::EnumLabel, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
-        match base.label() {
-            "pending" => ::core::result::Result::Ok(Self::Pending),
-            "paid" => ::core::result::Result::Ok(Self::Paid),
-            _ => ::core::result::Result::Err(base.refused("event_state")),
-        }
-    }
-}
+::pgsid::enum_type!(EventState, "billing", "event_state", "billing.event_state", [(Pending, "pending"), (Paid, "paid")]);
 
 /// The composite type billing.event_metadata.
 #[derive(Clone)]

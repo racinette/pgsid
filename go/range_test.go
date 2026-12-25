@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -186,8 +187,8 @@ func TestRefusedRanges(t *testing.T) {
 	_, err = pgsid.ParseInt4Multirange("{[5,1)}")
 	systemRefusal(t, err, above)
 	// A label the enum lacks, where one bound alone is given too.
-	_, err = pgsid.NewRange[feelings](pgsid.Settings{}, pgsid.Inclusive(mood("glad")), pgsid.Unbounded[mood]())
-	systemRefusal(t, err, `invalid input value for enum mood: "glad" (SQLSTATE 22P02)`)
+	_, err = pgsid.NewRange[feelings](pgsid.Settings{}, pgsid.Inclusive(mood{}), pgsid.Unbounded[mood]())
+	expect(t, fmt.Sprint(err), "pgsid: the zero value of public.mood is none of its labels")
 	expect(t, pgsid.MustNewInt4Range(open, open).IsEmpty(), false)
 }
 

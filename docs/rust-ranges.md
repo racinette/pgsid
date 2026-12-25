@@ -19,8 +19,9 @@ bound, so it turns on no setting of a session. JSON holds a range as that text,
 and it is what the debug form shows.
 
 A range read from a row is kept as the bytes it arrived in, and its bounds are
-read when they are first asked for. One passed on untouched is sent as those
-bytes. Bytes no server sends panic where they are first read.
+read when they are first asked for, or with the row where they may be labels an
+enum was given later. One passed on untouched is sent as those bytes. Bytes no
+server sends panic where they are first read.
 
 ## Making a range
 

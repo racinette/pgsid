@@ -6,7 +6,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use bytes::BytesMut;
 use pgsid::array::DimensionError;
-use pgsid::element::{EnumLabel, TextKind};
+use pgsid::element::TextKind;
 use pgsid::{
     ArrayDimension, ArrayNulls, Box as PgBox, CarriesSettings, Collation, DefaultCollation, IdentifierInput, Int4Range, Jsonb,
     LongBits, MaxIdentifierBytes, Numeric, Oid, PgArray, Point, ServerEncoding, Settings, Tsvector, Uuid, Xml, XmlOption,
@@ -60,27 +60,12 @@ impl pgsid::element::Declared for Tag {
         Some((TextKind::Varchar, Collation::C))
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Mood {
     Sad,
     Happy,
 }
-impl pgsid::element::Declared for Mood {
-    type Base = EnumLabel;
-    fn base(&self) -> std::borrow::Cow<'_, EnumLabel> {
-        std::borrow::Cow::Owned(match self {
-            Self::Sad => EnumLabel::new(0, "sad"),
-            Self::Happy => EnumLabel::new(1, "happy"),
-        })
-    }
-    fn from_base(_: &Settings, base: EnumLabel, _: &'static str) -> Result<Self, pgsid::SqlError> {
-        match base.label() {
-            "sad" => Ok(Self::Sad),
-            "happy" => Ok(Self::Happy),
-            _ => Err(base.refused("mood")),
-        }
-    }
-}
+pgsid::enum_type!(Mood, "public", "mood", "mood", [(Sad, "sad"), (Happy, "happy")]);
 
 // The message of the panic of a call.
 fn panicked<T>(call: impl FnOnce() -> T) -> String {

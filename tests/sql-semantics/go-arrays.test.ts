@@ -14,7 +14,8 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // Arrays of every kind of element a project declares, written and read by the generated Go code: stored as
 // the server's own text of them says, read back the same, and refused with the server's own error.
-const source = `package arrays
+const source =
+  `package arrays
 
 import (
 	"context"
@@ -307,29 +308,32 @@ func TestThings(t *testing.T) {
 	}
 }
 
-// A label the server has been given since the code was generated is read and sent, and is none of those
-// the generated type orders.
+// A label the server has been given since the code was generated fails the read of the array that holds it,
+// and an array without it is read, sent and checked as before.
 func TestALabelAddedSince(t *testing.T) {
 	ctx, conn, _, settings := connect(t)
 	if _, err := conn.Exec(ctx, "ALTER TYPE level ADD VALUE IF NOT EXISTS 'top'"); err != nil {
 		t.Fatal(err)
 	}
 	var read pgsid.Array1[public.Level]
-	if err := conn.QueryRow(ctx, "SELECT '{low,top}'::level[]").Scan(&read); err != nil {
+	if err := conn.QueryRow(ctx, "SELECT '{low,top}'::level[]").Scan(&read); err == nil || !strings.Contains(err.Error(), ` +
+  '\`' +
+  `"top" is not among the labels public.level had when this code was generated, which must be generated again` +
+  '\`' +
+  `) {
+		t.Fatalf("an array of a later label is read: %v, %v", read, err)
+	}
+	if err := conn.QueryRow(ctx, "SELECT '{low,high}'::level[]").Scan(&read); err != nil {
 		t.Fatal(err)
 	}
 	var text string
-	if err := conn.QueryRow(ctx, "SELECT $1::level[]::text", read).Scan(&text); err != nil || text != "{low,top}" || read.At(2).V != "top" {
+	if err := conn.QueryRow(ctx, "SELECT $1::level[]::text", read).Scan(&text); err != nil || text != "{low,high}" {
 		t.Errorf("read %v and sent as %s, %v", read, text, err)
 	}
 	if evaluations, err := public.EvaluatePublicRankedChecks(settings, public.PublicRankedCheckInput{Levels: pgsid.KnownCheckValue(read)}); err != nil {
 		t.Error(err)
-	} else {
-		_, failure := evaluations[0].Result()
-		var database *pgsid.UndecidedDatabase
-		if !errors.As(failure, &database) {
-			t.Errorf("a CHECK of a label not known here: %v", failure)
-		}
+	} else if rising, failure := evaluations[0].Result(); failure != nil || !rising.V {
+		t.Errorf("a CHECK of labels known here: %v, %v", rising, failure)
 	}
 }
 

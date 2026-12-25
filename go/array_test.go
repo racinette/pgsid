@@ -125,9 +125,14 @@ func (domainCount) Array_element() pgsid.ElementType {
 	return pgsid.DomainElement(func(value domainCount) int32 { return int32(value) }, func(base int32) domainCount { return domainCount(base) }, pgsid.DomainParts[domainCount]{Name: "count"})
 }
 
-type mood string
+type mood_held = pgsid.Enum[mood]
+type mood struct{ mood_held }
 
-func (mood) Array_element() pgsid.ElementType { return pgsid.EnumElement[mood]("mood", "sad", "happy") }
+var mood_enum = pgsid.EnumTypeOf("public", "mood", "mood", "sad", "happy")
+
+func (mood) Enum_type() pgsid.EnumType { return mood_enum }
+
+var sad, happy = pgsid.EnumLabel[mood](1), pgsid.EnumLabel[mood](2)
 
 type labelled_held = pgsid.Composite[labelled]
 type labelled struct{ labelled_held }
@@ -205,8 +210,8 @@ func TestRefusedArrays(t *testing.T) {
 	}
 	_, err = pgsid.Array2Of([]pgsid.ArrayDimension{pgsid.NewArrayDimension(1, 1)}, nulls[int32](int32(1)))
 	systemRefusal(t, err, "an array declared to have 2 dimensions cannot have 1 (SQLSTATE 22023)")
-	_, err = pgsid.NewArray1(nulls[mood](mood("glad")))
-	systemRefusal(t, err, `invalid input value for enum mood: "glad" (SQLSTATE 22P02)`)
+	_, err = pgsid.NewArray1(nulls[mood](sad, mood{}))
+	expect(t, fmt.Sprint(err), "pgsid: the zero value of public.mood is none of its labels")
 	panics(t, "waits on serverEncoding", func() { pgsid.MustNewArray1(nulls[string]("a")) })
 }
 
@@ -554,7 +559,7 @@ func TestWhatAReadArrayCarries(t *testing.T) {
 
 func TestArraysOfAProjectsTypes(t *testing.T) {
 	expect(t, answered[int](t)(parsed[mood]("{happy}").Compare(parsed[mood]("{sad,happy}"))), 1)
-	expect(t, answered[bool](t)(parsed[mood]("{sad,NULL}").Equal(pgsid.MustNewArray1(nulls[mood](mood("sad"), nil)))), true)
+	expect(t, answered[bool](t)(parsed[mood]("{sad,NULL}").Equal(pgsid.MustNewArray1(nulls[mood](sad, nil)))), true)
 	_, err := pgsid.ParseArray1[mood](arraySettings(), "{glad}")
 	systemRefusal(t, err, `invalid input value for enum mood: "glad" (SQLSTATE 22P02)`)
 	_, err = pgsid.NewTextArray1(arraySettings(), nulls[domainText](nil))
@@ -664,7 +669,7 @@ func TestArraysReadByManyGoroutines(t *testing.T) {
 		if err := m.Scan(pgtype.JSONBArrayOID, 1, sentArray(pgtype.JSONBOID, [][2]int32{{2, 1}}, document, document), &documents); err != nil {
 			t.Fatal(err)
 		}
-		var feelings pgsid.Array1[mood]
+		var feelings pgsid.Array1[domainText]
 		if err := m.Scan(90021, 1, sentArray(90020, [][2]int32{{1, 1}}, []byte("sad")), &feelings); err != nil {
 			t.Fatal(err)
 		}

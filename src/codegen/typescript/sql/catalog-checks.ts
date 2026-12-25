@@ -3606,8 +3606,7 @@ function checkRustEnum(row: object, name: string, clientUtf8: boolean, _serverUt
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.enumUnknown()
   if (input.value === null) return _checkRust.enumNull()
   const order = labels.indexOf(input.value)
-  // A label outside the captured ones may have been added to the type since.
-  if (order < 0) return _checkRust.enumUnknown()
+  if (order < 0) return checkRustInvalid(name)
   return checkRustTextRefusal(input.value, name, clientUtf8, true) ?? _checkRust.makeEnumValue(order)
 }
 const checkUnsupportedReason = 'An evaluated expression is not supported by the evaluator.'

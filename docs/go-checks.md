@@ -34,7 +34,7 @@ of a domain type converts through its base type under the modifier the bottom do
 its chain declares, and then meets the domain's constraints, NOT NULL first and
 base domains before derived ones. The server reads a container's parts in
 order, so the first part it rejects fails the whole value, and a part that
-cannot be decided, such as an enum label the captured catalog does not list,
+cannot be decided, such as the zero value of an enum, which is no label,
 leaves the whole value undecided rather than decided around that part.
 
 The server reads a supplied value before any check runs, so a value its input

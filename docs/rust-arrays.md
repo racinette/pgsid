@@ -21,8 +21,10 @@ The text of an array is PostgreSQL's array syntax over the canonical text of
 each element, so it turns on no setting of a session. JSON holds an array as
 that text, and it is what the debug form shows.
 
-A query reads no more of an array than its number of dimensions. The elements
-are read when one is first asked for, and an array passed on untouched is sent
+A query reads no more of an array than its number of dimensions, except where the
+server may hold an element its type cannot, such as an enum's later label: such
+an array is read whole. The elements are otherwise read when one is first asked
+for, and an array passed on untouched is sent
 as the bytes it arrived in. Bytes no server sends panic where they are first
 read.
 

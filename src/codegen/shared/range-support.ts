@@ -1,4 +1,5 @@
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
+import { quotedIdentifier } from '../../catalog/type-lookup.js'
 import type { CatalogSnapshot, RangeTypeInfo } from '../../catalog/types.js'
 import { catalogRangeType } from '../../sql-semantics/catalog-types.js'
 import {
@@ -83,12 +84,9 @@ const identityName = (identity: string): { schema: string; name: string } => {
   return { schema: schema ?? 'pg_catalog', name }
 }
 
-const quoted = (name: string): string =>
-  /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
-
 /** A type's name as the snapshot prints it: qualified, but for one of pg_catalog. */
 export const printedTypeName = ({ schema, name }: { schema: string; name: string }): string =>
-  schema === 'pg_catalog' ? name : `${quoted(schema)}.${quoted(name)}`
+  schema === 'pg_catalog' ? name : `${quotedIdentifier(schema)}.${quotedIdentifier(name)}`
 
 // The collation of a range type, from what the catalog has of it.
 const rangeCollation = (range: RangeTypeInfo): ColumnCollation | null => {
@@ -98,7 +96,7 @@ const rangeCollation = (range: RangeTypeInfo): ColumnCollation | null => {
   // One a project makes of the C locale orders as C does.
   if (range.collationIsC) return name === 'POSIX' ? 'POSIX' : 'C'
   return {
-    name: schema === 'pg_catalog' ? name : `${quoted(schema)}.${quoted(name)}`,
+    name: schema === 'pg_catalog' ? name : `${quotedIdentifier(schema)}.${quotedIdentifier(name)}`,
     deterministic: range.collationDeterministic === true,
   }
 }

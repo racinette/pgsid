@@ -27,7 +27,8 @@ The text of a range is PostgreSQL's range syntax over the canonical text of each
 bound, so it turns on no setting of a session. JSON holds a range as that text.
 
 A range read from a row is kept as the bytes it arrived in, and its bounds are
-read when they are first asked for, by one goroutine where several ask. One
+read when they are first asked for, by one goroutine where several ask, or with
+the row where they may be labels an enum was given later. One
 passed on untouched is sent as those bytes where the format is the same. Bytes
 no server sends panic where they are first read, and at each later use.
 
@@ -39,8 +40,8 @@ stores; a form of each constructor panics instead. The integer and date ranges
 are rewritten to include the lower bound and exclude the upper one, other types
 keep the bounds as given, and a range that no value is in is the empty range. A
 lower bound above the upper one, and a rewrite past the subtype's last value,
-are refused with the SQLSTATE and message the server gives, and so is a label an
-enum lacks. A domain's constraints are not checked on a bound given as a value:
+are refused with the SQLSTATE and message the server gives. The zero value of an
+enum, which is no label, is refused as a bound. A domain's constraints are not checked on a bound given as a value:
 they are left to a CHECK and to the server.
 
 A multirange is made of a slice of ranges, which it holds sorted and without the

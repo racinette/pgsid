@@ -5,13 +5,14 @@ export type { GetBillingEventParams, GetBillingEventRow } from "../../../types/q
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidEnumCodec from "@pgsid/runtime/internal/enum-codec";
 export const getBillingEventParamsSchema = z.object({
     "id": z.custom<globalThis.NonNullable<GetBillingEventParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const getBillingEventRowSchema = z.object({
     "id": z.custom<globalThis.NonNullable<GetBillingEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }),
     "source_id": z.custom<globalThis.NonNullable<GetBillingEventRow["source_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "source_id")), { error: "Expected a value for source_id" }),
-    "state": z.enum(["pending", "paid"])
+    "state": z.enum(["pending", "paid"]) as unknown as z.ZodType<globalThis.NonNullable<GetBillingEventRow["state"]>, "pending" | "paid">
 });
 export const getBillingEventSql = "SELECT id, source_id, state FROM billing.events WHERE id = $1;";
 export async function getBillingEvent(db: pgsid.Connection, params: GetBillingEventParams): globalThis.Promise<pgsid.Result<GetBillingEventRow | undefined, pgsid.QueryError>> {
@@ -25,6 +26,9 @@ export async function getBillingEvent(db: pgsid.Connection, params: GetBillingEv
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "source_id": _pgsidCodecs.decodeInt8(values[1]), "state": _pgsidCodecs.decodeText(values[2]) };
+    const decoded = _pgsidCodecs.decodedRow(() => ({ "id": _pgsidCodecs.decodeInt8(values[0]), "source_id": _pgsidCodecs.decodeInt8(values[1]), "state": _pgsidEnumCodec.decodeEnum(values[2], "billing.event_state", ["pending", "paid"]) }));
+    if (!decoded.ok)
+        return decoded;
+    const row = decoded.value;
     return { ok: true, value: row as GetBillingEventRow };
 }

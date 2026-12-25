@@ -13,12 +13,15 @@ import {
   typescriptJsonContainer,
   typescriptRangeClass,
 } from './sql/codecs.js'
+import { declaredEnumType, type DeclaredEnums, type LabelsType } from './enum-types.js'
 import { printedTypeName, rangeSupport } from '../shared/range-support.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import type { TypescriptNativeKind } from './paths.js'
 
 export interface TypescriptTypeContext {
-  inlineNative?: boolean
+  // Where no schema's module declares the types, a domain is written out and an enum is declared by the module that
+  // names it, which collects them here.
+  inlineNative?: DeclaredEnums
   nativeModuleSpecifier?: (schema: string, kind: TypescriptNativeKind) => string
   jsonSchemaReference?: (name: string) => ts.TypeNode
   jsonSchemaTypes?: ReadonlyMap<string, TypescriptJsonSchemaTypes>
@@ -37,6 +40,8 @@ export interface ResolvedTypescriptType {
   type: ts.TypeNode
   imports: TypeImport[]
   reference?: { kind: 'domain' | 'enum'; schema: string; name: string }
+  // The type as that of an enum's labels, which those of a domain over an enum are too.
+  labels?: LabelsType
 }
 
 export function resolveTypescriptColumnType(
@@ -96,7 +101,13 @@ export function resolveTypescriptPgType(
   const range = domain || enumeration ? null : rangeSupport(schema, name, catalog)
   if (range) {
     // The bounds of a type over a domain or an enum are values of that type.
-    const bound = resolveTypescriptPgType(range.subtype, config, catalog, undefined, context)
+    const { labels: _, ...bound } = resolveTypescriptPgType(
+      range.subtype,
+      config,
+      catalog,
+      undefined,
+      context,
+    )
     return arrayReference(
       {
         ...bound,
@@ -176,26 +187,24 @@ const contextualReference = (
   config: Config,
   context?: TypescriptTypeContext,
 ): ResolvedTypescriptType => {
+  // The labels of a type that its name stands for: an enum's have types of their own beneath it.
+  const named = (resolved: ResolvedTypescriptType): ResolvedTypescriptType =>
+    enumeration || typescriptCodec(printedTypeName(domain!), catalog).kind === 'enum'
+      ? { ...resolved, labels: { type: resolved.type, members: !!enumeration } }
+      : resolved
   if (context?.nativeModuleSpecifier && native.reference)
-    return {
+    return named({
       type: importedTypescriptType(
         context.nativeModuleSpecifier(native.reference.schema, native.reference.kind),
         typeName(native.reference.name),
       ),
       imports: [],
-    }
+    })
   if (context?.inlineNative)
     return domain
       ? resolveTypescriptDomainBase(domain, catalog, config, context)
-      : {
-          type: unionType(
-            enumeration!.values.map((value) =>
-              factory.createLiteralTypeNode(factory.createStringLiteral(value)),
-            ),
-          ),
-          imports: [],
-        }
-  return native
+      : named({ type: declaredEnumType(enumeration!, context.inlineNative), imports: [] })
+  return named(native)
 }
 
 export function resolveTypescriptDomainBase(
@@ -245,7 +254,11 @@ export function resolveTypescriptDomainBase(
       ),
     ),
   )
-  return { ...base, type: intersectionType([base.type, brand]) }
+  return {
+    ...base,
+    type: intersectionType([base.type, brand]),
+    ...(base.labels ? { labels: { ...base.labels, brand } } : {}),
+  }
 }
 // A child domain brands the underlying value: intersecting parent and child brand literals would make it uninhabitable.
 const domainRepresentation = (
@@ -273,7 +286,7 @@ const enumReference = (enumeration: EnumInfo): ResolvedTypescriptType => ({
 })
 
 const arrayReference = (
-  resolved: ResolvedTypescriptType,
+  { labels, ...resolved }: ResolvedTypescriptType,
   array: boolean,
   dimensions: number | readonly number[],
 ): ResolvedTypescriptType =>
@@ -292,7 +305,7 @@ const arrayReference = (
             ),
         ),
       }
-    : resolved
+    : { ...resolved, ...(labels ? { labels } : {}) }
 
 export const typeName = (name: string): string => {
   const words = name.split(/[^A-Za-z0-9]+/u).filter(Boolean)

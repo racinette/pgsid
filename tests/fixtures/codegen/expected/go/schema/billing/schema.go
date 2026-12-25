@@ -7,13 +7,29 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-type EventState string
+// EventState is a label of the enum billing.event_state. The zero value is none of them.
+type EventState struct {
+	eventState_held
+}
+type eventState_held = pgsid.Enum[EventState]
 
-const EventStatePending EventState = "pending"
-const EventStatePaid EventState = "paid"
+var eventState_enum = pgsid.EnumTypeOf("billing", "event_state", "billing.event_state", "pending", "paid")
 
-func (EventState) Array_element() pgsid.ElementType {
-	return pgsid.EnumElement[EventState]("event_state", EventStatePending, EventStatePaid)
+func (EventState) Enum_type() pgsid.EnumType {
+	return eventState_enum
+}
+
+var EventStatePending = pgsid.EnumLabel[EventState](1)
+var EventStatePaid = pgsid.EnumLabel[EventState](2)
+
+// ParseEventState reads a label as it is written. The error of any other text, a *SQLError, is the server's.
+func ParseEventState(text string) (EventState, error) {
+	return pgsid.ParseEnum[EventState](text)
+}
+
+// MustParseEventState is ParseEventState for what is known to be a label; it panics with the error on any other.
+func MustParseEventState(text string) EventState {
+	return pgsid.MustParseEnum[EventState](text)
 }
 
 type EventId int64

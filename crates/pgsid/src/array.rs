@@ -936,7 +936,8 @@ impl<T: Element, const D: usize> CarriesSettings for PgArray<T, D> {
     }
 }
 
-// Keeps what the server sent, of which no more is read than the number of dimensions.
+// Keeps what the server sent, of which no more is read than the number of dimensions, but for elements the
+// type may not hold.
 impl<'a, T: Element + for<'x> FromSql<'x>, const D: usize> FromSql<'a> for PgArray<T, D> {
     fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, BoxError> {
         let element = element(ty).ok_or("not an array type")?;
@@ -945,14 +946,16 @@ impl<'a, T: Element + for<'x> FromSql<'x>, const D: usize> FromSql<'a> for PgArr
         if count != 0 && count != D {
             return Err(Box::new(DimensionError { found: count, declared: Self::DECLARED }));
         }
+        let received = Received {
+            item: element.clone(),
+            bytes: raw.to_vec(),
+            read: |ty, raw| Option::<T>::from_sql_nullable(ty, raw),
+        };
+        let parts = if T::may_refuse() { OnceLock::from(read_parts(&received)?) } else { OnceLock::new() };
         Ok(Self::made(Held {
-            received: Some(Received {
-                item: element.clone(),
-                bytes: raw.to_vec(),
-                read: |ty, raw| Option::<T>::from_sql_nullable(ty, raw),
-            }),
+            received: Some(received),
             count,
-            parts: OnceLock::new(),
+            parts,
             text: T::own_text().map(|_| CarriedText { kind: kind_of(element), encoding: None, collation: None }),
             carried: None,
             form: Form::new(),
@@ -1012,6 +1015,9 @@ impl<T: Element, const D: usize> Element for PgArray<T, D> {
     }
     fn readable(ty: &Type) -> Result<(), BoxError> {
         element(ty).map_or(Ok(()), T::readable)
+    }
+    fn may_refuse() -> bool {
+        T::may_refuse()
     }
 }
 impl<T: Element, const D: usize> PlainElement for PgArray<T, D> {}

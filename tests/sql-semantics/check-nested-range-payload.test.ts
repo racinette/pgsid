@@ -236,20 +236,12 @@ it('injects compiled nested range contexts before public ownership validation wi
           ok: false,
           error: expect.objectContaining({ kind: 'database' }),
         })
-    // A label outside the captured ones may have been added since, or the server may reject it as
-    // it reads the row, so it decides no check that reads it, bypassed or not; the others still
-    // decide.
+    // A text that is no label is no value of the enum, also where the row bypasses the checks that
+    // read it.
     const added = { ...publicRow, v: span(span('z', 'added'), span('mid', 'a')) }
-    expect(map(added).ordered).toMatchObject({
-      ok: false,
-      error: expect.objectContaining({ kind: 'database' }),
-    })
-    const bypassed = map({ ...publicRow, bypass: true })
-    for (const [name, result] of Object.entries(map({ ...added, bypass: true })))
-      expect(result).toEqual(
-        internal.reads('public.array_payloads', name).includes('v')
-          ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
-          : bypassed[name],
+    for (const bypass of [false, true])
+      expect(() => map({ ...added, bypass })).toThrow(
+        new TypeError('CHECK input v holds a malformed value'),
       )
     // Payloads, forged contexts included, are not public values.
     for (const payload of [

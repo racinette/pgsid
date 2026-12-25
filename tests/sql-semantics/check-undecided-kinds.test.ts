@@ -171,11 +171,13 @@ it('tells an unsupported read from one the database decides in TypeScript', asyn
     moods_present: passed,
     n_positive: passed,
   })
-  expect(evaluate({ codes: null, moods: ['calm', 'sad'] })).toEqual({
+  expect(evaluate({ codes: null })).toEqual({
     codes_present: { ok: true, value: null },
     moods_present: database,
     n_positive: database,
   })
+  // A text forced past the enum's type is no value of it, in an array as alone.
+  expect(() => evaluate({ codes: null, moods: ['calm', 'sad'] })).toThrow(TypeError)
 }, 240_000)
 
 // The TypeScript reasons and waits are Rust's for the same causes, and a check's failure type
@@ -285,6 +287,7 @@ it('tells an unsupported read from one the database decides in Go', async () => 
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	pgsid "github.com/racinette/pgsid/go"
@@ -316,17 +319,20 @@ func kinds(t *testing.T, input PublicKindsCheckInput) map[string]string {
 
 func TestKinds(t *testing.T) {
 	one := int32(1)
-	given := kinds(t, PublicKindsCheckInput{Codes: pgsid.KnownCheckValue(elements([]Code{"ab"})), Moods: pgsid.KnownCheckValue(elements([]Mood{"calm"})), N: pgsid.KnownCheckValue(one)})
+	given := kinds(t, PublicKindsCheckInput{Codes: pgsid.KnownCheckValue(elements([]Code{"ab"})), Moods: pgsid.KnownCheckValue(elements([]Mood{MoodCalm})), N: pgsid.KnownCheckValue(one)})
 	if given["codes_present"] != "unsupported" || given["moods_present"] != "certain" || given["n_positive"] != "certain" {
 		t.Errorf("given: %v", given)
 	}
-	omitted := kinds(t, PublicKindsCheckInput{Moods: pgsid.KnownCheckValue(elements([]Mood{"calm"}))})
+	omitted := kinds(t, PublicKindsCheckInput{Moods: pgsid.KnownCheckValue(elements([]Mood{MoodCalm}))})
 	if omitted["moods_present"] != "certain" || omitted["n_positive"] != "database" {
 		t.Errorf("omitted column: %v", omitted)
 	}
-	// A label the enum lacks makes no array, with the error of the enum's input.
+	// The zero value of an enum is no label and makes no array, and what is no label is not read.
+	if _, err := pgsid.NewArray1([]pgsid.Null[Mood]{{Valid: true}}); fmt.Sprint(err) != "pgsid: the zero value of public.mood is none of its labels" {
+		t.Errorf("zero value: %v", err)
+	}
 	var refused *pgsid.SQLError
-	if _, err := pgsid.NewArray1([]pgsid.Null[Mood]{{V: "sad", Valid: true}}); !errors.As(err, &refused) || refused.SQLState() != "22P02" || refused.Message() != \`invalid input value for enum mood: "sad"\` {
+	if _, err := ParseMood("sad"); !errors.As(err, &refused) || refused.SQLState() != "22P02" || refused.Message() != \`invalid input value for enum mood: "sad"\` {
 		t.Errorf("unlisted label: %v", err)
 	}
 }
@@ -437,7 +443,7 @@ func reasons(t *testing.T, evaluate func() ([]pgsid.CheckEvaluation, error)) map
 }
 
 func TestReasons(t *testing.T) {
-	calm := pgsid.KnownCheckValue(elements([]Mood{"calm"}))
+	calm := pgsid.KnownCheckValue(elements([]Mood{MoodCalm}))
 	omitted := func() ([]pgsid.CheckEvaluation, error) { return EvaluatePublicKindsChecks(PublicKindsCheckInput{Moods: calm}) }
 	if got := reasons(t, omitted)["n_positive"]; got[0] != ${JSON.stringify(omitted.message)} || len(got[1].([]string)) != 0 {
 		t.Errorf("omitted n: %v", got)

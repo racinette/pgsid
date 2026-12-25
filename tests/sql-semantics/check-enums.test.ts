@@ -456,11 +456,11 @@ fn enum_checks() {
         evaluated.slice(2).map(({ owner, constraint, result }) => ({ owner, constraint, result })),
       ).toEqual(test.results.map((result) => ({ owner: 'enums_a.samples', ...result })))
     })
-  it('rejects unknown labels conservatively and preserves selected errors', () => {
-    expect(
-      evaluate({ state: 'invalid', peer: 'queued' }).find((item) => item.constraint === 'equality')!
-        .result,
-    ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'database' }) })
+  it('reads no text that is not a label and preserves selected errors', () => {
+    // No value of the enum's type is another text, so one forced past the type is malformed.
+    expect(() => evaluate({ state: 'invalid', peer: 'queued' })).toThrow(
+      new TypeError('CHECK input state holds a malformed value'),
+    )
     expect(evaluate({ state: 'ready', amount: 2147483647 })).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

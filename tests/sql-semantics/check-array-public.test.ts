@@ -230,12 +230,8 @@ describe('CHECKs on public TypeScript arrays', () => {
     expect(result({ labels: null }, 'unlabeled')).toEqual({ ok: true, value: true })
     expect(result({ labels: ['a'] }, 'unlabeled')).toEqual({ ok: true, value: false })
     expect(result({ mood: 'low' }, 'moodless')).toEqual({ ok: true, value: false })
-    // A label outside the captured ones may have been added to the type since.
-    expect(result({ mood: 'nope' }, 'moodless')).toMatchObject({
-      ok: false,
-      error: expect.objectContaining({ kind: 'database' }),
-    })
-    for (const mood of [5, { kind: 'Null' }])
+    // A text that is no label is no value of the enum.
+    for (const mood of ['nope', 5, { kind: 'Null' }])
       expect(() => result({ mood }, 'moodless'), String(mood)).toThrow(TypeError)
     for (const labels of ['a', [1], { kind: 'Null' }, arrayOf([['a'], ['b']], 2)])
       expect(() => result({ labels }, 'unlabeled'), String(labels)).toThrow(TypeError)

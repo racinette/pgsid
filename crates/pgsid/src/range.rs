@@ -142,19 +142,21 @@ impl<B: Element> HeldRange<B> {
         })))
     }
 
-    // Keeps what the server sent, of which no more is read than whether it is the empty range.
-    fn received(name: TypeName, text: Option<(TextKind, Collation)>, received: Received<B>) -> Self {
+    // Keeps what the server sent, of which no more is read than whether it is the empty range, but for bounds
+    // the subtype may not hold.
+    fn received(name: TypeName, text: Option<(TextKind, Collation)>, received: Received<B>) -> Result<Self, BoxError> {
         if received.bytes == [1] {
-            return Self(None);
+            return Ok(Self(None));
         }
-        Self(Some(Box::new(Held {
+        let bounds = if B::may_refuse() { OnceLock::from(read_bounds(&received)?) } else { OnceLock::new() };
+        Ok(Self(Some(Box::new(Held {
             name,
             received: Some(received),
-            bounds: OnceLock::new(),
+            bounds,
             text: text.map(|(kind, collation)| CarriedText { kind, encoding: None, collation: Some(collation) }),
             carried: None,
             form: Form::new(),
-        })))
+        }))))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -471,8 +473,9 @@ impl<R: AnyRange> HeldMultirange<R> {
     fn made(name: TypeName, ranges: Vec<R>) -> Self {
         Self { name, received: None, ranges: OnceLock::from(ranges), carried: None, form: Form::new() }
     }
-    fn received(name: TypeName, received: Received<R>) -> Self {
-        Self { name, received: Some(received), ranges: OnceLock::new(), carried: None, form: Form::new() }
+    fn received(name: TypeName, received: Received<R>) -> Result<Self, BoxError> {
+        let ranges = if R::Bound::may_refuse() { OnceLock::from(read_ranges(&received)?) } else { OnceLock::new() };
+        Ok(Self { name, received: Some(received), ranges, carried: None, form: Form::new() })
     }
 
     fn is_empty(&self) -> bool {
@@ -758,7 +761,7 @@ macro_rules! containers {
                 let item = subtype(ty, M::RANGE).ok_or("not the range type")?;
                 B::readable(item)?;
                 let received = Received { item: item.clone(), bytes: raw.to_vec(), read: |ty, raw| B::from_sql_nullable(ty, raw) };
-                Ok(Self::of(HeldRange::received(M::RANGE, M::text(), received)))
+                Ok(Self::of(HeldRange::received(M::RANGE, M::text(), received)?))
             }
             fn accepts(ty: &Type) -> bool {
                 subtype(ty, M::RANGE).is_some_and(<B as FromSql>::accepts)
@@ -791,6 +794,9 @@ macro_rules! containers {
                     Kind::Range(subtype) | Kind::Multirange(subtype) => B::readable(subtype),
                     _ => Ok(()),
                 }
+            }
+            fn may_refuse() -> bool {
+                B::may_refuse()
             }
         }
         impl<B: ParsedElement, M: $of<Bound = B>> ParsedElement for $range<B, M> {
@@ -881,10 +887,10 @@ macro_rules! containers {
                     read: |item, raw| {
                         let bytes = raw.ok_or("a range is absent")?.to_vec();
                         let received = Received { item: item.clone(), bytes, read: |ty, raw| B::from_sql_nullable(ty, raw) };
-                        Ok($range::of(HeldRange::received(M::RANGE, M::text(), received)))
+                        Ok($range::of(HeldRange::received(M::RANGE, M::text(), received)?))
                     },
                 };
-                Ok(Self { held: HeldMultirange::received(M::MULTIRANGE, received) })
+                Ok(Self { held: HeldMultirange::received(M::MULTIRANGE, received)? })
             }
             fn accepts(ty: &Type) -> bool {
                 subtype(ty, M::MULTIRANGE).is_some_and(<B as FromSql>::accepts)
@@ -917,6 +923,9 @@ macro_rules! containers {
                     Kind::Range(subtype) | Kind::Multirange(subtype) => B::readable(subtype),
                     _ => Ok(()),
                 }
+            }
+            fn may_refuse() -> bool {
+                B::may_refuse()
             }
         }
         impl<B: ParsedElement, M: $of<Bound = B>> ParsedElement for $multirange<B, M> {

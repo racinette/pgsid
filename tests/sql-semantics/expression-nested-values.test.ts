@@ -212,7 +212,8 @@ const pair = compositeType<pg.OrderedCompositeType<Pair>>('public.pair', () => [
   ['left_side', pg.int4Type],
   ['right_side', pg.textType],
 ])
-const mood = pg.enumType('mood', ['calm', 'loud'])
+type Mood = NonNullable<ReturnType<NonNullable<MoodsValue>['toList']>[number]>
+const mood = pg.enumType<Mood>('public.mood', ['calm', 'loud'])
 const moods: MoodsValue = pg.must(pg.array(mood, [null]))
 const pairs: PairsValue = pg.must(pg.array(pair, [
   pg.must(compositeWithSettings(pair)(settings, { left_side: null, right_side: null })),

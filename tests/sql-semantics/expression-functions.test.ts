@@ -372,14 +372,12 @@ describe('expression functions in TypeScript', () => {
     ['Parsed', [{ text: 'forty-two' }]],
     ['Parsed', [{ text: '99999999999' }]],
     ['Label', [{ mood: 'loud' }]],
-    ['Label', [{ mood: 'quiet' }]],
     ['Louder', [{ mood: 'loud' }]],
     ['Checked', [{ n: 5 }]],
     ['Checked', [{ n: -5 }]],
     ['Moods', [{ moods: ['loud', null, 'calm'] }]],
     ['Moods', [{ moods: [] }]],
     ['Moods', [{ moods: null }]],
-    ['Moods', [{ moods: ['quiet'] }]],
     ['Calmed', [{ moods: ['loud', 'calm'] }]],
     ['Calmed', [{ moods: ['loud', null] }]],
     ['Positives', [{ items: [1, 2] }]],
@@ -451,7 +449,6 @@ describe('expression functions in TypeScript', () => {
     ['Vector', [{ v: tsvector('h\u00e9llo:2 a:1A') }]],
     ['Searched', [{ q: tsquery('a & h\u00e9llo:*') }]],
     ['Granted', [{ a: system.aclitem('=r/\u0000postgres') }]],
-    ['Label', [{ mood: 'calm\u0000' }]],
     ['Unplannable', [{ t: 'abc' }]],
     ['Unplannable', [{ t: 'a\u0000' }]],
     ['Unplannable', [{ t: null }]],
@@ -567,7 +564,29 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 127, errors: 40 })
+    expect(outcomes).toEqual({ values: 127, errors: 37 })
+  })
+  it('take a label alone, which its reader refuses any other text for as PostgreSQL does', async () => {
+    const { enumParser, enumType } = (await import(typescriptRuntimeModule('pg/enum'))) as {
+      enumParser(type: unknown): (text: string) => { ok: boolean; error: { code: string } }
+      enumType(name: string, labels: readonly string[]): unknown
+    }
+    const parse = enumParser(enumType('public.mood', ['calm', 'loud']))
+    for (const text of ['quiet', 'calm\u0000']) {
+      const refused = await db.query('SELECT $1::mood', [text]).then(
+        () => 'taken',
+        ({ code }: { code: string }) => code,
+      )
+      expect([text, parse(text)]).toMatchObject([text, { ok: false, error: { code: refused } }])
+      for (const [name, args] of [
+        ['Label', { mood: text }],
+        ['Moods', arraysOf({ moods: [text] })],
+      ] as const) {
+        const message = `Parameter ${name === 'Label' ? 'mood' : 'moods'} holds a malformed public.mood value`
+        expect(() => actual(name, [args])).toThrow(new TypeError(message))
+        await expect(expected(name, [args])).rejects.toThrow(new TypeError(message))
+      }
+    }
   })
   it('types parameters, narrowed outcomes, and per-code SQL errors in TypeScript', async () => {
     await writeFile(
@@ -578,7 +597,7 @@ import { ordered } from './generated/expressions/runtime/values/Ordered.js'
 import { positional } from './generated/expressions/runtime/values/Positional.js'
 import { quotient } from './generated/expressions/runtime/values/Quotient.js'
 import { sum } from './generated/expressions/runtime/values/Sum.js'
-import { label } from './generated/expressions/runtime/values/Label.js'
+import { label, type LabelParams } from './generated/expressions/runtime/values/Label.js'
 import { picked } from './generated/expressions/runtime/values/Picked.js'
 import type { QueriedError } from './generated/expressions/runtime/values/Queried.js'
 import type { ReplacedError } from './generated/expressions/runtime/values/Replaced.js'
@@ -628,7 +647,11 @@ expectType<QueriedCode>('22033')
 expectType<QueriedCode>('22038')
 expectType<Extract<ReplacedError, { kind: 'sql' }>['code']>('22023')
 expectType<Result<pg.Int4 | null, ExpressionError>>(positional(int4(5), int4(7)))
-expectType<Result<'calm' | 'loud' | null, ExpressionError>>(label(settings, { mood: 'calm' }))
+type Mood = NonNullable<LabelParams['mood']>
+const mood = pg.enumLabels<Mood>(['calm', 'loud'])
+expectType<Result<Mood | null, ExpressionError>>(label(settings, { mood: mood.calm }))
+// @ts-expect-error a label's text is not a value of the enum
+label(settings, { mood: 'calm' })
 // @ts-expect-error a numeric is the numeric module's value, not its text
 discounted({ price: '1', rate: null })
 // @ts-expect-error an enum takes its labels only
@@ -832,13 +855,11 @@ const goCases: [string, (string | null)[]][] = [
   ['Parsed', ['forty-two']],
   ['Parsed', ['99999999999']],
   ['Label', ['loud']],
-  ['Label', ['quiet']],
   ['Louder', ['loud']],
   ['Checked', ['5']],
   ['Checked', ['-5']],
   ['Moods', ['{loud,calm}']],
   ['Moods', ['{}']],
-  ['Moods', ['{quiet}']],
   ['Calmed', ['{loud,calm}']],
   ['Calmed', ['{loud}']],
   ['Positives', ['{1,2}']],
@@ -982,6 +1003,11 @@ const goCases: [string, (string | null)[]][] = [
   ['Collated', ['1']],
 ]
 const goUndecided: [string, (string | null)[]][] = [['Granted', ['=r/postgres']]]
+// Texts that are no label of an enum, of which no parameter is read.
+const goUnread: [string, (string | null)[]][] = [
+  ['Label', ['quiet']],
+  ['Moods', ['{quiet}']],
+]
 const goChosen: [string, (string | null)[], string][] = []
 
 describe('expression functions in Go', () => {
@@ -1021,7 +1047,15 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 128, errors: 39 })
+    for (const [name, params] of goUnread)
+      cases.push({
+        name,
+        params,
+        parameterOids: oids[name]!.parameters,
+        valueOid: oids[name]!.value,
+        unread: true,
+      })
+    expect(outcomes).toEqual({ values: 128, errors: 37 })
     for (const [name, params, code] of goChosen)
       cases.push({
         name,
@@ -1059,6 +1093,7 @@ type expressionCase struct {
 	Text          *string
 	Code          string
 	Undecided     bool
+	Unread        bool
 }
 
 var functions = map[string]any{
@@ -1189,9 +1224,19 @@ func TestExpressions(t *testing.T) {
 			if index, ok := unionParameters[c.Name]; ok && index == i {
 				target = unionTarget(c.Name, target)
 			}
-			if err := types.Scan(c.ParameterOids[i], pgtype.TextFormatCode, []byte(*c.Params[i]), target); err != nil {
+			err := types.Scan(c.ParameterOids[i], pgtype.TextFormatCode, []byte(*c.Params[i]), target)
+			if c.Unread {
+				if err == nil || !strings.Contains(err.Error(), \`"quiet" is not among the labels public.mood had when this code was generated\`) {
+					t.Errorf("%s: parameter %d: %v", c.Name, i+1, err)
+				}
+				continue
+			}
+			if err != nil {
 				t.Fatalf("%s: parameter %d: %v", c.Name, i+1, err)
 			}
+		}
+		if c.Unread {
+			continue
 		}
 		results, unanswered := called(function, params)
 		if c.Undecided {
@@ -1289,6 +1334,12 @@ func TestConversion(t *testing.T) {
 	var dimensions *pgsid.ArrayDimensionError
 	if _, err := readGrid(&flat); kind(err) != "conversion" || !errors.As(err, &dimensions) || dimensions.Actual != 1 {
 		t.Errorf("an array of one dimension where two are declared: %v", err)
+	}
+	// The zero value of an enum is no label, and is not computed with as one.
+	label := LabelParams{}
+	label.Mood.Valid = true
+	if _, err := Label(serverSettings(), label); kind(err) != "conversion" || !strings.Contains(err.Error(), "the zero value of public.mood is none of its labels") {
+		t.Errorf("a value that is no label: %v", err)
 	}
 	// A parameter that gives no array of those its declaration allows is never sent.
 	if _, err := Either(serverSettings(), EitherParams{Items: pgsid.Null[pgsid.Array1Or2[int32]]{Valid: true}}); kind(err) != "conversion" || !strings.Contains(err.Error(), "is given none") {

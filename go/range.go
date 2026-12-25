@@ -759,7 +759,8 @@ func (UncheckedMultirange[B, M]) arrayElement() ElementType {
 
 // rangeElement is an element whose text turns on what that of its bounds does.
 func rangeElement[B any](element ElementType) ElementType {
-	element.session = elementOf[B]().session
+	bound := elementOf[B]()
+	element.session, element.partial = bound.session, bound.partial
 	return element
 }
 

@@ -3,7 +3,7 @@ import type { OutputLiterals } from '../../query/check-cases.js'
 import { exportModifier, factory, globalType, identifier } from './ast.js'
 import { encodeExpression } from './query.js'
 import type { TypescriptCodec } from './sql/codecs.js'
-import { literalSchema, method, nativeSchema, z } from './zod.js'
+import { labelSchema, literalSchema, method, nativeSchema, z } from './zod.js'
 
 // zod v4 schemas of a query's parameters and rows. A field takes exactly the values the query's
 // codec sends: a value of a CHECK literal set, a boolean or text without a lone surrogate natively
@@ -39,25 +39,26 @@ export function queryZodSchema(
     if (item.alwaysNull) return z('null')
     let schema: ts.Expression
     const plain = item.codec.kind === 'scalar' ? native[item.codec.name as string] : undefined
-    if (item.literals) schema = literalSchema(item.literals)
+    const fieldType = globalType('NonNullable', [
+      factory.createIndexedAccessTypeNode(
+        factory.createTypeReferenceNode(typeName),
+        factory.createLiteralTypeNode(
+          typeof item.key === 'number'
+            ? factory.createNumericLiteral(item.key)
+            : factory.createStringLiteral(item.key),
+        ),
+      ),
+    ])
+    if (item.literals && item.codec.kind === 'enum')
+      schema = labelSchema(item.literals.values, fieldType)
+    else if (item.literals) schema = literalSchema(item.literals)
     else if (plain && !item.typed && item.base.kind === plain.kind)
       schema = nativeSchema(plain.schema)
     else {
       const value = identifier('value')
       schema = factory.createCallExpression(
         factory.createPropertyAccessExpression(identifier('z'), 'custom'),
-        [
-          globalType('NonNullable', [
-            factory.createIndexedAccessTypeNode(
-              factory.createTypeReferenceNode(typeName),
-              factory.createLiteralTypeNode(
-                typeof item.key === 'number'
-                  ? factory.createNumericLiteral(item.key)
-                  : factory.createStringLiteral(item.key),
-              ),
-            ),
-          ]),
-        ],
+        [fieldType],
         [
           factory.createArrowFunction(
             undefined,

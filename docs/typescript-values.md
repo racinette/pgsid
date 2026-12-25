@@ -12,7 +12,7 @@ learned the session's settings, so passing a bare driver is a type error.
 
 Each PostgreSQL type has one public TypeScript shape, used alike by query
 parameters, result rows, table types and CHECK inputs. A domain takes its base
-type's shape and an enum its label. The shape follows the type the server
+type's shape, and an enum's value is its label. The shape follows the type the server
 reports for a parameter or column, which is what arrives on the wire; domains,
 enums and JSON Schemas refine the declared TypeScript type without changing the
 value.

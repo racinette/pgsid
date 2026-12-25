@@ -4,8 +4,9 @@ import { evaluatePublicDefaultEventIdDomainConstraints as _evaluatePublicDefault
 import { compositeCompare as _compositeCompare, compositeEquals as _compositeEquals, compositeIsIdentical as _compositeIsIdentical, compositeKey as _compositeKey, compositeParserWithSettings as _compositeParserWithSettings, compositeToString as _compositeToString, compositeType as _compositeType, compositeWithSettings as _compositeWithSettings } from "@pgsid/runtime/pg/composite";
 import { int8Type as _int8Type } from "@pgsid/runtime/pg/element-types/integers";
 import { numericType as _numericType } from "@pgsid/runtime/pg/element-types/numeric";
-import { domainType as _domainType, enumType as _enumType } from "@pgsid/runtime/pg/element-types/project";
+import { domainType as _domainType } from "@pgsid/runtime/pg/element-types/project";
 import { textType as _textType } from "@pgsid/runtime/pg/element-types/text";
+import { enumCompare as _enumCompare, enumLabels as _enumLabels, enumParser as _enumParser, enumType as _enumType } from "@pgsid/runtime/pg/enum";
 export const defaultEventIdType: _PgsidPg.OrderedElementType<import("./domains.js").DefaultEventId, bigint> = /* @__PURE__ */ _domainType({
     name: "public.default_event_id",
     base: () => _int8Type,
@@ -33,4 +34,7 @@ export const eventMetadataKey = /* @__PURE__ */ _compositeKey(eventMetadataType)
 export const eventMetadataCompare = /* @__PURE__ */ _compositeCompare(eventMetadataType);
 export const eventMetadataIsIdentical = /* @__PURE__ */ _compositeIsIdentical(eventMetadataType);
 export const eventMetadataToString = /* @__PURE__ */ _compositeToString(eventMetadataType);
-export const eventStateType: _PgsidPg.OrderedElementType<import("./enums.js").EventState> = /* @__PURE__ */ _enumType("public.event_state", ["ready", "in-progress", "done"]);
+export const eventStateType: _PgsidPg.EnumType<import("./enums.js").EventState> = /* @__PURE__ */ _enumType<import("./enums.js").EventState>("public.event_state", ["ready", "in-progress", "done"]);
+export const eventState = /* @__PURE__ */ _enumLabels<import("./enums.js").EventState>(["ready", "in-progress", "done"]);
+export const parseEventState = /* @__PURE__ */ _enumParser(eventStateType);
+export const eventStateCompare = /* @__PURE__ */ _enumCompare(eventStateType);

@@ -53,6 +53,7 @@ import {
   pascalCase,
   type TypescriptQueryDiagnostic,
 } from './query.js'
+import { enumDeclarations, type DeclaredEnums } from './enum-types.js'
 import { resolveTypescriptPgType, type TypescriptTypeContext } from './type-mapping.js'
 import { withSharedRuntimeHelpers } from './runtime-helpers.js'
 import {
@@ -147,6 +148,8 @@ function typescriptParameterInputFact(
   codec: TypescriptCodec,
   nullable: boolean,
 ): TextParameterInputFact {
+  if (codec.kind === 'enum')
+    return { nullable, textFact: 'utf8', canInputConversion: false, canInputUnsupported: true }
   if (codec.kind === 'scalar') {
     switch (codec.name) {
       case 'Bool':
@@ -203,7 +206,9 @@ function typescriptParameterInputFact(
   }
 }
 
+// The evaluator gives no label but those the code is generated with.
 const typescriptOutputDecodeCanFail = (codec: TypescriptCodec): boolean =>
+  codec.kind !== 'enum' &&
   !(
     codec.kind === 'scalar' &&
     [
@@ -428,9 +433,11 @@ export function renderTypescriptExpressionArtifacts(
       `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${conversion}`,
     )
 
+  const declaredEnums: DeclaredEnums = new Map()
   const context: TypescriptTypeContext = {
-    inlineNative: !options.nativeModuleSpecifier,
-    nativeModuleSpecifier: options.nativeModuleSpecifier,
+    ...(options.nativeModuleSpecifier
+      ? { nativeModuleSpecifier: options.nativeModuleSpecifier }
+      : { inlineNative: declaredEnums }),
   }
   const imports: TypeImport[] = []
   const parameterTypes = analysis.description?.parameterTypes ?? []
@@ -567,6 +574,7 @@ export function renderTypescriptExpressionArtifacts(
     printFile([
       ...(fallible ? [typesNamespaceImport('pgsid', typescriptQueryableModule)] : []),
       ...importDeclarations(imports),
+      ...enumDeclarations(declaredEnums, name),
       factory.createTypeAliasDeclaration([exportModifier], paramsName, undefined, paramsType),
       factory.createTypeAliasDeclaration([exportModifier], valueTypeName, undefined, value),
       ...(fallible

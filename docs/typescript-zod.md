@@ -19,7 +19,8 @@ without generated and always-identity columns where writes cannot set them.
 
 A field accepts exactly what the generated queries send. Booleans, safe
 integers, bigints and text are native zod; an enum or a column whose CHECKs
-admit only some literals is a `z.enum` or literal union. Every other shape
+admit only some literals is a `z.enum` or literal union, and the label of an enum
+it parses is typed as one. Every other shape
 (dates, timestamps, numerics, arrays, ranges, records, geometry) is a `z.custom`
 checked by the query codec's own encoder and typed as the table type's field. A
 field of a domain also takes the domain's literals and meets the domain's

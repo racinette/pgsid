@@ -13,6 +13,7 @@ import {
   renderTypescriptSchemaCheckArtifacts,
 } from './sql/catalog-checks.js'
 import { withTypescriptValueTypes } from './sql/codecs.js'
+import { enumDeclaration } from './enum-types.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   exportModifier,
@@ -274,20 +275,7 @@ export function renderTypescriptSchemaArtifacts(
         },
       )
       const enumFile = printFile(
-        enums
-          .sort(byName)
-          .map((item) =>
-            factory.createTypeAliasDeclaration(
-              [exportModifier],
-              typeName(item.name),
-              undefined,
-              union(
-                item.values.map((value) =>
-                  factory.createLiteralTypeNode(factory.createStringLiteral(value)),
-                ),
-              ),
-            ),
-          ),
+        enums.sort(byName).flatMap((item) => enumDeclaration(item, typeName(item.name))),
       )
       const domainImports: TypeImport[] = []
       const domainReferences = new Map<string, Set<string>>()
@@ -300,7 +288,7 @@ export function renderTypescriptSchemaArtifacts(
           [exportModifier],
           typeName(item.name),
           undefined,
-          checkLiteralType(resolved.type, options.domains?.[`${item.schema}.${item.name}`]),
+          checkLiteralType(resolved, options.domains?.[`${item.schema}.${item.name}`]),
         )
       })
       const domainFile = printFile([
@@ -664,7 +652,7 @@ const rowType = (
     ({ column, hasDefault }) => hasDefault || column.identity === 'byDefault',
   )
   const types = columns.map(({ resolved }, index) =>
-    checkLiteralType(resolved.type, cases?.literals[index]),
+    checkLiteralType(resolved, cases?.literals[index]),
   )
   columns.forEach(({ column, resolved, notNull, alwaysNull }, index) => {
     if (excluded[index]) return
@@ -687,7 +675,7 @@ const rowType = (
     flat,
     ...checkCaseRefinements(
       columns.map(({ column }) => column.name),
-      types,
+      types.map((type, index) => ({ ...columns[index]!.resolved, type })),
       groups,
       // A column left out of an insert takes its default, or NULL without one.
       (index, item) =>
@@ -868,13 +856,6 @@ const helperDeclarations = (): ts.Statement[] => {
     infer('InferUpdate', 'update'),
   ]
 }
-
-const union = (members: readonly ts.TypeNode[]): ts.TypeNode =>
-  members.length === 0
-    ? factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword)
-    : members.length === 1
-      ? members[0]!
-      : factory.createUnionTypeNode(members)
 
 // The modules of a schema that hold values, which its index exports beside the others' types.
 const valueFiles = new Set(['columns.ts', 'types.ts', 'checks.ts', 'zod.ts'])

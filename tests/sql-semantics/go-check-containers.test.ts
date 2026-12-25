@@ -86,11 +86,13 @@ const cases: [string, Partial<Record<keyof typeof valid, string>>, string | null
   ['one-dimensional grid', { grid: "'{1,2,3}'" }, null],
 ]
 
-const goTest = `package public
+const goTest =
+  `package public
 
 import (
 	"encoding/binary"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,7 +131,7 @@ func valid() PublicContainersCheckInput {
 	return PublicContainersCheckInput{
 		Span:      pgsid.KnownCheckValue(pgsid.MustParseInt4Range("[1,10)")),
 		Stamps:    pgsid.KnownCheckValue(pgsid.MustNewTstzRange(pgsid.Inclusive(start), pgsid.Exclusive(end))),
-		Moods:     pgsid.KnownCheckValue(MustNewMoodrange(pgsid.Inclusive(Mood("calm")), pgsid.Inclusive(Mood("tense")))),
+		Moods:     pgsid.KnownCheckValue(MustNewMoodrange(pgsid.Inclusive(MoodCalm), pgsid.Inclusive(MoodTense))),
 		Many:      pgsid.KnownCheckValue(pgsid.MustParseInt4Multirange("{[1,10)}")),
 		Items:     pgsid.KnownCheckValue(elements([]int32{1, 2})),
 		Grid:      pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](pgsid.MustNewArray2([][]pgsid.Null[int32]{nulls([]int32{1, 2}), nulls([]int32{3, 4})})),
@@ -251,23 +253,28 @@ func TestDeclaredDimensions(t *testing.T) {
 		}
 	}
 }
-// A part only the database decides, such as an enum label the captured catalog does not list,
-// leaves every check reading the value undecided rather than decided around that part; an unset
-// input leaves only the checks that reach it undecided. Both are the database's to decide.
+// A label the enum was given since is no part of a range that is read, and one the server's encoding decides
+// leaves every check reading the value undecided rather than decided around that part; an unset input leaves
+// only the checks that reach it undecided. Both are the database's to decide.
 func TestUndecidedParts(t *testing.T) {
-	input := valid()
 	types := pgtype.NewMap()
 	pgsid.RegisterCodecs(types)
-	mood := &pgtype.Type{Name: "public.mood", OID: 90001, Codec: &pgtype.EnumCodec{}}
+	mood := &pgtype.Type{Name: "public.mood", OID: 90001, Codec: pgtype.TextCodec{}}
+	types.RegisterType(mood)
 	types.RegisterType(&pgtype.Type{Name: "public.moodrange", OID: 90002, Codec: pgsid.RangeCodec(types, "public", "moodrange", mood)})
 	var unlisted Moodrange
-	if err := types.Scan(90002, pgtype.BinaryFormatCode, rangeBytes(lowerIncluded|upperIncluded, []byte("calm"), []byte("unknown")), &unlisted); err != nil {
-		t.Fatal(err)
+	if err := types.Scan(90002, pgtype.BinaryFormatCode, rangeBytes(lowerIncluded|upperIncluded, []byte("calm"), []byte("unknown")), &unlisted); err == nil || !strings.Contains(err.Error(), ` +
+  '\`' +
+  `"unknown" is not among the labels public.mood had when this code was generated` +
+  '\`' +
+  `) {
+		t.Errorf("unknown label part: %v", err)
 	}
-	input.Moods = pgsid.KnownCheckValue(unlisted)
+	input := valid()
+	input.Labels = pgsid.KnownCheckValue(elements([]string{"abc", "é"}))
 	var database *pgsid.UndecidedDatabase
-	if failure := failures(t, input)["moods_calm"]; !errors.As(failure, &database) || database.Reason() != "How the server reads the value given for moods depends on the database or the session." {
-		t.Errorf("unknown label part: %v", failure)
+	if failure := failures(t, input)["labels_abc"]; !errors.As(failure, &database) {
+		t.Errorf("text the encoding decides: %v", failure)
 	}
 	input = valid()
 	input.Span = pgsid.CheckValue[pgsid.Int4Range]{}

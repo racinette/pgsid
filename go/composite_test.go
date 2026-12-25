@@ -115,8 +115,8 @@ func TestRefusedComposites(t *testing.T) {
 	good := given(domainText("a"))
 	refusedAs(t, make(pgsid.Null[domainText]{}, given(int32(-1)), pgsid.Null[labelled]{}, pgsid.Null[mood]{}), "domain tag does not allow null values (SQLSTATE 23502)")
 	refusedAs(t, make(good, given(int32(-1)), pgsid.Null[labelled]{}, pgsid.Null[mood]{}), `value for domain positive violates check constraint "positive_check" (SQLSTATE 23514)`)
-	refusedAs(t, make(good, pgsid.Null[int32]{}, pgsid.Null[labelled]{}, given(mood("odd"))), `invalid input value for enum mood: "odd" (SQLSTATE 22P02)`)
-	refusedAs(t, make(good, given(int32(1)), given(labelled{}), given(mood("sad"))), "<nil>")
+	refusedAs(t, make(good, pgsid.Null[int32]{}, pgsid.Null[labelled]{}, given(mood{})), "pgsid: the zero value of public.mood is none of its labels")
+	refusedAs(t, make(good, given(int32(1)), given(labelled{}), given(sad)), "<nil>")
 	// The zero value was not checked as it was made, and is where it becomes a part of another value.
 	_, err := pgsid.NewArray1([]pgsid.Null[held]{given(held{})})
 	refusedAs(t, err, "domain tag does not allow null values (SQLSTATE 23502)")

@@ -28,8 +28,9 @@ import {
 } from './type-mapping.js'
 
 // A schema's module of element types: a constant of each of its enums, domains, composites and ranges,
-// which a program makes an array of that type with, and the alias, the constructor, the parser and the
-// operations of each of its composite types, range types and multirange types. The row types of its
+// which a program makes an array of that type with, the constants, the parser and the order of each of its
+// enums, and the alias, the constructor, the parser and the operations of each of its composite types, range
+// types and multirange types. The row types of its
 // relations have a module of their own, as a relation's rows have a type of the same name.
 
 type Given = 'number' | 'bigint' | 'string'
@@ -112,7 +113,10 @@ const reserved = new Set(
   ).split(' '),
 )
 
-/** The names of what a type's module declares of it. An enum and a domain have a constant alone. */
+/**
+ * The names of what a type's module declares of it. A domain has a constant alone, and an enum's constructor is the
+ * object of its labels.
+ */
 export interface ElementTypeNames {
   readonly constant: string
   readonly alias?: string
@@ -147,9 +151,7 @@ export function elementTypeNames(
   }
   for (const items of modules.values()) {
     const constructed = new Set(
-      items.flatMap(({ name, type }) =>
-        type.kind === 'enum' || type.kind === 'domain' ? [] : [lowered(typeName(name))],
-      ),
+      items.flatMap(({ name, type }) => (type.kind === 'domain' ? [] : [lowered(typeName(name))])),
     )
     // The schema's index has the module of the row types under this name.
     const taken = new Set([...constructed, rowTypesName])
@@ -163,14 +165,24 @@ export function elementTypeNames(
       const alias = typeName(item.name)
       const make = lowered(alias)
       const constant = derived(elementTypeName(item.name))
-      if (type.kind === 'enum' || type.kind === 'domain') {
+      if (type.kind === 'domain') {
         names.set(item, { constant })
+        continue
+      }
+      const own = reserved.has(make) || (make === rowTypesName && !isRow(item)) ? `${make}_` : make
+      if (type.kind === 'enum') {
+        names.set(item, {
+          constant,
+          make: own,
+          parse: derived(`parse${alias}`),
+          compare: derived(`${make}Compare`),
+        })
         continue
       }
       names.set(item, {
         constant,
         alias,
-        make: reserved.has(make) || (make === rowTypesName && !isRow(item)) ? `${make}_` : make,
+        make: own,
         parse: derived(`parse${alias}`),
         ...(type.kind === 'composite'
           ? {
@@ -389,6 +401,8 @@ export function renderTypescriptElementTypes(
   }
   const compositeMaker = (name: string): ts.Identifier =>
     imported(name, `${typescriptValuesModule}/composite`)
+  const enumMaker = (name: string): ts.Identifier =>
+    imported(name, `${typescriptValuesModule}/enum`)
   const maker = (name: string): ts.Identifier =>
     imported(name, `${typescriptValuesModule}/element-types/project`)
   const rangeMaker = (name: string): ts.Identifier =>
@@ -442,10 +456,11 @@ export function renderTypescriptElementTypes(
   const made = ({ name, type }: DeclaredElementType, printed: string): ts.Expression => {
     switch (type.kind) {
       case 'enum':
-        return factory.createCallExpression(maker('enumType'), undefined, [
-          string(printed),
-          factory.createArrayLiteralExpression(type.labels.map(string)),
-        ])
+        return factory.createCallExpression(
+          enumMaker('enumType'),
+          [resolveTypescriptPgType(printed, config, catalog, undefined, context).type],
+          [string(printed), factory.createArrayLiteralExpression(type.labels.map(string))],
+        )
       case 'domain': {
         const check = constraints(name)
         const domain = domainOf(printed)!
@@ -676,8 +691,37 @@ export function renderTypescriptElementTypes(
       exported(own.print!, undefined, call('compositeToString')),
     ]
   }
+  // An enum's constant, the object of its labels, its parser and its order.
+  const enumDeclarations = (
+    item: DeclaredElementType,
+    labels: readonly string[],
+    printed: string,
+  ): ts.Statement[] => {
+    const own = names.get(item)!
+    const value = resolveTypescriptPgType(printed, config, catalog, undefined, context).type
+    const call = (name: string): ts.Expression =>
+      factory.createCallExpression(enumMaker(name), undefined, [
+        factory.createIdentifier(own.constant),
+      ])
+    return [
+      exported(own.constant, pgType('EnumType', [value]), made(item, printed)),
+      // The constants take the labels, not the type, which a program that names them alone does not load.
+      exported(
+        own.make!,
+        undefined,
+        factory.createCallExpression(
+          enumMaker('enumLabels'),
+          [value],
+          [factory.createArrayLiteralExpression(labels.map(string))],
+        ),
+      ),
+      exported(own.parse!, undefined, call('enumParser')),
+      exported(own.compare!, undefined, call('enumCompare')),
+    ]
+  }
   const declarations = own.flatMap((item) => {
     const printed = printedTypeName(item)
+    if (item.type.kind === 'enum') return enumDeclarations(item, item.type.labels, printed)
     if (item.type.kind === 'composite')
       return compositeDeclarations(item, item.type.composite, printed)
     if ('support' in item.type) return rangeDeclarations(item, item.type, printed)

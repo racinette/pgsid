@@ -22,7 +22,6 @@ export type ParameterPart =
       readonly bytes?: boolean
       readonly padded?: boolean
     }
-  | { readonly kind: 'label'; readonly labels: readonly string[] }
   | { readonly kind: 'scalar'; readonly read: (value: unknown) => ParameterPartOutcome }
   | {
       readonly kind: 'domain'
@@ -77,9 +76,6 @@ export function checkParameterParts(value: unknown, part: ParameterPart): Parame
           ')',
       }
     }
-    case 'label':
-      if (value === null || value === undefined) return undefined
-      return typeof value === 'string' && part.labels.includes(value) ? undefined : 'undecided'
     case 'scalar':
       if (value === null || value === undefined) return undefined
       return part.read(value)

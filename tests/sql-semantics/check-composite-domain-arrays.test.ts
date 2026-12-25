@@ -351,15 +351,12 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
           ok: false,
           error: expect.objectContaining({ kind: 'sql', code: '22003' }),
         })
-    // A label outside the captured ones may have been added since, or the server may reject it
-    // before any check runs, so no check reading the array decides, a bypassed one included.
+    // A text that is no label is no value of the enum, also where the row bypasses the comparison.
     const added = [{ n: 2, phase: 'added', label: 'hi' }]
     for (const bypass of [false, true])
-      for (const [name, result] of Object.entries(evaluate({ a: added, bypass })))
-        expect(result, name).toEqual({
-          ok: false,
-          error: expect.objectContaining({ kind: 'database' }),
-        })
+      expect(() => evaluate({ a: added, bypass })).toThrow(
+        new TypeError('CHECK input a holds a malformed value'),
+      )
     // Stored arrays of the domain hold elements already coerced to it, so the entries take them
     // without replaying the domain: a NULL element and a record of NULL fields included.
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)

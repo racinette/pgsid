@@ -25,9 +25,7 @@ it('reads the bounds of a range over an array as arrays', () => {
   for (const type of ['public.int_span', 'public.int_span_multirange', 'public.ints_span']) {
     const codec = typescriptCodec(type, catalog)
     expect(codec.kind, type).not.toBe('scalar')
-    expect(codec.kind !== 'scalar' && codec.kind !== 'composite' && codec.element.kind, type).toBe(
-      'array',
-    )
+    expect('element' in codec && codec.element.kind, type).toBe('array')
   }
   expect(typescriptCodecType(typescriptCodec('public.int_span', catalog))).toBe(
     '_PgsidPg.Range<_PgsidPg.PgArray<_PgsidPg.Int4, 1>, "public.int_span">',

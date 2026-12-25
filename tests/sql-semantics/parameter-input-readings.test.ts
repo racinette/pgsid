@@ -25,6 +25,15 @@ const constructors = (await import(typescriptRuntimeModule('pg/index'))) as Reco
   (value: unknown) => { ok: true } | { ok: false; error: { code: string; message: string } }
 >
 
+const { enumParser, enumType } = constructors as unknown as {
+  enumParser(type: unknown): (typeof constructors)[string]
+  enumType(name: string, labels: readonly string[]): unknown
+}
+const makers: typeof constructors = {
+  ...constructors,
+  mood: enumParser(enumType('public.mood', ['ok', 'sad'])),
+}
+
 // The server reads every parameter through its type's input before the statement runs, a parameter
 // no check reads included, and converts its text from the client's encoding first. Where the
 // generated code ports the type's reading of what its driver sends, a value the server refuses
@@ -62,6 +71,8 @@ type Case = {
   a?: string
   server: string
   local?: string
+  // What the generated query throws of a value that is not of its parameter's type.
+  throws?: string
   sends: boolean
 }
 // A value of a type a JavaScript number or bigint holds more of than the type is made by the type's
@@ -137,21 +148,15 @@ const both: Case[] = [
     server: 'stored',
     sends: true,
   },
-  // A label the type may have been given since is undecided and skipped when a later parameter fails,
-  // and sent when nothing else fails.
+  // A label's text is refused by the enum's reader, and one forced past the type is not sent.
   {
     column: 'm',
     value: 'nope',
-    server: '22P02 invalid input value for enum mood: "nope" []',
-    local: tagShort,
-    sends: false,
-  },
-  {
-    column: 'm',
-    value: 'nope',
+    made: 'mood',
     a: 'ok',
     server: '22P02 invalid input value for enum mood: "nope" []',
-    sends: true,
+    throws: 'Parameter m holds a malformed public.mood value',
+    sends: false,
   },
   { column: 'm', value: 'sad', server: tagShort, sends: false },
   // A timestamp, given a value and NULL.
@@ -197,6 +202,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -231,7 +237,9 @@ func describe(err error) string {
 	case errors.As(err, &refused):
 		return refused.SQLState() + " " + refused.Message() + " []"
 	}
-	return "unsent " + err.Error()
+	// pgx words the refusal of a value by how it is given it.
+	text := err.Error()
+	return "unsent " + text[max(0, strings.LastIndex(text, "pgsid: ")):]
 }
 
 func tag(value string) *public.Tag { item := public.Tag(value); return &item }
@@ -296,18 +304,13 @@ const goCase = (
 // pgx sends a Go integer, float and uuid in binary, which their receive functions read whole; an
 // enum's label and text as text; a time as microseconds, which the server checks against its range;
 // a WAL location as text.
+// The zero value of an enum is no label: it is left undecided, and pgx refuses to send it.
 const goDeclaredCases = [
   goCase('an integer', 'i4', 'pointer(int32(-5))', false),
   goCase('an identifier', 'o', 'pointer(pgsid.NewOID(4000000000))', false),
   goCase('a float4', 'f4', 'pointer(float32(0.1))', false),
-  goCase('a label added since', 'm', 'pointer(public.Mood("nope"))', false, 'tag(long)', tagShort),
-  goCase(
-    'a label added since, passing second',
-    'm',
-    'pointer(public.Mood("nope"))',
-    true,
-    'tag("ok")',
-  ),
+  goCase('no label', 'm', 'pointer(public.Mood{})', false, 'tag(long)', tagShort),
+  goCase('no label, passing second', 'm', 'pointer(public.Mood{})', true, 'tag("ok")'),
   goCase('a captured label', 'm', 'pointer(public.MoodSad)', false),
   goCase('a time', 'ts', 'pointer(pgsid.MustNewTimestamp(1970, 1, 1, 0, 0, 0, 0))', false),
   goCase('no time', 'ts', '(*pgsid.Timestamp)(nil)', false),
@@ -403,6 +406,7 @@ sql:
     a = long,
     server: expected,
     local,
+    throws,
     sends,
   } of cases) {
     const answer = await db
@@ -417,13 +421,21 @@ sql:
     const label = `${column} ${String(value)}`
     expect(answer, label).toBe(expected)
     if (made !== undefined) {
-      const refused = constructors[made]!(value)
+      const refused = makers[made]!(value)
       expect(
         [label, refused.ok ? 'made' : `${refused.error.code} ${refused.error.message} []`],
         'its constructor',
       ).toEqual([label, expected])
     }
     sent = 0
+    if (throws !== undefined) {
+      await expect(
+        runtime[`insert${pascal(column)}`]!(counting, { [column]: value, a }),
+        label,
+      ).rejects.toThrow(new TypeError(throws))
+      expect([label, sent]).toEqual([label, 0])
+      continue
+    }
     const result = (await runtime[`insert${pascal(column)}`]!(counting, { [column]: value, a })) as
       { ok: true } | { ok: false; error: { code?: string; message: string; constraint?: string } }
     expect(

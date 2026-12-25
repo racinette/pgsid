@@ -10,19 +10,19 @@ import * as _pgsidCompositeCodec from "@pgsid/runtime/internal/composite-codec";
 export const eventsSelectSchema = z.object({
     "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a billing.event_id value" }),
     "source_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "source_id")) && _pgsidCheckRefinements.pgsidDomain((row: never) => evaluatePublicEventIdDomainConstraints({}, row), value)), { error: "Expected a public.event_id value" }),
-    "state": z.enum(["pending", "paid"]),
+    "state": z.enum(["pending", "paid"]) as unknown as z.ZodType<globalThis.NonNullable<InferSelect<tables.Events>["state"]>, "pending" | "paid">,
     "metadata": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCompositeCodec.encodeComposite(value, "billing.event_metadata", [_pgsidCodecs.encodeInt8], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable()
 });
 export const eventsInsertSchema = z.object({
     "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a billing.event_id value" }),
     "source_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "source_id")) && _pgsidCheckRefinements.pgsidDomain((row: never) => evaluatePublicEventIdDomainConstraints({}, row), value)), { error: "Expected a public.event_id value" }),
-    "state": z.enum(["pending", "paid"]),
+    "state": z.enum(["pending", "paid"]) as unknown as z.ZodType<globalThis.NonNullable<InferInsert<tables.Events>["state"]>, "pending" | "paid">,
     "metadata": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCompositeCodec.encodeComposite(value, "billing.event_metadata", [_pgsidCodecs.encodeInt8], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
 });
 export const eventsUpdateSchema = z.object({
     "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a billing.event_id value" }).optional(),
     "source_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "source_id")) && _pgsidCheckRefinements.pgsidDomain((row: never) => evaluatePublicEventIdDomainConstraints({}, row), value)), { error: "Expected a public.event_id value" }).optional(),
-    "state": z.enum(["pending", "paid"]).optional(),
+    "state": (z.enum(["pending", "paid"]) as unknown as z.ZodType<globalThis.NonNullable<InferUpdate<tables.Events>["state"]>, "pending" | "paid">).optional(),
     "metadata": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCompositeCodec.encodeComposite(value, "billing.event_metadata", [_pgsidCodecs.encodeInt8], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
 });
 export function withEventsChecks<S extends z.ZodType<object>>(settings: _CheckSettings, schema: S): S { return _pgsidCheckRefinements.pgsidChecked(schema, (row: never) => evaluateBillingEventsConstraints(settings, row)); }

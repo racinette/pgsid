@@ -3,16 +3,13 @@ import { z } from "zod/v4";
 import type { DeleteFinishedEventsParams } from "../../../types/queries/events/DeleteFinishedEvents.js";
 export type { DeleteFinishedEventsParams } from "../../../types/queries/events/DeleteFinishedEvents.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidEnumCodec from "@pgsid/runtime/internal/enum-codec";
 export const deleteFinishedEventsParamsSchema = z.object({
-    "state": z.enum(["ready", "in-progress", "done"]).nullable()
+    "state": (z.enum(["ready", "in-progress", "done"]) as unknown as z.ZodType<globalThis.NonNullable<DeleteFinishedEventsParams["state"]>, "ready" | "in-progress" | "done">).nullable()
 });
 export const deleteFinishedEventsSql = "DELETE FROM public.events\nWHERE state = $1;";
 export async function deleteFinishedEvents(db: pgsid.Connection, params: DeleteFinishedEventsParams): globalThis.Promise<pgsid.Result<number, pgsid.QueryError>> {
-    const input1 = _pgsidCodecs.encodeText(params["state"], "state");
-    if (input1 !== null && typeof input1 !== "string")
-        return { ok: false, error: new pgsid.ConversionError(input1.refused) };
-    const result = await pgsid.queryResult(db, deleteFinishedEventsSql, [input1]);
+    const result = await pgsid.queryResult(db, deleteFinishedEventsSql, [_pgsidEnumCodec.encodeEnum(params["state"], "public.event_state", ["ready", "in-progress", "done"], "state")]);
     if (!result.ok)
         return result;
     return { ok: true, value: result.value.rowCount ?? 0 };

@@ -187,13 +187,14 @@ func (r *UncheckedMultirange[B, M]) receiveRange(received *receivedRange, carrie
 	return err
 }
 
-// readsAtOnce is whether a session's settings give the text of the bounds a form that is not read here.
-func (r *receivedRange) readsAtOnce(element ElementType) bool {
+// inSession is whether a session's settings give the text of the bounds a form that is not read here.
+func (r *receivedRange) inSession(element ElementType) bool {
 	return r.format == pgtype.TextFormatCode && element.session
 }
 
 // receivedRangeOf keeps what the server sent, of which nothing is read but whether it is the empty range,
-// except of text the session's settings may give another form: its bounds are read at once.
+// except of text the session's settings may give another form, and where a bound may be a value its type does
+// not hold: its bounds are read at once.
 func receivedRangeOf[B any](kind *rangeKind, carried carriedSettings, received *receivedRange, m *pgtype.Map) (rangeOf[B], error) {
 	empty := string([]byte{rangeEmpty})
 	if received.format == pgtype.TextFormatCode {
@@ -203,7 +204,7 @@ func receivedRangeOf[B any](kind *rangeKind, carried carriedSettings, received *
 		return rangeOf[B]{}, nil
 	}
 	held := &heldRange[B]{kind: kind, carried: carried, received: received}
-	if received.readsAtOnce(elementOf[B]()) {
+	if element := elementOf[B](); element.partial || received.inSession(element) {
 		held.once.Do(func() { held.lower, held.upper, held.failure = readRange[B](received, m) })
 		if held.failure != nil {
 			return rangeOf[B]{}, held.failure
@@ -221,7 +222,7 @@ func receivedMultirangeOf[B any](kind *rangeKind, carried carriedSettings, recei
 		return multirangeOf[B]{}, nil
 	}
 	held := &heldMultirange[B]{kind: kind, carried: carried, received: received}
-	if received.readsAtOnce(elementOf[B]()) {
+	if element := elementOf[B](); element.partial || received.inSession(element) {
 		held.once.Do(func() { held.ranges, held.failure = readMultirange[B](kind, carried, received, m) })
 		if held.failure != nil {
 			return multirangeOf[B]{}, held.failure
@@ -338,7 +339,7 @@ func readMultirange[B any](kind *rangeKind, carried carriedSettings, received *r
 // resent is whether what the server sent is sent again as it came: to the same subtype, in the same format,
 // where every session reads it alike.
 func (r *receivedRange) resent(encoder *elementEncoder, element ElementType) bool {
-	return r != nil && r.format == encoder.format && (encoder.oid == 0 || r.subtype.OID == encoder.oid) && !r.readsAtOnce(element)
+	return r != nil && r.format == encoder.format && (encoder.oid == 0 || r.subtype.OID == encoder.oid) && !r.inSession(element)
 }
 
 // appendRange writes the range: what the server sent, or its bounds.

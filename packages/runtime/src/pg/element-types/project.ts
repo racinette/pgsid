@@ -1,10 +1,4 @@
-import type {
-  ElementType,
-  Modifier,
-  OrderedElementType,
-  TextElementType,
-} from '../../element-type.js'
-import { arrayElementFromEnum, makeEnumValue } from '../../evaluator/checkruntime/values.js'
+import type { AnyElementType, ElementType, Modifier, TextElementType } from '../../element-type.js'
 import { SqlError, type Result } from '../../queryable.js'
 import { messageName } from '../../setting-arguments.js'
 import type { Settings } from '../../settings.js'
@@ -13,38 +7,6 @@ import type { Collation } from '../collation.js'
 
 // The element types of a project's own types, which generated modules make a constant of for each type.
 // Each names the types it is built from by a function, as two types may name each other's modules.
-
-type AnyElementType = ElementType<any, any>
-
-/** The element type of an enum, whose elements are its labels, in its order. */
-export const enumType = <Label extends string>(
-  name: string,
-  labels: readonly Label[],
-): OrderedElementType<Label> => {
-  const place = (label: Label): number => labels.indexOf(label)
-  const check = (value: string): Result<Label, SqlError> => {
-    if (typeof value !== 'string') throw new TypeError('An element of ' + name + '[] is a label')
-    if (labels.includes(value as Label)) return { ok: true, value: value as Label }
-    const [, own] = /(?:^|\.)("(?:[^"]|"")*"|[^".]*)$/u.exec(name)!
-    return {
-      ok: false,
-      error: new SqlError('22P02', `invalid input value for enum ${own}: "${value}"`),
-    }
-  }
-  return {
-    type: name,
-    identity: name,
-    family: 6,
-    delimiter: ',',
-    session: false,
-    check,
-    parse: check,
-    wrap: (value) => arrayElementFromEnum(makeEnumValue(place(value))),
-    equals: (left, right) => left === right,
-    key: (value) => value,
-    compare: (left, right) => place(left) - place(right),
-  }
-}
 
 // What a generated check of a domain gives of each of its constraints.
 type Evaluations =

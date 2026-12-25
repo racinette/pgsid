@@ -160,8 +160,9 @@ Whether query functions validate mapped columns that do not set their own
 
 Type: object. Optional.
 
-Generates the schema module. Unset, query types spell enums and domains out in
-place. Example: `schema: { outDir: src/db/schema }`.
+Generates the schema module. Unset, each query's module declares the
+enums it names and spells domains out, and there are no constants of an enum's
+labels. Example: `schema: { outDir: src/db/schema }`.
 
 ### `sql.codegen.typescript.schema.outDir`
 

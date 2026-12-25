@@ -9,8 +9,8 @@ import { goSettings } from '../support/expression-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 
 // Without a Go schema output the output's value package declares the catalog's enums its
-// expressions name: a string type with a constant for each label, as a schema package does. A
-// value that is no label reaches the enum's input function, which refuses it.
+// expressions name: a type with a value for each label and a reader, as a schema package does. A text that
+// is no label is refused where it is read, and the zero value, which is none, where it is sent.
 const run = async (command: string, args: string[], cwd: string): Promise<string> =>
   (
     await promisify(execFile)(command, args, {
@@ -107,12 +107,16 @@ describe('Go expressions over an enum without a schema output', () => {
       'func Shaded(settings pgsid.Settings, params ShadedParams) (value pgsid.Null[pgsiddb.Shade], err ShadedFailure) {',
     ])
     const support = await readFile(join(root, 'generated/pgsid/db/catalog.go'), 'utf8')
-    expect(support.split('\n').filter((line) => /^(type|const) [A-Z]/u.test(line))).toEqual([
-      'type Shade string',
-      'const ShadeDark Shade = "dark"',
-      'type Mood string',
-      'const MoodCalm Mood = "calm"',
-      'const MoodLoud Mood = "loud"',
+    expect(support.split('\n').filter((line) => /^(type|var|func) [A-Z]/u.test(line))).toEqual([
+      'type Shade struct {',
+      'var ShadeDark = pgsid.EnumLabel[Shade](1)',
+      'func ParseShade(text string) (Shade, error) {',
+      'func MustParseShade(text string) Shade {',
+      'type Mood struct {',
+      'var MoodCalm = pgsid.EnumLabel[Mood](1)',
+      'var MoodLoud = pgsid.EnumLabel[Mood](2)',
+      'func ParseMood(text string) (Mood, error) {',
+      'func MustParseMood(text string) Mood {',
     ])
 
     // A label is the value; a value that is no label fails as the server's input function fails
@@ -125,6 +129,7 @@ describe('Go expressions over an enum without a schema output', () => {
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	pgsiddb "example.com/enums/generated/pgsid/db"
 	"example.com/enums/generated/values"
@@ -146,7 +151,7 @@ func moods(labels ...pgsiddb.Mood) pgsid.Null[pgsid.Array1[pgsiddb.Mood]] {
 	return pgsid.NullFromPtr(&array)
 }
 
-// An array of a label that is not its type's fails where it is made.
+// An array of a value that is no label fails where it is made.
 func refused(label pgsiddb.Mood) error {
 	_, err := pgsid.NewArray1([]pgsid.Null[pgsiddb.Mood]{pgsid.NullFromPtr(&label)})
 	return err
@@ -157,21 +162,24 @@ func code(err error) string {
 	if errors.As(err, &failure) {
 		return failure.SQLState()
 	}
-	return fmt.Sprint(err)
+	text := fmt.Sprint(err)
+	return text[strings.LastIndex(text, "pgsid: "):]
 }
 
 func main() {
-	loud, quiet := pgsiddb.MoodLoud, pgsiddb.Mood("quiet")
+	loud, none := pgsiddb.MoodLoud, pgsiddb.Mood{}
+	_, unread := pgsiddb.ParseMood("quiet")
+	fmt.Println(code(unread))
 	if label, err := values.Label(serverSettings(), values.LabelParams{M: pgsid.NullFromPtr(&loud)}); err == nil {
 		fmt.Println(label.V)
 	}
-	if _, err := values.Label(serverSettings(), values.LabelParams{M: pgsid.NullFromPtr(&quiet)}); err != nil {
+	if _, err := values.Label(serverSettings(), values.LabelParams{M: pgsid.NullFromPtr(&none)}); err != nil {
 		fmt.Println(code(err))
 	}
 	if listed, err := values.Moods(serverSettings(), values.MoodsParams{Ms: moods(pgsiddb.MoodCalm, loud)}); err == nil {
 		fmt.Println(listed.V, listed.V.List())
 	}
-	fmt.Println(code(refused(quiet)))
+	fmt.Println(code(refused(none)))
 	if louder, err := values.Louder(serverSettings(), values.LouderParams{M: pgsid.NullFromPtr(&loud)}); err == nil {
 		fmt.Println(louder.V)
 	}
@@ -182,7 +190,7 @@ func main() {
 `,
     )
     expect(await run('go', ['run', './cmd/probe'], root)).toBe(
-      'loud\n22P02\n{calm,loud} [{calm true} {loud true}]\n22P02\ntrue\n23514\n',
+      '22P02\nloud\npgsid: the zero value of public.mood is none of its labels\n{calm,loud} [{calm true} {loud true}]\npgsid: the zero value of public.mood is none of its labels\ntrue\n23514\n',
     )
   }, 300_000)
 

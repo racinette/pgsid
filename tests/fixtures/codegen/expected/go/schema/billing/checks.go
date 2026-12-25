@@ -1292,6 +1292,12 @@ func checkRustEnum[T any](field checkOptional[T], clientUtf8 bool, labels []stri
 	if !field.set {
 		return checkruntime.EnumUnknown()
 	}
+	if label, enum := pgsid.EnumLabelOf(any(field.value)); enum && !field.null {
+		if !label.Valid {
+			return checkruntime.EnumUnknown()
+		}
+		return checkRustEnum(checkOptional[string]{set: true, value: label.V}, clientUtf8, labels)
+	}
 	input := checkInputText(field)
 	if !input.Certain {
 		return checkruntime.EnumUnresolved(2)

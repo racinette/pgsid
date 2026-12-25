@@ -32,6 +32,12 @@ export interface ElementType<T, Given = T> extends Omit<ArrayElementCodec, 'read
   readonly element?: T
 }
 
+/**
+ * The type of elements of any type. What it takes is `never`, and the second is the type of an enum without
+ * labels, which has no element.
+ */
+export type AnyElementType = ElementType<any, never> | ElementType<never>
+
 /** What a type modifier makes of a value, where a parameter is read. */
 export type Modify<T> = (value: T, settings: Settings) => Result<T, SqlError>
 /** The same of a modifier as the catalog has it. */
@@ -104,7 +110,7 @@ export interface UncheckedMultirangeType<B, N extends string, Given = B> extends
 /** A field of a composite type, in the type's order. */
 export interface CompositeTypeField {
   readonly name: string
-  readonly type: ElementType<any, any>
+  readonly type: AnyElementType
   /** The collation of the field, where its type has one and the field another. */
   readonly collation?: Collation | undefined
 }

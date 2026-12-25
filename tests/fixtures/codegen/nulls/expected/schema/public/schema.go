@@ -7,13 +7,29 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-type State string
+// State is a label of the enum public.state. The zero value is none of them.
+type State struct {
+	state_held
+}
+type state_held = pgsid.Enum[State]
 
-const StateReady State = "ready"
-const StateDone State = "done"
+var state_enum = pgsid.EnumTypeOf("public", "state", "state", "ready", "done")
 
-func (State) Array_element() pgsid.ElementType {
-	return pgsid.EnumElement[State]("state", StateReady, StateDone)
+func (State) Enum_type() pgsid.EnumType {
+	return state_enum
+}
+
+var StateReady = pgsid.EnumLabel[State](1)
+var StateDone = pgsid.EnumLabel[State](2)
+
+// ParseState reads a label as it is written. The error of any other text, a *SQLError, is the server's.
+func ParseState(text string) (State, error) {
+	return pgsid.ParseEnum[State](text)
+}
+
+// MustParseState is ParseState for what is known to be a label; it panics with the error on any other.
+func MustParseState(text string) State {
+	return pgsid.MustParseEnum[State](text)
 }
 
 type UserId int64

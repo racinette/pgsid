@@ -5,11 +5,18 @@ import type {
   OutputCheckCases,
 } from '../../query/check-cases.js'
 import { factory, propertyName, unionType } from './ast.js'
+import { labelsUnion, type LabelsType } from './enum-types.js'
 
 // CHECK-derived narrowing of row types: a column whose CHECKs admit only some
 // literals takes their union, and CHECKs that tie columns together add one
 // local union per group, intersected with the flat row type the way presence
 // groups are, so testing a discriminant narrows its own group only.
+
+/** A column's type, and for an enum's labels the type of all of them. */
+export interface CheckNarrowedType {
+  readonly type: ts.TypeNode
+  readonly labels?: LabelsType
+}
 
 // The runtime's integer types a CHECK's integer literals narrow (`_PgsidPg.Int4`), by the kind of
 // literal that stands for their values.
@@ -36,13 +43,9 @@ const narrowable = (type: ts.TypeNode, kind: CheckCaseLiteralKind): boolean => {
     case 'string':
       return (
         type.kind === ts.SyntaxKind.StringKeyword ||
-        // An enum's named label union.
+        // A domain's name.
         ts.isTypeReferenceNode(type) ||
-        ts.isImportTypeNode(type) ||
-        (ts.isUnionTypeNode(type) &&
-          type.types.every(
-            (member) => ts.isLiteralTypeNode(member) && ts.isStringLiteral(member.literal),
-          ))
+        ts.isImportTypeNode(type)
       )
     case 'number':
       return type.kind === ts.SyntaxKind.NumberKeyword || integerType(type) === 'number'
@@ -78,17 +81,18 @@ const literalType = (kind: CheckCaseLiteralKind, value: string): ts.TypeNode => 
 
 /** A column's type narrowed to the literals its CHECKs admit, or the type itself. */
 export function checkLiteralType(
-  type: ts.TypeNode,
+  { type, labels }: CheckNarrowedType,
   literals: OutputCheckCases['literals'][number] | undefined,
 ): ts.TypeNode {
   if (!literals) return type
+  if (labels) return labelsUnion(labels, literals.values)
   // A branded domain keeps its brand around the narrowed base.
   if (ts.isIntersectionTypeNode(type)) {
     const index = type.types.findIndex((member) => narrowable(member, literals.kind))
     if (index < 0) return type
     return factory.createIntersectionTypeNode(
       type.types.map((member, position) =>
-        position === index ? parenthesized(checkLiteralType(member, literals)) : member,
+        position === index ? parenthesized(checkLiteralType({ type: member }, literals)) : member,
       ),
     )
   }
@@ -113,7 +117,7 @@ const parenthesized = (type: ts.TypeNode): ts.TypeNode =>
   ts.isUnionTypeNode(type) ? factory.createParenthesizedType(type) : type
 
 const caseType = (
-  type: ts.TypeNode,
+  { type, labels }: CheckNarrowedType,
   kind: CheckCaseLiteralKind | null,
   item: CheckColumnCase,
 ): ts.TypeNode =>
@@ -122,11 +126,13 @@ const caseType = (
       ? [type]
       : item.values.length === 0
         ? []
-        : kind && narrowable(type, kind)
-          ? integerType(type)
-            ? [literalUnion(type, kind, item.values)]
-            : item.values.map((value) => literalType(kind, value))
-          : [type]),
+        : labels
+          ? [labelsUnion(labels, item.values)]
+          : kind && narrowable(type, kind)
+            ? integerType(type)
+              ? [literalUnion(type, kind, item.values)]
+              : item.values.map((value) => literalType(kind, value))
+            : [type]),
     ...(item.null ? [factory.createLiteralTypeNode(factory.createNull())] : []),
   ])
 
@@ -136,7 +142,7 @@ const caseType = (
  */
 export function checkCaseRefinements(
   names: readonly string[],
-  types: readonly ts.TypeNode[],
+  types: readonly CheckNarrowedType[],
   groups: OutputCheckCases['groups'],
   // Whether a member may leave the column out, as an insert may.
   optional: (index: number, item: CheckColumnCase) => boolean = () => false,

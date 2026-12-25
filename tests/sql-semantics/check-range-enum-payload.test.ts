@@ -203,21 +203,15 @@ it('attaches compiled enum definitions before public range, multirange and recur
       })
       expect(row).toEqual(before)
     }
-    // A label outside the captured ones may have been added since, so the range holding it is
-    // undecided. The server reads the value before any CHECK can skip it, and rejects the label
-    // unless it was added, so a bypassed row leaves every check reading v undecided too; the
-    // check that does not read v still decides.
+    // A text that is no label is no value of the enum, as the server's input refuses it, also where
+    // the row bypasses the checks that read it.
     await expect(pg.query('SELECT $1::stage_span', ['[z,added]'])).rejects.toMatchObject({
       code: '22P02',
     })
     for (const bypass of [false, true])
-      expect(map({ ...publicRow, v: span('z', 'added'), bypass })).toEqual({
-        contained: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
-        nested_order: { ok: true, value: true },
-        ordered: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
-        output: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
-        position: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
-      })
+      expect(() => map({ ...publicRow, v: span('z', 'added'), bypass })).toThrow(
+        new TypeError('CHECK input v holds a malformed value'),
+      )
     // Payloads, forged label lists included, are not public values.
     for (const payload of [v, { ...v, enumLabels: 'forged', enumCount: 999 }])
       expect(() => map({ ...publicRow, v: { kind: 'Value', value: payload } })).toThrow(TypeError)

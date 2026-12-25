@@ -677,6 +677,7 @@ func compositeElement(kind CompositeType, holding func(held *heldComposite, err 
 	for _, field := range kind.fields {
 		item := field.element
 		element.session = element.session || item.session
+		element.partial = element.partial || item.partial
 		equality = equality && item.equal != nil
 		order = order && item.compare != nil
 		if element.uncompared == "" {

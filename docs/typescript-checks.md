@@ -35,10 +35,11 @@ the server would reject as input, such as a timestamp outside the input range or
 malformed text, fails each check that reads it with the server's error, even a
 check whose CASE would not reach it: the server would refuse the statement
 before any check ran. A supplied value whose reading cannot be decided, such as
-an enum label the captured catalog does not list, leaves each check that reads
+text of a type that turns on a setting not given, leaves each check that reads
 it undecided for the same reason. A column left out stays undecided only where a
 check actually reaches it. A value of the wrong shape is a type error, also
-where a check only tests the value for NULL. A typed value is read as the value
+where a check only tests the value for NULL, and so is text that is no label of
+its enum. A typed value is read as the value
 it holds, and a typed NULL as NULL. A value its type allows that no driver
 sends, such as a fractional integer or text holding a lone surrogate, leaves no
 statement for the server to check, so evaluating and validating return a
@@ -53,6 +54,6 @@ bottom domain of its chain declares, then meets the domain's constraints as
 domain input applies them, NOT NULL first and base domains before derived ones,
 failing with 23502 or 23514. The server reads a container's parts in order, so
 the first part it rejects fails the whole value, an integer outside its type's
-range with 22003, and a part that cannot be decided, such as an enum label the
-captured catalog does not list, leaves the checks reading the whole value to the
-server rather than decided around that part.
+range with 22003, and a part that cannot be decided, such as one that turns on a
+setting not given, leaves the checks reading the whole value to the server rather
+than decided around that part.

@@ -19,7 +19,7 @@ import { printComposite } from '../container-text.js'
 import type {
   CompositeType,
   CompositeTypeField,
-  ElementType,
+  AnyElementType,
   EqualCompositeType,
   OrderedCompositeType,
   OrderedElementType,
@@ -53,7 +53,6 @@ export type { Composite, CompositeBrand, CompositeFields } from '../composite.js
 // What a composite type's constructor, reader and operations do, told the type's fields: one implementation
 // for every type, of which generated modules make a function for each type and operation.
 
-type AnyElementType = ElementType<any, any>
 type AnyCompositeType = Pick<CompositeType<AnyComposite>, 'type' | 'fields'>
 type Sign = -1 | 0 | 1
 
@@ -92,14 +91,14 @@ const underCollation = (
 const heldField = (
   { type, collation = collationDefault }: CompositeTypeField,
   value: unknown,
-  read: (value: any, settings: Settings) => Result<unknown, SqlError>,
+  read: (value: never, settings: Settings) => Result<unknown, SqlError>,
   settings: Settings,
 ): Result<unknown, SqlError> => {
   if (value === null) {
     const error = type.checkNull?.(settings)
     return error ? { ok: false, error } : { ok: true, value: null }
   }
-  const field = read(value, settings)
+  const field = read(value as never, settings)
   return field.ok && field.value instanceof PgArray
     ? { ok: true, value: underCollation(field.value, collation, settings) }
     : field

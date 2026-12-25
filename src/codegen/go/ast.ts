@@ -61,7 +61,7 @@ export type GoStatement =
 export type GoDeclaration =
   | { kind: 'type'; name: string; doc?: string; type: GoExpression; typeParams?: GoField[] }
   | { kind: 'alias'; name: string; doc?: string; type: GoExpression; typeParams?: GoField[] }
-  | { kind: 'const'; name: string; type?: GoExpression; expression: GoExpression }
+  | { kind: 'const' | 'var'; name: string; type?: GoExpression; expression: GoExpression }
   | {
       kind: 'function'
       name: string
@@ -245,6 +245,11 @@ export const go = {
     kind: 'const',
     name,
     ...(type ? { type } : {}),
+    expression,
+  }),
+  var: (name: string, expression: GoExpression): GoDeclaration => ({
+    kind: 'var',
+    name,
     expression,
   }),
 }

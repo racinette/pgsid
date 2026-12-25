@@ -575,16 +575,12 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
         ok: false,
         error: expect.objectContaining({ kind: 'database' }),
       })
-    // A label outside the captured ones may have been added since, or the server may reject it;
-    // it reads the array before any check runs, so every check reading it decides nothing, also
-    // where the row bypasses the comparison.
+    // A text that is no label is no value of the enum, also where the row bypasses the comparison.
     const added = [{ n: 2, phase: 'added', label: 'hi' }]
     for (const bypass of [false, true])
-      for (const [name, result] of Object.entries(evaluate({ a: added, bypass })))
-        expect(result, `${bypass} ${name}`).toMatchObject({
-          ok: false,
-          error: expect.objectContaining({ kind: 'database' }),
-        })
+      expect(() => evaluate({ a: added, bypass }), String(bypass)).toThrow(
+        new TypeError('CHECK input a holds a malformed value'),
+      )
     expect(() => evaluate({ a: '{"(2,z,hi)"}', bypass: false })).toThrow(TypeError)
     // A list in an array is one of its elements, here no record: a type error.
     expect(() => evaluate({ a: [publicGood], bypass: false })).toThrow(TypeError)

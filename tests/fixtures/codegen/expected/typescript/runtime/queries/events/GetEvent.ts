@@ -8,6 +8,7 @@ export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidEnumCodec from "@pgsid/runtime/internal/enum-codec";
 import * as _pgsidJsonCodec from "@pgsid/runtime/internal/json-codec";
 import * as _pgsidJsonSchema from "@pgsid/runtime/internal/json-schema";
 import * as _pgsidTimestamptzCodec from "@pgsid/runtime/internal/timestamptz-codec";
@@ -18,7 +19,7 @@ export const getEventRowSchema = z.object({
     "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }),
     "payload": z.custom<globalThis.NonNullable<GetEventRow["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidJsonCodec.encodeJsonb(value, "payload")), { error: "Expected a value for payload" }),
     "actor": z.custom<globalThis.NonNullable<GetEventRow["actor"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidJsonCodec.encodeJsonb(value, "actor")), { error: "Expected a value for actor" }).nullable(),
-    "state": z.enum(["ready", "in-progress", "done"]),
+    "state": z.enum(["ready", "in-progress", "done"]) as unknown as z.ZodType<globalThis.NonNullable<GetEventRow["state"]>, "ready" | "in-progress" | "done">,
     "created_at": z.custom<globalThis.NonNullable<GetEventRow["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidTimestamptzCodec.encodeTimestamptz(value, "created_at")), { error: "Expected a value for created_at" }),
     "joined_account_id": z.custom<globalThis.NonNullable<GetEventRow["joined_account_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "joined_account_id")), { error: "Expected a value for joined_account_id" }).nullable(),
     "display_name": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable()
@@ -69,7 +70,7 @@ export async function getEvent(db: pgsid.Connection, params: GetEventParams): gl
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const decoded = _pgsidCodecs.decodedRow(() => ({ "id": _pgsidCodecs.decodeInt8(values[0]), "payload": _pgsidJsonCodec.decodeJsonb(values[1], db.settings), "actor": _pgsidJsonCodec.decodeJsonb(values[2], db.settings), "state": _pgsidCodecs.decodeText(values[3]), "created_at": _pgsidTimestamptzCodec.decodeTimestamptz(_pgsidCodecs.dateStyleText(db.settings, values[4])), "joined_account_id": _pgsidCodecs.decodeInt8(values[5]), "display_name": _pgsidCodecs.decodeText(values[6]) }));
+    const decoded = _pgsidCodecs.decodedRow(() => ({ "id": _pgsidCodecs.decodeInt8(values[0]), "payload": _pgsidJsonCodec.decodeJsonb(values[1], db.settings), "actor": _pgsidJsonCodec.decodeJsonb(values[2], db.settings), "state": _pgsidEnumCodec.decodeEnum(values[3], "public.event_state", ["ready", "in-progress", "done"]), "created_at": _pgsidTimestamptzCodec.decodeTimestamptz(_pgsidCodecs.dateStyleText(db.settings, values[4])), "joined_account_id": _pgsidCodecs.decodeInt8(values[5]), "display_name": _pgsidCodecs.decodeText(values[6]) }));
     if (!decoded.ok)
         return decoded;
     const row = decoded.value;

@@ -201,7 +201,7 @@ func TestJSONBFieldWrites(t *testing.T){
  if len(db.arguments)!=5||!same(db.arguments[0], given().Document)||!same(db.arguments[1], given().FieldName)||!same(db.arguments[2], given().ExpectedText)||!same(db.arguments[3], given().ExpectedExists)||!same(db.arguments[4], given().Bypass){t.Fatal("raw JSONB read parameters changed")}
 }
 func TestJSONBCustomConversionBoundary(t *testing.T){
- bypass:=false;label:=schema.ConversionLabel("plain")
+ bypass:=false;label:=schema.ConversionLabelPlain
  input:=pgsidcheck.PublicJsonbConversionBoundariesCheckInput{Label:values.KnownCheckValue(label),Expected:values.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"custom"')})),Bypass:values.KnownCheckValue(bypass)}
  for _,check:=range checksOrNil(pgsidcheck.EvaluatePublicJsonbConversionBoundariesChecks(input)){if resultDecided(check){t.Fatal("custom conversion guessed",check)}}
  input.Label=values.NullCheckValue[schema.ConversionLabel]();input.Expected=values.NullCheckValue[values.JSONB[any]]()
@@ -360,7 +360,7 @@ func TestJSONBFieldWrites(t *testing.T){
  bypass=true;input.Bypass=checkKnownValue(bypass);if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicJsonbFieldWritesChecks(input) }});err!=nil{t.Fatal("skipped JSONB read failed",err)}
 }
 func TestJSONBCustomConversionBoundary(t *testing.T){
- bypass:=false;label:=schema.ConversionLabel("plain")
+ bypass:=false;label:=schema.ConversionLabelPlain
  input:=publicJsonbConversionBoundariesCheckInput{Label:checkKnownValue(label),Expected:checkKnownValue(checkruntime.MakeJsonbValue(${JSON.stringify('"custom"')})),Bypass:checkKnownValue(bypass)}
  for _,check:=range checksOrNil(evaluatePublicJsonbConversionBoundariesChecks(input)){if resultDecided(check){t.Fatal("custom conversion guessed",check)}}
  input.Label=checkNullValue[schema.ConversionLabel]();input.Expected=checkKnownValue(checkruntime.JsonbNull())

@@ -19,7 +19,7 @@ import * as pg from '@pgsid/runtime/pg'
 import type { GetEventTypesRow } from './generated/typescript/types/queries/events/GetEventTypes.js'
 import type { GetBillingEventRow } from './generated/typescript/types/queries/events/GetBillingEvent.js'
 import type { Events as BillingEvents } from './generated/typescript/types/schema/billing/tables.js'
-import { eventStateType } from './generated/typescript/types/schema/public/types.js'
+import { eventState, eventStateType } from './generated/typescript/types/schema/public/types.js'
 import type { PublicEventIdCheckInput } from './generated/typescript/types/schema/public/checks.js'
 
 declare function expectType<T>(value: T): void
@@ -49,8 +49,14 @@ expectType<pg.PgArray<pg.Int4, 1>>(types.numbers)
 expectType<(number | null)[]>(types.numbers.toList())
 const nullableMembers: GetEventTypesRow['numbers'] = pg.must(pg.array(pg.int4Type, [1, null]))
 void nullableMembers
-const labels: GetEventTypesRow['states'] = pg.must(pg.array(eventStateType, ['ready']))
+const labels: GetEventTypesRow['states'] = pg.must(pg.array(eventStateType, [eventState.ready]))
 void labels
+// @ts-expect-error A label's text is not a value of the enum.
+const text: EventState = 'ready'
+void text
+// @ts-expect-error Nor is the same label of another enum.
+const foreign: BillingEventState = eventState.ready
+void foreign
 // @ts-expect-error Array member types remain constrained.
 const wrongMembers = pg.array(pg.int4Type, ['bad'])
 void wrongMembers

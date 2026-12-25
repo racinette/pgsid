@@ -313,7 +313,8 @@ type arrayTarget interface {
 }
 
 // receiveInto keeps what the server sent, of which nothing is read but the number of dimensions, except of
-// text the session's settings may give a form that is not read here: its elements are read at once.
+// text the session's settings may give a form that is not read here, and where an element may be a value its
+// type does not hold: the elements are read at once.
 func (a *array[T]) receiveInto(received *receivedArray, m *pgtype.Map, declared int) error {
 	element := elementOf[T]()
 	if received == nil {
@@ -326,7 +327,7 @@ func (a *array[T]) receiveInto(received *receivedArray, m *pgtype.Map, declared 
 	if element.kind != noText {
 		held.text = &arrayText{kind: receivedKind(received.base, element), encoding: received.carried.encoding}
 	}
-	if received.format == pgtype.TextFormatCode && received.inSession(element) {
+	if element.partial || received.format == pgtype.TextFormatCode && received.inSession(element) {
 		held.once.Do(func() { held.parts, held.failure = readArray[T](received, m) })
 		if held.failure != nil {
 			return held.failure

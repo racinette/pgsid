@@ -3,6 +3,7 @@ import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types
 import type { Config } from '../../config/schema.js'
 import type { OutputCheckCases, OutputLiterals } from '../../query/check-cases.js'
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
+import { enumType } from '../../sql-semantics/expressions.js'
 import {
   isRustStd,
   printRustFile,
@@ -73,6 +74,7 @@ import {
   type ColumnCollation,
 } from '../shared/column-collations.js'
 import { domainMessageName } from '../shared/check-inputs.js'
+import { formatSqlTypeBe } from '../shared/check-rust-evaluator.js'
 import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
 import {
   domainChain,
@@ -92,7 +94,6 @@ import {
 
 type Artifact = { path: string; content: string }
 
-const postgres = (name: string): string => `postgres(name = ${JSON.stringify(name)})`
 const boxError: RustType = rust.boxError()
 const typeParameter: { pattern: { kind: 'ident'; name: string }; type: RustType } = {
   pattern: { kind: 'ident', name: 'ty' },
@@ -159,8 +160,8 @@ const toSqlChecked = (): RustFunction => ({
   ],
 })
 
-// An enum is read by the derived `FromSql` and written by its own `ToSql`, which is the derived
-// one's but for `to_sql_checked`: it writes a label and accepts the enum of the same labels.
+// An enum's variants, in the type's order, which the derived order is. What it does beside is the runtime's,
+// told the label of each.
 function enumItems(schema: string, name: string, labels: readonly string[]): RustItem[] {
   const variants = rustEnumVariants(labels)
   const typeName = rustTypeName(name)
@@ -170,138 +171,28 @@ function enumItems(schema: string, name: string, labels: readonly string[]): Rus
       name: typeName,
       visibility: 'pub',
       attributes: [
-        rust.derive('Debug', 'Clone', 'Copy', 'PartialEq', 'Eq', 'Hash', 'postgres_types::FromSql'),
-        { path: postgres(name) },
+        rust.derive('Debug', 'Clone', 'Copy', 'PartialEq', 'Eq', 'Hash', 'PartialOrd', 'Ord'),
       ],
       doc: `The enum ${schema}.${name}.`,
-      variants: labels.map((label, index) => ({
-        name: variants[index]!,
-        attributes: [{ path: postgres(label) }],
-      })),
+      variants: variants.map((variant) => ({ name: variant })),
     },
     {
-      kind: 'impl',
-      trait: rust.path('postgres_types', 'ToSql'),
-      type: rust.path(typeName),
-      items: [
+      kind: 'macro',
+      path: [...rustRuntime, 'enum_type'],
+      arguments: [
+        rust.ident(typeName),
+        rust.string(schema),
+        rust.string(name),
+        rust.string(formatSqlTypeBe(enumType({ schema, name }))),
         {
-          kind: 'fn',
-          name: 'to_sql',
-          receiver: '&self',
-          // The label alone is written, whatever the type.
-          parameters: [{ ...typeParameter, pattern: rust.binding('_ty') }, outParameter],
-          result: rust.result(rust.path('postgres_types', 'IsNull'), boxError),
-          body: [
-            rust.expression(
-              rust.method(
-                rust.ident('out'),
-                'extend_from_slice',
-                rust.method(
-                  {
-                    kind: 'match',
-                    value: { kind: 'unary', operator: '*', operand: rust.ident('self') },
-                    arms: labels.map((label, index) => ({
-                      pattern: { kind: 'path' as const, path: ['Self', variants[index]!] },
-                      body: rust.string(label),
-                    })),
-                  },
-                  'as_bytes',
-                ),
-              ),
-            ),
-            rust.return(
-              rust.call(rust.stdValue('Ok'), rust.expressionPath('postgres_types', 'IsNull', 'No')),
-            ),
-          ],
+          kind: 'array',
+          items: labels.map((label, index) => ({
+            kind: 'tuple',
+            items: [rust.ident(variants[index]!), rust.string(label)],
+          })),
         },
-        {
-          kind: 'fn',
-          name: 'accepts',
-          parameters: [typeParameter],
-          result: rust.path('bool'),
-          body: [
-            rust.return({
-              kind: 'binary',
-              operator: '&&',
-              left: {
-                kind: 'binary',
-                operator: '==',
-                left: rust.method(rust.ident('ty'), 'name'),
-                right: rust.string(name),
-              },
-              right: {
-                kind: 'match',
-                value: rust.method(rust.ident('ty'), 'kind'),
-                arms: [
-                  {
-                    pattern: {
-                      kind: 'tuple-struct',
-                      path: ['postgres_types', 'Kind', 'Enum'],
-                      items: [rust.binding('labels')],
-                    },
-                    body: {
-                      kind: 'binary',
-                      operator: '&&',
-                      left: {
-                        kind: 'binary',
-                        operator: '==',
-                        left: rust.method(rust.ident('labels'), 'len'),
-                        right: rust.number(labels.length),
-                      },
-                      right: rust.method(rust.method(rust.ident('labels'), 'iter'), 'all', {
-                        kind: 'closure',
-                        parameters: [{ pattern: rust.binding('label') }],
-                        body: rust.method(
-                          { kind: 'array', items: labels.map((label) => rust.string(label)) },
-                          'contains',
-                          rust.ref_(rust.method(rust.ident('label'), 'as_str')),
-                        ),
-                      }),
-                    },
-                  },
-                  { pattern: { kind: 'wild' }, body: rust.bool(false) },
-                ],
-              },
-            }),
-          ],
-        },
-        toSqlChecked(),
       ],
     },
-    declaredImpl(rust.path(typeName), {
-      base: runtimeType('element', 'EnumLabel'),
-      value: owned({
-        kind: 'match',
-        value: { kind: 'unary', operator: '*', operand: rust.ident('self') },
-        arms: labels.map((label, index) => ({
-          pattern: { kind: 'path' as const, path: ['Self', variants[index]!] },
-          body: rust.call(
-            rust.expressionPath(...rustRuntime, 'element', 'EnumLabel', 'new'),
-            rust.number(index),
-            rust.string(label),
-          ),
-        })),
-      }),
-      from: [
-        rust.return({
-          kind: 'match',
-          value: rust.method(rust.ident('base'), 'label'),
-          arms: [
-            ...labels.map((label, index) => ({
-              pattern: { kind: 'literal' as const, value: rust.string(label) },
-              body: rust.call(rust.stdValue('Ok'), rust.expressionPath('Self', variants[index]!)),
-            })),
-            {
-              pattern: { kind: 'wild' as const },
-              body: rust.call(
-                rust.stdValue('Err'),
-                rust.method(rust.ident('base'), 'refused', rust.string(quotedName(name))),
-              ),
-            },
-          ],
-        }),
-      ],
-    }),
   ]
 }
 
@@ -311,8 +202,7 @@ const cow = (variant: string): RustExpression =>
   rust.expressionPath('', 'std', 'borrow', 'Cow', variant)
 const owned = (value: RustExpression): RustExpression => rust.call(cow('Owned'), value)
 
-// What makes a type an element of an array through another: a domain through its base type, and an
-// enum through its label.
+// What makes a domain an element of an array through its base type.
 function declaredImpl(
   type: RustType,
   declared: {
@@ -702,10 +592,6 @@ const textFunction = (
     ),
   ],
 })
-
-// A type's name as the text of its refusals has it.
-const quotedName = (name: string): string =>
-  /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
 
 // What the runtime crate is told of a composite's field: its name, for text the text type and the collation, and
 // the type modifier the server reads it under.

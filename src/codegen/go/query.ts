@@ -625,6 +625,7 @@ const renderQuery = (
   )
   const lineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
   const setTypes: GoExpression[] = []
+  const outputEnums: boolean[] = []
   const outputFields: GoField[] = outputNames.map((name, index) => {
     const declared = declaredDimensions(definition, { column: name }, outputTypes[index])
     const resolved =
@@ -641,6 +642,7 @@ const renderQuery = (
       resolveGoValueType(lineage?.[index], config, schemas, catalog, context) ??
       resolveGoPgType(outputTypes[index] ?? 'unknown', config, catalog, undefined, context)
     setTypes[index] = resolved.type
+    outputEnums[index] = resolved.enumeration ?? false
     imports.push(...resolved.imports)
     addGoNullImport(
       imports,
@@ -715,6 +717,7 @@ const renderQuery = (
       scanned: outputFields.map((field) => field.type),
       set: setTypes,
       notNull: outputNames.map((_, index) => outputs[index]?.notNull ?? false),
+      enums: outputEnums,
     },
   )
   // A group's field takes the place of its first column.

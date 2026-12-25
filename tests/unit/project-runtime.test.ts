@@ -109,7 +109,9 @@ describe('ProjectRuntime', () => {
       ).resolves.toContain('export type Events = helpers.TableTypes<')
       await expect(
         readFile(join(root, 'generated/schema/public/enums.ts'), 'utf8'),
-      ).resolves.toContain('export type EventState = "ready" | "done";')
+      ).resolves.toContain(
+        'declare enum public_event_state {\n    ready = "ready",\n    done = "done"\n}\nexport type { public_event_state as EventState };',
+      )
       expect(second.events).toEqual([])
       expect(second.stats.renderCacheHits).toBe(3)
 

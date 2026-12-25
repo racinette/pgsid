@@ -144,7 +144,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
     ])
     expect(artifacts['/generated/helpers.ts']).toContain('export type InferInsert')
     expect(artifacts['/generated/public/enums.ts']).toContain(
-      'export type EventState = "ready" | "in-progress";',
+      'declare enum public_event_state {\n    ready = "ready",\n    "in-progress" = "in-progress"\n}\nexport type { public_event_state as EventState };',
     )
     expect(artifacts['/generated/public/domains.ts']).toContain(
       'readonly "__brand": "public.event_id";',

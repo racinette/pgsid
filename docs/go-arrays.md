@@ -27,8 +27,9 @@ A query reads no more of an array than its number of dimensions. The elements
 are read when one is first asked for, by one goroutine where several ask, and an
 array passed on untouched is sent as the bytes it arrived in where the format is
 the same. An array of a type whose text a setting of the session changes, such
-as an interval that arrives as text, is read at once instead. Bytes no server
-sends panic where they are first read.
+as an interval that arrives as text, is read at once instead, and so is one
+whose elements may be labels an enum was given later. Bytes no server sends
+panic where they are first read.
 
 ## Making an array
 
@@ -38,8 +39,9 @@ values. Another constructor takes the dimensions, each with its lower bound, and
 a flat slice, whose last dimension varies fastest. What the server refuses is
 returned as an error with its SQLSTATE and message, and a form of each panics
 instead: slices of one depth whose lengths differ, an array past the server's
-limits on dimensions and size, a label an enum lacks, and a NULL of a domain
-that holds none. A constraint of a domain is checked on a value by the CHECK of
+limits on dimensions and size, and a NULL of a domain that holds none. The zero
+value of an enum, which is no label, is returned as an error too, without a
+SQLSTATE since the server never sees it. A constraint of a domain is checked on a value by the CHECK of
 a query rather than here. A domain that is an alias of its value's type cannot
 be told from that type, so nothing of the domain is checked in an array.
 

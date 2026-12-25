@@ -622,6 +622,7 @@ func (a array[T]) arrayElement() ElementType {
 	element := ElementType{
 		name:       item.name + "[]",
 		session:    item.session,
+		partial:    item.partial,
 		uncompared: item.uncompared,
 		text:       func(value any) string { return innerArray[T](value).String() },
 		identical:  func(left, right any) bool { return innerArray[T](left).identicalTo(innerArray[T](right)) },

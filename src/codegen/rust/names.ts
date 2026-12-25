@@ -6,15 +6,19 @@ const words = (name: string): string[] =>
     .split(/[^A-Za-z0-9]+/u)
     .filter(Boolean)
 
-// A type or variant name: the words of the SQL name, each capitalized.
-export const rustTypeName = (name: string): string => {
+// The words of a SQL name, each capitalized.
+const capitalized = (name: string): string => {
   let result = words(name)
     .map((word) => `${word[0]!.toUpperCase()}${word.slice(1).toLowerCase()}`)
     .join('')
   if (!result) result = 'Unnamed'
-  if (/^[0-9]/u.test(result)) result = `N${result}`
-  if (result === 'Self') result = 'SelfValue'
-  return result
+  return /^[0-9]/u.test(result) ? `N${result}` : result
+}
+
+// A type or variant name: the words of the SQL name, each capitalized.
+export const rustTypeName = (name: string): string => {
+  const result = capitalized(name)
+  return result === 'Self' ? 'SelfValue' : result
 }
 
 // A field, module or function name: the words of the SQL name in lower case, joined by
@@ -75,16 +79,20 @@ export function rustCompositeNames(names: readonly string[]): {
   }
 }
 
-// A name unique among others generated in one scope, numbered after the first.
+// A name unique among others generated in one scope, numbered after the first where none of them has the number.
 export const uniqueNames = (names: readonly string[]): string[] => {
+  const taken = new Set(names)
   const seen = new Map<string, number>()
   return names.map((name) => {
-    const count = seen.get(name) ?? 0
-    seen.set(name, count + 1)
-    return count ? `${name}${count + 1}` : name
+    let count = (seen.get(name) ?? 0) + 1
+    while (count > 1 && taken.has(`${name}${count}`)) count++
+    seen.set(name, count)
+    if (count === 1) return name
+    taken.add(`${name}${count}`)
+    return `${name}${count}`
   })
 }
 
 // The variant of each label of a PostgreSQL enum.
 export const rustEnumVariants = (labels: readonly string[]): string[] =>
-  uniqueNames(labels.map(rustTypeName))
+  uniqueNames(labels.map(capitalized)).map((name) => (name === 'Self' ? 'Self_' : name))

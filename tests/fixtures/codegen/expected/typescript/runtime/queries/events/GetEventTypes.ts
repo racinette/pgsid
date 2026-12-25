@@ -6,14 +6,15 @@ import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidArrayCodec from "@pgsid/runtime/internal/array-codec";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidEnumCodec from "@pgsid/runtime/internal/enum-codec";
 export const getEventTypesParamsSchema = z.object({
     "id": z.custom<globalThis.NonNullable<GetEventTypesParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const getEventTypesRowSchema = z.object({
     "id": z.custom<globalThis.NonNullable<GetEventTypesRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }),
     "default_id": z.custom<globalThis.NonNullable<GetEventTypesRow["default_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "default_id")), { error: "Expected a value for default_id" }).nullable(),
-    "state": z.enum(["ready", "in-progress", "done"]),
-    "states": z.custom<globalThis.NonNullable<GetEventTypesRow["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidArrayCodec.encodeArray(value, _pgsidCodecs.encodeText, [1], "states")), { error: "Expected a value for states" }).nullable(),
+    "state": z.enum(["ready", "in-progress", "done"]) as unknown as z.ZodType<globalThis.NonNullable<GetEventTypesRow["state"]>, "ready" | "in-progress" | "done">,
+    "states": z.custom<globalThis.NonNullable<GetEventTypesRow["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidArrayCodec.encodeArray(value, (item: unknown, name: string) => _pgsidEnumCodec.encodeEnum(item, "public.event_state", ["ready", "in-progress", "done"], name), [1], "states")), { error: "Expected a value for states" }).nullable(),
     "numbers": z.custom<globalThis.NonNullable<GetEventTypesRow["numbers"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidArrayCodec.encodeArray(value, _pgsidCodecs.encodeInt4, [1], "numbers")), { error: "Expected a value for numbers" })
 });
 export const getEventTypesSql = "SELECT id, default_id, state, states, ARRAY[1, NULL]::int4[] AS numbers\nFROM public.events WHERE id = $1;";
@@ -30,6 +31,9 @@ export async function getEventTypes(db: pgsid.Connection, params: GetEventTypesP
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "default_id": _pgsidCodecs.decodeInt8(values[1]), "state": _pgsidCodecs.decodeText(values[2]), "states": _pgsidArrayCodec.decodeArray(values[3], "public.event_state", _pgsidCodecs.decodeText, [1], "the default of one array dimension"), "numbers": _pgsidArrayCodec.decodeArray(values[4], "int4", _pgsidCodecs.decodeInt4, [1], "the default of one array dimension") };
+    const decoded = _pgsidCodecs.decodedRow(() => ({ "id": _pgsidCodecs.decodeInt8(values[0]), "default_id": _pgsidCodecs.decodeInt8(values[1]), "state": _pgsidEnumCodec.decodeEnum(values[2], "public.event_state", ["ready", "in-progress", "done"]), "states": _pgsidArrayCodec.decodeArray(values[3], "public.event_state", (item: string | null) => _pgsidEnumCodec.decodeEnum(item, "public.event_state", ["ready", "in-progress", "done"]), [1], "the default of one array dimension", { eager: true }), "numbers": _pgsidArrayCodec.decodeArray(values[4], "int4", _pgsidCodecs.decodeInt4, [1], "the default of one array dimension") }));
+    if (!decoded.ok)
+        return decoded;
+    const row = decoded.value;
     return { ok: true, value: row as GetEventTypesRow };
 }

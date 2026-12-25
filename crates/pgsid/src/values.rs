@@ -12,6 +12,8 @@ mod connection;
 mod date;
 #[doc(hidden)]
 pub mod element;
+#[doc(hidden)]
+pub mod enumeration;
 mod error;
 mod expression;
 mod geometry;

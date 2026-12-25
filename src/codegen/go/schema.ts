@@ -48,7 +48,14 @@ import { domainMessageName } from '../shared/check-inputs.js'
 import { goMessageName, goSettings, goSettingsParameter } from './setting-parameter.js'
 import { normalizeGoImports } from './imports.js'
 import { goRuntimeModule } from './runtime-source.js'
-import { goCompositeDeclarations, type GoCompositeNames } from './composite-types.js'
+import {
+  goCompositeDeclarations,
+  goCompositeOperations,
+  type GoCompositeNames,
+} from './composite-types.js'
+import { goEnumDeclarations, goEnumNames, type GoEnumNames } from './enum-types.js'
+import { enumType } from '../../sql-semantics/expressions.js'
+import { formatSqlTypeBe } from '../shared/check-rust-evaluator.js'
 import { goRangeDeclarations } from './range-types.js'
 import { printedTypeName, uncheckedRangeMessage } from '../shared/range-support.js'
 import {
@@ -123,34 +130,23 @@ const elementMethod = (
 const quotedName = (name: string): string =>
   /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
 
-// An enum's type, a string, and a constant of it for each label.
-export const goEnumDeclarations = (
+const enumDeclarations = (
   enumeration: EnumInfo,
+  names: ReadonlyMap<EnumInfo, GoEnumNames>,
   imports: GoTypeImport[],
 ): GoDeclaration[] => {
-  const typeName = goName(enumeration.name)
-  assertUniqueGoNames(
-    enumeration.values.map((value) => ({
-      source: value,
-      generated: `${typeName}${goName(value)}`,
-    })),
-    `enum ${enumeration.schema}.${enumeration.name} value`,
+  imports.push({ path: goRuntimeModule, as: 'pgsid' })
+  return goEnumDeclarations(
+    enumeration,
+    names.get(enumeration)!,
+    formatSqlTypeBe(enumType(enumeration)),
+    runtimeType,
   )
-  return [
-    go.type(typeName, go.ident('string')),
-    ...enumeration.values.map((value) =>
-      go.const(`${typeName}${goName(value)}`, go.string(value), go.ident(typeName)),
-    ),
-    elementMethod(
-      typeName,
-      go.call(go.index(runtimeType('EnumElement'), go.ident(typeName)), [
-        go.string(quotedName(enumeration.name)),
-        ...enumeration.values.map((value) => go.ident(`${typeName}${goName(value)}`)),
-      ]),
-      imports,
-    ),
-  ]
 }
+
+// What the composite types of a package declare beside their types.
+const compositeFunctions = (composites: Iterable<GoCompositeNames>): string[] =>
+  [...composites].flatMap(({ of }) => goCompositeOperations.map(of))
 
 // The functions the checks of a schema's package declare, each with whether it takes the settings; none for a
 // schema whose package the code does not name.
@@ -427,8 +423,8 @@ const goFieldDeclaration = (
   }
 }
 
-// What a constructor does with a value of a Go type that its own constructor did not make: an enum is a string
-// of any text, and the zero value of a composite has a NULL for each field, which a domain may refuse.
+// What a constructor does with a value of a Go type that its own constructor did not make: the zero value of an
+// enum is no label, and that of a composite has a NULL for each field, which a domain may refuse.
 const unmadeChecking = (
   type: string,
   catalog: CatalogSnapshot,
@@ -564,6 +560,11 @@ const renderGoValueTypesFile = (
   const group = uses.filter((use) => use.directory === directory)
   const types = goValueTypes(catalog)
   const { named } = types
+  const enums = goEnumNames(types.enums, [
+    ...[...types.composites.values()].map(({ type }) => type),
+    ...compositeFunctions(types.composites.values()),
+    ...types.ranges.flatMap((range) => [goName(range.name), goName(range.multirangeName)]),
+  ])
   for (const { schema, name } of group.flatMap((use) => use.types)) {
     const found = [...types.enums, ...types.composites.keys(), ...types.ranges].find(
       (item) => item.schema === schema && item.name === name,
@@ -589,7 +590,7 @@ const renderGoValueTypesFile = (
       declarations.set(
         item,
         'values' in item
-          ? goEnumDeclarations(item, imports)
+          ? enumDeclarations(item, enums, imports)
           : 'multirange' in item
             ? goRangeTypeDeclarations(
                 item,
@@ -794,6 +795,13 @@ export function renderGoSchemaArtifacts(
           })),
       ]
       assertUniqueGoNames(named, 'generated Go type')
+      const own = catalog.enums.filter((item) => item.schema === scope)
+      const enums = goEnumNames(own, [
+        ...named.map(({ generated }) => generated),
+        ...[...composites].flatMap(([{ schema }, names]) =>
+          schema === scope ? [names.type, ...compositeFunctions([names])] : [],
+        ),
+      ])
 
       // Each declaration's name, with the object it is generated from.
       const declared: GoCheckName[] = []
@@ -801,12 +809,10 @@ export function renderGoSchemaArtifacts(
         declarations.push(...items)
         declared.push(...packageLevel(items).map((item) => ({ source, generated: item.name })))
       }
-      for (const enumeration of catalog.enums
-        .filter((item) => item.schema === scope)
-        .sort(byQualifiedName))
+      for (const enumeration of [...own].sort(byQualifiedName))
         declare(
           `enum ${enumeration.schema}.${enumeration.name}`,
-          goEnumDeclarations(enumeration, imports),
+          enumDeclarations(enumeration, enums, imports),
         )
       if (target.domains) {
         for (const domain of orderedDomains(catalog.domains).filter(

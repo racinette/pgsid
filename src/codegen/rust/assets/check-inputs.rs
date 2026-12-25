@@ -979,10 +979,6 @@ pub fn circle(value: &::pgsid::Circle) -> CircleValue {
     }
 }
 
-pub fn enumeration(ordinal: i32) -> EnumValue {
-    make_enum_value(ordinal)
-}
-
 /// The server reads a container's parts in order: the first part its input refuses fails the whole
 /// value, and an undecided part leaves it undecided as that part is, since that part may be the one
 /// refused. A converter gives a part's value, or how reading the part fails the value it is in.

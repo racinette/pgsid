@@ -343,7 +343,16 @@ describe("a schema's constants of its types", () => {
     )
     expect(one).toContain('in-progress')
     expect(one).not.toContain('event_id')
-    expect(one).not.toMatch(/evaluator\/pg_catalog/u)
+    // Of the evaluator's functions, the reading of a label and the order of two.
+    expect(
+      [...one.matchAll(/^\/\/ .*\/evaluator\/pg_catalog\/(.*)\.js$/gmu)].map((match) => match[1]),
+    ).toEqual(['enumeration', 'scalar_input'])
+    const constants = bundled(
+      'one-label',
+      `import { eventState } from ${index}\nconsole.log(eventState.ready)\n`,
+    )
+    expect(constants).toContain('in-progress')
+    expect(constants).not.toContain('evaluator/')
   })
 
   it('load of the package the element types they are made of', () => {
@@ -555,7 +564,7 @@ describe('generated modules', () => {
   it("load for a query that evaluates nothing the query support, zod's acceptance and its columns' codecs alone", () => {
     const entry = join(project, 'runtime/queries/events/GetEvent.js')
     expect(readFileSync(entry, 'utf8')).toContain('decodeTimestamptz')
-    const codecs = ['timestamptz-codec.js', 'json-codec.js'].flatMap(
+    const codecs = ['timestamptz-codec.js', 'json-codec.js', 'enum-codec.js'].flatMap(
       (path) => loaded(join(built, path)).runtime,
     )
     expect(codecs).toEqual(expect.arrayContaining(['codecs.js', 'queryable.js']))

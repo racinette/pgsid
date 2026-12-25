@@ -4028,6 +4028,10 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     }
     return nil, true
   case 'e':
+    if label, enum := pgsid.EnumLabelOf(rawVal); enum {
+      if !label.Valid { return nil, false }
+      return ParameterText(-1).read(label.V, binary, inContainer, settings)
+    }
     if failure, decided := ParameterText(-1).read(value, binary, inContainer, settings); failure != nil || !decided { return failure, decided }
     for _, label := range p.labels {
       if native.String() == label { return nil, true }
@@ -5414,9 +5418,13 @@ func checkRustNullness[T any](field checkOptional[T]) checkruntime.BoolValue {
   return checkruntime.MakeBoolValue(input.Value.Value)
 }
 // A captured label is one the server encoding holds, so it converts from a UTF8 client; under
-// another client encoding its bytes beyond ASCII are other characters.
+// another client encoding its bytes beyond ASCII are other characters. The zero value of an enum is no label.
 func checkRustEnum[T any](field checkOptional[T], clientUtf8 bool, labels []string) checkruntime.EnumValue {
   if !field.set { return checkruntime.EnumUnknown() }
+  if label, enum := pgsid.EnumLabelOf(any(field.value)); enum && !field.null {
+    if !label.Valid { return checkruntime.EnumUnknown() }
+    return checkRustEnum(checkOptional[string]{set: true, value: label.V}, clientUtf8, labels)
+  }
   input := checkInputText(field)
   if !input.Certain { return checkruntime.EnumUnresolved(2) }
   if !input.Value.Valid { return checkruntime.EnumNull() }
@@ -5428,7 +5436,7 @@ func checkRustEnum[T any](field checkOptional[T], clientUtf8 bool, labels []stri
       return checkruntime.MakeEnumValue(order)
     }
   }
-  // A label outside the captured ones may have been added to the type since the catalog was read.
+  // A value of a mapped type may be a label the type was given since the catalog was read.
   return checkruntime.EnumUnknown()
 }
 func checkRustInt8[T any](field checkOptional[T]) (checkruntime.Int8Value, bool) {

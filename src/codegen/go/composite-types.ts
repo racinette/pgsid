@@ -20,6 +20,7 @@ const operations = {
   compare: (type: string) => `${type}Compare`,
 }
 export type GoCompositeOperation = keyof typeof operations
+export const goCompositeOperations = Object.keys(operations) as readonly GoCompositeOperation[]
 
 /**
  * The names the composite types of a package declare, of which `taken` are the names of its other types. A
