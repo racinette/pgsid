@@ -67,7 +67,13 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
       join(root, 'schema'),
       'compositerangepublic/schema',
     )
-    expect(generatedGo.diagnostics).toEqual([])
+    expect(generatedGo.diagnostics).toEqual([
+      expect.objectContaining({
+        code: 'unchecked-range-type',
+        severity: 'info',
+        message: expect.stringContaining('the order of the composite type public.leaf'),
+      }),
+    ])
     await writeFile(join(root, 'package.json'), '{"type":"module"}')
     for (const artifact of [
       { path: join(root, 'checks.ts'), content: ts.checks },

@@ -199,7 +199,21 @@ it('validates public scalar range payloads, compiled support and snapshots indep
       join(root, 'schema'),
       'scalarpayload/schema',
     )
-    expect(generatedGo.diagnostics).toEqual([])
+    // The subtypes whose values have no order in Go.
+    expect(
+      generatedGo.diagnostics.map(({ code, message }) => [code, message.split(',')[0]]),
+    ).toEqual(
+      scalarRangeBackends.flatMap(({ type }, index) =>
+        /^pg_catalog\.(reg\w+|jsonb)$/u.test(type)
+          ? [
+              [
+                'unchecked-range-type',
+                `Range type "Scalar.Public".span_${index} is unchecked: the order of ${type.replace('pg_catalog.', '')} is not implemented`,
+              ],
+            ]
+          : [],
+      ),
+    )
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
     await writeFile(join(root, 'checks.ts'), ts.checks)
     for (const artifact of checkTypescriptArtifacts(ts.rustFiles!)) {

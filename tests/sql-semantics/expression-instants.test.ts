@@ -404,7 +404,7 @@ func shown[T interface{ String() string }](value pgsid.Null[T]) string {
 	return value.V.String()
 }
 
-func period(value pgsid.Range[pgsid.Timestamptz]) string {
+func period(value pgsid.TstzRange) string {
 	lower, _ := value.Lower().Value()
 	upper, _ := value.Upper().Value()
 	return lower.String() + " " + upper.String()
@@ -476,11 +476,11 @@ func TestInstants(t *testing.T) {
 			add(period(value.V), err)
 		}
 		{
-			value, err := Periods(PeriodsParams{Spans: some(pgsid.Multirange[pgsid.Timestamptz]{pgsid.RangeOf(pgsid.Inclusive(ancient), pgsid.Exclusive(at))})})
-			if err != nil || len(value.V) != 1 {
+			value, err := Periods(PeriodsParams{Spans: some(pgsid.NewTstzMultirange([]pgsid.TstzRange{pgsid.MustNewTstzRange(pgsid.Inclusive(ancient), pgsid.Exclusive(at))}))})
+			if err != nil || len(value.V.Ranges()) != 1 {
 				t.Fatal(value, err)
 			}
-			add(period(value.V[0]), nil)
+			add(period(value.V.Ranges()[0]), nil)
 		}
 		{
 			value, err := Visited(settings, VisitedParams{Day: some(day), Local: some(local), At: some(at), Note: some("noted")})

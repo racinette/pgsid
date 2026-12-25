@@ -1,6 +1,8 @@
 import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
 import type { DescribedType } from '../../contract-gate.js'
 import { go, type GoExpression } from './ast.js'
+import { splitQualifiedName } from '../../catalog/qualified-name.js'
+import { rangeSupport } from '../shared/range-support.js'
 import { goName } from './names.js'
 import { goMessageName } from './setting-parameter.js'
 import {
@@ -245,9 +247,12 @@ export function goParameterParts(
           'pg_catalog.tsrange': 'timestamp',
           'pg_catalog.tstzrange': 'timestamptz',
         }
+        // A project's range type whose bounds are ordered here is known by its value to be in order.
+        const { schema, name } = splitQualifiedName(type.name)
+        const ordered = rangeSupport(schema, name, catalog)?.unchecked === null
         return part('ParameterRange', [
           read(type.subtype, -1, inner),
-          go.string(rangeCompare[type.name] ?? ''),
+          go.string(rangeCompare[type.name] ?? (ordered ? 'own' : '')),
         ])
       }
       case 'multirange': {

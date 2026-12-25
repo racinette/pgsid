@@ -57,7 +57,7 @@ func same(sent any, param any) bool {
 type rangeDB struct{pgsidpgx.DBTX;args []any;calls int;failure error}
 func(db *rangeDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.args=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestMultirangeWrites(t *testing.T){
- db:=&rangeDB{};queries:=New(db);span:=values.Multirange[int32]{values.RangeOf(values.Inclusive[int32](1),values.Exclusive[int32](10))};var domain schema.NestedSpan=span;expected:=false
+ db:=&rangeDB{};queries:=New(db);span:=values.MustParseInt4Multirange("{[1,10)}");var domain schema.NestedSpan=span;expected:=false
  params:=InsertWindowParams{Span:values.NullFromPtr(&span),DomainSpan:values.NullFromPtr(&domain),Expected:values.NullFromPtr(&expected)}
  if err:=queries.InsertWindow(context.Background(),params);err!=nil{t.Fatal(err)}
  if db.calls!=1||len(db.args)!=3||!same(db.args[0], params.Span)||!same(db.args[1], params.DomainSpan)||!same(db.args[2], params.Expected){t.Fatal("raw parameters changed")}

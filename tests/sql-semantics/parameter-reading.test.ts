@@ -260,7 +260,7 @@ func TestParameterReading(t *testing.T) {
 	}
 	long := "${long}"
 	// A range whose bound is no bytes, which pgx refuses to send.
-	unbounded := pgsid.RangeOf(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
+	unbounded := public.MustNewKeyspan(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
 	one := int32(1)
 	keyed := public.Keyed{Keys: pgsid.NullFromPtr(&unbounded), N: pgsid.NullFromPtr(&one)}
 	labelled := func(label string) public.Labelled { return public.Labelled{Label: pgsid.NullFromPtr(&label), N: pgsid.NullFromPtr(&one)} }

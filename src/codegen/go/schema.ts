@@ -5,6 +5,7 @@ import type {
   CompositeTypeInfo,
   DomainInfo,
   EnumInfo,
+  RangeTypeInfo,
   TableInfo,
   ViewInfo,
 } from '../../catalog/types.js'
@@ -41,6 +42,13 @@ import { domainMessageName } from '../shared/check-inputs.js'
 import { goMessageName, goSettings, goSettingsParameter } from './setting-parameter.js'
 import { normalizeGoImports } from './imports.js'
 import { goRuntimeModule } from './runtime-source.js'
+import { goRangeDeclarations } from './range-types.js'
+import {
+  printedTypeName,
+  rangeSupport,
+  uncheckedRangeMessage,
+  uncheckedRangeTypes,
+} from '../shared/range-support.js'
 import {
   goJsonSchemasOutDir,
   referencedGoJsonSchemas,
@@ -60,7 +68,11 @@ import {
 import {
   createGoTypeContext,
   type GoTypeContext,
+  goBoundText,
   goCollation,
+  goProjectRanges,
+  goRangeNames,
+  goTextSettled,
   goTextType,
   goTypeIsMapped,
   nullableGoType,
@@ -70,7 +82,9 @@ import {
   resolveGoDomainBase,
   ownsGoValue,
   resolveGoPgType,
+  resolveGoRangeBound,
   resolveGoValueType,
+  type GoValueType,
   type GoValueTypes,
   type ResolvedGoType,
 } from './type-mapping.js'
@@ -296,8 +310,40 @@ export const goCompositeDeclaration = (
   ]
 }
 
+// What a range type and its multirange type are in the package that declares them.
+const goRangeTypeDeclarations = (
+  range: RangeTypeInfo,
+  config: Config,
+  catalog: CatalogSnapshot,
+  // The catalog where a schema package declares its types, and nothing where the project's package does.
+  declaring: CatalogSnapshot | undefined,
+  context: GoTypeContext,
+  imports: GoTypeImport[],
+): GoDeclaration[] => {
+  const of = rangeSupport(range.schema, range.name, catalog)!
+  const bound = resolveGoRangeBound(of.subtype, config, catalog, declaring, context)
+  imports.push(...bound.imports, { path: goRuntimeModule, as: 'pgsid' })
+  const names = declaring
+    ? goRangeNames(range, config, declaring)
+    : { range: range.name, multirange: range.multirangeName }
+  const text = of.collation === null ? null : goBoundText(of.subtype, config, catalog)
+  return goRangeDeclarations(
+    {
+      name: goName(names.range),
+      multirange: goName(names.multirange),
+      sqlName: printedTypeName(of.range),
+      sqlMultirange: printedTypeName(of.multirange),
+      bound: bound.type,
+      unchecked: of.unchecked,
+      text: text === null ? null : { type: text, collation: goCollation(of.collation!) },
+      parsedUnderSettings: !goTextSettled(of.subtype, config, catalog),
+    },
+    runtimeType,
+  )
+}
+
 // What a render without a schema output leaves for the project package it writes into: the
-// catalog's enums and composites its files name, and the names its files there declare.
+// catalog's enums, composites and range types its files name, and the names its files there declare.
 export interface GoValueTypesUse {
   kind: 'value-types'
   directory: string
@@ -334,8 +380,8 @@ export type GoValueTypesResult =
   | { kind: 'failed'; failures: readonly [GoValueTypesFailure, ...GoValueTypesFailure[]] }
 
 /**
- * Without a schema output, each project package's file of the catalog's enums and composites its
- * output names, each declared as a schema package declares it, with the types those name. A
+ * Without a schema output, each project package's file of the catalog's enums, composites and range
+ * types its output names, each declared as a schema package declares it, with the types those name. A
  * type's or label's name that another declaration of the
  * package generates too is a collision.
  */
@@ -370,9 +416,9 @@ const renderGoValueTypesFile = (
   importPath: string,
 ): { path: string; content: string }[] => {
   const group = uses.filter((use) => use.directory === directory)
-  const named = new Set<EnumInfo | CompositeTypeInfo>()
+  const named = new Set<GoValueType>()
   for (const { schema, name } of group.flatMap((use) => use.types)) {
-    const found = [...catalog.enums, ...catalog.compositeTypes].find(
+    const found = [...catalog.enums, ...catalog.compositeTypes, ...goProjectRanges(catalog)].find(
       (item) => item.schema === schema && item.name === name,
     )
     if (!found) throw new Error(`Go output names ${schema}.${name}, which the catalog lacks`)
@@ -382,6 +428,7 @@ const renderGoValueTypesFile = (
   const types: GoValueTypes = {
     enums: catalog.enums,
     composites: catalog.compositeTypes,
+    ranges: goProjectRanges(catalog),
     named,
   }
   const context: GoTypeContext = {
@@ -392,8 +439,9 @@ const renderGoValueTypesFile = (
     valueTypes: types,
   }
   const imports: GoTypeImport[] = []
-  // A composite names the types of its attributes, which are declared with it.
-  const declarations = new Map<EnumInfo | CompositeTypeInfo, GoDeclaration[]>()
+  // A composite names the types of its attributes, and a range type that of its bounds, which are
+  // declared with it.
+  const declarations = new Map<GoValueType, GoDeclaration[]>()
   let pending = [...named]
   while (pending.length) {
     for (const item of pending)
@@ -401,20 +449,25 @@ const renderGoValueTypesFile = (
         item,
         'values' in item
           ? goEnumDeclarations(item, imports)
-          : goCompositeDeclaration(item, config, undefined, context, imports, catalog),
+          : 'multirange' in item
+            ? goRangeTypeDeclarations(item, config, catalog, undefined, context, imports)
+            : goCompositeDeclaration(item, config, undefined, context, imports, catalog),
       )
     pending = [...named].filter((item) => !declarations.has(item))
   }
   const ordered = [
     ...catalog.enums.filter((item) => declarations.has(item)).sort(byQualifiedName),
     ...catalog.compositeTypes.filter((item) => declarations.has(item)).sort(byQualifiedName),
+    ...goProjectRanges(catalog)
+      .filter((item) => declarations.has(item))
+      .sort(byQualifiedName),
   ]
   const declared = ordered.flatMap((item) => declarations.get(item)!)
   assertUniqueGoNames(
     [
       ...ordered.flatMap((item) =>
         packageLevel(declarations.get(item)!).map((declaration) => ({
-          source: `${'values' in item ? 'enum' : 'composite'} ${item.schema}.${item.name}`,
+          source: `${'values' in item ? 'enum' : 'multirange' in item ? 'range type' : 'composite'} ${item.schema}.${item.name}`,
           generated: declaration.name,
         })),
       ),
@@ -463,8 +516,12 @@ export interface GoSchemaArtifacts {
   // The packages' checks, where the caller translates them.
   evaluatorUses?: readonly GoEvaluatorUse[]
   diagnostics: readonly {
-    code: 'generated-name-collision' | 'invalid-type-mapping' | 'check-before-trigger'
-    severity: 'error' | 'warning'
+    code:
+      | 'generated-name-collision'
+      | 'invalid-type-mapping'
+      | 'check-before-trigger'
+      | 'unchecked-range-type'
+    severity: 'error' | 'warning' | 'info'
     message: string
   }[]
 }
@@ -498,12 +555,16 @@ export function renderGoSchemaArtifacts(
     // The pgsid value package's types the schema's files name.
     const values = new Set<string>()
     const dependencies = new Map<string, string[]>()
+    const ranges = goProjectRanges(catalog)
+      .map((range) => ({ ...goRangeNames(range, config, catalog), type: range }))
+      .sort((left, right) => byQualifiedName(left.type, right.type))
     const scopes: string[] = [
       ...new Set(
         [
           ...catalog.enums,
           ...catalog.domains,
           ...catalog.compositeTypes,
+          ...ranges,
           ...schemaRelations(catalog),
         ].map((item) => item.schema),
       ),
@@ -537,6 +598,15 @@ export function renderGoSchemaArtifacts(
             source: `composite ${item.schema}.${item.name}`,
             generated: goName(item.name),
           })),
+        ...ranges
+          .filter((item) => item.schema === scope)
+          .flatMap(({ range, multirange, type }) => [
+            { source: `range type ${type.schema}.${type.name}`, generated: goName(range) },
+            {
+              source: `multirange type ${type.multirangeSchema}.${type.multirangeName}`,
+              generated: goName(multirange),
+            },
+          ]),
         ...schemaRelations(catalog)
           .filter((item) => item.schema === scope)
           .map((item) => ({
@@ -605,6 +675,11 @@ export function renderGoSchemaArtifacts(
           `composite ${composite.schema}.${composite.name}`,
           goCompositeDeclaration(composite, config, catalog, context, imports, catalog),
         )
+      for (const { type } of ranges.filter((item) => item.schema === scope))
+        declare(
+          `range type ${type.schema}.${type.name}`,
+          goRangeTypeDeclarations(type, config, catalog, catalog, context, imports),
+        )
       for (const table of [...catalog.tables]
         .filter((item) => item.relkind !== 'S' && item.schema === scope)
         .sort(byQualifiedName)) {
@@ -667,6 +742,12 @@ export function renderGoSchemaArtifacts(
       const message = checkTriggerWarning(table)
       if (message) diagnostics.push({ code: 'check-before-trigger', severity: 'warning', message })
     }
+    for (const range of uncheckedRangeTypes(catalog))
+      diagnostics.push({
+        code: 'unchecked-range-type',
+        severity: 'info',
+        message: uncheckedRangeMessage(range),
+      })
     return {
       artifacts: [
         ...artifacts,

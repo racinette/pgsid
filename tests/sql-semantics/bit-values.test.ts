@@ -80,7 +80,7 @@ CREATE TABLE held (
         lower: { value: must(pg['varbit']!('')), inclusive: true },
         upper: { value: must(pg['varbit']!('11')), inclusive: false },
       }),
-      go: 'pgsid.RangeOf(pgsid.Inclusive(pgsid.MustParseVarbit("")), pgsid.Exclusive(pgsid.MustParseVarbit("11")))',
+      go: 'public.MustNewBitspan(pgsid.Inclusive(pgsid.MustParseVarbit("")), pgsid.Exclusive(pgsid.MustParseVarbit("11")))',
       rust: 'Bitspan::new(Bound::Included(Varbit::parse("").unwrap()), Bound::Excluded(Varbit::parse("11").unwrap())).unwrap()',
     },
     kept: {

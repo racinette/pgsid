@@ -103,6 +103,7 @@ import { goCheckValueTypes } from '../nulls.js'
 import { assertUniqueGoNames, goName } from '../names.js'
 import {
   addGoNullImport,
+  goDomainIsMapped,
   GoValuePackageError,
   nullableGoType,
   resolveGoColumnType,
@@ -844,6 +845,7 @@ export function renderGoSchemaCheckArtifacts(
           }
           return goCheckMappedFamily(goCheckFamily(valueType, type), base)
         },
+        mappedDomain: (domain) => goDomainIsMapped(domain, config, catalog),
         domainGroup: (domain) => {
           const group = groups.find(
             (item) =>
@@ -3802,10 +3804,11 @@ type parameterDomainCheck struct {
 }
 // CheckParameterParts is the error the server raises reading an array or composite parameter part
 // by part, in order, as its receive functions do: converting a text part from the client's
-// encoding, or checking a domain's value; a part read earlier that may be refused leaves it
-// undecided. In binary, as pgx sends a value whose parts all have a binary form, a conversion's
-// message names the bytes of the part alone; otherwise the text form's bytes, the same where the
-// bytes it names lie in the part and hold no quote or backslash, which the text form escapes.
+// encoding, or checking a domain's value. An array's elements, a record's fields and a multirange's
+// ranges that are undecided are skipped, so that a later definite failure is still reported. In
+// binary, as pgx sends a value whose parts all have a binary form, a conversion's message names the
+// bytes of the part alone; otherwise the text form's bytes, the same where the bytes it names lie in
+// the part and hold no quote or backslash, which the text form escapes.
 func CheckParameterParts(parameter string, value any, part ParameterPart, binary bool, settings pgsid.Settings) error {
   failure, decided := part.read(value, binary, false, settings)
   if !decided { return errParameterUndecided }
@@ -3828,10 +3831,6 @@ func parameterValue(value any) (reflect.Value, bool) {
       value = native.Elem().Interface()
       continue
     case reflect.Slice, reflect.Map:
-      if nullable, ok := value.(interface{ IsNull() bool }); ok {
-        if nullable.IsNull() { return reflect.Value{}, false }
-        return native, true
-      }
       if native.IsNil() { return reflect.Value{}, false }
     }
     return native, true
@@ -3843,6 +3842,15 @@ func parameterPlain(native reflect.Value) bool {
   methods := reflect.PointerTo(native.Type()).NumMethod()
   if _, ok := native.Interface().(interface{ Array_element() pgsid.ElementType }); ok { methods-- }
   return methods == 0
+}
+// A range's bound as pgx tells one.
+func parameterBound(bound pgsid.Bound[any]) (pgtype.BoundType, any) {
+  value, present := bound.Value()
+  switch {
+  case !present: return pgtype.Unbounded, nil
+  case bound.Inclusive(): return pgtype.Inclusive, value
+  }
+  return pgtype.Exclusive, value
 }
 // Whether the part is read from a Go slice, so that an array's slice of slices holds its
 // dimensions only above parts that are not.
@@ -4134,19 +4142,29 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     }
     return nil, false
   case 'R':
-    valuer, ok := rawVal.(pgtype.RangeValuer)
-    if !ok { return nil, false }
-    if valuer.IsNull() { return nil, true }
-    loType, hiType := valuer.BoundTypes()
-    if loType == pgtype.Empty || hiType == pgtype.Empty {
-      if loType != hiType { return nil, false }
-      return nil, true
+    var loType, hiType pgtype.BoundType
+    var loVal, hiVal any
+    empty, lower, upper, own := pgsid.RangeCells(rawVal)
+    if own {
+      if empty { return nil, true }
+      loType, loVal = parameterBound(lower)
+      hiType, hiVal = parameterBound(upper)
+    } else {
+      // The Go type a mapping gives the range type.
+      valuer, ok := rawVal.(pgtype.RangeValuer)
+      if !ok { return nil, false }
+      if valuer.IsNull() { return nil, true }
+      loType, hiType = valuer.BoundTypes()
+      if loType == pgtype.Empty || hiType == pgtype.Empty {
+        if loType != hiType { return nil, false }
+        return nil, true
+      }
+      if (loType != pgtype.Unbounded && loType != pgtype.Inclusive && loType != pgtype.Exclusive) ||
+        (hiType != pgtype.Unbounded && hiType != pgtype.Inclusive && hiType != pgtype.Exclusive) {
+        return nil, false
+      }
+      loVal, hiVal = valuer.Bounds()
     }
-    if (loType != pgtype.Unbounded && loType != pgtype.Inclusive && loType != pgtype.Exclusive) ||
-      (hiType != pgtype.Unbounded && hiType != pgtype.Inclusive && hiType != pgtype.Exclusive) {
-      return nil, false
-    }
-    loVal, hiVal := valuer.Bounds()
     if loType != pgtype.Unbounded {
       if _, set := parameterValue(loVal); !set { return nil, false }
       if failure, decided := p.parts[0].read(loVal, binary, true, settings); failure != nil || !decided { return failure, decided }
@@ -4155,8 +4173,10 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
       if _, set := parameterValue(hiVal); !set { return nil, false }
       if failure, decided := p.parts[0].read(hiVal, binary, true, settings); failure != nil || !decided { return failure, decided }
     }
-    if p.compare == "" { return nil, false }
     switch p.compare {
+    case "own":
+      // The bounds were ordered as the range was made.
+      return nil, own
     case "int4":
       var lo, hi int32
       if loType != pgtype.Unbounded {
@@ -4238,6 +4258,12 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     }
     return nil, false
   case 'm':
+    if ranges, ok := pgsid.MultirangeCells(rawVal); ok {
+      for _, item := range ranges {
+        if failure, _ := p.parts[0].read(item, binary, true, settings); failure != nil { return failure, true }
+      }
+      return nil, true
+    }
     valuer, ok := rawVal.(pgtype.MultirangeGetter)
     if !ok { return nil, false }
     if valuer.IsNull() { return nil, true }

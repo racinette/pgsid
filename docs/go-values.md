@@ -170,21 +170,13 @@ refuses a value past the precision.
 
 ## Ranges
 
-A range is generic over the Go type of its subtype's values and holds either
-the empty range or two bounds. A bound is built as including its value,
-excluding it, or as no bound at all, so an unbounded end never carries a value
-or an inclusivity that would mean nothing. A multirange is a slice of ranges;
-with no ranges it is the empty multirange, and NULL needs the null wrapper, as
-for every value of the package.
-
-What is written is sent as written; the server canonicalizes it, so a discrete
-range reads back in its canonical bounds and a multirange as its merged, ordered
-ranges. An infinite value inside a bound is a value, not an unbounded end.
-
-pgx moves ranges and multiranges in its binary format for the built-in range
-types and for the user-defined ones its type registration loads. Over the
-simple protocol a range or multirange writes PostgreSQL's range text, quoting
-a bound the way range input reads it.
+A range is an immutable value of its range type: two range types over one
+subtype are two Go types. It holds either the empty range, which is its zero
+value, or two bounds, each including its value, excluding it, or no bound at
+all, so an unbounded end carries neither a value nor an inclusivity. A
+multirange is a value of a type of its own, whose zero value holds no ranges;
+NULL needs the null wrapper, as for every value of the package. Both are made in
+the form the server stores, canonical, sorted and joined.
 
 A domain over one of these values, directly or through other domains, is an
 alias of the value's type rather than a type of its own, since a defined type

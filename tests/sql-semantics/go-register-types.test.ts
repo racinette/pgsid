@@ -38,7 +38,6 @@ const goTest = `package ledgers
 import (
 	"context"
 	"os"
-	"reflect"
 	"testing"
 
 	pgsid "github.com/racinette/pgsid/go"
@@ -71,12 +70,12 @@ func TestRegisterTypes(t *testing.T) {
 			t.Errorf("%s is not registered", name)
 		}
 	}
-	span := pgsid.RangeOf(pgsid.Inclusive(num("1.5")), pgsid.Exclusive(num("3.5")))
-	later := pgsid.RangeOf(pgsid.Inclusive(num("6.5")), pgsid.Unbounded[public.Amount]())
+	span := public.MustNewAmountRange(pgsid.Inclusive(num("1.5")), pgsid.Exclusive(num("3.5")))
+	later := public.MustNewAmountRange(pgsid.Inclusive(num("6.5")), pgsid.Unbounded[public.Amount]())
 	params := InsertLedgerParams{
 		Id:    1,
 		Span:  pgsid.NullFromPtr(&span),
-		Spans: pgsid.NullFromPtr(&pgsid.Multirange[public.Amount]{span, later}),
+		Spans: pgsid.NullFromPtr(ptr(public.NewAmountMultirange([]public.AmountRange{span, later}))),
 		Item:  pgsid.NullFromPtr(&public.Abox{Label: pgsid.NullFromPtr(ptr("one")), Span: pgsid.NullFromPtr(&span)}),
 		Items: array([]public.Abox{{Label: pgsid.NullFromPtr(ptr("two")), Span: pgsid.NullFromPtr(&later)}, {Label: pgsid.NullFromPtr(ptr("three"))}}),
 	}
@@ -87,8 +86,8 @@ func TestRegisterTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(row.Span, params.Span) || !reflect.DeepEqual(row.Spans, params.Spans) ||
-		!reflect.DeepEqual(row.Item, params.Item) || row.Items.V.String() != params.Items.V.String() {
+	if !row.Span.V.Equal(span) || !row.Spans.V.Equal(params.Spans.V) || row.Item.V.Label.V != "one" ||
+		!row.Item.V.Span.V.IsIdentical(span) || row.Items.V.String() != params.Items.V.String() {
 		t.Errorf("read back %+v from %+v", row, params)
 	}
 	t.Log("round-tripped")

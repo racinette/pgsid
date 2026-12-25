@@ -170,7 +170,7 @@ const cases: Case[] = [
         upper: { value: 'numeric:6', inclusive: false },
       },
     },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(num("4.96")), pgsid.Exclusive(num("6"))))`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(MustNewAmountRange(pgsid.Inclusive(num("4.96")), pgsid.Exclusive(num("6"))))`,
     rust: `id: CheckValue::Value(1), span: CheckValue::Value(AmountRange::new(Bound::Included(Amount(Numeric::parse("4.96").unwrap())), Bound::Excluded(Amount(Numeric::parse("6").unwrap()))).unwrap())`,
   },
   {
@@ -184,7 +184,7 @@ const cases: Case[] = [
         upper: { value: 'numeric:2000', inclusive: false },
       },
     },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(num("1000")), pgsid.Exclusive(num("2000"))))`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(MustNewAmountRange(pgsid.Inclusive(num("1000")), pgsid.Exclusive(num("2000"))))`,
     rust: `id: CheckValue::Value(1), span: CheckValue::Value(AmountRange::new(Bound::Included(Amount(Numeric::parse("1000").unwrap())), Bound::Excluded(Amount(Numeric::parse("2000").unwrap()))).unwrap())`,
   },
   {

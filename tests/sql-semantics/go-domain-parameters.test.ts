@@ -67,13 +67,13 @@ func TestDomainParameters(t *testing.T) {
 	if err := pgsidpgx.RegisterTypes(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
-	unbounded := pgsid.RangeOf(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
+	unbounded := public.MustNewKeyspan(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
 	polygon := "22P03 invalid number of points in external \\"polygon\\" value"
 	for _, c := range []struct {
 		name   string
 		number int32
 		area   *pgsid.Polygon
-		keys   *pgsid.Range[[]byte]
+		keys   *public.Keyspan
 		server string
 	}{
 		{"empty polygon, failing check", 0, &pgsid.Polygon{}, nil, polygon},

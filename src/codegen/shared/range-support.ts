@@ -123,7 +123,7 @@ export function rangeSupport(
   catalog: Catalog | undefined,
   seen: ReadonlySet<string> = new Set(),
 ): RangeSupport | null {
-  const found = rangeSubtype(schema, name, catalog as CatalogSnapshot | undefined)
+  const found = rangeSubtype(schema, name, catalog)
   if (!found) return null
   const { kind, subtype } = found
   const owner = schema ?? 'pg_catalog'

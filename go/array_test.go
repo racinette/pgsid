@@ -264,7 +264,7 @@ func TestPrintedArrays(t *testing.T) {
 	printedAlike[pgsid.JSONB[any]](t, `{"{\"a\": 1}"}`)
 	printedAlike[pgsid.Tsvector](t, `{"'a':1 'b'"}`)
 	expect(t, textsC("NULL", "a,b", "", "a b", "{", `q"\`, "null", "é").String(), `{"NULL","a,b","","a b","{","q\"\\","null",é}`)
-	ranges := pgsid.MustArray1FromSlice([]pgsid.Range[int32]{pgsid.RangeOf(pgsid.Inclusive(int32(1)), pgsid.Unbounded[int32]()), pgsid.EmptyRange[int32]()})
+	ranges := pgsid.MustArray1FromSlice([]pgsid.Int4Range{pgsid.MustParseInt4Range("[1,)"), {}})
 	expect(t, ranges.String(), `{"[1,)",empty}`)
 	written, err := json.Marshal(integers(int32(1)))
 	expect(t, err, nil)
@@ -305,9 +305,9 @@ func TestComparedArrays(t *testing.T) {
 	systemRefusal(t, err, "could not identify an equality operator for type point (SQLSTATE 42883)")
 	_, err = points.Compare(points)
 	systemRefusal(t, err, "could not identify a comparison function for type point (SQLSTATE 42883)")
-	// The server compares ranges, and this package does not.
-	ranges := pgsid.MustArray1FromSlice([]pgsid.Range[int32]{pgsid.EmptyRange[int32]()})
-	panics(t, "Ranges are not compared here", func() { _, _ = ranges.Equal(ranges) })
+	// The server compares composites, and this package does not.
+	composites := pgsid.MustArray1FromSlice([]labelled{{}})
+	panics(t, "Composites are not compared here", func() { _, _ = composites.Equal(composites) })
 }
 
 func TestComparedTextArrays(t *testing.T) {
@@ -663,7 +663,6 @@ func TestArraysReadByManyGoroutines(t *testing.T) {
 			t.Fatal(err)
 		}
 		pgsid.RegisterSettings(m, orderedSettings())
-		ranges := pgsid.MustArray1FromSlice([]pgsid.Range[float64]{pgsid.RangeOf(pgsid.Inclusive(1.5), pgsid.Unbounded[float64]())})
 		for range 4 {
 			all.Go(func() {
 				<-begin
@@ -678,9 +677,6 @@ func TestArraysReadByManyGoroutines(t *testing.T) {
 					t.Error("the documents differ")
 				}
 				pgsid.ArrayForm(documents, "maker", arraySettings(), func() (checkruntime.ArrayValue, bool) { return checkruntime.ArrayValue{}, true })
-				if text, err := ranges.At(1).V.TextValue(); err != nil || text.String != "[1.5,)" {
-					t.Error(text, err)
-				}
 			})
 		}
 	}
@@ -776,10 +772,4 @@ func TestAnArrayOwnsItsElements(t *testing.T) {
 		array.At(1).V[0] = 9
 		expect(t, array.String(), `{"\\x01","\\x02"}`)
 	}
-	one := pgsid.RangeOf(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](2))
-	ranges := pgsid.Multirange[int32]{one}
-	held := pgsid.MustArray1FromSlice([]pgsid.Multirange[int32]{ranges})
-	ranges[0] = pgsid.EmptyRange[int32]()
-	held.At(1).V[0] = pgsid.EmptyRange[int32]()
-	expect(t, held.String(), `{"{[1,2)}"}`)
 }

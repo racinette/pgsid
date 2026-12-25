@@ -8,7 +8,16 @@ describe('Go AST bridge', () => {
         package: 'db',
         imports: [{ path: 'example.com/app/pgsid', alias: 'pgsid' }],
         declarations: [
-          go.alias('Span', go.index(go.selector(go.ident('pgsid'), 'Range'), go.ident('int32'))),
+          go.alias('Items', go.index(go.selector(go.ident('pgsid'), 'Array1'), go.ident('int32'))),
+          go.alias(
+            'Span',
+            go.indexList(go.selector(go.ident('pgsid'), 'Range'), [
+              go.ident('int32'),
+              go.ident('Span_type'),
+            ]),
+            undefined,
+            'Span is a range of counts.',
+          ),
           go.type('Count', go.ident('int32')),
         ],
       }),
@@ -18,7 +27,10 @@ package db
 
 import pgsid "example.com/app/pgsid"
 
-type Span = pgsid.Range[int32]
+type Items = pgsid.Array1[int32]
+
+// Span is a range of counts.
+type Span = pgsid.Range[int32, Span_type]
 type Count int32
 `)
   })

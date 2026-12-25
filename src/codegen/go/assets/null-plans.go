@@ -20,8 +20,7 @@ type nullableValue interface {
 }
 
 // A wrapper's value as pgx is to send it: nil for NULL, and a failure for a nil it holds as a
-// value, which pgx would send as NULL. A nil of a type that says it is never NULL, such as a
-// multirange of no ranges, is a value, sent through a pointer so that pgx reads it as one.
+// value, which pgx would send as NULL.
 func nullValue(value nullableValue) any {
 	if !value.SQLValid() {
 		return nil
@@ -35,11 +34,6 @@ func nullValue(value nullableValue) any {
 	case reflect.Ptr, reflect.Slice, reflect.Map, reflect.Interface:
 		if !rv.IsNil() {
 			return v
-		}
-		if kept, ok := v.(interface{ IsNull() bool }); ok && !kept.IsNull() {
-			pointer := reflect.New(rv.Type())
-			pointer.Elem().Set(rv)
-			return pointer.Interface()
 		}
 		return invalidNullValue{}
 	}

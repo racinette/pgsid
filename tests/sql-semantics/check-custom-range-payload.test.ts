@@ -158,7 +158,13 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
       join(root, 'schema'),
       'custompayload/schema',
     )
-    expect(go.diagnostics).toEqual([])
+    expect(go.diagnostics.map(({ code, message }) => [code, message.split(',')[0]])).toEqual(
+      [
+        'discrete_span is unchecked: its canonical function is not implemented',
+        'opaque_span is unchecked: its canonical function is not implemented',
+        'reverse_span is unchecked: its operator class is not the default one of its subtype',
+      ].map((reason) => ['unchecked-range-type', `Range type "Custom.Range".${reason}`]),
+    )
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
     await writeFile(join(root, 'checks.ts'), ts.checks)
     for (const artifact of checkTypescriptArtifacts(ts.rustFiles!)) {

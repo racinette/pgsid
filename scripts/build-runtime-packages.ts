@@ -13,6 +13,7 @@ import { printGoFile } from '../src/codegen/go/ast.js'
 import { pruneGoEvaluator, shippedGoEvaluator } from '../src/codegen/go/evaluator.js'
 import { goRuntimeModule } from '../src/codegen/go/runtime-source.js'
 import ts from 'typescript'
+import { goBuiltinRangeDeclarations } from '../src/codegen/go/range-types.js'
 import { goArrayCounts, goArrayDeclarations, goArrayUnionDeclarations } from './go-array-types.js'
 import { typescriptPackageEvaluator } from '../src/codegen/typescript/evaluator.js'
 import {
@@ -50,6 +51,15 @@ export function goRuntimeArrays(): string {
     package: 'pgsid',
     imports: [{ path: 'github.com/jackc/pgx/v5/pgtype' }],
     declarations: goArrayDeclarations(),
+  })
+}
+
+// PostgreSQL's own range types, as a project's are declared in its package.
+export function goRuntimeRanges(): string {
+  return printGoFile({
+    package: 'pgsid',
+    imports: [],
+    declarations: goBuiltinRangeDeclarations(),
   })
 }
 
@@ -170,6 +180,7 @@ const connectionQuery = (): string =>
 const single = (): { path: string; content: string }[] => [
   { path: join(repository, 'go', 'array_types.go'), content: goRuntimeArrays() },
   { path: join(repository, 'go', 'array_unions.go'), content: goRuntimeArrayUnions() },
+  { path: join(repository, 'go', 'range_types.go'), content: goRuntimeRanges() },
   {
     path: join(repository, 'go', 'connection_query.go'),
     content: `package pgsid\n\n// The query whose one row has the server's settings and then its version, each as text, or NULL\n// where the server does not report it.\nconst connectionQuery = \`${connectionQuery()}\`\n`,

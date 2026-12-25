@@ -32,6 +32,7 @@ export type GoExpression =
   | { kind: 'parsed'; value: string }
   | { kind: 'string'; value: string }
   | { kind: 'index'; left: GoExpression; right: GoExpression }
+  | { kind: 'index-list'; left: GoExpression; elements: GoExpression[] }
   | { kind: 'selector'; left: GoExpression; name: string }
   | { kind: 'pointer'; type: GoExpression }
   | { kind: 'slice'; type: GoExpression }
@@ -58,8 +59,8 @@ export type GoStatement =
   | { kind: 'for'; condition: GoExpression; body: GoStatement[] }
 
 export type GoDeclaration =
-  | { kind: 'type'; name: string; type: GoExpression; typeParams?: GoField[] }
-  | { kind: 'alias'; name: string; type: GoExpression; typeParams?: GoField[] }
+  | { kind: 'type'; name: string; doc?: string; type: GoExpression; typeParams?: GoField[] }
+  | { kind: 'alias'; name: string; doc?: string; type: GoExpression; typeParams?: GoField[] }
   | { kind: 'const'; name: string; type?: GoExpression; expression: GoExpression }
   | {
       kind: 'function'
@@ -98,6 +99,12 @@ export const go = {
     kind: 'index',
     left,
     right,
+  }),
+  // A generic type of several type arguments.
+  indexList: (left: GoExpression, elements: GoExpression[]): GoExpression => ({
+    kind: 'index-list',
+    left,
+    elements,
   }),
   ident: (name: string): GoExpression => ({ kind: 'ident', name }),
   parsed: (value: string): GoExpression => ({ kind: 'parsed', value }),
@@ -210,15 +217,27 @@ export const go = {
     ...(typeParams ? { typeParams } : {}),
   }),
   any: (): GoExpression => ({ kind: 'ident', name: 'any' }),
-  type: (name: string, type: GoExpression, typeParams?: GoField[]): GoDeclaration => ({
+  type: (
+    name: string,
+    type: GoExpression,
+    typeParams?: GoField[],
+    doc?: string,
+  ): GoDeclaration => ({
     kind: 'type',
     name,
+    ...(doc ? { doc } : {}),
     type,
     ...(typeParams ? { typeParams } : {}),
   }),
-  alias: (name: string, type: GoExpression, typeParams?: GoField[]): GoDeclaration => ({
+  alias: (
+    name: string,
+    type: GoExpression,
+    typeParams?: GoField[],
+    doc?: string,
+  ): GoDeclaration => ({
     kind: 'alias',
     name,
+    ...(doc ? { doc } : {}),
     type,
     ...(typeParams ? { typeParams } : {}),
   }),

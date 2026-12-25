@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goSentRanges } from '../support/go-ranges.js'
 import { goArrays } from '../support/go-arrays.js'
 
 // A Go query writing a column of a type whose CHECK input reads the value pgx sends as the server
@@ -126,6 +127,7 @@ const goTest = `package shapes
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"math"
 	"os"
@@ -243,6 +245,7 @@ func TestTimesBeyondTimestamps(t *testing.T) {
 	}
 }
 
+${goSentRanges}
 func TestColumnInputs(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
@@ -303,21 +306,21 @@ func TestColumnInputs(t *testing.T) {
 		t.Errorf("a jsonb of a zero character gave %v", err)
 	}
 
-	irOk := pgsid.RangeOf(pgsid.Inclusive(int32(1)), pgsid.Exclusive(int32(5)))
-	irBad := pgsid.RangeOf(pgsid.Inclusive(int32(0)), pgsid.Exclusive(int32(5)))
-	irRev := pgsid.RangeOf(pgsid.Inclusive(int32(5)), pgsid.Inclusive(int32(1)))
-	irEmpty := pgsid.EmptyRange[int32]()
+	irOk := pgsid.MustParseInt4Range("[1,5)")
+	irBad := pgsid.MustParseInt4Range("[0,5)")
+	irRev := sentRange[pgsid.Int4Range](pgtype.Int4rangeOID, lowerIncluded|upperIncluded, boundBytes(pgtype.Int4OID, int32(5)), boundBytes(pgtype.Int4OID, int32(1)))
+	irEmpty := pgsid.Int4Range{}
 
-	drOk := pgsid.RangeOf(pgsid.Inclusive(*dateOk), pgsid.Unbounded[pgsid.Date]())
-	drEarly := pgsid.RangeOf(pgsid.Inclusive(*dateEarly), pgsid.Unbounded[pgsid.Date]())
-	drOutOfRange := pgsid.RangeOf(pgsid.Inclusive(*dateOutOfRange), pgsid.Unbounded[pgsid.Date]())
+	drOk := pgsid.MustNewDateRange(pgsid.Inclusive(*dateOk), pgsid.Unbounded[pgsid.Date]())
+	drEarly := pgsid.MustNewDateRange(pgsid.Inclusive(*dateEarly), pgsid.Unbounded[pgsid.Date]())
+	drOutOfRange := pgsid.MustNewDateRange(pgsid.Inclusive(*dateOutOfRange), pgsid.Unbounded[pgsid.Date]())
 
-	trrOk := pgsid.RangeOf(pgsid.Inclusive(*tstzOk), pgsid.Unbounded[pgsid.Timestamptz]())
-	trrOutOfRange := pgsid.RangeOf(pgsid.Inclusive(*tstzOutOfRange), pgsid.Unbounded[pgsid.Timestamptz]())
+	trrOk := pgsid.MustNewTstzRange(pgsid.Inclusive(*tstzOk), pgsid.Unbounded[pgsid.Timestamptz]())
+	trrOutOfRange := pgsid.MustNewTstzRange(pgsid.Inclusive(*tstzOutOfRange), pgsid.Unbounded[pgsid.Timestamptz]())
 
-	imrOk := pgsid.Multirange[int32]{irOk}
-	imrNil := pgsid.Multirange[int32](nil)
-	imrRev := pgsid.Multirange[int32]{irRev}
+	imrOk := pgsid.NewInt4Multirange([]pgsid.Int4Range{irOk})
+	imrNil := pgsid.Int4Multirange{}
+	imrRev := sentRanges[pgsid.Int4Multirange](pgtype.Int4multirangeOID, rangeBytes(lowerIncluded|upperIncluded, boundBytes(pgtype.Int4OID, int32(5)), boundBytes(pgtype.Int4OID, int32(1))))
 
 	iaOk := []int32{1, 2}
 	iaBad := []int32{-1, 2}

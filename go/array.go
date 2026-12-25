@@ -39,11 +39,24 @@ type arrayText struct {
 	collation Null[Collation]
 }
 
-// arrayForm is the evaluator's form of an array, what made it, and the settings it was made under.
-type arrayForm struct {
+// keptForm is the evaluator's form of a container, what made it, and the settings it was made under.
+type keptForm[V any] struct {
 	maker    string
 	settings Settings
-	value    checkruntime.ArrayValue
+	value    V
+}
+
+// formedOnce is the form kept, where the same maker made it under the same settings, or the one `form` gives
+// with whether it is to be kept.
+func formedOnce[V any](form *atomic.Pointer[keptForm[V]], maker string, settings Settings, make func() (V, bool)) V {
+	if kept := form.Load(); kept != nil && kept.maker == maker && reflect.DeepEqual(kept.settings, settings) {
+		return kept.value
+	}
+	value, keep := make()
+	if keep {
+		form.Store(&keptForm[V]{maker, settings, value})
+	}
+	return value
 }
 
 // heldArray is what the copies of an array share.
@@ -54,7 +67,7 @@ type heldArray[T any] struct {
 	parts    arrayParts[T]
 	failure  error
 	text     *arrayText
-	form     atomic.Pointer[arrayForm]
+	form     atomic.Pointer[keptForm[checkruntime.ArrayValue]]
 }
 
 func (h *heldArray[T]) read() (arrayParts[T], error) {
@@ -239,8 +252,9 @@ func (f *flatArray[T]) array(given arrayGiven) (array[T], error) {
 	return newArray(len(f.lengths), dimensions, f.elements, given)
 }
 
-// parseArray reads PostgreSQL's array syntax as the server reads a parameter.
-func parseArray[T any](declared int, settings Settings, text string) (array[T], error) {
+// parseArray reads PostgreSQL's array syntax as the server reads a parameter, for elements of the text type
+// given where they are of one.
+func parseArray[T any](declared int, settings Settings, kind textKind, text string) (array[T], error) {
 	element := elementOf[T]()
 	if element.parse == nil {
 		panic(UnansweredError{Function: "array_in", Reason: "The text of an element of the type " + element.name + " is not read here."})
@@ -256,7 +270,7 @@ func parseArray[T any](declared int, settings Settings, text string) (array[T], 
 	}
 	var carried *arrayText
 	if element.kind != noText {
-		carried = arrayGiven{settings: settings}.text(element)
+		carried = ofText(settings, kind).text(element)
 	}
 	var elements []Null[T]
 	for index := 0; checkruntime.ArrayTextHasEvent(&plan, checkruntime.MakeInt4Value(index)); index++ {
@@ -269,7 +283,11 @@ func parseArray[T any](declared int, settings Settings, text string) (array[T], 
 			}
 			elements = append(elements, Null[T]{})
 		case checkruntime.TextValueValue:
-			value, err := element.parse(settings, item.Value, false)
+			text := item.Value
+			if carried != nil && carried.kind == nameText {
+				text = identifier(settings, textValue{value: text, encoding: carried.encoding})
+			}
+			value, err := element.parse(settings, text, false)
 			if err != nil {
 				return array[T]{}, err
 			}
@@ -295,6 +313,11 @@ func parseArray[T any](declared int, settings Settings, text string) (array[T], 
 	return madeArray(dimensions, elements, carried), nil
 }
 
+// parsedArray is an array of one number of dimensions, by a value of which another is read from its text.
+type parsedArray interface {
+	parsedAs(settings Settings, kind textKind, text string) (any, error)
+}
+
 func mustArray[A any](value A, err error) A {
 	if err != nil {
 		panic(err)
@@ -309,9 +332,6 @@ func (a array[T]) Dimensions() []ArrayDimension {
 
 // DimensionCount is the number of dimensions: that of the type, or 0 for the empty array.
 func (a array[T]) DimensionCount() int { return a.state().count }
-
-// IsNull is false: the zero value is the empty array.
-func (a array[T]) IsNull() bool { return false }
 
 func (a array[T]) at(subscripts ...int32) Null[T] {
 	parts := a.state().whole()
@@ -460,14 +480,18 @@ func (a array[T]) identicalTo(other array[T]) bool {
 	return true
 }
 
-// comparedUnder is what two arrays of text are compared under. A zero value, which has no element, is
-// compared under what the other carries.
-func (a array[T]) comparedUnder(other array[T], function string) comparison {
+// comparedUnder is what two arrays of text are compared under: what they carry, or what a container of them,
+// such as a range, has of its own. A zero value, which has no element, is compared under what the other
+// carries.
+func (a array[T]) comparedUnder(other array[T], function string, container comparison) comparison {
 	if a.held == nil || other.held == nil || a.held.text == nil || other.held.text == nil {
 		return comparison{}
 	}
 	left, right := a.held.text, other.held.text
 	sameEncoding(function, left.encoding, right.encoding)
+	if container.text {
+		return container
+	}
 	if !left.collation.Valid || !right.collation.Valid {
 		panic(UnansweredError{Function: function, Reason: "The collation of an array the server sent is not known."})
 	}
@@ -481,7 +505,7 @@ func (a array[T]) comparedUnder(other array[T], function string) comparison {
 	if (left.kind == bpcharText) != (right.kind == bpcharText) {
 		panic(UnansweredError{Function: function, Reason: "One array is of bpchar and the other is not, which the server compares under a type a query gives them."})
 	}
-	return comparison{text: true, padded: left.kind == bpcharText, collation: collation}
+	return comparison{text: true, padded: left.kind == bpcharText, collation: collation, function: function}
 }
 
 // outline is the array as its comparison walks it: which elements are NULL. The elements compare
@@ -511,8 +535,8 @@ func (a array[T]) outline() checkruntime.ArrayValue {
 
 // compared is two arrays compared by the evaluator, which asks for the order of the elements as it needs
 // it: the order, or 0 for equality.
-func (a array[T]) compared(other array[T], function string, equality bool, element func(left, right any, under comparison) int) int {
-	under := a.comparedUnder(other, function)
+func (a array[T]) compared(other array[T], function string, container comparison, equality bool, element func(left, right any, under comparison) int) int {
+	under := a.comparedUnder(other, function, container)
 	left, right := a.state().whole().elements, other.state().whole().elements
 	first, second := a.outline(), other.outline()
 	first.Value.ElementType = second.Value.ElementType
@@ -536,23 +560,25 @@ func (a array[T]) compared(other array[T], function string, equality bool, eleme
 	panic(UnansweredError{Function: function, Reason: "The evaluator leaves the comparison undecided."})
 }
 
-func (a array[T]) equalTo(other array[T]) (bool, error) {
+func (a array[T]) equalTo(other array[T]) (bool, error) { return a.equalUnder(other, comparison{}) }
+func (a array[T]) equalUnder(other array[T], container comparison) (bool, error) {
 	element := elementOf[T]()
 	if element.equal == nil {
 		return false, missingEquality("array_eq", element)
 	}
-	return a.compared(other, "array_eq", true, func(left, right any, under comparison) int {
+	return a.compared(other, "array_eq", container, true, func(left, right any, under comparison) int {
 		return boolIndex(!element.equal(left, right, under))
 	}) == 0, nil
 }
 
-func (a array[T]) comparedTo(other array[T]) (int, error) {
+func (a array[T]) comparedTo(other array[T]) (int, error) { return a.orderUnder(other, comparison{}) }
+func (a array[T]) orderUnder(other array[T], container comparison) (int, error) {
 	element := elementOf[T]()
 	if element.compare == nil {
 		element.panicUncompared("btarraycmp")
 		return 0, NewSQLError("42883", "could not identify a comparison function for type "+element.name)
 	}
-	order := a.compared(other, "btarraycmp", false, element.compare)
+	order := a.compared(other, "btarraycmp", container, false, element.compare)
 	return boolIndex(order > 0) - boolIndex(order < 0), nil
 }
 
@@ -572,12 +598,13 @@ func (e ElementType) panicUncompared(function string) {
 // Key is a string two arrays share exactly when they are equal, the same in each language pgsid has
 // values for. The error is the server's where the element type has no equality. It panics where Equal
 // does.
-func (a array[T]) Key() (string, error) {
+func (a array[T]) Key() (string, error) { return a.keyUnder(comparison{}) }
+func (a array[T]) keyUnder(container comparison) (string, error) {
 	element := elementOf[T]()
 	if element.equal == nil {
 		return "", missingEquality("hash_array", element)
 	}
-	under := a.comparedUnder(a, "array_eq")
+	under := a.comparedUnder(a, "array_eq", container)
 	text, _ := a.state().whole().written(nil, element.separator(), func(to []byte, value T) ([]byte, error) {
 		return quotedItem(to, element.key(value, under)), nil
 	})
@@ -589,7 +616,7 @@ func (a array[T]) inner() array[T] { return a }
 
 func innerArray[T any](value any) array[T] { return value.(interface{ inner() array[T] }).inner() }
 
-// An array is an element where its type is a domain's over an array type.
+// An array is an element where its type is a domain's over an array type, and a bound of a range over arrays.
 func (a array[T]) arrayElement() ElementType {
 	item := elementOf[T]()
 	element := ElementType{
@@ -600,14 +627,14 @@ func (a array[T]) arrayElement() ElementType {
 		identical:  func(left, right any) bool { return innerArray[T](left).identicalTo(innerArray[T](right)) },
 	}
 	if item.equal != nil {
-		element.equal = func(left, right any, _ comparison) bool {
-			return mustArray(innerArray[T](left).equalTo(innerArray[T](right)))
+		element.equal = func(left, right any, under comparison) bool {
+			return mustArray(innerArray[T](left).equalUnder(innerArray[T](right), under))
 		}
-		element.key = func(value any, _ comparison) string { return mustArray(innerArray[T](value).Key()) }
+		element.key = func(value any, under comparison) string { return mustArray(innerArray[T](value).keyUnder(under)) }
 	}
 	if item.compare != nil {
-		element.compare = func(left, right any, _ comparison) int {
-			return mustArray(innerArray[T](left).comparedTo(innerArray[T](right)))
+		element.compare = func(left, right any, under comparison) int {
+			return mustArray(innerArray[T](left).orderUnder(innerArray[T](right), under))
 		}
 	}
 	return element
@@ -623,15 +650,7 @@ func (a array[T]) cells() ([]ArrayDimension, []any) {
 }
 
 func (a array[T]) formed(maker string, settings Settings, form func() (checkruntime.ArrayValue, bool)) checkruntime.ArrayValue {
-	held := a.state()
-	if kept := held.form.Load(); kept != nil && kept.maker == maker && reflect.DeepEqual(kept.settings, settings) {
-		return kept.value
-	}
-	value, keep := form()
-	if keep {
-		held.form.Store(&arrayForm{maker, settings, value})
-	}
-	return value
+	return formedOnce(&a.state().form, maker, settings, form)
 }
 
 // ArrayCells are the dimensions of an array of any number of them and its elements, each a Null of its

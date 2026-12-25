@@ -47,17 +47,7 @@ func checkPublicNilable[P any](field checkOptional[P]) checkOptional[P] {
 		return checkOptional[P]{set: true, null: true}
 	}
 	switch native.Kind() {
-	case reflect.Pointer, reflect.Interface:
-		if native.IsNil() {
-			return checkOptional[P]{set: true, null: true}
-		}
-	case reflect.Slice, reflect.Map:
-		if nullable, ok := any(field.value).(interface{ IsNull() bool }); ok {
-			if nullable.IsNull() {
-				return checkOptional[P]{set: true, null: true}
-			}
-			return field
-		}
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		if native.IsNil() {
 			return checkOptional[P]{set: true, null: true}
 		}
@@ -98,12 +88,6 @@ func checkPublicCell(value any) (any, bool) {
 			value = native.Elem().Interface()
 			continue
 		case reflect.Slice, reflect.Map:
-			if nullable, ok := value.(interface{ IsNull() bool }); ok {
-				if nullable.IsNull() {
-					return nil, true
-				}
-				return value, false
-			}
 			if native.IsNil() {
 				return nil, true
 			}

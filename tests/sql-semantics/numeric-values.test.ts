@@ -10,6 +10,7 @@ import type { Result as MadeResult } from '../../packages/runtime/src/queryable.
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goSentRanges } from '../support/go-ranges.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -54,6 +55,7 @@ const goTest = `package sales
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"strings"
@@ -64,6 +66,7 @@ import (
 	public "example.com/pgsid-numeric-values/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
@@ -84,9 +87,10 @@ func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 
 func some[T any](value T) pgsid.Null[T] { return pgsid.Null[T]{V: value, Valid: true} }
 func number(text string) pgsid.Numeric   { return pgsid.MustParseNumeric(text) }
-func span(lower, upper string) pgsid.Range[pgsid.Numeric] {
-	return pgsid.RangeOf(pgsid.Inclusive(number(lower)), pgsid.Exclusive(number(upper)))
+func span(lower, upper string) pgsid.NumRange {
+	return pgsid.MustNewNumRange(pgsid.Inclusive(number(lower)), pgsid.Exclusive(number(upper)))
 }
+${goSentRanges}
 func bound(from pgsid.Bound[pgsid.Numeric]) string {
 	value, _ := from.Value()
 	return value.String()
@@ -101,7 +105,7 @@ func TestRoundTrip(t *testing.T) {
 		N: 101, Exact: number("-10000.50"), Maybe: some(number(largest)), Scaled: some(number("1.005")),
 		List: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Numeric]{some(number("0.00")), {}, some(number("NaN"))})), Cost: some(number("3")),
 		Entry: some(public.Item{Amount: some(number("1.50")), Label: some("x")}), Span: some(span("-1.50", "2.0")),
-		Spans: some(pgsid.Multirange[pgsid.Numeric]{span("1.0", "2"), span("3.00", "Infinity")}),
+		Spans: some(pgsid.NewNumMultirange([]pgsid.NumRange{span("1.0", "2"), span("3.00", "Infinity")})),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +114,7 @@ func TestRoundTrip(t *testing.T) {
 	var maybe pgsid.Null[pgsid.Numeric] = row.Maybe
 	got := []string{
 		row.Exact.String(), row.Scaled.V.String(), row.List.V.List()[0].V.String(), row.List.V.List()[2].V.String(), row.Cost.V.String(), row.Entry.V.Amount.V.String(),
-		bound(row.Span.V.Lower()), bound(row.Span.V.Upper()), bound(row.Spans.V[1].Lower()), bound(row.Spans.V[1].Upper()),
+		bound(row.Span.V.Lower()), bound(row.Span.V.Upper()), bound(row.Spans.V.Ranges()[1].Lower()), bound(row.Spans.V.Ranges()[1].Upper()),
 	}
 	want := []string{"-10000.50", "1.01", "0.00", "NaN", "3.00", "1.50", "-1.50", "2.0", "3.00", "Infinity"}
 	if strings.Join(got, " ") != strings.Join(want, " ") || maybe.V.String() != largest || row.List.V.List()[1].Valid {
@@ -178,7 +182,7 @@ func TestChecks(t *testing.T) {
 		{InsertSaleParams{Cost: some(number("-0.005"))}, "cost", "-0.005"},
 		{InsertSaleParams{Entry: some(public.Item{Amount: some(number("1000"))})}, "entry", "ROW(1000, NULL)"},
 		{InsertSaleParams{Span: some(span("1", "1000"))}, "span", "'[1,1000)'"},
-		{InsertSaleParams{Span: some(span("2", "1"))}, "span", "'[2,1)'"},
+		{InsertSaleParams{Span: some(sentRange[pgsid.NumRange](pgtype.NumrangeOID, lowerIncluded, boundBytes(pgtype.NumericOID, number("2")), boundBytes(pgtype.NumericOID, number("1"))))}, "span", "'[2,1)'"},
 	} {
 		want := server(int32(301+index), c.column, c.value)
 		c.params.N, c.params.Exact = int32(201+index), number("1")

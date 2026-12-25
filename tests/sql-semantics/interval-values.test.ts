@@ -156,7 +156,7 @@ func TestRoundTrip(t *testing.T) {
 	rows := []InsertTripParams{
 		{N: 101, Span: span, Rest: some(pgsid.IntervalInfinity),
 			Spans:  some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Interval]{some(back), {}, some(pgsid.IntervalNegInfinity)})),
-			Period: some(pgsid.RangeOf(pgsid.Inclusive(back), pgsid.Exclusive(span))),
+			Period: some(public.MustNewSpanrange(pgsid.Inclusive(back), pgsid.Exclusive(span))),
 			Kept:   some(pgsid.IntervalOf(0, 30, 0)), Leg: some(public.Leg{Span: some(span), Note: some("slow")})},
 		{N: 102, Span: pgsid.IntervalNegInfinity},
 	}

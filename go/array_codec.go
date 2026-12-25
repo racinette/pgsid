@@ -44,11 +44,11 @@ func (e *ArrayDimensionError) Error() string {
 // ErrArrayNulls is why an array holding NULL is not sent as text.
 var ErrArrayNulls = errors.New("pgsid: an array holding NULL is not sent as text, where the server may read NULL as a string: the setting arrayNulls is not known to be on")
 
-// arrayExchange is what the array codecs of one type map share: the settings of its connection's server,
+// containerExchange is what the array and range codecs of one type map share: the settings of its connection's server,
 // whether the server reads NULL in the text of an array as a NULL element, and the map the elements of
-// arrays already read are read through. That one is a copy: a type map is for one goroutine at a time, and
+// arrays and the bounds of ranges already read are read through. That one is a copy: a type map is for one goroutine at a time, and
 // an array may be read by any while its connection is used by another.
-type arrayExchange struct {
+type containerExchange struct {
 	given atomic.Pointer[carriedSettings]
 	nulls atomic.Bool
 
@@ -57,7 +57,7 @@ type arrayExchange struct {
 }
 
 // learn has the copy read the element type as the map does. The map is in use by its caller alone.
-func (x *arrayExchange) learn(m *pgtype.Map, element *pgtype.Type) {
+func (x *containerExchange) learn(m *pgtype.Map, element *pgtype.Type) {
 	if x.types.Load() == m {
 		// The map is the copy itself, reading an array within an element.
 		return
@@ -82,21 +82,26 @@ type arrayCodec struct {
 	element *pgtype.Type
 	// The type beneath every domain the elements are of, 0 where it is not known.
 	base     uint32
-	exchange *arrayExchange
+	exchange *containerExchange
 }
 
 // ArrayCodec is the codec of an array type for a type map, given the type of its elements and the OID of
 // the type beneath every domain that is, 0 where it is not known. It is for generated code.
 func ArrayCodec(m *pgtype.Map, element *pgtype.Type, base uint32) pgtype.Codec {
-	exchange := arrayExchangeOf(m)
-	if exchange == nil {
-		RegisterCodecs(m)
-		exchange = arrayExchangeOf(m)
-	}
-	return newArrayCodec(exchange, element, base)
+	return newArrayCodec(containersOf(m), element, base)
 }
 
-func newArrayCodec(exchange *arrayExchange, element *pgtype.Type, base uint32) *arrayCodec {
+// containersOf is what a type map's codecs of containers share, once it has them.
+func containersOf(m *pgtype.Map) *containerExchange {
+	exchange := containerExchangeOf(m)
+	if exchange == nil {
+		RegisterCodecs(m)
+		exchange = containerExchangeOf(m)
+	}
+	return exchange
+}
+
+func newArrayCodec(exchange *containerExchange, element *pgtype.Type, base uint32) *arrayCodec {
 	plain := &pgtype.ArrayCodec{ElementType: element}
 	if base == pgtype.BoxOID {
 		return &arrayCodec{boxArrayCodec{plain}, element, base, exchange}
@@ -104,8 +109,8 @@ func newArrayCodec(exchange *arrayExchange, element *pgtype.Type, base uint32) *
 	return &arrayCodec{plain, element, base, exchange}
 }
 
-// arrayExchangeOf is what a type map's array codecs share, nil where it has none.
-func arrayExchangeOf(m *pgtype.Map) *arrayExchange {
+// containerExchangeOf is what a type map's array and range codecs share, nil where it has none.
+func containerExchangeOf(m *pgtype.Map) *containerExchange {
 	if known, ok := m.TypeForOID(pgtype.Int4ArrayOID); ok {
 		if codec, ok := known.Codec.(*arrayCodec); ok {
 			return codec.exchange
@@ -122,18 +127,20 @@ var arrayOIDs = []uint32{
 	1003, 1006, 1008, 1013, 2201, 2207, 2208, 2209, 2210, 2211, 2949, 3221, 3735, 3770, 4090, 4097, 4192, 5039,
 }
 
-// registerArrays gives the array types of a map their codec here. Every other codec is registered first.
-func registerArrays(m *pgtype.Map) {
-	exchange := arrayExchangeOf(m)
+// registerContainers gives the array types and the range types of a map their codecs here. Every other codec is registered first.
+func registerContainers(m *pgtype.Map) {
+	exchange := containerExchangeOf(m)
 	if exchange == nil {
-		exchange = &arrayExchange{}
+		exchange = &containerExchange{}
 		m.TryWrapEncodePlanFuncs = append([]pgtype.TryWrapEncodePlanFunc{func(value any) (pgtype.WrappedEncodePlanNextSetter, any, bool) {
-			if _, ok := value.(anyArray); !ok {
-				return nil, nil, false
+			switch value.(type) {
+			case anyArray, sentRange:
+				return &containerTextPlan{m: m, exchange: exchange}, containerAsText{}, true
 			}
-			return &arrayTextPlan{m: m, exchange: exchange}, arrayAsText{}, true
+			return nil, nil, false
 		}}, m.TryWrapEncodePlanFuncs...)
 	}
+	registerRanges(m, exchange)
 	// The types pgx gives a map without their arrays.
 	for element, array := range map[uint32]uint32{
 		pgtype.Int4multirangeOID: pgtype.Int4multirangeArrayOID, pgtype.NummultirangeOID: pgtype.NummultirangeArrayOID,
@@ -184,9 +191,8 @@ type arrayPlan struct {
 
 func (p arrayPlan) Encode(value any, to []byte) ([]byte, error) {
 	encoder := &arrayEncoder{
-		elementEncoder: elementEncoder{m: p.m, oid: p.codec.element.OID, format: p.format, wrapped: wrappedElements(p.codec.element)},
+		elementEncoder: encoderOf(p.m, p.codec.element, p.format, "an element of an array"),
 		base:           p.codec.base,
-		name:           p.codec.element.Name,
 		nulls:          p.codec.exchange.nulls.Load(),
 	}
 	return value.(anyArray).appendArray(encoder, to)
@@ -211,30 +217,35 @@ func (p arrayPlan) Scan(raw []byte, target any) error {
 	}, p.m)
 }
 
-// arrayTextPlan writes an array as text where the type map has no codec of its type: the simple protocol
-// has no parameter type to plan by. The plan after it, of a value that is a text, writes what this gives it.
-type arrayTextPlan struct {
+// containerTextPlan writes an array or a range as text where the type map has no codec of its type: the simple
+// protocol has no parameter type to plan by. The plan after it, of a value that is a text, writes what this
+// gives it.
+type containerTextPlan struct {
 	m        *pgtype.Map
-	exchange *arrayExchange
+	exchange *containerExchange
 	next     pgtype.EncodePlan
 }
 
-func (p *arrayTextPlan) SetNext(next pgtype.EncodePlan) { p.next = next }
-func (p *arrayTextPlan) Encode(value any, to []byte) ([]byte, error) {
-	encoder := &arrayEncoder{
-		elementEncoder: elementEncoder{m: p.m, format: pgtype.TextFormatCode},
-		nulls:          p.exchange.nulls.Load(),
+func (p *containerTextPlan) SetNext(next pgtype.EncodePlan) { p.next = next }
+func (p *containerTextPlan) Encode(value any, to []byte) (written []byte, err error) {
+	encoder := elementEncoder{m: p.m, format: pgtype.TextFormatCode}
+	switch value := value.(type) {
+	case anyArray:
+		encoder.part = "an element of an array"
+		written, err = value.appendArray(&arrayEncoder{elementEncoder: encoder, nulls: p.exchange.nulls.Load()}, nil)
+	case sentRange:
+		encoder.part = "a bound of a range"
+		written, err = value.appendRange(&encoder, nil)
 	}
-	text, err := value.(anyArray).appendArray(encoder, nil)
 	if err != nil {
 		return nil, err
 	}
-	return p.next.Encode(arrayAsText{string(text)}, to)
+	return p.next.Encode(containerAsText{string(written)}, to)
 }
 
-type arrayAsText struct{ text string }
+type containerAsText struct{ text string }
 
-func (t arrayAsText) TextValue() (pgtype.Text, error) {
+func (t containerAsText) TextValue() (pgtype.Text, error) {
 	return pgtype.Text{String: t.text, Valid: true}, nil
 }
 
@@ -283,7 +294,7 @@ type receivedArray struct {
 	count    int
 	element  *pgtype.Type
 	base     uint32
-	exchange *arrayExchange
+	exchange *containerExchange
 	carried  carriedSettings
 }
 
@@ -343,11 +354,16 @@ func (r *receivedArray) inSession(element ElementType) bool {
 	return element.session
 }
 
-// readParts reads the elements through the exchange's own type map, one array at a time.
-func readParts[T any](received *receivedArray) (arrayParts[T], error) {
-	received.exchange.mu.Lock()
-	defer received.exchange.mu.Unlock()
-	return readArray[T](received, received.exchange.types.Load())
+// reading runs a read through the exchange's own type map, one at a time.
+func (x *containerExchange) reading(read func(m *pgtype.Map)) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	read(x.types.Load())
+}
+
+func readParts[T any](received *receivedArray) (parts arrayParts[T], err error) {
+	received.exchange.reading(func(m *pgtype.Map) { parts, err = readArray[T](received, m) })
+	return parts, err
 }
 
 // sentDimensions is the number of dimensions of an array the server sent, 0 for an empty one.
@@ -382,17 +398,16 @@ func wrappedElements(element *pgtype.Type) bool {
 	return wraps
 }
 
-func readArray[T any](received *receivedArray, m *pgtype.Map) (arrayParts[T], error) {
+// elementReader reads the elements of an array and the bounds of a range, of the type given.
+func elementReader[T any](m *pgtype.Map, element *pgtype.Type, format int16) func(raw []byte) (Null[T], error) {
 	settle := elementOf[T]().settle
-	wrapped := wrappedElements(received.element)
-	planned := func() any {
-		if wrapped {
-			return new(Null[T])
-		}
-		return new(T)
+	wrapped := wrappedElements(element)
+	planned := any(new(T))
+	if wrapped {
+		planned = new(Null[T])
 	}
-	plan := m.PlanScan(received.element.OID, received.format, planned())
-	read := func(raw []byte) (Null[T], error) {
+	plan := m.PlanScan(element.OID, format, planned)
+	return func(raw []byte) (Null[T], error) {
 		value := Null[T]{Valid: true}
 		target := any(&value.V)
 		if wrapped {
@@ -406,6 +421,10 @@ func readArray[T any](received *receivedArray, m *pgtype.Map) (arrayParts[T], er
 		}
 		return value, nil
 	}
+}
+
+func readArray[T any](received *receivedArray, m *pgtype.Map) (arrayParts[T], error) {
+	read := elementReader[T](m, received.element, received.format)
 	if received.format == pgtype.TextFormatCode {
 		return readArrayText(received, read)
 	}
@@ -495,7 +514,6 @@ func readArrayBytes[T any](raw []byte, read func(raw []byte) (Null[T], error)) (
 type arrayEncoder struct {
 	elementEncoder
 	base uint32
-	name string
 	// Whether the server reads NULL in the text as a NULL element.
 	nulls bool
 }
@@ -580,20 +598,27 @@ func textHasNull(raw []byte, separator byte) bool {
 	return false
 }
 
-// elementEncoder writes elements in a format, by the plan of their Go type, made once for those of one.
+// elementEncoder writes elements or bounds in a format, by the plan of their Go type, made once for those of
+// one.
 type elementEncoder struct {
 	m      *pgtype.Map
 	oid    uint32
 	format int16
 	// Whether the elements are written in their null wrappers.
 	wrapped bool
-	planned reflect.Type
-	plan    pgtype.EncodePlan
+	// What a value is a part of, and the name of its type.
+	part, name string
+	planned    reflect.Type
+	plan       pgtype.EncodePlan
 }
 
-func (e *arrayEncoder) append(wrapper, value any, to []byte) ([]byte, error) {
+func encoderOf(m *pgtype.Map, element *pgtype.Type, format int16, part string) elementEncoder {
+	return elementEncoder{m: m, oid: element.OID, format: format, wrapped: wrappedElements(element), part: part, name: element.Name}
+}
+
+func (e *elementEncoder) append(wrapper, value any, to []byte) ([]byte, error) {
 	if nilValue(value) {
-		return nil, errors.New("pgsid: an element of an array that is a value cannot be nil")
+		return nil, fmt.Errorf("pgsid: %s that is a value cannot be nil", e.part)
 	}
 	if e.wrapped {
 		value = wrapper
@@ -601,7 +626,7 @@ func (e *arrayEncoder) append(wrapper, value any, to []byte) ([]byte, error) {
 	if kind := reflect.TypeOf(value); kind != e.planned {
 		e.planned, e.plan = kind, e.m.PlanEncode(e.oid, e.format, value)
 	}
-	failure := fmt.Errorf("pgsid: a %T is not sent as an element of an array of %s in this format", value, e.name)
+	failure := fmt.Errorf("pgsid: a %T is not sent as %s of %s in this format", value, e.part, e.name)
 	if e.plan != nil {
 		written, err := e.plan.Encode(value, to)
 		if err == nil && written != nil {
@@ -630,12 +655,8 @@ func (e *arrayEncoder) append(wrapper, value any, to []byte) ([]byte, error) {
 	return nil, failure
 }
 
-// nilValue is whether pgx would send a value as NULL. One that says it is never NULL, such as a multirange
-// of no ranges, is a value.
+// nilValue is whether pgx would send a value as NULL.
 func nilValue(value any) bool {
-	if kept, ok := value.(interface{ IsNull() bool }); ok {
-		return kept.IsNull()
-	}
 	native := reflect.ValueOf(value)
 	switch native.Kind() {
 	case reflect.Invalid:

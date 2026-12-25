@@ -56,7 +56,7 @@ func RegisterCodecs(m *pgtype.Map) {
 			Codec: &pgtype.ArrayCodec{ElementType: timetz},
 		})
 	}
-	registerArrays(m)
+	registerContainers(m)
 }
 
 // wrapCodec gives a type its codec wrapped, and has the containers' codecs read by it: a container codec of pgx scans by the codec its element had when it was made.

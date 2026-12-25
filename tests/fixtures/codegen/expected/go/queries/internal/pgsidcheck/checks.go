@@ -63,17 +63,7 @@ func checkPublicNilable[P any](field checkOptional[P]) checkOptional[P] {
 		return checkOptional[P]{set: true, null: true}
 	}
 	switch native.Kind() {
-	case reflect.Pointer, reflect.Interface:
-		if native.IsNil() {
-			return checkOptional[P]{set: true, null: true}
-		}
-	case reflect.Slice, reflect.Map:
-		if nullable, ok := any(field.value).(interface{ IsNull() bool }); ok {
-			if nullable.IsNull() {
-				return checkOptional[P]{set: true, null: true}
-			}
-			return field
-		}
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		if native.IsNil() {
 			return checkOptional[P]{set: true, null: true}
 		}
@@ -149,12 +139,6 @@ func checkPublicCell(value any) (any, bool) {
 			value = native.Elem().Interface()
 			continue
 		case reflect.Slice, reflect.Map:
-			if nullable, ok := value.(interface{ IsNull() bool }); ok {
-				if nullable.IsNull() {
-					return nil, true
-				}
-				return value, false
-			}
 			if native.IsNil() {
 				return nil, true
 			}
@@ -198,10 +182,7 @@ func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure chec
 	p.failed, p.kind, p.failure, p.note = true, kind, failure, note
 }
 func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.ArrayValue, checkReadNote, bool) {
-	held, own := value.(interface {
-		DimensionCount() int
-		IsNull() bool
-	})
+	held, own := value.(interface{ DimensionCount() int })
 	native := reflect.ValueOf(value)
 	if own {
 		if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) {
@@ -2194,12 +2175,6 @@ func parameterValue(value any) (reflect.Value, bool) {
 			value = native.Elem().Interface()
 			continue
 		case reflect.Slice, reflect.Map:
-			if nullable, ok := value.(interface{ IsNull() bool }); ok {
-				if nullable.IsNull() {
-					return reflect.Value{}, false
-				}
-				return native, true
-			}
 			if native.IsNil() {
 				return reflect.Value{}, false
 			}
@@ -2213,6 +2188,16 @@ func parameterPlain(native reflect.Value) bool {
 		methods--
 	}
 	return methods == 0
+}
+func parameterBound(bound pgsid.Bound[any]) (pgtype.BoundType, any) {
+	value, present := bound.Value()
+	switch {
+	case !present:
+		return pgtype.Unbounded, nil
+	case bound.Inclusive():
+		return pgtype.Inclusive, value
+	}
+	return pgtype.Exclusive, value
 }
 func (p ParameterPart) slices() bool {
 	switch p.kind {
@@ -2634,24 +2619,35 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		return nil, false
 	case 'R':
-		valuer, ok := rawVal.(pgtype.RangeValuer)
-		if !ok {
-			return nil, false
-		}
-		if valuer.IsNull() {
-			return nil, true
-		}
-		loType, hiType := valuer.BoundTypes()
-		if loType == pgtype.Empty || hiType == pgtype.Empty {
-			if loType != hiType {
+		var loType, hiType pgtype.BoundType
+		var loVal, hiVal any
+		empty, lower, upper, own := pgsid.RangeCells(rawVal)
+		if own {
+			if empty {
+				return nil, true
+			}
+			loType, loVal = parameterBound(lower)
+			hiType, hiVal = parameterBound(upper)
+		} else {
+			valuer, ok := rawVal.(pgtype.RangeValuer)
+			if !ok {
 				return nil, false
 			}
-			return nil, true
+			if valuer.IsNull() {
+				return nil, true
+			}
+			loType, hiType = valuer.BoundTypes()
+			if loType == pgtype.Empty || hiType == pgtype.Empty {
+				if loType != hiType {
+					return nil, false
+				}
+				return nil, true
+			}
+			if (loType != pgtype.Unbounded && loType != pgtype.Inclusive && loType != pgtype.Exclusive) || (hiType != pgtype.Unbounded && hiType != pgtype.Inclusive && hiType != pgtype.Exclusive) {
+				return nil, false
+			}
+			loVal, hiVal = valuer.Bounds()
 		}
-		if (loType != pgtype.Unbounded && loType != pgtype.Inclusive && loType != pgtype.Exclusive) || (hiType != pgtype.Unbounded && hiType != pgtype.Inclusive && hiType != pgtype.Exclusive) {
-			return nil, false
-		}
-		loVal, hiVal := valuer.Bounds()
 		if loType != pgtype.Unbounded {
 			if _, set := parameterValue(loVal); !set {
 				return nil, false
@@ -2668,10 +2664,9 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 				return failure, decided
 			}
 		}
-		if p.compare == "" {
-			return nil, false
-		}
 		switch p.compare {
+		case "own":
+			return nil, own
 		case "int4":
 			var lo, hi int32
 			if loType != pgtype.Unbounded {
@@ -2797,6 +2792,14 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		return nil, false
 	case 'm':
+		if ranges, ok := pgsid.MultirangeCells(rawVal); ok {
+			for _, item := range ranges {
+				if failure, _ := p.parts[0].read(item, binary, true, settings); failure != nil {
+					return failure, true
+				}
+			}
+			return nil, true
+		}
 		valuer, ok := rawVal.(pgtype.MultirangeGetter)
 		if !ok {
 			return nil, false

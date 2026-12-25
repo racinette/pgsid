@@ -13,6 +13,7 @@ import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goSentRanges } from '../support/go-ranges.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
@@ -216,7 +217,8 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
     await writeFile(
       join(root, 'schema/public/range_test.go'),
       `package public
-import("testing";checkruntime "github.com/racinette/pgsid/go/checkruntime";pgsid "github.com/racinette/pgsid/go")
+import("encoding/binary";"testing";"github.com/jackc/pgx/v5/pgtype";checkruntime "github.com/racinette/pgsid/go/checkruntime";pgsid "github.com/racinette/pgsid/go")
+${goSentRanges}
 func evaluateRanges(t *testing.T, input PublicRangePayloadsCheckInput) map[string]pgsid.CheckEvaluation {
  r, e := EvaluatePublicRangePayloadsChecks(input); if e != nil {t.Fatal(e)}
  out:=map[string]pgsid.CheckEvaluation{};for _,c:=range r {out[c.Constraint()]=c}
@@ -224,7 +226,7 @@ func evaluateRanges(t *testing.T, input PublicRangePayloadsCheckInput) map[strin
  return out
 }
 func TestPublicRanges(t *testing.T){
- value:=pgsid.RangeOf(pgsid.Inclusive[int64](9007199254740993),pgsid.Exclusive[int64](9007199254740999))
+ value:=pgsid.MustNewInt8Range(pgsid.Inclusive[int64](9007199254740993),pgsid.Exclusive[int64](9007199254740999))
  input:=PublicRangePayloadsCheckInput{Span:pgsid.KnownCheckValue(NestedRange(value)),Expected:pgsid.KnownCheckValue(int64(9007199254740993)),Bypass:pgsid.KnownCheckValue(false)}
  for name,c:=range evaluateRanges(t,input){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("valid range",name,c)}}
  input.Expected=pgsid.KnownCheckValue(int64(9007199254740994))
@@ -233,16 +235,16 @@ func TestPublicRanges(t *testing.T){
  if c:=evaluateRanges(t,input)["guarded"];!resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("skipped bound",c)}
  input.Expected=pgsid.KnownCheckValue(int64(9007199254740993));input.Bypass=pgsid.KnownCheckValue(false)
  // An exclusive lower bound is canonicalized as range input does.
- input.Span=pgsid.KnownCheckValue(NestedRange(pgsid.RangeOf(pgsid.Exclusive[int64](9007199254740992),pgsid.Exclusive[int64](9007199254740999))))
+ input.Span=pgsid.KnownCheckValue(NestedRange(pgsid.MustNewInt8Range(pgsid.Exclusive[int64](9007199254740992),pgsid.Exclusive[int64](9007199254740999))))
  for name,c:=range evaluateRanges(t,input){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("canonical range",name,c)}}
  // An unbounded side has no inclusivity: the lower bound is NULL and not inclusive.
- input.Span=pgsid.KnownCheckValue(NestedRange(pgsid.RangeOf(pgsid.Unbounded[int64](),pgsid.Exclusive[int64](9007199254740999))));input.Expected=pgsid.NullCheckValue[int64]()
+ input.Span=pgsid.KnownCheckValue(NestedRange(pgsid.MustNewInt8Range(pgsid.Unbounded[int64](),pgsid.Exclusive[int64](9007199254740999))));input.Expected=pgsid.NullCheckValue[int64]()
  open:=evaluateRanges(t,input)
  if !resultDecided(open["bound"])||!resultTrue(open["bound"])||!resultDecided(open["shape"])||!resultValid(open["shape"])||resultTrue(open["shape"])||!resultTrue(open["present"]){t.Fatal("unbounded range",open)}
- input.Span=pgsid.KnownCheckValue(NestedRange(pgsid.EmptyRange[int64]()))
+ input.Span=pgsid.KnownCheckValue(NestedRange(pgsid.Int8Range{}))
  if c:=evaluateRanges(t,input)["shape"];!resultDecided(c)||!resultValid(c)||resultTrue(c){t.Fatal("empty range",c)}
  // The server rejects a reversed range while reading the value, before any CHECK can skip it.
- input.Span=pgsid.KnownCheckValue(NestedRange(pgsid.RangeOf(pgsid.Inclusive[int64](9),pgsid.Exclusive[int64](1))));input.Bypass=pgsid.KnownCheckValue(true)
+ input.Span=pgsid.KnownCheckValue(NestedRange(sentRange[pgsid.Int8Range](pgtype.Int8rangeOID,lowerIncluded,boundBytes(pgtype.Int8OID,int64(9)),boundBytes(pgtype.Int8OID,int64(1)))));input.Bypass=pgsid.KnownCheckValue(true)
  for name,c:=range evaluateRanges(t,input){if !resultDecided(c)||resultCode(c)!="22000"{t.Fatal("reversed range",name,c)}}
  input.Span=pgsid.NullCheckValue[NestedRange]()
  result:=evaluateRanges(t,input)

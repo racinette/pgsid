@@ -192,11 +192,6 @@ func nullValue(value nullableValue) any {
 		if !rv.IsNil() {
 			return v
 		}
-		if kept, ok := v.(interface{ IsNull() bool }); ok && !kept.IsNull() {
-			pointer := reflect.New(rv.Type())
-			pointer.Elem().Set(rv)
-			return pointer.Interface()
-		}
 		return invalidNullValue{}
 	}
 	return v

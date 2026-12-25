@@ -16,8 +16,8 @@ each in the null wrapper. Its dimensions are each a lower bound and a length: a
 server array may start at any subscript, and the bound it starts at is kept from
 reading to sending. An element is read at PostgreSQL's own subscripts, counted
 from the lower bounds, and a subscript outside the array gives NULL, as the
-server does. The list counts from zero. A byte slice or a multirange among the
-elements is a copy, so changing one changes no array.
+server does. The list counts from zero. A byte slice among the elements is a
+copy, so changing one changes no array.
 
 The text of an array is PostgreSQL's array syntax over the canonical text of
 each element, so it turns on no setting of a session. JSON holds an array as
@@ -46,8 +46,8 @@ be told from that type, so nothing of the domain is checked in an array.
 A third constructor reads PostgreSQL's array syntax under the settings, each
 element by its type's own reader, the constraints of its domain included. It
 panics on a NULL without quotes where the settings do not say whether the
-session reads one as a NULL element, and for an array of composites, ranges or
-multiranges, whose text is not read here.
+session reads one as a NULL element, and for an array of composites, whose text
+is not read here.
 
 An array of text needs the settings: it holds the server's encoding and one
 collation for all its elements, the database's default unless another is given,
@@ -71,9 +71,9 @@ An array read from a text column carries that column's collation. One computed
 by a query carries none, since the catalog does not tell it, and comparing it
 panics. So does comparing arrays of two encodings or of two collations other
 than the default, under a collation that is not deterministic, or in order under
-a collation whose order is not implemented. Composites, ranges and multiranges
-are not compared in an array, and doing so panics too; arrays of them have only
-identity.
+a collation whose order is not implemented. Composites are not compared in an
+array, and neither are ranges whose order is not implemented, and doing so
+panics too; arrays of them have only identity.
 
 ## Sending and checking
 

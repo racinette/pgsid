@@ -122,7 +122,7 @@ export function checkParameterParts(value: unknown, part: ParameterPart): Parame
       if (!isMultirange(value)) return 'undecided'
       for (const range of value.ranges) {
         const outcome = checkParameterParts(range, part.range)
-        if (outcome !== undefined) return outcome
+        if (outcome !== undefined && outcome !== 'undecided') return outcome
       }
       return undefined
     }

@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { goElements } from '../support/go-arrays.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goSentRanges } from '../support/go-ranges.js'
 
 const run = promisify(execFile)
 
@@ -88,10 +89,12 @@ const cases: [string, Partial<Record<keyof typeof valid, string>>, string | null
 const goTest = `package public
 
 import (
+	"encoding/binary"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -104,6 +107,7 @@ func nulls[T any](values []T) []pgsid.Null[T] {
 }
 
 ${goElements}
+${goSentRanges}
 
 func ptr[T any](value T) *T { return &value }
 // Each check's failure by its constraint, nil where the check has a value.
@@ -123,10 +127,10 @@ func valid() PublicContainersCheckInput {
 	start := pgsid.MustTimestamptzFromTime(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 	end := pgsid.MustTimestamptzFromTime(time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
 	return PublicContainersCheckInput{
-		Span:      pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](10))),
-		Stamps:    pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(start), pgsid.Exclusive(end))),
-		Moods:     pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(Mood("calm")), pgsid.Inclusive(Mood("tense")))),
-		Many:      pgsid.KnownCheckValue(pgsid.Multirange[int32]{pgsid.RangeOf(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](10))}),
+		Span:      pgsid.KnownCheckValue(pgsid.MustParseInt4Range("[1,10)")),
+		Stamps:    pgsid.KnownCheckValue(pgsid.MustNewTstzRange(pgsid.Inclusive(start), pgsid.Exclusive(end))),
+		Moods:     pgsid.KnownCheckValue(MustNewMoodrange(pgsid.Inclusive(Mood("calm")), pgsid.Inclusive(Mood("tense")))),
+		Many:      pgsid.KnownCheckValue(pgsid.MustParseInt4Multirange("{[1,10)}")),
 		Items:     pgsid.KnownCheckValue(elements([]int32{1, 2})),
 		Grid:      pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](pgsid.MustNewArray2([][]pgsid.Null[int32]{nulls([]int32{1, 2}), nulls([]int32{3, 4})})),
 		Positives: pgsid.KnownCheckValue(elements([]Positive{1, 2})),
@@ -173,13 +177,13 @@ func TestServerOutcomes(t *testing.T) {
 	cases := map[string]func(*PublicContainersCheckInput){
 		"valid": func(*PublicContainersCheckInput) {},
 		"canonical span": func(input *PublicContainersCheckInput) {
-			input.Span = pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Exclusive[int32](0), pgsid.Inclusive[int32](5)))
+			input.Span = pgsid.KnownCheckValue(sentRange[pgsid.Int4Range](pgtype.Int4rangeOID, upperIncluded, boundBytes(pgtype.Int4OID, int32(0)), boundBytes(pgtype.Int4OID, int32(5))))
 		},
 		"reversed span": func(input *PublicContainersCheckInput) {
-			input.Span = pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive[int32](5), pgsid.Exclusive[int32](1)))
+			input.Span = pgsid.KnownCheckValue(sentRange[pgsid.Int4Range](pgtype.Int4rangeOID, lowerIncluded, boundBytes(pgtype.Int4OID, int32(5)), boundBytes(pgtype.Int4OID, int32(1))))
 		},
 		"unbounded stamps": func(input *PublicContainersCheckInput) {
-			input.Stamps = pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(start), pgsid.Unbounded[pgsid.Timestamptz]()))
+			input.Stamps = pgsid.KnownCheckValue(pgsid.MustNewTstzRange(pgsid.Inclusive(start), pgsid.Unbounded[pgsid.Timestamptz]()))
 		},
 		"domain element": func(input *PublicContainersCheckInput) { input.Positives = pgsid.KnownCheckValue(elements([]Positive{1, -1})) },
 		"domain field": func(input *PublicContainersCheckInput) {
@@ -201,7 +205,7 @@ func TestServerOutcomes(t *testing.T) {
 		"short label element":     func(input *PublicContainersCheckInput) { input.Labels = pgsid.KnownCheckValue(elements([]string{"ab"})) },
 		"NULL items":      func(input *PublicContainersCheckInput) { input.Items = pgsid.NullCheckValue[pgsid.Array1[int32]]() },
 		"empty multirange": func(input *PublicContainersCheckInput) {
-			input.Many = pgsid.KnownCheckValue(pgsid.Multirange[int32]{})
+			input.Many = pgsid.KnownCheckValue(pgsid.Int4Multirange{})
 		},
 		"one-dimensional grid": func(input *PublicContainersCheckInput) {
 			input.Grid = pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](elements([]int32{1, 2, 3}))
@@ -251,13 +255,21 @@ func TestDeclaredDimensions(t *testing.T) {
 // input leaves only the checks that reach it undecided. Both are the database's to decide.
 func TestUndecidedParts(t *testing.T) {
 	input := valid()
-	input.Moods = pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(Mood("calm")), pgsid.Inclusive(Mood("unknown"))))
+	types := pgtype.NewMap()
+	pgsid.RegisterCodecs(types)
+	mood := &pgtype.Type{Name: "public.mood", OID: 90001, Codec: &pgtype.EnumCodec{}}
+	types.RegisterType(&pgtype.Type{Name: "public.moodrange", OID: 90002, Codec: pgsid.RangeCodec(types, "public", "moodrange", mood)})
+	var unlisted Moodrange
+	if err := types.Scan(90002, pgtype.BinaryFormatCode, rangeBytes(lowerIncluded|upperIncluded, []byte("calm"), []byte("unknown")), &unlisted); err != nil {
+		t.Fatal(err)
+	}
+	input.Moods = pgsid.KnownCheckValue(unlisted)
 	var database *pgsid.UndecidedDatabase
 	if failure := failures(t, input)["moods_calm"]; !errors.As(failure, &database) || database.Reason() != "How the server reads the value given for moods depends on the database or the session." {
 		t.Errorf("unknown label part: %v", failure)
 	}
 	input = valid()
-	input.Span = pgsid.CheckValue[pgsid.Range[int32]]{}
+	input.Span = pgsid.CheckValue[pgsid.Int4Range]{}
 	unset := failures(t, input)
 	if !errors.As(unset["span_lower"], &database) || database.Reason() != "The check reads the omitted input span." || unset["items_short"] != nil {
 		t.Errorf("unset span: %v", unset)

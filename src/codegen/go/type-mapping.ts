@@ -6,6 +6,7 @@ import type {
   CompositeTypeInfo,
   DomainInfo,
   EnumInfo,
+  RangeTypeInfo,
 } from '../../catalog/types.js'
 import type {
   Config,
@@ -35,6 +36,8 @@ import {
   resolveArrayDimensions,
 } from '../shared/array-dimensions.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
+import { parsedUnderSettings } from '../shared/settings-read.js'
+import { goBuiltinRange } from './range-types.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
@@ -54,18 +57,26 @@ export interface GoTypeContext {
   // Where no schema package declares the catalog's types: the domains, each written as its base
   // type.
   baseDomains?: readonly DomainInfo[]
-  // Where no schema package declares the catalog's types: its enums and composites, which the
-  // project's package declares.
+  // Where no schema package declares the catalog's types: its enums, composites and range types, which
+  // the project's package declares.
   valueTypes?: GoValueTypes
 }
 
-// The catalog's enums and composites where the project's package declares them, and the ones a
-// render has named, which that package must declare.
+// The catalog's enums, composites and range types where the project's package declares them, and the
+// ones a render has named, which that package must declare; a multirange type is of its range type.
 export interface GoValueTypes {
   enums: readonly EnumInfo[]
   composites: readonly CompositeTypeInfo[]
-  named: Set<EnumInfo | CompositeTypeInfo>
+  ranges: readonly RangeTypeInfo[]
+  named: Set<GoValueType>
 }
+export type GoValueType = EnumInfo | CompositeTypeInfo | RangeTypeInfo
+
+/** The range types a project declares, which are not PostgreSQL's own. */
+export const goProjectRanges = ({
+  rangeTypes = [],
+}: Pick<CatalogSnapshot, 'rangeTypes'>): readonly RangeTypeInfo[] =>
+  rangeTypes.filter(({ schema }) => schema !== 'pg_catalog')
 
 // A context that reaches the pgsid package and nothing else.
 export const localGoTypeContext = (context: GoTypeContext | undefined): GoTypeContext | undefined =>
@@ -236,7 +247,7 @@ function goMappingOf(pgType: string, config: Config) {
 // The OIDs of the types whose values carry the encoding of the server they were read from: json, xml,
 // tsvector, tsquery and jsonb, which carries the database's default collation too.
 const encodedOids: ReadonlySet<number> = new Set([114, 142, 3614, 3615, 3802])
-// Those of text, varchar, bpchar and name, whose arrays carry the two for their elements.
+// Those of text, varchar, bpchar and name, whose arrays and ranges carry the two for their values.
 const textOids: ReadonlySet<number> = new Set([19, 25, 1042, 1043])
 
 /** Whether a value of a described type is or holds one that carries its server's encoding. */
@@ -252,7 +263,9 @@ export const goEncodedReached = (
   }
   return reached.some(
     (type) =>
-      encodedOids.has(type.oid) || (type.kind === 'array' && textOids.has(baseOf(type.element))),
+      encodedOids.has(type.oid) ||
+      (type.kind === 'array' && textOids.has(baseOf(type.element))) ||
+      (type.kind === 'range' && textOids.has(baseOf(type.subtype))),
   )
 }
 
@@ -300,7 +313,18 @@ export function resolveGoPgType(
         context.valueTypes.composites.find(named))
   const enumeration = catalog ? findEnum(named, catalog.enums) : undefined
   const composite = catalog ? catalog.compositeTypes.find(named) : undefined
-  const range = rangeSubtype(schema, unqualified, catalog)
+  const range = rangeSubtype(
+    schema,
+    unqualified,
+    catalog ?? { rangeTypes: [...(context?.valueTypes?.ranges ?? [])] },
+  )
+  const projectRange =
+    range &&
+    (catalog?.rangeTypes ?? context?.valueTypes?.ranges ?? []).find((item) =>
+      range.kind === 'range'
+        ? item.schema === schema && item.name === unqualified
+        : item.multirangeSchema === schema && item.multirangeName === unqualified,
+    )
   let resolved: ResolvedGoType
   if (domain && !catalog) {
     resolved = resolveGoPgType(domain.baseTypeName, config, undefined, domain.baseTypeOid, context)
@@ -316,24 +340,31 @@ export function resolveGoPgType(
     if (!context?.nullsImportPath)
       throw new GoValuePackageError(`Go ${valueType.name} values require an import path context`)
     context.valueTypes!.named.add(valueType)
-    resolved = {
-      type: go.selector(go.ident(goProjectAlias), goName(valueType.name)),
-      imports: [{ path: goProjectImportPath(context.nullsImportPath), as: goProjectAlias }],
-    }
+    resolved = projectType(valueType.name, context.nullsImportPath)
   } else if (enumeration) {
     resolved = namedType(enumeration.name, enumeration.schema, context)
   } else if (composite) {
     resolved = namedType(composite.name, composite.schema, context)
+  } else if (projectRange) {
+    if (catalog) {
+      const {
+        schema: declaring,
+        range: name,
+        multirange,
+      } = goRangeNames(projectRange, config, catalog)
+      resolved = namedType(range.kind === 'range' ? name : multirange, declaring, context)
+    } else {
+      if (!context?.nullsImportPath)
+        throw new GoValuePackageError(`Go ${unqualified} values require an import path context`)
+      context.valueTypes!.named.add(projectRange)
+      resolved = projectType(unqualified, context.nullsImportPath)
+    }
   } else if (range) {
     if (!context?.nullsImportPath)
       throw new GoValuePackageError(`Go ${unqualified} values require an import path context`)
-    const subtype = resolveGoPgType(range.subtype, config, catalog, undefined, context)
     resolved = {
-      type: go.index(
-        go.selector(go.ident('pgsid'), range.kind === 'range' ? 'Range' : 'Multirange'),
-        subtype.type,
-      ),
-      imports: [...subtype.imports, { path: goRuntimeModule, as: 'pgsid' }],
+      type: go.selector(go.ident('pgsid'), goBuiltinRange(unqualified)),
+      imports: [{ path: goRuntimeModule, as: 'pgsid' }],
     }
   } else if (alias === 'json' || alias === 'jsonb') {
     resolved = jsonContainer(alias, { type: go.ident('any'), imports: [] }, context)
@@ -348,6 +379,146 @@ export function resolveGoPgType(
     resolved = mapped(defaultTypes[alias] ?? defaultTypes[unmodified] ?? { type: 'any' })
   }
   return array ? arrayType(resolved, dimensions ?? 1, context) : resolved
+}
+
+// A type the project's package declares.
+const projectType = (name: string, nullsImportPath: string): ResolvedGoType => ({
+  type: go.selector(go.ident(goProjectAlias), goName(name)),
+  imports: [{ path: goProjectImportPath(nullsImportPath), as: goProjectAlias }],
+})
+
+const domainOf = (
+  pgType: string,
+  config: Config,
+  { domains }: Pick<CatalogSnapshot, 'domains'>,
+) => {
+  const { schema, unqualified } = goMappingOf(pgType, config)
+  return domains.find((item) => item.schema === schema && item.name === unqualified)
+}
+
+/** Whether the config maps a type a domain is declared over, at whatever depth. */
+export const goDomainIsMapped = (
+  { baseTypeName }: DomainInfo,
+  config: Config,
+  catalog: Pick<CatalogSnapshot, 'domains'>,
+): boolean => {
+  const nested = domainOf(baseTypeName, config, catalog)
+  return (
+    goTypeIsMapped(baseTypeName, config) ||
+    (nested !== undefined && goDomainIsMapped(nested, config, catalog))
+  )
+}
+
+/**
+ * The schema whose package declares a range type and its multirange type, and the name each has there. They are
+ * beside the type of their bounds, whose package a use of either imports already: a package of their own schema
+ * could import that one and be imported by it, which Go refuses. A type of another schema has its schema's name
+ * before its own.
+ */
+export const goRangeNames = (
+  range: RangeTypeInfo,
+  config: Config,
+  catalog: CatalogSnapshot,
+): { schema: string; range: string; multirange: string } => {
+  const schemaOf = (type: string): string | null => {
+    const { schema, unqualified } = goMappingOf(type, config)
+    const domain = domainOf(type, config, catalog)
+    if (domain && (!config.sql.codegen?.go?.domains || goDomainIsMapped(domain, config, catalog)))
+      return schemaOf(domain.baseTypeName)
+    if (
+      domain ||
+      [...catalog.enums, ...catalog.compositeTypes].some(
+        (item) => item.schema === schema && item.name === unqualified,
+      )
+    )
+      return schema!
+    const nested = goProjectRanges(catalog).find(
+      (item) =>
+        (item.schema === schema && item.name === unqualified) ||
+        (item.multirangeSchema === schema && item.multirangeName === unqualified),
+    )
+    return nested ? declaring(nested) : null
+  }
+  const declaring = (item: RangeTypeInfo): string =>
+    schemaOf(rangeSubtype(item.schema, item.name, catalog)!.subtype) ?? item.schema
+  const schema = declaring(range)
+  const named = (owner: string, name: string) => (owner === schema ? name : `${owner}_${name}`)
+  return {
+    schema,
+    range: named(range.schema, range.name),
+    multirange: named(range.multirangeSchema, range.multirangeName),
+  }
+}
+
+/**
+ * The type of a range type's bounds. It is the project's or the runtime's own whatever the config maps
+ * the subtype to, since a range orders its bounds and writes them itself; a domain over a type the config
+ * maps, whose Go type is over the mapped one, gives way to its base.
+ */
+export function resolveGoRangeBound(
+  subtype: string,
+  config: Config,
+  // The whole catalog, and the one the types are declared by, where a schema package declares them.
+  catalog: CatalogSnapshot,
+  declaring: CatalogSnapshot | undefined,
+  context: GoTypeContext,
+): ResolvedGoType {
+  const suffix = subtype.endsWith('[]') ? '[]' : ''
+  let item = subtype.slice(0, subtype.length - suffix.length)
+  for (
+    let domain = domainOf(item, config, catalog);
+    domain && goDomainIsMapped(domain, config, catalog);
+    domain = domainOf(item, config, catalog)
+  )
+    item = domain.baseTypeName
+  const target = config.sql.codegen!.go!
+  const unmapped: Config = {
+    ...config,
+    sql: {
+      ...config.sql,
+      codegen: {
+        ...config.sql.codegen,
+        go: { ...target, mappings: { ...target.mappings, pgType: {} } },
+      },
+    },
+  }
+  return resolveGoPgType(`${item}${suffix}`, unmapped, declaring, undefined, context)
+}
+
+/** The text type the bounds of a range type over a subtype are, or are arrays of; null for any other. */
+export const goBoundText = (
+  subtype: string,
+  config: Config,
+  catalog: Pick<CatalogSnapshot, 'domains'>,
+): string | null => {
+  const item = subtype.replace(/(\[\])+$/u, '')
+  const domain = domainOf(item, config, catalog)
+  return domain ? goBoundText(domain.baseTypeName, config, catalog) : goTextType(item, config)
+}
+
+/** Whether no setting changes how the text of a value of a type is read, as far as its type tells. */
+export function goTextSettled(
+  pgType: string,
+  config: Config,
+  catalog: CatalogSnapshot,
+  seen: ReadonlySet<string> = new Set(),
+): boolean {
+  // Whether NULL without quotes is a NULL element is a setting's.
+  if (pgType.endsWith('[]')) return false
+  if (seen.has(pgType)) return true
+  const inner = new Set([...seen, pgType])
+  const { schema, unqualified, alias } = goMappingOf(pgType, config)
+  const domain = domainOf(pgType, config, catalog)
+  if (domain)
+    return !domain.checks.length && goTextSettled(domain.baseTypeName, config, catalog, inner)
+  if (catalog.enums.some((item) => item.schema === schema && item.name === unqualified)) return true
+  const range = rangeSubtype(schema, unqualified, catalog)
+  if (range) return goTextSettled(range.subtype, config, catalog, inner)
+  return (
+    (schema === undefined || schema === 'pg_catalog') &&
+    (Object.hasOwn(pgsidTypes, alias) || Object.hasOwn(defaultTypes, alias)) &&
+    !parsedUnderSettings.has(alias)
+  )
 }
 
 function arrayType(
@@ -433,6 +604,9 @@ export function ownsGoValue(
     nested = catalog.domains.find((item) => item.oid === base.baseTypeOid)
   )
     base = nested
+  // A range type a project declares is an alias of the runtime's.
+  const { schema, unqualified, mapping } = goMappingOf(base.baseTypeName, config)
+  if (!mapping && rangeSubtype(schema, unqualified, catalog)) return true
   let type = resolveGoPgType(base.baseTypeName, config, catalog, base.baseTypeOid, context).type
   while (type.kind === 'index') type = type.left
   return type.kind === 'selector' && type.left.kind === 'ident' && type.left.name === 'pgsid'
@@ -699,6 +873,7 @@ export const createGoTypeContext = (
             ...catalog.domains,
             ...catalog.enums,
             ...catalog.compositeTypes,
+            ...goProjectRanges(catalog).map((range) => goRangeNames(range, config, catalog)),
             ...catalog.tables,
             ...catalog.views,
             ...catalog.materializedViews,

@@ -31,6 +31,7 @@ CREATE DOMAIN twofold AS text CONSTRAINT a_not_user CHECK (VALUE <> current_user
 CREATE DOMAIN num AS oid CONSTRAINT num_large CHECK (VALUE > 10);
 CREATE TYPE worded AS (w word, n integer);
 CREATE TYPE bounded_word AS (v varchar(5), w word);
+CREATE TYPE dyn_bounded AS (d dyn, v varchar(5));
 CREATE TABLE notes (
   a tag,
   b text CONSTRAINT b_not_x CHECK (b <> 'x'),
@@ -41,6 +42,8 @@ CREATE TABLE notes (
   wd worded,
   bw bounded_word,
   dyns dyn[],
+  db dyn_bounded,
+  dbs dyn_bounded[],
   n num,
   at app.tag
 );
@@ -79,6 +82,12 @@ INSERT INTO presents (ps) VALUES (@ps);
 -- name: InsertDynsA :exec
 INSERT INTO notes (dyns, a) VALUES (@dyns, @a);
 
+-- name: InsertDbA :exec
+INSERT INTO notes (db, a) VALUES (@db, @a);
+
+-- name: InsertDbsA :exec
+INSERT INTO notes (dbs, a) VALUES (@dbs, @a);
+
 -- name: InsertNA :exec
 INSERT INTO notes (n, a) VALUES (@n, @a);
 
@@ -100,6 +109,8 @@ const statements: Record<string, string> = {
   insertBwA: 'INSERT INTO notes (bw, a) VALUES ($1, $2)',
   insertPs: 'INSERT INTO presents (ps) VALUES ($1)',
   insertDynsA: 'INSERT INTO notes (dyns, a) VALUES ($1, $2)',
+  insertDbA: 'INSERT INTO notes (db, a) VALUES ($1, $2)',
+  insertDbsA: 'INSERT INTO notes (dbs, a) VALUES ($1, $2)',
   insertNA: 'INSERT INTO notes (n, a) VALUES ($1, $2)',
   insertA: 'INSERT INTO notes (a) VALUES ($1)',
   insertAt: 'INSERT INTO notes (at) VALUES ($1)',
@@ -116,6 +127,8 @@ const named: Record<string, readonly string[]> = {
   insertBwA: ['bw', 'a'],
   insertPs: ['ps'],
   insertDynsA: ['dyns', 'a'],
+  insertDbA: ['db', 'a'],
+  insertDbsA: ['dbs', 'a'],
   insertNA: ['n', 'a'],
   insertA: ['a'],
   insertAt: ['at'],
@@ -126,6 +139,7 @@ const long = 'far too long text'
 const tagShort = '23514 value for domain tag violates check constraint "tag_short" [tag_short]'
 const bShort = '23514 value for domain twofold violates check constraint "b_short" [b_short]'
 const nulRefused = '22021 invalid byte sequence for encoding "UTF8": 0x00 []'
+const tooLong = '22001 value too long for type character varying(5) []'
 const wordNotOne =
   '23514 value for domain word violates check constraint "word_not_one" [word_not_one]'
 
@@ -285,6 +299,29 @@ const clientUtf8Cases: Case[] = [
     server: tagShort,
     sends: false,
   },
+  // A field or an element only the database decides is skipped too, before one it certainly refuses.
+  {
+    query: 'insertDbA',
+    params: [{ d: 'postgres', v: '123456' }, 'ok'],
+    sentParams: ['(postgres,123456)', 'ok'],
+    server: '23514 value for domain dyn violates check constraint "dyn_not_user" [dyn_not_user]',
+    local: tooLong,
+    sends: false,
+  },
+  {
+    query: 'insertDbsA',
+    params: [
+      [
+        { d: 'postgres', v: 'ok' },
+        { d: null, v: '123456' },
+      ],
+      'ok',
+    ],
+    sentParams: ['{"(postgres,ok)","(,123456)"}', 'ok'],
+    server: '23514 value for domain dyn violates check constraint "dyn_not_user" [dyn_not_user]',
+    local: tooLong,
+    sends: false,
+  },
   {
     query: 'insertNA',
     params: [1, long],
@@ -394,7 +431,12 @@ func num(value uint32) *public.Num { item := public.Num(pgsid.NewOID(value)); re
 func word(value string) *public.Word { item := public.Word(value); return &item }
 func apptag(value string) *app.Tag { item := app.Tag(value); return &item }
 
+func bounded(d, v string) public.DynBounded {
+	return public.DynBounded{D: pgsid.NullFromPtr(dyn(d)), V: pgsid.NullFromPtr(text(v))}
+}
+
 var _ = text
+var _ = bounded
 var _ = dyn
 var _ = twofold
 var _ = num
@@ -459,6 +501,10 @@ const goClientUtf8Cases = `		{"text the server encoding decides", "INSERT INTO n
 			func(q *Queries) error { return q.InsertDynsA(ctx, InsertDynsAParams{Dyns: array([]public.Dyn{"postgres"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
 		{"its domain's element, passing second", "INSERT INTO notes (dyns, a) VALUES ($1, $2)", []any{[]public.Dyn{"postgres"}, tag("ok")},
 			func(q *Queries) error { return q.InsertDynsA(ctx, InsertDynsAParams{Dyns: array([]public.Dyn{"postgres"}), A: pgsid.NullFromPtr(tag("ok"))}) }, true, ""},
+		{"a field the database decides before a refused one", "INSERT INTO notes (db, a) VALUES ($1, $2)", []any{bounded("postgres", "123456"), tag("ok")},
+			func(q *Queries) error { return q.InsertDbA(ctx, InsertDbAParams{A: pgsid.NullFromPtr(tag("ok")), Db: pgsid.Null[public.DynBounded]{V: bounded("postgres", "123456"), Valid: true}}) }, false, ${JSON.stringify(tooLong)}},
+		{"an element the database decides before a refused one", "INSERT INTO notes (dbs, a) VALUES ($1, $2)", []any{[]public.DynBounded{bounded("postgres", "ok"), bounded("other", "123456")}, tag("ok")},
+			func(q *Queries) error { return q.InsertDbsA(ctx, InsertDbsAParams{A: pgsid.NullFromPtr(tag("ok")), Dbs: array([]public.DynBounded{bounded("postgres", "ok"), bounded("other", "123456")})}) }, false, ${JSON.stringify(tooLong)}},
 		{"checks not run", "INSERT INTO notes (n, a) VALUES ($1, $2)", []any{num(1), tag(long)},
 			func(q *Queries) error { return q.InsertNA(ctx, InsertNAParams{N: pgsid.NullFromPtr(num(1)), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
 		{"a domain element", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"ok", "1"}, tag(long)},

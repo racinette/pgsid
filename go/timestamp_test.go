@@ -358,24 +358,24 @@ func TestRangesOfTimestampsReadText(t *testing.T) {
 	types := pgtype.NewMap()
 	pgsid.RegisterCodecs(types)
 	first, last := pgsid.MustParseTimestamptz("-000043-03-15T04:56:02Z"), pgsid.MustParseTimestamptz("+012026-12-20T10:11:12.5Z")
-	want := pgsid.RangeOf(pgsid.Inclusive(first), pgsid.Exclusive(last))
+	want := pgsid.MustNewTstzRange(pgsid.Inclusive(first), pgsid.Exclusive(last))
 	const text = `["0044-03-15 00:00:00-04:56:02 BC","12026-12-20 15:41:12.5+05:30")`
-	var span pgsid.Range[pgsid.Timestamptz]
-	if err := types.Scan(pgtype.TstzrangeOID, pgtype.TextFormatCode, []byte(text), &span); err != nil || span != want {
+	var span pgsid.TstzRange
+	if err := types.Scan(pgtype.TstzrangeOID, pgtype.TextFormatCode, []byte(text), &span); err != nil || !span.Equal(want) {
 		t.Error(span, err)
 	}
-	var many pgsid.Multirange[pgsid.Timestamptz]
-	if err := types.Scan(pgtype.TstzmultirangeOID, pgtype.TextFormatCode, []byte("{"+text+"}"), &many); err != nil || len(many) != 1 || many[0] != want {
+	var many pgsid.TstzMultirange
+	if err := types.Scan(pgtype.TstzmultirangeOID, pgtype.TextFormatCode, []byte("{"+text+"}"), &many); err != nil || !many.Equal(pgsid.NewTstzMultirange([]pgsid.TstzRange{want})) {
 		t.Error(many, err)
 	}
-	var local pgsid.Range[pgsid.Timestamp]
+	var local pgsid.TsRange
 	if err := types.Scan(pgtype.TsrangeOID, pgtype.TextFormatCode, []byte(`["0001-02-29 00:00:00 BC",infinity)`), &local); err != nil ||
-		local != pgsid.RangeOf(pgsid.Inclusive(pgsid.MustNewTimestamp(0, 2, 29, 0, 0, 0, 0)), pgsid.Exclusive(pgsid.TimestampInfinity)) {
+		!local.Equal(pgsid.MustNewTsRange(pgsid.Inclusive(pgsid.MustNewTimestamp(0, 2, 29, 0, 0, 0, 0)), pgsid.Exclusive(pgsid.TimestampInfinity))) {
 		t.Error(local, err)
 	}
-	var spans []pgsid.Range[pgsid.Timestamptz]
+	var spans []pgsid.TstzRange
 	if err := types.Scan(pgtype.TstzrangeArrayOID, pgtype.TextFormatCode,
-		[]byte(`{"[\"0044-03-15 00:00:00-04:56:02 BC\",\"12026-12-20 15:41:12.5+05:30\")"}`), &spans); err != nil || len(spans) != 1 || spans[0] != want {
+		[]byte(`{"[\"0044-03-15 00:00:00-04:56:02 BC\",\"12026-12-20 15:41:12.5+05:30\")"}`), &spans); err != nil || len(spans) != 1 || !spans[0].Equal(want) {
 		t.Error(spans, err)
 	}
 }

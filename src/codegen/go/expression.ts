@@ -9,6 +9,7 @@ import {
   goProjectAlias,
   goProjectImportPath,
 } from './nulls.js'
+import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { goRuntimeModule, runtimeSourceBody } from './runtime-source.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../config/schema.js'
@@ -218,11 +219,11 @@ func expressionComposite(m *pgtype.Map, name string, oid uint32, names []string,
 	}
 	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: &pgtype.CompositeCodec{Fields: fields}})
 }
-func expressionRange(m *pgtype.Map, name string, oid, subtype uint32) {
-	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: &pgtype.RangeCodec{ElementType: expressionType(m, subtype)}})
+func expressionRange(m *pgtype.Map, name string, oid, subtype uint32, schema, typeName string) {
+	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: pgsid.RangeCodec(m, schema, typeName, expressionType(m, subtype))})
 }
-func expressionMultirange(m *pgtype.Map, name string, oid, rangeType uint32) {
-	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: &pgtype.MultirangeCodec{ElementType: expressionType(m, rangeType)}})
+func expressionMultirange(m *pgtype.Map, name string, oid, rangeType uint32, schema, typeName string) {
+	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: pgsid.MultirangeCodec(m, schema, typeName, expressionType(m, rangeType))})
 }`
 
 // The payload types' names: a value of one crosses as the evaluator's own, with no text between.
@@ -1053,6 +1054,10 @@ export function renderGoExpressionPackage(
         go.expression(
           go.call(id(helper), [id('m'), go.string(type.name), go.number(type.oid), ...rest]),
         )
+      const names = () => {
+        const { schema, name } = splitQualifiedName(type.name)
+        return [go.string(schema!), go.string(name)]
+      }
       switch (type.kind) {
         case 'base':
           return call('expressionTextType')
@@ -1063,9 +1068,9 @@ export function renderGoExpressionPackage(
         case 'array':
           return call('expressionArray', go.number(type.element), go.number(baseOf(type.element)))
         case 'range':
-          return call('expressionRange', go.number(type.subtype))
+          return call('expressionRange', go.number(type.subtype), ...names())
         case 'multirange':
-          return call('expressionMultirange', go.number(type.range))
+          return call('expressionMultirange', go.number(type.range), ...names())
         case 'composite':
           return call(
             'expressionComposite',

@@ -57,17 +57,7 @@ func checkPublicNilable[P any](field checkOptional[P]) checkOptional[P] {
 		return checkOptional[P]{set: true, null: true}
 	}
 	switch native.Kind() {
-	case reflect.Pointer, reflect.Interface:
-		if native.IsNil() {
-			return checkOptional[P]{set: true, null: true}
-		}
-	case reflect.Slice, reflect.Map:
-		if nullable, ok := any(field.value).(interface{ IsNull() bool }); ok {
-			if nullable.IsNull() {
-				return checkOptional[P]{set: true, null: true}
-			}
-			return field
-		}
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		if native.IsNil() {
 			return checkOptional[P]{set: true, null: true}
 		}
@@ -143,12 +133,6 @@ func checkPublicCell(value any) (any, bool) {
 			value = native.Elem().Interface()
 			continue
 		case reflect.Slice, reflect.Map:
-			if nullable, ok := value.(interface{ IsNull() bool }); ok {
-				if nullable.IsNull() {
-					return nil, true
-				}
-				return value, false
-			}
 			if native.IsNil() {
 				return nil, true
 			}
@@ -192,10 +176,7 @@ func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure chec
 	p.failed, p.kind, p.failure, p.note = true, kind, failure, note
 }
 func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.ArrayValue, checkReadNote, bool) {
-	held, own := value.(interface {
-		DimensionCount() int
-		IsNull() bool
-	})
+	held, own := value.(interface{ DimensionCount() int })
 	native := reflect.ValueOf(value)
 	if own {
 		if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) {

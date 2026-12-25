@@ -164,14 +164,14 @@ func TestRoundTrip(t *testing.T) {
 	conn := connect(t, ctx)
 	q := queries(t, ctx, conn)
 	seen, local := pgsid.MustParseTimestamptz("2026-12-20T10:11:12.5+05:30"), pgsid.MustNewTimestamp(-43, 3, 15, 1, 2, 3, 4)
-	stay := pgsid.RangeOf(pgsid.Inclusive(seen), pgsid.Exclusive(pgsid.TimestamptzInfinity))
+	stay := pgsid.MustNewTstzRange(pgsid.Inclusive(seen), pgsid.Exclusive(pgsid.TimestamptzInfinity))
 	planned := pgsid.MustNewTimestamp(2026, 12, 20, 9, 30, 0, 1)
 	rows := []InsertStayParams{
 		{N: 101, Opened: seen, Closed: some(pgsid.TimestamptzInfinity), Planned: some(local),
 			Instants: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timestamptz]{some(seen), {}, some(pgsid.TimestamptzNegInfinity)})),
 			Locals:   some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timestamp]{some(local), {}, some(pgsid.TimestampInfinity)})),
-			Span:     some(stay), Spans: some(pgsid.Multirange[pgsid.Timestamptz]{stay}),
-			Plan:  some(pgsid.RangeOf(pgsid.Exclusive(local), pgsid.Unbounded[pgsid.Timestamp]())),
+			Span:     some(stay), Spans: some(pgsid.NewTstzMultirange([]pgsid.TstzRange{stay})),
+			Plan:  some(pgsid.MustNewTsRange(pgsid.Exclusive(local), pgsid.Unbounded[pgsid.Timestamp]())),
 			First: some(seen), Visit: some(public.Visit{Seen: some(seen), Planned: some(planned)})},
 		{N: 102, Opened: pgsid.TimestamptzNegInfinity},
 	}

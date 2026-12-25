@@ -370,7 +370,7 @@ func TestZeroInputIsOmitted(t *testing.T) {
 // conversion error whose cause names the input, while an empty polygon (which pgx sends and
 // PostgreSQL rejects with 22P03) reports that SQL error on the check.
 func TestMalformedInput(t *testing.T) {
-	span := pgsid.RangeOf(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
+	span := MustNewKeyspan(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
 	results, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{Span: pgsid.KnownCheckValue(span)})
 	var conversion *pgsid.ConversionError
 	var input *pgsid.CheckInputError

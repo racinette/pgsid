@@ -50,7 +50,7 @@ func MustArray1OfWithSettings[T any](settings Settings, dimensions []ArrayDimens
 
 // ParseArray1 reads PostgreSQL's array syntax as the server reads a parameter, each element as its own type's text. It panics where the settings lack one the reading turns on: arrayNulls where NULL stands without quotes, and those of the elements.
 func ParseArray1[T any](settings Settings, text string) (Array1[T], error) {
-	made, err := parseArray[T](1, settings, text)
+	made, err := parseArray[T](1, settings, noText, text)
 	return Array1[T]{made}, err
 }
 
@@ -275,6 +275,10 @@ func (a Array1[T]) receivedAs(received *receivedArray, m *pgtype.Map) (any, erro
 	err := a.receiveArray(received, m)
 	return a, err
 }
+func (Array1[T]) parsedAs(settings Settings, kind textKind, text string) (any, error) {
+	made, err := parseArray[T](1, settings, kind, text)
+	return Array1[T]{made}, err
+}
 
 // NewArray2 is the array of a list nested as deep as it has dimensions, 2 dimensions, whose lower bounds are 1. The error, a *SQLError, is the server's for lists of one depth whose lengths differ, for more elements than an array holds, and for a NULL its element type refuses. An array of text is made by the constructors that take the settings.
 func NewArray2[T any](list [][]Null[T]) (Array2[T], error) {
@@ -322,7 +326,7 @@ func MustArray2OfWithSettings[T any](settings Settings, dimensions []ArrayDimens
 
 // ParseArray2 reads PostgreSQL's array syntax as the server reads a parameter, each element as its own type's text. It panics where the settings lack one the reading turns on: arrayNulls where NULL stands without quotes, and those of the elements.
 func ParseArray2[T any](settings Settings, text string) (Array2[T], error) {
-	made, err := parseArray[T](2, settings, text)
+	made, err := parseArray[T](2, settings, noText, text)
 	return Array2[T]{made}, err
 }
 
@@ -547,6 +551,10 @@ func (a Array2[T]) receivedAs(received *receivedArray, m *pgtype.Map) (any, erro
 	err := a.receiveArray(received, m)
 	return a, err
 }
+func (Array2[T]) parsedAs(settings Settings, kind textKind, text string) (any, error) {
+	made, err := parseArray[T](2, settings, kind, text)
+	return Array2[T]{made}, err
+}
 func nested2[T any](dimensions []ArrayDimension, elements []Null[T]) [][]Null[T] {
 	return nested(dimensions, elements, nested1[T])
 }
@@ -597,7 +605,7 @@ func MustArray3OfWithSettings[T any](settings Settings, dimensions []ArrayDimens
 
 // ParseArray3 reads PostgreSQL's array syntax as the server reads a parameter, each element as its own type's text. It panics where the settings lack one the reading turns on: arrayNulls where NULL stands without quotes, and those of the elements.
 func ParseArray3[T any](settings Settings, text string) (Array3[T], error) {
-	made, err := parseArray[T](3, settings, text)
+	made, err := parseArray[T](3, settings, noText, text)
 	return Array3[T]{made}, err
 }
 
@@ -822,6 +830,10 @@ func (a Array3[T]) receivedAs(received *receivedArray, m *pgtype.Map) (any, erro
 	err := a.receiveArray(received, m)
 	return a, err
 }
+func (Array3[T]) parsedAs(settings Settings, kind textKind, text string) (any, error) {
+	made, err := parseArray[T](3, settings, kind, text)
+	return Array3[T]{made}, err
+}
 func nested3[T any](dimensions []ArrayDimension, elements []Null[T]) [][][]Null[T] {
 	return nested(dimensions, elements, nested2[T])
 }
@@ -872,7 +884,7 @@ func MustArray4OfWithSettings[T any](settings Settings, dimensions []ArrayDimens
 
 // ParseArray4 reads PostgreSQL's array syntax as the server reads a parameter, each element as its own type's text. It panics where the settings lack one the reading turns on: arrayNulls where NULL stands without quotes, and those of the elements.
 func ParseArray4[T any](settings Settings, text string) (Array4[T], error) {
-	made, err := parseArray[T](4, settings, text)
+	made, err := parseArray[T](4, settings, noText, text)
 	return Array4[T]{made}, err
 }
 
@@ -1097,6 +1109,10 @@ func (a Array4[T]) receivedAs(received *receivedArray, m *pgtype.Map) (any, erro
 	err := a.receiveArray(received, m)
 	return a, err
 }
+func (Array4[T]) parsedAs(settings Settings, kind textKind, text string) (any, error) {
+	made, err := parseArray[T](4, settings, kind, text)
+	return Array4[T]{made}, err
+}
 func nested4[T any](dimensions []ArrayDimension, elements []Null[T]) [][][][]Null[T] {
 	return nested(dimensions, elements, nested3[T])
 }
@@ -1147,7 +1163,7 @@ func MustArray5OfWithSettings[T any](settings Settings, dimensions []ArrayDimens
 
 // ParseArray5 reads PostgreSQL's array syntax as the server reads a parameter, each element as its own type's text. It panics where the settings lack one the reading turns on: arrayNulls where NULL stands without quotes, and those of the elements.
 func ParseArray5[T any](settings Settings, text string) (Array5[T], error) {
-	made, err := parseArray[T](5, settings, text)
+	made, err := parseArray[T](5, settings, noText, text)
 	return Array5[T]{made}, err
 }
 
@@ -1372,6 +1388,10 @@ func (a Array5[T]) receivedAs(received *receivedArray, m *pgtype.Map) (any, erro
 	err := a.receiveArray(received, m)
 	return a, err
 }
+func (Array5[T]) parsedAs(settings Settings, kind textKind, text string) (any, error) {
+	made, err := parseArray[T](5, settings, kind, text)
+	return Array5[T]{made}, err
+}
 func nested5[T any](dimensions []ArrayDimension, elements []Null[T]) [][][][][]Null[T] {
 	return nested(dimensions, elements, nested4[T])
 }
@@ -1422,7 +1442,7 @@ func MustArray6OfWithSettings[T any](settings Settings, dimensions []ArrayDimens
 
 // ParseArray6 reads PostgreSQL's array syntax as the server reads a parameter, each element as its own type's text. It panics where the settings lack one the reading turns on: arrayNulls where NULL stands without quotes, and those of the elements.
 func ParseArray6[T any](settings Settings, text string) (Array6[T], error) {
-	made, err := parseArray[T](6, settings, text)
+	made, err := parseArray[T](6, settings, noText, text)
 	return Array6[T]{made}, err
 }
 
@@ -1646,6 +1666,10 @@ func (a *Array6[T]) receiveArray(received *receivedArray, m *pgtype.Map) error {
 func (a Array6[T]) receivedAs(received *receivedArray, m *pgtype.Map) (any, error) {
 	err := a.receiveArray(received, m)
 	return a, err
+}
+func (Array6[T]) parsedAs(settings Settings, kind textKind, text string) (any, error) {
+	made, err := parseArray[T](6, settings, kind, text)
+	return Array6[T]{made}, err
 }
 func nested6[T any](dimensions []ArrayDimension, elements []Null[T]) [][][][][][]Null[T] {
 	return nested(dimensions, elements, nested5[T])

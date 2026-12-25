@@ -56,19 +56,13 @@ func (v CheckValue[T]) Null() bool { return v.state == checkValueNull }
 // Value is the input's value, and false where it is left out or NULL.
 func (v CheckValue[T]) Value() (T, bool) { return v.value, v.state == checkValueKnown }
 
-// A nil slice or map is NULL unless it says otherwise, as a Multirange's empty one does.
 func checkValueIsNull(value any) bool {
 	if value == nil {
 		return true
 	}
 	native := reflect.ValueOf(value)
 	switch native.Kind() {
-	case reflect.Slice, reflect.Map:
-		if nullable, ok := value.(interface{ IsNull() bool }); ok {
-			return nullable.IsNull()
-		}
-		return native.IsNil()
-	case reflect.Pointer, reflect.Interface, reflect.Func, reflect.Chan:
+	case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface, reflect.Func, reflect.Chan:
 		return native.IsNil()
 	}
 	return false

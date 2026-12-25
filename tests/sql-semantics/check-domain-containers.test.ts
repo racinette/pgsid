@@ -247,7 +247,7 @@ const cases: Case[] = [
         upper: { value: 3, inclusive: false },
       },
     },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Span: pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3))))})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Span: pgsid.KnownCheckValue(MustNewOddRange(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3))))})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), span: CheckValue::Value(OddRange::new(Bound::Included(OddDom(0)), Bound::Excluded(OddDom(3))).unwrap()), ..Default::default() }.validate()',
   },
   {
@@ -265,7 +265,7 @@ const cases: Case[] = [
         },
       ],
     },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Spans: pgsid.KnownCheckValue(pgsid.Multirange[OddDom]{pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))})})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Spans: pgsid.KnownCheckValue(NewOddMultirange([]OddRange{MustNewOddRange(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))}))})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), spans: CheckValue::Value(OddMultirange::new(vec![OddRange::new(Bound::Included(OddDom(0)), Bound::Excluded(OddDom(3))).unwrap()])), ..Default::default() }.validate()',
   },
   {

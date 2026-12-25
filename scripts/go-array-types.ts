@@ -119,7 +119,12 @@ const constructors = (count: number): GoDeclaration[] => {
       `Parse${type}`,
       `MustParse${type}`,
       [settings, field('text', id('string'))],
-      go.call(go.index(id('parseArray'), element), [go.number(count), id('settings'), id('text')]),
+      go.call(go.index(id('parseArray'), element), [
+        go.number(count),
+        id('settings'),
+        id('noText'),
+        id('text'),
+      ]),
       `reads PostgreSQL's array syntax as the server reads a parameter, each element as its own type's text. It panics where the settings lack one the reading turns on: arrayNulls where NULL stands without quotes, and those of the elements.`,
     ),
     ...textKinds.flatMap(([title, kind, name]) => {
@@ -291,6 +296,26 @@ const methods = (count: number): GoDeclaration[] => {
         go.return(id('a'), id('err')),
       ],
       receiver,
+    ),
+    go.function(
+      'parsedAs',
+      [settings, field('kind', id('textKind')), field('text', id('string'))],
+      [{ type: go.any() }, error],
+      [
+        go.assign(
+          [id('made'), id('err')],
+          [
+            go.call(go.index(id('parseArray'), element), [
+              go.number(count),
+              id('settings'),
+              id('kind'),
+              id('text'),
+            ]),
+          ],
+        ),
+        go.return(go.composite(arrayOf(count), [id('made')]), id('err')),
+      ],
+      [{ type: arrayOf(count) }],
     ),
     ...(count === 1
       ? []

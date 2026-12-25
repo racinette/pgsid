@@ -1,3 +1,4 @@
+import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import { PG18_RANGE_TYPES } from '../../postgres/builtins/type-ranges.generated.js'
 
@@ -6,14 +7,12 @@ const builtinRanges = Object.values(PG18_RANGE_TYPES)
 export const rangeSubtype = (
   schema: string | undefined,
   name: string,
-  catalog: CatalogSnapshot | undefined,
+  catalog: Pick<CatalogSnapshot, 'rangeTypes'> | undefined,
 ): { kind: 'range' | 'multirange'; subtype: string } | null => {
-  const qualified = (identity: string) =>
-    identity.split('.').map((part) => part.replaceAll('"', ''))
   const matches = (identity: string) => {
-    const [owner, item] = qualified(identity)
+    const named = splitQualifiedName(identity)
     // An unqualified name, as the snapshot prints it, is a type of pg_catalog.
-    return item === name && owner === (schema ?? 'pg_catalog')
+    return named.name === name && (named.schema ?? 'pg_catalog') === (schema ?? 'pg_catalog')
   }
   for (const range of [...(catalog?.rangeTypes ?? []), ...builtinRanges]) {
     // The catalog names an array subtype by its internal name (pg_catalog._int4); its element

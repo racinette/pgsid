@@ -223,10 +223,10 @@ func things(settings pgsid.Settings) public.Things {
 			some(public.Pair{N: some[public.Digit](4)}),
 			{},
 		})),
-		Spans: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Range[pgsid.Numeric]]{
-			some(pgsid.RangeOf(pgsid.Inclusive(numeric("1.5")), pgsid.Exclusive(numeric("3")))), some(pgsid.EmptyRange[pgsid.Numeric]()), {},
+		Spans: some(pgsid.MustNewArray1([]pgsid.Null[public.Span]{
+			some(public.MustNewSpan(pgsid.Inclusive(numeric("1.5")), pgsid.Exclusive(numeric("3")))), some(public.Span{}), {},
 		})),
-		Multi:     some(pgsid.MustNewArray1(list(pgsid.Multirange[int32]{pgsid.RangeOf(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](2))}, pgsid.Multirange[int32]{}))),
+		Multi:     some(pgsid.MustNewArray1(list(pgsid.MustParseInt4Multirange("{[1,2)}"), pgsid.Int4Multirange{}))),
 		Names:     some(pgsid.MustNewNameArray1(settings, []pgsid.Null[string]{some(strings.Repeat("n", 70)), {}})),
 		Padded:    some(pgsid.MustNewBpcharArray1(settings, list("ab "))),
 		Dates:     some(pgsid.MustNewArray1(list(pgsid.MustNewDate(2024, 2, 29)))),

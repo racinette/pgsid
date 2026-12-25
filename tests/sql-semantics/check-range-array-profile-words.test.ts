@@ -85,7 +85,15 @@ it('decodes complete profile words before validating caller hints in public rang
       join(root, 'schema'),
       'profilewords/schema',
     )
-    expect(generatedGo.diagnostics).toEqual([])
+    expect(generatedGo.diagnostics).toEqual(
+      ['regclass', 'regprocedure'].map((subtype) =>
+        expect.objectContaining({
+          code: 'unchecked-range-type',
+          severity: 'info',
+          message: expect.stringContaining(`the order of ${subtype} is not implemented`),
+        }),
+      ),
+    )
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
     await writeFile(join(root, 'checks.ts'), ts.checks)
     for (const a of [

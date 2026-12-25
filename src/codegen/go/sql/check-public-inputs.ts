@@ -89,20 +89,13 @@ func checkFrom[T any](field pgsid.CheckValue[T]) checkOptional[T] {
   checkPublicNilable: {
     dependencies: [],
     packages: ['reflect'],
-    source: `// A nil slice, map or interface is NULL, as pgx sends it, unless the value itself declares
-// otherwise (such as pgsid.Multirange, whose nil slice is the empty multirange).
+    source: `// A nil pointer, slice, map or interface is NULL, as pgx sends it.
 func checkPublicNilable[P any](field checkOptional[P]) checkOptional[P] {
   if !field.set || field.null { return field }
   native := reflect.ValueOf(any(field.value))
   if !native.IsValid() { return checkOptional[P]{set: true, null: true} }
   switch native.Kind() {
-  case reflect.Pointer, reflect.Interface:
-    if native.IsNil() { return checkOptional[P]{set: true, null: true} }
-  case reflect.Slice, reflect.Map:
-    if nullable, ok := any(field.value).(interface{ IsNull() bool }); ok {
-      if nullable.IsNull() { return checkOptional[P]{set: true, null: true} }
-      return field
-    }
+  case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
     if native.IsNil() { return checkOptional[P]{set: true, null: true} }
   }
   return field
@@ -382,10 +375,6 @@ func checkPublicCell(value any) (any, bool) {
       value = native.Elem().Interface()
       continue
     case reflect.Slice, reflect.Map:
-      if nullable, ok := value.(interface{ IsNull() bool }); ok {
-        if nullable.IsNull() { return nil, true }
-        return value, false
-      }
       if native.IsNil() { return nil, true }
     }
     return value, false
@@ -430,61 +419,101 @@ func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure chec
 }`,
   },
   checkPublicRange: {
+    values: ['RangeCells', 'RangeForm', 'Bound', 'Inclusive', 'Exclusive'],
     dependencies: ['checkPublicParts'],
     packages: ['pgtype'],
     source: `// A range's bounds go through the subtype's input, then the evaluator's range constructor orders
-// and canonicalizes them as range input does.
-func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, checkReadNote, bool), empty func() checkruntime.RangeValue, construct func(lower, upper checkruntime.ArrayElement, flags checkruntime.TextValue) checkruntime.RangeValue) (checkruntime.RangeValue, checkReadNote, bool) {
-  span, ok := value.(interface{ BoundTypes() (pgtype.BoundType, pgtype.BoundType); Bounds() (any, any) })
-  if !ok { return checkruntime.RangeValue{}, checkReadNote{}, false }
-  lowerType, upperType := span.BoundTypes()
-  if lowerType == pgtype.Empty { return empty(), checkReadNote{}, true }
-  if (lowerType != pgtype.Inclusive && lowerType != pgtype.Exclusive && lowerType != pgtype.Unbounded) ||
-    (upperType != pgtype.Inclusive && upperType != pgtype.Exclusive && upperType != pgtype.Unbounded) {
-    return checkruntime.RangeValue{}, checkReadNote{}, false
-  }
-  lowerValue, upperValue := span.Bounds()
+// and canonicalizes them as range input does. A value of the Go type a mapping gives the range type gives
+// them as pgx reads them. A range of this package keeps what was made of it under the name kept, where there
+// is one, and gives it again under the same settings.
+func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, checkReadNote, bool), empty func() checkruntime.RangeValue, construct func(lower, upper checkruntime.ArrayElement, flags checkruntime.TextValue) checkruntime.RangeValue, kept string, settings pgsid.Settings) (checkruntime.RangeValue, checkReadNote, bool) {
+  _, own := value.(interface{ IsEmpty() bool; MarshalText() ([]byte, error) })
   var parts checkPublicParts
-  cell := func(kind pgtype.BoundType, item any) (checkruntime.ArrayElement, bool) {
-    if kind == pgtype.Unbounded { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementNull}, true }
-    part, note, ok := bound(item)
-    if !ok || part.Kind == checkruntime.ArrayElementNull { return checkruntime.ArrayElement{}, false }
-    return parts.read(part, note), true
+  wellFormed := true
+  form := func() (checkruntime.RangeValue, bool) {
+    none, lower, upper, ok := pgsid.RangeCells(value)
+    if !own { none, lower, upper, ok = checkPublicMappedRange(value) }
+    if !ok { wellFormed = false; return checkruntime.RangeValue{}, false }
+    if none { return empty(), true }
+    cell := func(end pgsid.Bound[any]) checkruntime.ArrayElement {
+      item, present := end.Value()
+      if !present { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementNull} }
+      part, note, ok := bound(item)
+      if !ok || part.Kind == checkruntime.ArrayElementNull { wellFormed = false }
+      return parts.read(part, note)
+    }
+    first, second := cell(lower), checkruntime.ArrayElement{}
+    if wellFormed { second = cell(upper) }
+    if !wellFormed || parts.failed { return checkruntime.RangeValue{}, false }
+    flags := "("
+    if lower.Inclusive() { flags = "[" }
+    if upper.Inclusive() { flags += "]" } else { flags += ")" }
+    return construct(first, second, checkruntime.MakeTextValue(flags)), true
   }
-  lower, ok := cell(lowerType, lowerValue)
-  if !ok { return checkruntime.RangeValue{}, checkReadNote{}, false }
-  upper, ok := cell(upperType, upperValue)
-  if !ok { return checkruntime.RangeValue{}, checkReadNote{}, false }
+  var made checkruntime.RangeValue
+  if own && kept != "" { made = pgsid.RangeForm(value, kept, settings, form) } else { made, _ = form() }
+  if !wellFormed { return checkruntime.RangeValue{}, checkReadNote{}, false }
   if parts.failed {
     if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.RangeUnknown(), parts.note, true }
     if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.RangeValue{Kind: checkruntime.RangeValueUnimplemented}, checkReadNote{}, true }
     return checkruntime.RangeValue{Kind: checkruntime.RangeValueError, Error: parts.failure}, parts.note, true
   }
-  flags := "("
-  if lowerType == pgtype.Inclusive { flags = "[" }
-  if upperType == pgtype.Inclusive { flags += "]" } else { flags += ")" }
-  return construct(lower, upper, checkruntime.MakeTextValue(flags)), checkReadNote{}, true
+  return made, checkReadNote{}, true
+}
+func checkPublicMappedRange(value any) (empty bool, lower, upper pgsid.Bound[any], ok bool) {
+  span, ok := value.(interface{ BoundTypes() (pgtype.BoundType, pgtype.BoundType); Bounds() (any, any) })
+  if !ok { return false, lower, upper, false }
+  lowerType, upperType := span.BoundTypes()
+  if lowerType == pgtype.Empty { return true, lower, upper, true }
+  end := func(kind pgtype.BoundType, item any) (bound pgsid.Bound[any]) {
+    switch kind {
+    case pgtype.Inclusive: return pgsid.Inclusive(item)
+    case pgtype.Exclusive: return pgsid.Exclusive(item)
+    case pgtype.Unbounded: return bound
+    }
+    ok = false
+    return bound
+  }
+  lowerValue, upperValue := span.Bounds()
+  lower, upper = end(lowerType, lowerValue), end(upperType, upperValue)
+  return false, lower, upper, ok
 }`,
   },
   checkPublicMultirange: {
+    values: ['MultirangeCells', 'MultirangeForm'],
     dependencies: ['checkPublicParts'],
-    source: `// The evaluator's multirange constructor sorts, drops empty ranges and merges as multirange input does.
-func checkPublicMultirange(value any, rangeType string, span func(any) (checkruntime.RangeValue, checkReadNote, bool), construct func(checkruntime.ArrayValue) checkruntime.MultirangeValue) (checkruntime.MultirangeValue, checkReadNote, bool) {
-  items, ok := value.(interface{ Len() int; Index(int) any })
-  if !ok { return checkruntime.MultirangeValue{}, checkReadNote{}, false }
-  members := checkruntime.MakeArrayArguments(rangeType, 42)
+    source: `// The evaluator's multirange constructor sorts, drops empty ranges and merges as multirange input does. A
+// value of the Go type a mapping gives the multirange type gives its ranges as pgx reads them. A multirange
+// of this package keeps what was made of it as a range does.
+func checkPublicMultirange(value any, rangeType string, span func(any) (checkruntime.RangeValue, checkReadNote, bool), construct func(checkruntime.ArrayValue) checkruntime.MultirangeValue, kept string, settings pgsid.Settings) (checkruntime.MultirangeValue, checkReadNote, bool) {
+  _, own := value.(interface{ IsEmpty() bool; MarshalText() ([]byte, error) })
   var parts checkPublicParts
-  for index := 0; index < items.Len(); index++ {
-    member, note, ok := span(items.Index(index))
-    if !ok { return checkruntime.MultirangeValue{}, checkReadNote{}, false }
-    members = checkruntime.AppendArrayArgument(members, parts.read(checkruntime.ArrayElementFromRange(member), note))
+  wellFormed := true
+  form := func() (checkruntime.MultirangeValue, bool) {
+    ranges, ok := pgsid.MultirangeCells(value)
+    if items, mapped := value.(interface{ Len() int; Index(int) any }); !own && mapped {
+      ok = true
+      for index := 0; index < items.Len(); index++ { ranges = append(ranges, items.Index(index)) }
+    }
+    members := checkruntime.MakeArrayArguments(rangeType, 42)
+    for _, item := range ranges {
+      member, note, read := span(item)
+      if !read { ok = false; break }
+      members = checkruntime.AppendArrayArgument(members, parts.read(checkruntime.ArrayElementFromRange(member), note))
+    }
+    if !ok { wellFormed = false }
+    if !ok || parts.failed { return checkruntime.MultirangeValue{}, false }
+    return construct(checkruntime.FinishArrayConstructor(members)), true
   }
+  var made checkruntime.MultirangeValue
+  if own && kept != "" { made = pgsid.MultirangeForm(value, kept, settings, form) } else { made, _ = form() }
+  if !wellFormed { return checkruntime.MultirangeValue{}, checkReadNote{}, false }
   if parts.failed {
     if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.MultirangeUnknown(), parts.note, true }
     if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueUnimplemented}, checkReadNote{}, true }
     return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueError, Error: parts.failure}, parts.note, true
   }
-  return construct(checkruntime.FinishArrayConstructor(members)), checkReadNote{}, true
+  return made, checkReadNote{}, true
 }`,
   },
   checkPublicArray: {
@@ -496,7 +525,7 @@ func checkPublicMultirange(value any, rangeType string, span func(any) (checkrun
 // keeps what was made of it under the name kept, where there is one, and gives it again under the same
 // settings.
 func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.ArrayValue, checkReadNote, bool) {
-  held, own := value.(interface{ DimensionCount() int; IsNull() bool })
+  held, own := value.(interface{ DimensionCount() int })
   native := reflect.ValueOf(value)
   if own {
     if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) { return checkruntime.ArrayValue{}, checkReadNote{}, false }

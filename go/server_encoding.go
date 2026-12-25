@@ -172,16 +172,12 @@ func RegisterCarriedSettings(m *pgtype.Map, settings Settings) {
 	registerXML(m)
 	registerJSON(m)
 	registerSystem(m)
-	arrays := arrayExchangeOf(m)
-	if arrays == nil {
-		RegisterCodecs(m)
-		arrays = arrayExchangeOf(m)
-	}
+	containers := containersOf(m)
 	carried := &carriedSettings{}
 	*carried = carriedOf(settings)
-	if arrays != nil {
-		arrays.given.Store(carried)
-		arrays.nulls.Store(ArrayNullsArgument(settings) == 1)
+	if containers != nil {
+		containers.given.Store(carried)
+		containers.nulls.Store(ArrayNullsArgument(settings) == 1)
 	}
 	for _, oid := range []uint32{pgtype.TSVectorOID, tsqueryOID, pgtype.XMLOID, pgtype.JSONOID, pgtype.JSONBOID, pgtype.JSONPathOID, pgtype.ACLItemOID} {
 		if known, ok := m.TypeForOID(oid); ok {

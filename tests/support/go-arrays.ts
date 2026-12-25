@@ -22,20 +22,21 @@ func array[T any](values []T) pgsid.Null[pgsid.Array1[T]] {
 `
 
 /**
- * Go: alike is whether two values read alike: an array, or a wrapper of one, by the text of its elements and
- * bounds, as it keeps what it was read from beside them, and any other value by its fields.
+ * Go: alike is whether two values read alike: an array, a range or a multirange, or a wrapper of one, by its
+ * text, as it keeps what it was read from beside its parts, and any other value by its fields.
  */
 export const goAlike = `func alike(left, right any) bool {
-	type array interface {
-		DimensionCount() int
+	type container interface {
 		String() string
+		MarshalText() ([]byte, error)
 	}
 	first, second := reflect.ValueOf(left), reflect.ValueOf(right)
 	if first.Kind() == reflect.Struct && first.NumField() == 2 && first.Type().Field(0).Name == "V" && first.Field(1).Bool() && second.Field(1).Bool() {
 		left, right = first.Field(0).Interface(), second.Field(0).Interface()
 	}
-	if held, ok := left.(array); ok {
-		return held.String() == right.(array).String()
+	switch left.(type) {
+	case interface{ DimensionCount() int }, interface{ IsEmpty() bool }:
+		return left.(container).String() == right.(container).String()
 	}
 	return reflect.DeepEqual(left, right)
 }

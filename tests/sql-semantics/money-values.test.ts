@@ -182,7 +182,7 @@ func TestMoney(t *testing.T) {
 		{
 			N: 101, Amount: some(most), FloorAmount: some(least), Amounts: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Money]{some(least), none, some(most)})),
 			Price: some(price), Cost: some(public.Cost(most)), Described: some(least),
-			Span: some(pgsid.RangeOf(pgsid.Inclusive(least), pgsid.Exclusive(most))),
+			Span: some(public.MustNewMoneySpan(pgsid.Inclusive(least), pgsid.Exclusive(most))),
 		},
 		{N: 102},
 	} {

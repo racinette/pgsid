@@ -199,9 +199,9 @@ func reachedCodec(m *pgtype.Map, item reachedType, bases map[uint32]uint32) (pgt
 		case "d":
 			return held.Codec, nil
 		case "r":
-			return &pgtype.RangeCodec{ElementType: held}, nil
+			return pgsid.RangeCodec(m, item.schema, item.name, held), nil
 		case "m":
-			return &pgtype.MultirangeCodec{ElementType: held}, nil
+			return pgsid.MultirangeCodec(m, item.schema, item.name, held), nil
 		}
 	}
 	return nil, fmt.Errorf("the type %s.%s is of a kind no codec reads", item.schema, item.name)

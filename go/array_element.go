@@ -2,12 +2,15 @@ package pgsid
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/racinette/pgsid/go/checkruntime"
 	"github.com/racinette/pgsid/go/pg_catalog"
 )
@@ -44,11 +47,13 @@ func (k textKind) defaultCollation() Collation {
 type comparison struct {
 	text, padded bool
 	collation    Collation
+	// The function that compares them, for a refusal to name.
+	function string
 }
 
 const uncomparedContainer = "Values of the type %s are not compared here."
 
-// ElementType is what an array does with the elements of a Go type. It is for generated code, whose
+// ElementType is what an array does with the elements of a Go type, and a range with its bounds. It is for generated code, whose
 // types of enums, domains and composites have a method that gives theirs.
 type ElementType struct {
 	// The name of the type, as the server's messages have it.
@@ -299,7 +304,7 @@ func textKey(value string, under comparison) string {
 // The order there is, which is the collation C's, compares characters by their code points.
 func textCompare(left, right string, under comparison) int {
 	if under.text {
-		CollationOrder("btarraycmp", under.collation)
+		CollationOrder(under.function, under.collation)
 	}
 	if under.padded {
 		return pg_catalog.BpcharcmpB8vl(WrapText(left), WrapText(right), false, true).Value
@@ -315,7 +320,13 @@ func elementOf[T any]() ElementType {
 	case declaredElement:
 		return value.Array_element()
 	case ownElement:
-		return value.arrayElement()
+		element := value.arrayElement()
+		if array, ok := value.(parsedArray); ok {
+			element.parse = func(settings Settings, text string, _ bool) (any, error) {
+				return array.parsedAs(settings, noText, text)
+			}
+		}
+		return element
 	case string:
 		return textElement(plainText)
 	case int16:
@@ -521,6 +532,25 @@ func elementOf[T any]() ElementType {
 	}
 }
 
+// A type map keeps the plans it has made, so no two calls use one at once.
+var textMaps = sync.Pool{New: func() any { return pgtype.NewMap() }}
+
+// elementText is the text pgx sends for a value of a type that is not of this package.
+func elementText(value any) (string, error) {
+	if valuer, ok := value.(pgtype.TextValuer); ok {
+		text, err := valuer.TextValue()
+		return text.String, err
+	}
+	textMap := textMaps.Get().(*pgtype.Map)
+	defer textMaps.Put(textMap)
+	// An empty buffer tells an empty text apart from NULL, which encodes as nil.
+	text, err := textMap.Encode(0, pgtype.TextFormatCode, value, []byte{})
+	if err == nil && text == nil {
+		err = errors.New("it is NULL")
+	}
+	return string(text), err
+}
+
 func (JSON[T]) arrayElement() ElementType { return unequal("json", ParseJSON[T]) }
 func (JSONB[T]) arrayElement() ElementType {
 	element := unequal("jsonb", ParseJSONB[T])
@@ -536,98 +566,6 @@ func quotedPart(text, special string) string {
 		return text
 	}
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `""`).Replace(text) + `"`
-}
-
-func identicalBounds[T any](item ElementType, left, right Bound[T]) bool {
-	return left.present == right.present && left.inclusive == right.inclusive && (!left.present || item.identical(left.value, right.value))
-}
-
-func (Range[T]) arrayElement() ElementType {
-	item := elementOf[T]()
-	element := ElementType{
-		name:       "anyrange",
-		session:    item.session,
-		uncompared: "Ranges are not compared here.",
-		text: func(value any) string {
-			held := value.(Range[T])
-			if held.empty {
-				return "empty"
-			}
-			bound := func(end Bound[T]) string {
-				if !end.present {
-					return ""
-				}
-				return quotedPart(item.text(end.value), "[]")
-			}
-			return "(["[boolIndex(held.lower.inclusive):][:1] + bound(held.lower) + "," + bound(held.upper) + ")]"[boolIndex(held.upper.inclusive):][:1]
-		},
-		identical: func(left, right any) bool {
-			first, second := left.(Range[T]), right.(Range[T])
-			return first.empty == second.empty && (first.empty || identicalBounds(item, first.lower, second.lower) && identicalBounds(item, first.upper, second.upper))
-		},
-	}
-	if item.settle != nil {
-		element.settle = func(target any) {
-			held := target.(*Range[T])
-			item.settle(&held.lower.value)
-			item.settle(&held.upper.value)
-		}
-	}
-	if item.owned != nil {
-		element.owned = func(value any) any {
-			held := value.(Range[T])
-			held.lower.value = item.owned(held.lower.value).(T)
-			held.upper.value = item.owned(held.upper.value).(T)
-			return held
-		}
-	}
-	return element
-}
-
-func (Multirange[T]) arrayElement() ElementType {
-	item := Range[T]{}.arrayElement()
-	element := ElementType{
-		name:       "anymultirange",
-		session:    item.session,
-		uncompared: "Multiranges are not compared here.",
-		text: func(value any) string {
-			ranges := value.(Multirange[T])
-			parts := make([]string, len(ranges))
-			for index, held := range ranges {
-				parts[index] = item.text(held)
-			}
-			return "{" + strings.Join(parts, ",") + "}"
-		},
-		identical: func(left, right any) bool {
-			first, second := left.(Multirange[T]), right.(Multirange[T])
-			if len(first) != len(second) {
-				return false
-			}
-			for index := range first {
-				if !item.identical(first[index], second[index]) {
-					return false
-				}
-			}
-			return true
-		},
-		owned: func(value any) any {
-			ranges := slices.Clone(value.(Multirange[T]))
-			if item.owned != nil {
-				for index, held := range ranges {
-					ranges[index] = item.owned(held).(Range[T])
-				}
-			}
-			return ranges
-		},
-	}
-	if item.settle != nil {
-		element.settle = func(target any) {
-			for index := range *target.(*Multirange[T]) {
-				item.settle(&(*target.(*Multirange[T]))[index])
-			}
-		}
-	}
-	return element
 }
 
 // EnumElement is the element type of an enum of these labels, in the enum's order. It is for generated

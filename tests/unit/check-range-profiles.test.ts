@@ -21,6 +21,7 @@ import {
   arrayType,
   domainElementType,
 } from '../../src/sql-semantics/expressions.js'
+import { rangeSubtype } from '../../src/codegen/shared/range-subtype.js'
 import { arrayElementIdentity, arrayInputPlan } from '../../src/codegen/shared/check-array-types.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRust } from '../../src/codegen/shared/check-rust-source.js'
@@ -501,3 +502,19 @@ it('captures JSON function casts independently for ranges and multiranges while 
     await pg.close()
   }
 }, 30_000)
+
+it('finds the subtype of a range type whose names hold dots and quotes', async () => {
+  const pg = await PGlite.create()
+  try {
+    await pg.exec(
+      `CREATE SCHEMA "Odd.S"; CREATE TYPE "Odd.S"."a""b.c" AS RANGE (subtype = int4, multirange_type_name = "Odd.S"."d.e")`,
+    )
+    const catalog = await snapshotCatalog(pg)
+    const subtype = catalog.rangeTypes!.find((item) => item.name === 'a"b.c')!.subtype
+    expect(rangeSubtype('Odd.S', 'a"b.c', catalog)).toEqual({ kind: 'range', subtype })
+    expect(rangeSubtype('Odd.S', 'd.e', catalog)).toEqual({ kind: 'multirange', subtype })
+    expect(rangeSubtype('Odd', 'S', catalog)).toBeNull()
+  } finally {
+    await pg.close()
+  }
+})

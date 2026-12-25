@@ -131,6 +131,8 @@ export interface GoCheckPublicContainerOptions {
   // Whether a type's values come in a Go type a type mapping gives them, which its family's
   // converter is not written for.
   mapped: (type: string, valueType: string) => boolean
+  // Whether a type mapping gives a type beneath the domain, whose range types are then over its base.
+  mappedDomain: (domain: DomainInfo) => boolean
 }
 
 /**
@@ -507,21 +509,29 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       const read = scalar(type, typeMod, steps)
       return cellBody(read, steps.message)
     })
-  // Whether an element's value alone decides how it reads under given settings: a domain's checks may
-  // read more, so an array of values that hold a domain's keeps nothing it was read as.
-  const readAlike = (type: string): boolean =>
-    !type.includes('domain:') &&
-    !compositeProfile(type) &&
-    [rangeTypeProfile(type), multirangeTypeProfile(type)].every(
-      (profile) => !profile || !domainNamed(profile.subtype),
-    )
-  // The labels an enum's value is read among, which tell apart the enums of one name.
+  // Whether a value alone decides how it reads under given settings: a domain's checks may read more, so
+  // an array or a range of values that hold a domain's keeps nothing it was read as.
+  const readAlike = (type: string): boolean => {
+    if (type.includes('domain:') || compositeProfile(type)) return false
+    const item = isCatalogVectorType(type) ? null : arrayLikeElementType(type)
+    if (item) return readAlike(item)
+    const profile = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
+    return !profile || (!domainNamed(profile.subtype) && readAlike(profile.elementType))
+  }
+  // The labels the enums a type reaches are read among, which tell apart the enums of one name.
   const enumLabels = (type: string): string => {
+    const item = isCatalogVectorType(type) ? null : arrayLikeElementType(type)
+    if (item) return enumLabels(item)
+    const profile = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
+    if (profile) return enumLabels(profile.elementType)
     if (!type.startsWith('enum:')) return ''
     const [schema, name] = JSON.parse(type.slice('enum:'.length)) as [string, string]
     const labels = options.enums.find((item) => item.schema === schema && item.name === name)
     return JSON.stringify(labels?.values ?? [])
   }
+  // The name a value's form is kept under, empty where none is kept.
+  const keptName = (type: string, typeMod = -1): string =>
+    readAlike(type) ? `${typeMod}:${type}${enumLabels(type)}` : ''
   // An array's type modifier is its elements': array input reads each element through the
   // coercion an assignment uses, which refuses a value too long where an explicit cast cuts it.
   const arrayConverter = (type: string, counts: readonly number[] = [1], typeMod = -1): string =>
@@ -543,7 +553,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           go.string(arrayElementIdentity(item)),
           go.number(arrayElementFamily(item)!),
           go.ident(convert),
-          go.string(readAlike(item) ? `${typeMod}:${item}${enumLabels(item)}` : ''),
+          go.string(keptName(item, typeMod)),
           goSettings(),
         ])
         // Composite elements are checked against their type plan, as stored composites are.
@@ -634,6 +644,8 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
                 ),
               ],
             },
+            go.string(keptName(type)),
+            goSettings(),
           ]),
         ),
       ]
@@ -648,6 +660,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         return undecidedFor('RangeValue')
       const labels = profile.subtypeEnum?.values
       const subtypeDomain = domainNamed(profile.subtype)
+      if (subtypeDomain && options.mappedDomain(subtypeDomain)) return undecidedFor('RangeValue')
       const bound = subtypeDomain
         ? domainElement(subtypeDomain, profile.elementType)
         : elementConverter(profile.elementType)
@@ -730,6 +743,8 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
               results: [{ type: runtime('RangeValue') }],
               body: [go.return(construct)],
             },
+            go.string(keptName(type)),
+            goSettings(),
           ]),
         ),
       ]

@@ -157,13 +157,13 @@ func TestRoundTrip(t *testing.T) {
 	conn := connect(t, ctx)
 	q := queries(t, ctx, conn)
 	day, noon, zoned := pgsid.MustNewDate, pgsid.MustNewTime(9, 30, 0, 1), pgsid.MustNewTimetz(9, 30, 0, 0, 19815)
-	quarter := pgsid.RangeOf(pgsid.Inclusive(day(2026, 1, 1)), pgsid.Exclusive(day(2026, 4, 1)))
+	quarter := pgsid.MustNewDateRange(pgsid.Inclusive(day(2026, 1, 1)), pgsid.Exclusive(day(2026, 4, 1)))
 	rows := []InsertPlanParams{
 		{N: 101, Day: day(2026, 12, 21), Until: some(pgsid.DateInfinity), Clock: some(noon), Zoned: some(zoned),
 			Days:   some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Date]{some(day(-43, 3, 15)), {}, some(pgsid.DateNegInfinity)})),
 			Clocks: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Time]{some(pgsid.MustNewTime(24, 0, 0, 0)), {}})),
 			Zones:  some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timetz]{some(zoned), {}})),
-			Span:   some(quarter), Spans: some(pgsid.Multirange[pgsid.Date]{quarter}), Office: some(day(2026, 12, 21)),
+			Span:   some(quarter), Spans: some(pgsid.NewDateMultirange([]pgsid.DateRange{quarter})), Office: some(day(2026, 12, 21)),
 			Shift: some(public.Shift{Day: some(day(2026, 12, 21)), Opens: some(noon), Closes: some(zoned)})},
 		{N: 102, Day: pgsid.DateNegInfinity},
 	}

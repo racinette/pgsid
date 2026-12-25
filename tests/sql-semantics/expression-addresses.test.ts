@@ -87,7 +87,7 @@ const contained: typeof cases = [
       lower: { value: make.inet('10.0.0.1'), inclusive: true },
       upper: { value: make.inet('10.0.0.9'), inclusive: false },
     }),
-    go: 'pgsid.RangeOf(pgsid.Inclusive(pgsid.MustParseInet("10.0.0.1")), pgsid.Exclusive(pgsid.MustParseInet("10.0.0.9")))',
+    go: 'public.MustNewInetrange(pgsid.Inclusive(pgsid.MustParseInet("10.0.0.1")), pgsid.Exclusive(pgsid.MustParseInet("10.0.0.9")))',
   },
   {
     name: 'Card',

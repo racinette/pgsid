@@ -331,12 +331,7 @@ func declaration(node *wireNode) (ast.Decl, error) {
 				return nil, err
 			}
 		}
-		if node.Doc != "" {
-			result.Doc = &ast.CommentGroup{}
-			for _, line := range strings.Split(node.Doc, "\n") {
-				result.Doc.List = append(result.Doc.List, &ast.Comment{Text: "// " + line})
-			}
-		}
+		result.Doc = comment(node.Doc)
 		return result, nil
 	case "const":
 		value, err := expression(node.Expression)
@@ -360,7 +355,7 @@ func declaration(node *wireNode) (ast.Decl, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(node.Name), TypeParams: params, Type: value}}}, nil
+		return &ast.GenDecl{Doc: comment(node.Doc), Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(node.Name), TypeParams: params, Type: value}}}, nil
 	case "alias":
 		value, err := expression(node.Type)
 		if err != nil {
@@ -371,10 +366,22 @@ func declaration(node *wireNode) (ast.Decl, error) {
 			return nil, err
 		}
 		// The printer writes the alias's = only where the spec has a position for it.
-		return &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(node.Name), TypeParams: params, Assign: 1, Type: value}}}, nil
+		return &ast.GenDecl{Doc: comment(node.Doc), Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(node.Name), TypeParams: params, Assign: 1, Type: value}}}, nil
 	default:
 		return nil, fmt.Errorf("unsupported declaration kind %q", node.Kind)
 	}
+}
+
+// comment is a declaration's doc comment, none where it has no text.
+func comment(text string) *ast.CommentGroup {
+	if text == "" {
+		return nil
+	}
+	group := &ast.CommentGroup{}
+	for _, line := range strings.Split(text, "\n") {
+		group.List = append(group.List, &ast.Comment{Text: "// " + line})
+	}
+	return group
 }
 
 func expression(node *wireNode) (ast.Expr, error) {
@@ -414,6 +421,16 @@ func expression(node *wireNode) (ast.Expr, error) {
 			return nil, err
 		}
 		return &ast.IndexExpr{X: left, Index: right}, nil
+	case "index-list":
+		left, err := expression(node.Left)
+		if err != nil {
+			return nil, err
+		}
+		indices, err := expressionList(node.Elements)
+		if err != nil {
+			return nil, err
+		}
+		return &ast.IndexListExpr{X: left, Indices: indices}, nil
 	case "pointer":
 		value, err := expression(node.Type)
 		if err != nil {
