@@ -170,12 +170,14 @@ sql:
       ...moodDeclarations,
       'type pair_held = pgsid.Composite[Pair]',
       'type Pair struct {',
-      'func NewPair(leftSide pgsid.Null[int32], rightSide pgsid.Null[Mood]) (Pair, error) {',
-      'func MustNewPair(leftSide pgsid.Null[int32], rightSide pgsid.Null[Mood]) Pair {',
+      'type PairFields struct {',
+      'func NewPair(fields PairFields) (Pair, error) {',
+      'func MustNewPair(fields PairFields) Pair {',
       'func ParsePair(text string) (Pair, error) {',
       'func MustParsePair(text string) Pair {',
       'func (value Pair) LeftSide() pgsid.Null[int32] {',
       'func (value Pair) RightSide() pgsid.Null[Mood] {',
+      'func (value Pair) Fields() PairFields {',
       'func (Pair) Composite_type() pgsid.CompositeType {',
       'func PairString(value Pair) string {',
       'func PairIsIdentical(left, right Pair) bool {',
@@ -217,7 +219,7 @@ func main() {
 	row := feelings.EchoRow{
 		Feeling:   pgsid.NullFromPtr(&calm),
 		Feelings:  pgsid.Null[pgsid.Array1[pgsiddb.Mood]]{V: pgsid.MustNewArray1([]pgsid.Null[pgsiddb.Mood]{pgsid.NullFromPtr(&loud), pgsid.NullFromPtr(&calm)}), Valid: true},
-		BothSides: pgsid.Null[pgsiddb.Pair]{V: pgsiddb.MustNewPair(pgsid.NullFromPtr(&one), pgsid.NullFromPtr(&loud)), Valid: true},
+		BothSides: pgsid.Null[pgsiddb.Pair]{V: pgsiddb.MustNewPair(pgsiddb.PairFields{LeftSide: pgsid.NullFromPtr(&one), RightSide: pgsid.NullFromPtr(&loud)}), Valid: true},
 	}
 	_ = feelings.EchoParams{F: row.Feeling, Fs: row.Feelings, P: row.BothSides}
 	_ = feelings.AddFeelingParams{Id: one, Feeling: row.Feeling.V, BothSides: row.BothSides}
@@ -230,7 +232,7 @@ func main() {
 	input.Feeling = pgsid.KnownCheckValue(row.Feelings.V.At(1).V)
 	fmt.Println(code(pgsidcheck.ValidatePublicFeelingsChecks(input)))
 	input.Feeling = pgsid.KnownCheckValue(row.Feeling.V)
-	input.BothSides = pgsid.KnownCheckValue(pgsiddb.MustNewPair(pgsid.NullFromPtr(&zero), row.Feeling))
+	input.BothSides = pgsid.KnownCheckValue(pgsiddb.MustNewPair(pgsiddb.PairFields{LeftSide: pgsid.NullFromPtr(&zero), RightSide: row.Feeling}))
 	fmt.Println(code(pgsidcheck.ValidatePublicFeelingsChecks(input)))
 	if calmer, err := values.Calmer(session(), values.CalmerParams{M: row.Feeling}); err == nil {
 		fmt.Println(calmer.V)
@@ -277,12 +279,14 @@ sql:
       ...moodDeclarations,
       'type pair_held = pgsid.Composite[Pair]',
       'type Pair struct {',
-      'func NewPair(leftSide pgsid.Null[int32], rightSide pgsid.Null[Mood]) (Pair, error) {',
-      'func MustNewPair(leftSide pgsid.Null[int32], rightSide pgsid.Null[Mood]) Pair {',
+      'type PairFields struct {',
+      'func NewPair(fields PairFields) (Pair, error) {',
+      'func MustNewPair(fields PairFields) Pair {',
       'func ParsePair(text string) (Pair, error) {',
       'func MustParsePair(text string) Pair {',
       'func (value Pair) LeftSide() pgsid.Null[int32] {',
       'func (value Pair) RightSide() pgsid.Null[Mood] {',
+      'func (value Pair) Fields() PairFields {',
       'func (Pair) Composite_type() pgsid.CompositeType {',
       'func PairString(value Pair) string {',
       'func PairIsIdentical(left, right Pair) bool {',
@@ -291,12 +295,14 @@ sql:
       'func PairCompare(left, right Pair) int {',
       'type stamped_held = pgsid.Composite[Stamped]',
       'type Stamped struct {',
-      'func NewStamped(at pgsid.Null[pgsid.Timestamptz], innerPair pgsid.Null[Pair], moods pgsid.Null[pgsid.Array1[Mood]]) Stamped {',
+      'type StampedFields struct {',
+      'func NewStamped(fields StampedFields) Stamped {',
       'func ParseStamped(settings pgsid.Settings, text string) (Stamped, error) {',
       'func MustParseStamped(settings pgsid.Settings, text string) Stamped {',
       'func (value Stamped) At() pgsid.Null[pgsid.Timestamptz] {',
       'func (value Stamped) InnerPair() pgsid.Null[Pair] {',
       'func (value Stamped) Moods() pgsid.Null[pgsid.Array1[Mood]] {',
+      'func (value Stamped) Fields() StampedFields {',
       'func (Stamped) Composite_type() pgsid.CompositeType {',
       'func StampedString(value Stamped) string {',
       'func StampedIsIdentical(left, right Stamped) bool {',

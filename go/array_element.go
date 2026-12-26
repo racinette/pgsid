@@ -62,9 +62,8 @@ type comparison struct {
 
 const uncomparedContainer = "Values of the type %s are not compared here."
 
-// ElementType is what an array does with the elements of a Go type, and a range with its bounds. It is for generated code, whose
-// types of enums, domains and composites have a method that gives theirs.
-type ElementType struct {
+// elementType is what an array does with the elements of a Go type, and a range with its bounds.
+type elementType struct {
 	// The name of the type, as the server's messages have it.
 	name string
 	// Whether a setting of the session changes the text the server writes for a value.
@@ -82,9 +81,8 @@ type ElementType struct {
 	equal   func(left, right any, under comparison) bool
 	key     func(value any, under comparison) string
 	compare func(left, right any, under comparison) int
-	// The value of a text, as the server reads it; beneath a domain, whose constraints have those of the
-	// domains it is over. Nil where text of the type is not read here.
-	parse func(settings Settings, text string, beneath bool) (any, error)
+	// The value of a text, as the server reads it. Nil where text of the type is not read here.
+	parse func(settings Settings, text string) (any, error)
 	// The error refusing a value a constructor is given, and that refusing a NULL.
 	refuse     func(settings Settings, value any) error
 	refuseNull func(settings Settings) error
@@ -92,7 +90,7 @@ type ElementType struct {
 	kind      textKind
 	domain    bool
 	collation Null[Collation]
-	// A value of text as its string, and the reverse.
+	// A value of text as its string, and the reverse, which a domain has not.
 	unwrap func(value any) string
 	wrap   func(text string) any
 	// A copy of a value whose holder can change it in place, as Go's byte slices are; nil for the others.
@@ -101,22 +99,19 @@ type ElementType struct {
 	uncompared string
 }
 
-// declaredElement is a type of the generated code.
-type declaredElement interface{ Array_element() ElementType }
-
 // ownElement is a generic type of this package.
-type ownElement interface{ arrayElement() ElementType }
+type ownElement interface{ arrayElement() elementType }
 
 type printedValue interface{ String() string }
 
-func printed[T printedValue](name string, identical func(left, right T) bool, parse func(settings Settings, text string) (T, error)) ElementType {
-	element := ElementType{
+func printed[T printedValue](name string, identical func(left, right T) bool, parse func(settings Settings, text string) (T, error)) elementType {
+	element := elementType{
 		name:      name,
 		text:      func(value any) string { return value.(T).String() },
 		identical: func(left, right any) bool { return identical(left.(T), right.(T)) },
 	}
 	if parse != nil {
-		element.parse = func(settings Settings, text string, _ bool) (any, error) { return parse(settings, text) }
+		element.parse = func(settings Settings, text string) (any, error) { return parse(settings, text) }
 	}
 	return element
 }
@@ -125,7 +120,7 @@ func printed[T printedValue](name string, identical func(left, right T) bool, pa
 func unequal[T interface {
 	printedValue
 	IsIdentical(T) bool
-}](name string, parse func(settings Settings, text string) (T, error)) ElementType {
+}](name string, parse func(settings Settings, text string) (T, error)) elementType {
 	return printed(name, func(left, right T) bool { return left.IsIdentical(right) }, parse)
 }
 
@@ -136,7 +131,7 @@ type orderedValue[T any] interface {
 	Key() string
 }
 
-func ordered[T orderedValue[T]](name string, parse func(settings Settings, text string) (T, error)) ElementType {
+func ordered[T orderedValue[T]](name string, parse func(settings Settings, text string) (T, error)) elementType {
 	element := printed(name, func(left, right T) bool { return left.Equal(right) }, parse)
 	element.equal = func(left, right any, _ comparison) bool { return left.(T).Equal(right.(T)) }
 	element.key = func(value any, _ comparison) string { return value.(T).Key() }
@@ -148,7 +143,7 @@ func ordered[T orderedValue[T]](name string, parse func(settings Settings, text 
 func distinct[T interface {
 	orderedValue[T]
 	IsIdentical(T) bool
-}](name string, parse func(settings Settings, text string) (T, error)) ElementType {
+}](name string, parse func(settings Settings, text string) (T, error)) elementType {
 	element := ordered(name, parse)
 	element.identical = func(left, right any) bool { return left.(T).IsIdentical(right.(T)) }
 	return element
@@ -158,7 +153,7 @@ func distinct[T interface {
 func plainlyCompared[T interface {
 	comparable
 	printedValue
-}](name string, parse func(settings Settings, text string) (T, error)) ElementType {
+}](name string, parse func(settings Settings, text string) (T, error)) elementType {
 	element := printed(name, func(left, right T) bool { return left == right }, parse)
 	element.equal = func(left, right any, _ comparison) bool { return left.(T) == right.(T) }
 	element.key = func(value any, _ comparison) string { return value.(T).String() }
@@ -172,16 +167,16 @@ func evaluated[T any](
 	key func(T) string,
 	compare func(left, right T) checkruntime.Int4Value,
 	parse func(settings Settings, text string) (T, error),
-) ElementType {
+) elementType {
 	order := func(left, right any) int { return compare(left.(T), right.(T)).Value }
-	return ElementType{
+	return elementType{
 		name:      name,
 		text:      func(value any) string { return text(value.(T)) },
 		identical: func(left, right any) bool { return text(left.(T)) == text(right.(T)) },
 		equal:     func(left, right any, _ comparison) bool { return order(left, right) == 0 },
 		key:       func(value any, _ comparison) string { return key(value.(T)) },
 		compare:   func(left, right any, _ comparison) int { return order(left, right) },
-		parse:     func(settings Settings, text string, _ bool) (any, error) { return parse(settings, text) },
+		parse:     func(settings Settings, text string) (any, error) { return parse(settings, text) },
 	}
 }
 
@@ -195,7 +190,7 @@ func alone[T any](parse func(text string) (T, error)) func(Settings, string) (T,
 	return func(_ Settings, text string) (T, error) { return parse(text) }
 }
 
-func inSession(element ElementType) ElementType {
+func inSession(element elementType) elementType {
 	element.session = true
 	return element
 }
@@ -213,8 +208,8 @@ func elementRead[T any](name string, settings Settings, value, refused bool, fai
 	panic(UnansweredError{Function: name, Reason: "How the server reads the text of an element is not known.", Settings: AbsentSettings(settings, waits...)})
 }
 
-func integerElement[T int16 | int32 | int64](name string, bits int) ElementType {
-	return ElementType{
+func integerElement[T int16 | int32 | int64](name string, bits int) elementType {
+	return elementType{
 		name:      name,
 		text:      func(value any) string { return fmt.Sprint(value) },
 		identical: func(left, right any) bool { return left == right },
@@ -224,7 +219,7 @@ func integerElement[T int16 | int32 | int64](name string, bits int) ElementType 
 			left_, right_ := left.(T), right.(T)
 			return boolIndex(left_ > right_) - boolIndex(left_ < right_)
 		},
-		parse: func(settings Settings, text string, _ bool) (any, error) {
+		parse: func(settings Settings, text string) (any, error) {
 			read := pg_catalog.ScalarIntegerFromText(WrapText(text), bits)
 			return elementRead(name, settings, read.Kind == checkruntime.Int8ValueValue, read.Kind == checkruntime.Int8ValueError, read.Error, func() T { return T(read.Value) })
 		},
@@ -234,7 +229,7 @@ func integerElement[T int16 | int32 | int64](name string, bits int) ElementType 
 func identifierElement[T interface {
 	comparable
 	printedValue
-}, V any](name string, read func(text checkruntime.TextValue, input int) (V, bool, bool, checkruntime.SqlError), of func(V) T, order func(T) uint64) ElementType {
+}, V any](name string, read func(text checkruntime.TextValue, input int) (V, bool, bool, checkruntime.SqlError), of func(V) T, order func(T) uint64) elementType {
 	element := plainlyCompared(name, func(settings Settings, text string) (T, error) {
 		value, known, refused, failure := read(WrapText(text), IdentifierInputArgument(settings))
 		return elementRead(name, settings, known, refused, failure, func() T { return of(value) }, "identifierInput")
@@ -254,7 +249,7 @@ func aliasElement[T interface {
 }, P interface {
 	*T
 	UnmarshalText([]byte) error
-}](name string) ElementType {
+}](name string) elementType {
 	return unequal(name, func(_ Settings, text string) (value T, err error) {
 		err = P(&value).UnmarshalText([]byte(text))
 		return value, err
@@ -279,8 +274,8 @@ func unsigned[T float32 | float64](text func(T) string) func(T) string {
 	}
 }
 
-func textElement(kind textKind) ElementType {
-	return ElementType{
+func textElement(kind textKind) elementType {
+	return elementType{
 		name:      kind.String(),
 		kind:      kind,
 		text:      func(value any) string { return value.(string) },
@@ -288,7 +283,7 @@ func textElement(kind textKind) ElementType {
 		equal:     func(left, right any, under comparison) bool { return textEqual(left.(string), right.(string), under) },
 		key:       func(value any, under comparison) string { return textKey(value.(string), under) },
 		compare:   func(left, right any, under comparison) int { return textCompare(left.(string), right.(string), under) },
-		parse: func(settings Settings, text string, _ bool) (any, error) {
+		parse: func(settings Settings, text string) (any, error) {
 			_, err := settledEncoding(kind.String(), settings, text)
 			return text, err
 		},
@@ -324,17 +319,15 @@ func textCompare(left, right string, under comparison) int {
 
 // elementOf is the element type of a Go type: one of this package, one the generated code declares, or
 // one an application maps a type to, whose values are told apart and printed as the driver has them.
-func elementOf[T any]() ElementType {
+func elementOf[T any]() elementType {
 	var zero T
 	switch value := any(zero).(type) {
-	case declaredElement:
-		return value.Array_element()
 	case declaredComposite:
-		return value.(interface{ elementType() ElementType }).elementType()
+		return value.(interface{ elementType() elementType }).elementType()
 	case ownElement:
 		element := value.arrayElement()
 		if array, ok := value.(parsedArray); ok {
-			element.parse = func(settings Settings, text string, _ bool) (any, error) {
+			element.parse = func(settings Settings, text string) (any, error) {
 				return array.parsedAs(settings, noText, text)
 			}
 		}
@@ -354,7 +347,7 @@ func elementOf[T any]() ElementType {
 			}
 			return "f"
 		}
-		return ElementType{
+		return elementType{
 			name:      "boolean",
 			text:      text,
 			identical: func(left, right any) bool { return left == right },
@@ -363,7 +356,7 @@ func elementOf[T any]() ElementType {
 			compare: func(left, right any, _ comparison) int {
 				return boolIndex(left.(bool)) - boolIndex(right.(bool))
 			},
-			parse: func(settings Settings, text string, _ bool) (any, error) {
+			parse: func(settings Settings, text string) (any, error) {
 				read := pg_catalog.ScalarBooleanFromText(WrapText(text))
 				return elementRead("bool", settings, read.Kind == checkruntime.BoolValueValue, read.Kind == checkruntime.BoolValueError, read.Error, func() bool { return read.Value })
 			},
@@ -529,7 +522,7 @@ func elementOf[T any]() ElementType {
 	case Regcollation:
 		return aliasElement[Regcollation]("regcollation")
 	}
-	return ElementType{
+	return elementType{
 		name:    reflect.TypeFor[T]().String(),
 		session: true,
 		text: func(value any) string {
@@ -563,8 +556,8 @@ func elementText(value any) (string, error) {
 	return string(text), err
 }
 
-func (JSON[T]) arrayElement() ElementType { return unequal("json", ParseJSON[T]) }
-func (JSONB[T]) arrayElement() ElementType {
+func (JSON[T]) arrayElement() elementType { return unequal("json", ParseJSON[T]) }
+func (JSONB[T]) arrayElement() elementType {
 	element := unequal("jsonb", ParseJSONB[T])
 	element.equal = func(left, right any, _ comparison) bool { return left.(JSONB[T]).Equal(right.(JSONB[T])) }
 	element.key = func(value any, _ comparison) string { return value.(JSONB[T]).Key() }
@@ -578,102 +571,4 @@ func quotedPart(text, special string) string {
 		return text
 	}
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `""`).Replace(text) + `"`
-}
-
-// DomainParts is what an array needs to know of a domain.
-type DomainParts[D any] struct {
-	Name string
-	// The text type the domain is over, where it is one, and the type modifier it is over it with.
-	Text     string
-	Modifier Null[int32]
-	// The error of the first constraint, of the domain or of one it is over, that refuses a value or a
-	// NULL; nil where none does. Nil itself where there is no constraint.
-	Refuse func(settings Settings, value Null[D]) error
-	// The collation of a domain over text, the zero one for any other.
-	Collation Collation
-}
-
-// DomainElement is the element type of a domain D, whose elements are its base type's: of the Go type B,
-// which the two functions convert it to and from.
-func DomainElement[D, B any](toBase func(D) B, ofBase func(B) D, parts DomainParts[D]) ElementType {
-	base := elementOf[B]()
-	element := base
-	element.name, element.domain = parts.Name, true
-	of := func(value any) any { return toBase(value.(D)) }
-	element.text = func(value any) string { return base.text(of(value)) }
-	element.identical = func(left, right any) bool { return base.identical(of(left), of(right)) }
-	if base.equal != nil {
-		element.equal = func(left, right any, under comparison) bool { return base.equal(of(left), of(right), under) }
-		element.key = func(value any, under comparison) string { return base.key(of(value), under) }
-	}
-	if base.compare != nil {
-		element.compare = func(left, right any, under comparison) int { return base.compare(of(left), of(right), under) }
-	}
-	if base.parse != nil {
-		element.parse = func(settings Settings, text string, beneath bool) (any, error) {
-			read, err := base.parse(settings, text, true)
-			if err != nil {
-				return nil, err
-			}
-			if element.kind == nameText || parts.Modifier.Valid {
-				held, err := settledText(element.kind, parts.Modifier, settings, base.unwrap(read))
-				if err != nil {
-					return nil, err
-				}
-				read = base.wrap(held)
-			}
-			value := ofBase(read.(B))
-			if parts.Refuse != nil && !beneath {
-				err = parts.Refuse(settings, Null[D]{V: value, Valid: true})
-			}
-			return value, err
-		}
-	}
-	if base.refuse != nil {
-		element.refuse = func(settings Settings, value any) error { return base.refuse(settings, of(value)) }
-	}
-	element.refuseNull = nil
-	if parts.Refuse != nil {
-		element.refuseNull = func(settings Settings) error { return parts.Refuse(settings, Null[D]{}) }
-	}
-	if base.kind == plainText && !base.domain {
-		element.kind = unknownText
-	}
-	if kind := textKindOf(parts.Text); kind != noText {
-		element.kind = kind
-	}
-	if parts.Collation.parts.Name != "" {
-		element.collation = Null[Collation]{V: parts.Collation, Valid: true}
-	}
-	if base.kind != noText {
-		element.unwrap = func(value any) string { return base.unwrap(of(value)) }
-		element.wrap = func(text string) any { return ofBase(base.wrap(text).(B)) }
-	}
-	if base.owned != nil {
-		element.owned = func(value any) any { return ofBase(base.owned(of(value)).(B)) }
-	}
-	return element
-}
-
-// DomainRefusal is the error of the first constraint of a domain that refuses a value, of those its input
-// meets in this order. It panics where one that is undecided here comes first.
-func DomainRefusal(domain string, evaluations []CheckEvaluation, err error) error {
-	if err != nil {
-		return err
-	}
-	for _, evaluation := range evaluations {
-		value, failure := evaluation.Result()
-		switch failure := failure.(type) {
-		case *SQLError:
-			return failure
-		case *UndecidedDatabase:
-			panic(UnansweredError{Function: domain, Reason: failure.Reason(), Settings: failure.Waits()})
-		case *Unsupported:
-			panic(UnansweredError{Function: domain, Reason: failure.Reason()})
-		}
-		if value.Valid && !value.V {
-			return NewSQLError("23514", "value for domain "+domain+` violates check constraint "`+evaluation.Constraint()+`"`)
-		}
-	}
-	return nil
 }

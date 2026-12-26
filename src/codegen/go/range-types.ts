@@ -23,6 +23,10 @@ export interface GoRangeType {
 /** The name of a range type's marker. The underscore, which no other generated name has, tells it from them. */
 export const goRangeMarker = (name: string): string => `${name}_type`
 
+/** The functions a range type or a multirange type of a name is made and read with. */
+export const goRangeFunctions = (name: string): readonly string[] =>
+  ['New', 'MustNew', 'Parse', 'MustParse'].map((function_) => `${function_}${name}`)
+
 const id = go.ident
 const error: GoField = { type: id('error') }
 const field = (name: string, type: GoExpression): GoField => ({ names: [name], type })

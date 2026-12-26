@@ -92,7 +92,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingMoneyDB{}
  queries:=New(db)
  position:=values.NewMoney(125)
- var domainPosition schema.NestedEdge=schema.NestedEdge(position)
+ var domainPosition schema.NestedEdge=schema.NewNestedEdge(position)
  wire:=[]byte{0,0,0,0,0,0,0,125}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -103,7 +103,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0}
  position:=values.NewMoney(0)
- var domainPosition schema.NestedEdge=schema.NestedEdge(position)
+ var domainPosition schema.NestedEdge=schema.NewNestedEdge(position)
  input:=pgsidcheck.PublicMoneyWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicMoneyWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}

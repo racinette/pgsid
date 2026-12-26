@@ -250,6 +250,7 @@ import (
   "os"
   "testing"
   "github.com/jackc/pgx/v5/pgtype"
+  "example.com/pgsidtest"
   pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -284,8 +285,8 @@ func TestRuntimePlan(t *testing.T) {
   ok := "ok"
   nul := "a\\x00b"
   empty := ""
-  dNul := DPlan(nul)
-  dEmpty := DPlan(empty)
+  dNul := pgsidtest.SentText[DPlan](nul)
+  dEmpty := pgsidtest.SentText[DPlan](empty)
   res := map[string]any{}
 
   e1, err := EvaluatePublicTDbChecks(PublicTDbCheckInput{N: pgsid.KnownCheckValue(neg), T: pgsid.KnownCheckValue(ok)})

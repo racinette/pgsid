@@ -83,11 +83,16 @@ const contained: typeof cases = [
         route: make.path('[(0,0)]'),
         ring: make.circle('<(1,2),3>'),
       }),
-    go: 'public.NewDrawing(some(pgsid.NewPoint(1, 2)), some(pgsid.MustParseBox("(3,4),(1,2)")), some(pgsid.MustParsePath("[(0,0)]")), some(pgsid.MustParseCircle("<(1,2),3>")))',
+    go: 'public.NewDrawing(public.DrawingFields{Spot: some(pgsid.NewPoint(1, 2)), Frame: some(pgsid.MustParseBox("(3,4),(1,2)")), Route: some(pgsid.MustParsePath("[(0,0)]")), Ring: some(pgsid.MustParseCircle("<(1,2),3>"))})',
   },
 ]
 const all = [...cases, ...contained]
 const checked = ['Kept', 'Refused']
+// The domain a case's argument is of, with the type it is over.
+const domains: Readonly<Record<string, readonly [domain: string, over: string]>> = {
+  Kept: ['Near', 'Point'],
+  Refused: ['Near', 'Point'],
+}
 
 const goBinary = process.env['PGSID_GO_BINARY'] ?? 'go'
 const goAvailable = spawnSync(goBinary, ['version'], { encoding: 'utf8' }).status === 0
@@ -200,6 +205,8 @@ import (
 	"testing"
 
 	public "example.com/expression-geometry/generated/go/schema/public"
+	"example.com/pgsidtest"
+	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -245,17 +252,22 @@ func TestAnswers(t *testing.T) {
 		}
 	}
 ${all
-  .map(({ name, go, sure }, index) => {
+  .map(({ name, literal, go, sure }, index) => {
     const signature = new RegExp(`^func ${name}\\(.*$`, 'mu').exec(sources[index]!)![0]
     const settled = signature.includes('pgsid.Settings')
     expect(settled, name).toBe(checked.includes(name))
     const fallible = signature.includes(', err ')
     if (sure) expect(fallible, name).toBe(false)
-    const call = `${name}(${settled ? 'pgsid.Settings{}, ' : ''}${name}Params{V: some(${go})})`
+    // The constructor answers as the expression does of a value past it.
+    const domain = domains[name]
+    const call = `${name}(${settled ? 'pgsid.Settings{}, ' : ''}${name}Params{V: some(${domain ? `pgsidtest.Sent[public.${domain[0]}](pgtype.${domain[1]}OID, "${literal.slice(1, -1)}")` : go})})`
     const want = `"${name}", ${JSON.stringify(answers[index])}`
+    const made = domain
+      ? `	{\n		value, err := public.New${domain[0]}(${go})\n		answered(${want}, value, err)\n	}\n`
+      : ''
     return !fallible
-      ? `	answered(${want}, ${call}, nil)`
-      : `	{\n		value, err := ${call}\n		answered(${want}, value, err)\n	}`
+      ? `${made}	answered(${want}, ${call}, nil)`
+      : `${made}	{\n		value, err := ${call}\n		answered(${want}, value, err)\n	}`
   })
   .join('\n')}
 }

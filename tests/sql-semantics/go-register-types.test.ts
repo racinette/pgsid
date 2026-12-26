@@ -50,11 +50,7 @@ import (
 
 ${goArrays}
 func num(text string) public.Amount {
-	value, err := pgsid.ParseNumeric(text)
-	if err != nil {
-		panic(err)
-	}
-	return value
+	return public.MustNewAmount(pgsid.MustParseNumeric(text))
 }
 
 func TestRegisterTypes(t *testing.T) {
@@ -81,7 +77,7 @@ func TestRegisterTypes(t *testing.T) {
 	span := public.MustNewAmountRange(pgsid.Inclusive(num("1.5")), pgsid.Exclusive(num("3.5")))
 	later := public.MustNewAmountRange(pgsid.Inclusive(num("6.5")), pgsid.Unbounded[public.Amount]())
 	abox := func(label string, span *public.AmountRange) public.Abox {
-		return public.MustNewAbox(pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, pgsid.NullFromPtr(&label), pgsid.NullFromPtr(span))
+		return public.MustNewAbox(pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, public.AboxFields{Label: pgsid.NullFromPtr(&label), Span: pgsid.NullFromPtr(span)})
 	}
 	one := abox("one", &span)
 	params := InsertLedgerParams{

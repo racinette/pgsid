@@ -100,11 +100,18 @@ const contained: typeof cases = [
         mac: make.macaddr('08:00:2b:01:02:03'),
         mask: make.varbit('01'),
       }),
-    go: 'public.NewPort(some(pgsid.MustParseInet("10.0.0.1")), some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), some(pgsid.MustParseVarbit("01")))',
+    go: 'public.NewPort(public.PortFields{Host: some(pgsid.MustParseInet("10.0.0.1")), Mac: some(pgsid.MustParseMacaddr("08:00:2b:01:02:03")), Mask: some(pgsid.MustParseVarbit("01"))})',
   },
 ]
 const all = [...cases, ...contained]
 const checked = ['Kept', 'Refused']
+// The domain a case's argument is of, with the type it is over.
+const domains: Readonly<Record<string, readonly [domain: string, over: string]>> = {
+  Kept: ['Lan', 'Inet'],
+  Refused: ['Lan', 'Inet'],
+  Nibble: ['Nibble', 'Bit'],
+  Short: ['Nibble', 'Bit'],
+}
 
 const goBinary = process.env['PGSID_GO_BINARY'] ?? 'go'
 const goAvailable = spawnSync(goBinary, ['version'], { encoding: 'utf8' }).status === 0
@@ -217,6 +224,8 @@ import (
 	"testing"
 
 	public "example.com/expression-addresses/generated/go/schema/public"
+	"example.com/pgsidtest"
+	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -241,17 +250,23 @@ func TestAnswers(t *testing.T) {
 		}
 	}
 ${all
-  .map(({ name, go, sure }, index) => {
+  .map(({ name, literal, go, sure }, index) => {
     const signature = new RegExp(`^func ${name}\\(.*$`, 'mu').exec(sources[index]!)![0]
     const settled = signature.includes('pgsid.Settings')
     expect(settled, name).toBe(checked.includes(name))
     const fallible = signature.includes(', err ')
     if (sure) expect(fallible, name).toBe(false)
-    const call = `${name}(${settled ? 'pgsid.Settings{}, ' : ''}${name}Params{V: some(${go})})`
+    // The constructor answers as the expression does of a value past it, but reads as a parameter is read the
+    // bits that a cast fills.
+    const domain = domains[name]
+    const call = `${name}(${settled ? 'pgsid.Settings{}, ' : ''}${name}Params{V: some(${domain ? `pgsidtest.Sent[public.${domain[0]}](pgtype.${domain[1]}OID, "${literal.slice(1, -1)}")` : go})})`
     const want = `"${name}", ${JSON.stringify(answers[index])}`
+    const made = domain
+      ? `	{\n		value, err := public.New${domain[0]}(${go})\n		answered(${name === 'Short' ? '"Short", "22026"' : want}, value, err)\n	}\n`
+      : ''
     return !fallible
-      ? `	answered(${want}, ${call}, nil)`
-      : `	{\n		value, err := ${call}\n		answered(${want}, value, err)\n	}`
+      ? `${made}	answered(${want}, ${call}, nil)`
+      : `${made}	{\n		value, err := ${call}\n		answered(${want}, value, err)\n	}`
   })
   .join('\n')}
 }

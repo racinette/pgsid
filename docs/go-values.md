@@ -179,9 +179,11 @@ multirange is a value of a type of its own, whose zero value holds no ranges;
 NULL needs the null wrapper, as for every value of the package. Both are made in
 the form the server stores, canonical, sorted and joined.
 
-A domain over one of these values, directly or through other domains, is an
-alias of the value's type rather than a type of its own, since a defined type
-would drop the methods pgx moves the value with.
+## Domains
+
+A value of a domain is a struct around one of the type beneath it, whichever that
+is. Its constructor applies the domain's checks or gives the server's refusal,
+and its zero value is none of the domain's. A method gives the value beneath.
 
 ## JSON documents
 
@@ -231,7 +233,7 @@ each dimension, and for text the server's encoding and the collation.
 ## Composites
 
 A value of a composite type, or of a relation's row type, is immutable. Its
-constructor takes every field and holds what the server stores of them, or gives
+constructor takes the fields by name and holds what the server stores of them, or gives
 the server's refusal: a value too long for its field, or a NULL a field's domain
 does not take. An accessor gives each field in the null wrapper, and the zero
 value has NULL for all of them. Equality, order, a key and the text are

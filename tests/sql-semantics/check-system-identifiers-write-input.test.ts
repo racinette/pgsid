@@ -92,7 +92,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingOidDB{}
  queries:=New(db)
  position:=values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'})
- domainPosition:=schema.NestedEdge(values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'}))
+ domainPosition:=schema.NewNestedEdge(values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'}))
  wire:=[]byte{${type === 'xid8' ? '255,255,255,255,255,255,255,255' : '255,255,255,255'}}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -103,7 +103,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{${type === 'xid8' ? '255,255,255,255,255,255,255,255' : '255,255,255,255'}}
  position:=values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'})
- domainPosition:=schema.NestedEdge(values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'}))
+ domainPosition:=schema.NewNestedEdge(values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'}))
  input:=pgsidcheck.PublicIdentifierWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicIdentifierWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}

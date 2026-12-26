@@ -29,13 +29,16 @@ arrays and records are built through the evaluator's copies of the server's
 constructors, so bounds are ordered and canonicalized and empty ranges dropped
 from a multirange.
 Each bound, element and field converts through its own type and a bound or
-element through its modifier, which a composite's fields are under already; one
-of a domain type converts through its base type under the modifier the bottom domain of
-its chain declares, and then meets the domain's constraints, NOT NULL first and
-base domains before derived ones. The server reads a container's parts in
-order, so the first part it rejects fails the whole value, and a part that
-cannot be decided, such as the zero value of an enum, which is no label,
-leaves the whole value undecided rather than decided around that part.
+element through its modifier, which a composite's fields are under already. A
+part that is a value of a domain's own type has met the domain's modifier and
+constraints, and is read as the type beneath; a NULL is asked of the domain. A
+part given as the type beneath, where domains have no types of their own,
+converts under the modifier the bottom domain of its chain declares, and then
+meets the domain's constraints, NOT NULL first and base domains before derived
+ones. The server reads a container's parts in order, so the first part it
+rejects fails the whole value, and a part that cannot be decided, such as the
+zero value of an enum or of a domain, which is no value of the type, leaves the
+whole value undecided rather than decided around that part.
 
 The server reads a supplied value before any check runs, so a value its input
 rejects fails every check that reads it, even one whose CASE would not reach

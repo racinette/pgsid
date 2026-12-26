@@ -97,8 +97,12 @@ describe('renderGoSchemaArtifacts', () => {
     expect(source).toMatch(/Note\s+pgsid\.Undefined\[string\]/u)
     expect(source).toContain('type EventState struct {')
     expect(source).toContain('var EventStateInProgress = pgsid.EnumLabel[EventState](2)')
-    expect(source).toContain('type EventId int64')
-    expect(source).toContain('type DefaultEventId EventId')
+    expect(source).toContain('type EventId struct {')
+    expect(source).toContain('type eventId_held = pgsid.Domain[EventId, int64]')
+    expect(source).toContain('func NewEventId(value int64) (EventId, error) {')
+    expect(source).toContain('type defaultEventId_held = pgsid.Domain[DefaultEventId, EventId]')
+    expect(source).toContain('func NewDefaultEventId(value int64) (DefaultEventId, error) {')
+    expect(source).toContain('type EventMetaFields struct {')
     expect(source).toContain('type EventMeta struct {')
     expect(source).toContain('func (value EventMeta) Source() pgsid.Null[string] {')
     expect(source).toContain('func (value EventMeta) Score() pgsid.Null[int32] {')
@@ -154,25 +158,5 @@ describe('renderGoSchemaArtifacts', () => {
     } finally {
       await database.close()
     }
-  })
-
-  it('flattens domains when native domain types are disabled', async () => {
-    const config = parseConfigString(`
-      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
-      sql:
-        codegen:
-          go:
-            domains: false
-            schema:
-              outDir: generated
-    `)
-    const catalog = await snapshotCatalog(pg)
-    const result = renderGoSchemaArtifacts(catalog, config, {}, '/generated', 'db')
-    const source = result.artifacts[0]!.content
-
-    expect(source).not.toContain('type EventId')
-    expect(source).not.toContain('type DefaultEventId')
-    expect(source).toContain('Id        int64')
-    expect(source).toContain('DefaultId int64')
   })
 })

@@ -4,14 +4,23 @@ package public
 
 import pgsid "github.com/racinette/pgsid/go"
 
-type UserId int32
+// UserId is a value of the domain public.user_id. The zero value is none of it.
+type UserId struct {
+	userId_held
+}
 
-func (UserId) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value UserId) int32 {
-		return int32(value)
-	}, func(base int32) UserId {
-		return UserId(base)
-	}, pgsid.DomainParts[UserId]{Name: "user_id"})
+// NewUserId is the value of the domain, which refuses none of the type beneath it.
+func NewUserId(value int32) UserId {
+	return pgsid.DirectDomain[UserId](value)
+}
+
+type userId_held = pgsid.Domain[UserId, int32]
+
+func (UserId) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[UserId, int32]{Schema: "public", Name: "user_id", Message: "user_id", Quoted: "\"user_id\"", Beneath: pgsid.FieldOf[int32]("user_id"), Null: pgsid.DomainAcceptsNull})
+}
+func (value UserId) MarshalText() ([]byte, error) {
+	return pgsid.DomainText(value)
 }
 
 type arrayViewRowType_held = pgsid.Composite[ArrayViewRowType]
@@ -21,9 +30,15 @@ type ArrayViewRowType struct {
 	arrayViewRowType_held
 }
 
-// NewArrayViewRowType is the value of its fields, in the order of the relation's columns.
-func NewArrayViewRowType(matrix pgsid.Null[pgsid.Array1[int32]], flexible pgsid.Null[pgsid.Array1[int32]]) ArrayViewRowType {
-	return pgsid.MustComposite(pgsid.NewComposite[ArrayViewRowType](pgsid.Settings{}, matrix, flexible))
+// ArrayViewRowTypeFields is what NewArrayViewRowType makes a value of. A field that is left out is NULL.
+type ArrayViewRowTypeFields struct {
+	Matrix   pgsid.Null[pgsid.Array1[int32]]
+	Flexible pgsid.Null[pgsid.Array1[int32]]
+}
+
+// NewArrayViewRowType is the value of its fields.
+func NewArrayViewRowType(fields ArrayViewRowTypeFields) ArrayViewRowType {
+	return pgsid.MustComposite(pgsid.NewComposite[ArrayViewRowType](pgsid.Settings{}, fields.Matrix, fields.Flexible))
 }
 
 // ParseArrayViewRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -40,6 +55,11 @@ func (value ArrayViewRowType) Matrix() pgsid.Null[pgsid.Array1[int32]] {
 }
 func (value ArrayViewRowType) Flexible() pgsid.Null[pgsid.Array1[int32]] {
 	return pgsid.CompositeField[pgsid.Array1[int32]](value.arrayViewRowType_held, 1)
+}
+
+// Fields is every field of the value.
+func (value ArrayViewRowType) Fields() ArrayViewRowTypeFields {
+	return ArrayViewRowTypeFields{Matrix: value.Matrix(), Flexible: value.Flexible()}
 }
 func (ArrayViewRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "array_view", pgsid.FieldOf[pgsid.Array1[int32]]("matrix"), pgsid.FieldOf[pgsid.Array1[int32]]("flexible"))
@@ -77,9 +97,20 @@ type ArraysRowType struct {
 	arraysRowType_held
 }
 
-// NewArraysRowType is the value of its fields, in the order of the relation's columns.
-func NewArraysRowType(id pgsid.Null[int32], ordinary pgsid.Null[pgsid.Array1[int32]], matrix pgsid.Null[pgsid.Array1[int32]], cube pgsid.Null[pgsid.Array1[int32]], flexible pgsid.Null[pgsid.Array1[int32]], optionalFlexible pgsid.Null[pgsid.Array1[int32]], owners pgsid.Null[pgsid.Array1[UserId]]) ArraysRowType {
-	return pgsid.MustComposite(pgsid.NewComposite[ArraysRowType](pgsid.Settings{}, id, ordinary, matrix, cube, flexible, optionalFlexible, owners))
+// ArraysRowTypeFields is what NewArraysRowType makes a value of. A field that is left out is NULL.
+type ArraysRowTypeFields struct {
+	Id               pgsid.Null[int32]
+	Ordinary         pgsid.Null[pgsid.Array1[int32]]
+	Matrix           pgsid.Null[pgsid.Array1[int32]]
+	Cube             pgsid.Null[pgsid.Array1[int32]]
+	Flexible         pgsid.Null[pgsid.Array1[int32]]
+	OptionalFlexible pgsid.Null[pgsid.Array1[int32]]
+	Owners           pgsid.Null[pgsid.Array1[UserId]]
+}
+
+// NewArraysRowType is the value of its fields.
+func NewArraysRowType(fields ArraysRowTypeFields) ArraysRowType {
+	return pgsid.MustComposite(pgsid.NewComposite[ArraysRowType](pgsid.Settings{}, fields.Id, fields.Ordinary, fields.Matrix, fields.Cube, fields.Flexible, fields.OptionalFlexible, fields.Owners))
 }
 
 // ParseArraysRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -111,6 +142,11 @@ func (value ArraysRowType) OptionalFlexible() pgsid.Null[pgsid.Array1[int32]] {
 }
 func (value ArraysRowType) Owners() pgsid.Null[pgsid.Array1[UserId]] {
 	return pgsid.CompositeField[pgsid.Array1[UserId]](value.arraysRowType_held, 6)
+}
+
+// Fields is every field of the value.
+func (value ArraysRowType) Fields() ArraysRowTypeFields {
+	return ArraysRowTypeFields{Id: value.Id(), Ordinary: value.Ordinary(), Matrix: value.Matrix(), Cube: value.Cube(), Flexible: value.Flexible(), OptionalFlexible: value.OptionalFlexible(), Owners: value.Owners()}
 }
 func (ArraysRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "arrays", pgsid.FieldOf[int32]("id"), pgsid.FieldOf[pgsid.Array1[int32]]("ordinary"), pgsid.FieldOf[pgsid.Array1[int32]]("matrix"), pgsid.FieldOf[pgsid.Array1[int32]]("cube"), pgsid.FieldOf[pgsid.Array1[int32]]("flexible"), pgsid.FieldOf[pgsid.Array1[int32]]("optional_flexible"), pgsid.FieldOf[pgsid.Array1[UserId]]("owners"))

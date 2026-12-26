@@ -131,6 +131,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -174,7 +175,7 @@ func TestRoundTrip(t *testing.T) {
 			Locals:   some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timestamp]{some(local), {}, some(pgsid.TimestampInfinity)})),
 			Span:     some(stay), Spans: some(pgsid.NewTstzMultirange([]pgsid.TstzRange{stay})),
 			Plan:  some(pgsid.MustNewTsRange(pgsid.Exclusive(local), pgsid.Unbounded[pgsid.Timestamp]())),
-			First: some(seen), Visit: some(public.NewVisit(some(seen), some(planned)))},
+			First: some(public.MustNewModern(seen)), Visit: some(public.NewVisit(public.VisitFields{Seen: some(seen), Planned: some(planned)}))},
 		{N: 102, Opened: pgsid.TimestamptzNegInfinity},
 	}
 	for _, row := range rows {
@@ -247,7 +248,7 @@ func outcome(err error) string {
 	case errors.As(err, &violation):
 		return violation.SQLState() + " " + violation.Constraint()
 	case errors.As(err, &refused):
-		return refused.SQLState() + " "
+		return refused.SQLState() + " " + pgsidtest.Violated(refused)
 	}
 	return "unsent " + err.Error()
 }
@@ -259,17 +260,22 @@ func TestChecks(t *testing.T) {
 	opened := pgsid.MustParseTimestamptz(${goText(opened)})
 	for index, c := range [][2]string{${refusals.map((row) => `{${row.map(goText).join(', ')}}`).join(', ')}} {
 		row := InsertStayParams{N: int32(200 + index), Opened: opened}
+		var refused error
 		switch c[0] {
 		case "closed":
 			row.Closed = some(pgsid.MustParseTimestamptz(c[1]))
 		case "planned":
 			row.Planned = some(pgsid.MustParseTimestamp(c[1]))
 		case "first":
-			row.First = some(pgsid.MustParseTimestamptz(c[1]))
+			first, err := public.NewModern(pgsid.MustParseTimestamptz(c[1]))
+			row.First, refused = some(first), err
 		}
 		_, err := conn.Exec(ctx, "INSERT INTO stays (n, opened, "+c[0]+") VALUES ($1, $2, $3::text::"+map[string]string{"closed": "timestamptz", "planned": "timestamp", "first": "modern"}[c[0]]+")", 300+index, opened, c[1])
-		if got, want := outcome(q.InsertStay(ctx, row)), outcome(err); got != want {
-			t.Errorf("%v: the generated query gives %q, the server %q", c, got, want)
+		if refused == nil {
+			refused = q.InsertStay(ctx, row)
+		}
+		if got, want := outcome(refused), outcome(err); got != want {
+			t.Errorf("%v: the generated code gives %q, the server %q", c, got, want)
 		}
 	}
 }

@@ -51,18 +51,18 @@ func(db *recordingVectorDB)Exec(ctx context.Context,sql string,arguments ...any)
 func sqlState(err error)string{var coded interface{SQLState() string};if errors.As(err,&coded){return coded.SQLState()};return ""}
 func TestRawVectorParameters(t *testing.T){
  db:=&recordingVectorDB{};queries:=New(db)
- params:=InsertVectorsParams{Positions:"1 2",TypeIds:"1 2",DomainPositions:schema.ExportPositions("1 2"),Expected:"1 2"}
+ params:=InsertVectorsParams{Positions:"1 2",TypeIds:"1 2",DomainPositions:schema.NewExportPositions("1 2"),Expected:"1 2"}
  if err:=queries.InsertVectors(context.Background(),params);err!=nil{t.Fatal(err)}
  if db.calls!=1||len(db.arguments)!=4||db.arguments[0]!=params.Positions||db.arguments[1]!=params.TypeIds||db.arguments[2]!=params.DomainPositions||db.arguments[3]!=params.Expected{t.Fatal("raw vector parameters changed",db.arguments)}
  db.failure=errors.New("database vector input rejection")
  if err:=queries.InsertVectors(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database rejection lost",err)}
 }
 func TestVectorTextReadBeforeSending(t *testing.T){
- valid:=InsertVectorsParams{Positions:"1 2",TypeIds:"1 2",DomainPositions:schema.ExportPositions("1 2"),Expected:"1 2"}
+ valid:=InsertVectorsParams{Positions:"1 2",TypeIds:"1 2",DomainPositions:schema.NewExportPositions("1 2"),Expected:"1 2"}
  for _,c:=range []struct{name,state string;params InsertVectorsParams}{
   {"positions","22P02",InsertVectorsParams{Positions:"bad-vector-text",TypeIds:valid.TypeIds,DomainPositions:valid.DomainPositions,Expected:valid.Expected}},
   {"type_ids","22P02",InsertVectorsParams{Positions:valid.Positions,TypeIds:"not-an-oid",DomainPositions:valid.DomainPositions,Expected:valid.Expected}},
-  {"domain_positions","22P02",InsertVectorsParams{Positions:valid.Positions,TypeIds:valid.TypeIds,DomainPositions:schema.ExportPositions("bad-domain-vector"),Expected:valid.Expected}},
+  {"domain_positions","22P02",InsertVectorsParams{Positions:valid.Positions,TypeIds:valid.TypeIds,DomainPositions:schema.NewExportPositions("bad-domain-vector"),Expected:valid.Expected}},
   {"expected","23514",InsertVectorsParams{Positions:valid.Positions,TypeIds:valid.TypeIds,DomainPositions:valid.DomainPositions,Expected:"different"}},
  }{
   db:=&recordingVectorDB{};queries:=New(db)

@@ -59,8 +59,8 @@ export interface GoTypeContext {
   // Names catalog types as identifiers of the package being written, while value types still
   // come from the pgsid package.
   localNames?: boolean
-  // Where no schema package declares the catalog's types: the domains, each written as its base
-  // type.
+  // The domains where a domain is written as the type beneath every domain it is over: where no
+  // schema package declares the catalog's types, and for that type itself.
   baseDomains?: readonly DomainInfo[]
   // Where no schema package declares the catalog's types: its enums, composites, relations' row types and
   // range types, which the project's package declares.
@@ -123,7 +123,7 @@ export const goSchemaCompositeNames = (
         ...goCompositeNames(composites.filter(within), [
           ...[
             ...catalog.enums,
-            ...(config.sql.codegen?.go?.domains ? catalog.domains : []),
+            ...catalog.domains,
             ...catalog.tables,
             ...catalog.views,
             ...catalog.materializedViews,
@@ -165,8 +165,10 @@ export interface ResolvedGoType {
   // type of its elements.
   arrayDimensions?: readonly number[]
   arrayElementType?: GoExpression
-  // Whether it is the type of an enum, or of a domain over one.
+  // Whether it is the type of an enum.
   enumeration?: boolean
+  // The domain whose type it is, and the type that one is over.
+  domain?: { of: DomainInfo; base: ResolvedGoType }
 }
 
 const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImport[] }>> = {
@@ -392,11 +394,7 @@ export function resolveGoPgType(
   }
   const named = (item: { schema: string; name: string }) =>
     item.schema === schema && item.name === unqualified
-  const domain = catalog
-    ? findDomain(named, catalog.domains, typeOid)
-    : context?.baseDomains
-      ? findDomain(named, context.baseDomains, typeOid)
-      : undefined
+  const domain = findDomain(named, context?.baseDomains ?? catalog?.domains ?? [], typeOid)
   const valueType =
     catalog || !context?.valueTypes
       ? undefined
@@ -417,17 +415,15 @@ export function resolveGoPgType(
         : item.multirangeSchema === schema && item.multirangeName === unqualified,
     )
   let resolved: ResolvedGoType
-  if (domain && !catalog) {
-    resolved = resolveGoPgType(domain.baseTypeName, config, undefined, domain.baseTypeOid, context)
-  } else if (domain) {
-    const base = resolveGoDomainBase(domain, catalog!, config, context)
-    resolved = config.sql.codegen?.go?.domains
-      ? {
+  if (domain) {
+    const base = resolveGoDomainBase(domain, catalog, config, context)
+    resolved = context?.baseDomains
+      ? base
+      : {
           ...namedType(domain.name, domain.schema, context),
           ...(base.arrayDimensions ? { arrayDimensions: base.arrayDimensions } : {}),
-          ...(base.enumeration ? { enumeration: true } : {}),
+          domain: { of: domain, base },
         }
-      : base
   } else if (valueType) {
     if (!context?.nullsImportPath)
       throw new GoValuePackageError(`Go ${valueType.name} values require an import path context`)
@@ -527,8 +523,7 @@ export const goRangeNames = (
   const schemaOf = (type: string): string | null => {
     const { schema, unqualified } = goMappingOf(type, config)
     const domain = domainOf(type, config, catalog)
-    if (domain && (!config.sql.codegen?.go?.domains || goDomainIsMapped(domain, config, catalog)))
-      return schemaOf(domain.baseTypeName)
+    if (domain && goDomainIsMapped(domain, config, catalog)) return schemaOf(domain.baseTypeName)
     if (
       domain ||
       catalog.enums.some((item) => item.schema === schema && item.name === unqualified) ||
@@ -674,47 +669,18 @@ export const goCollation = (collation: ColumnCollation): GoExpression => {
   ])
 }
 
-export function resolveGoDomainBase(
+/** The type a domain is over, which is another domain's where that is one. */
+export const resolveGoDomainBase = (
   domain: DomainInfo,
-  catalog: CatalogSnapshot,
+  catalog: CatalogSnapshot | undefined,
   config: Config,
   context?: GoTypeContext,
-): ResolvedGoType {
-  const nested = catalog.domains.find((item) => item.oid === domain.baseTypeOid)
-  if (nested) {
-    const base = resolveGoDomainBase(nested, catalog, config, context)
-    return config.sql.codegen?.go?.domains
-      ? {
-          ...namedType(nested.name, nested.schema, context),
-          ...(base.arrayDimensions ? { arrayDimensions: base.arrayDimensions } : {}),
-          ...(base.enumeration ? { enumeration: true } : {}),
-        }
-      : base
-  }
-  return resolveGoPgType(domain.baseTypeName, config, catalog, domain.baseTypeOid, context)
-}
+): ResolvedGoType =>
+  resolveGoPgType(domain.baseTypeName, config, catalog, domain.baseTypeOid, context)
 
-// Whether a domain's values are, under every domain it is declared over, a pgsid value type.
-export function ownsGoValue(
-  domain: DomainInfo,
-  catalog: CatalogSnapshot,
-  config: Config,
-  context?: GoTypeContext,
-): boolean {
-  let base = domain
-  for (
-    let nested = catalog.domains.find((item) => item.oid === base.baseTypeOid);
-    nested;
-    nested = catalog.domains.find((item) => item.oid === base.baseTypeOid)
-  )
-    base = nested
-  // A range type a project declares is an alias of the runtime's.
-  const { schema, unqualified, mapping } = goMappingOf(base.baseTypeName, config)
-  if (!mapping && rangeSubtype(schema, unqualified, catalog)) return true
-  let type = resolveGoPgType(base.baseTypeName, config, catalog, base.baseTypeOid, context).type
-  while (type.kind === 'index') type = type.left
-  return type.kind === 'selector' && type.left.kind === 'ident' && type.left.name === 'pgsid'
-}
+/** The type beneath every domain a type is of. */
+export const goBeneathDomains = (type: ResolvedGoType): ResolvedGoType =>
+  type.domain ? goBeneathDomains(type.domain.base) : type
 
 export function resolveGoValueType(
   value: ValueLineage | undefined,

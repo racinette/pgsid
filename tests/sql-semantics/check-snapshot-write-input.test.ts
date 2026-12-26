@@ -75,7 +75,7 @@ type recordingSnapshotDB struct {pgsid.DBTX;arguments []any;calls int;failure er
 func (db *recordingSnapshotDB) Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawParametersReachDatabase(t *testing.T){
  db:=&recordingSnapshotDB{};queries:=New(db)
- position:=values.MustParse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}("1:9:3,5");domainPosition:=schema.NestedSnapshotEdge(position);wire,err:=hex.DecodeString("000000020000000000000001000000000000000900000000000000030000000000000005");if err!=nil{t.Fatal(err)}
+ position:=values.MustParse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}("1:9:3,5");domainPosition:=schema.NewNestedSnapshotEdge(position);wire,err:=hex.DecodeString("000000020000000000000001000000000000000900000000000000030000000000000005");if err!=nil{t.Fatal(err)}
  given:=func() InsertSnapshotParams { return InsertSnapshotParams{Position:position,DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)} }
  if err:=queries.InsertSnapshot(context.Background(),given());err!=nil{t.Fatal(err)}
  if db.calls!=1 || len(db.arguments)!=3 || !same(db.arguments[0], given().Position) || !same(db.arguments[1], given().DomainPosition) || !same(db.arguments[2], given().Expected){t.Fatal("raw snapshot parameters changed")}
@@ -100,7 +100,7 @@ func TestRawTextEncodingDefersToDatabase(t *testing.T){
 }
 func TestPublicSnapshotInputs(t *testing.T){
  wire,err:=hex.DecodeString("000000020000000000000001000000000000000900000000000000030000000000000005");if err!=nil{t.Fatal(err)}
- position:=values.MustParse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}("1:9:3,5");domainPosition:=schema.NestedSnapshotEdge(values.MustParse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}("1:9:3,3,5"))
+ position:=values.MustParse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}("1:9:3,5");domainPosition:=schema.NewNestedSnapshotEdge(values.MustParse${type === 'pg_snapshot' ? 'PgSnapshot' : 'TxidSnapshot'}("1:9:3,3,5"))
  input:=pgsidcheck.PublicSnapshotWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err!=nil{t.Fatal(err)}
  wrong:=[]byte{0};input.Expected=values.KnownCheckValue(wrong)

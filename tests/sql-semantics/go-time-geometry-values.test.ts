@@ -103,7 +103,7 @@ func TestRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	conn := connect(t, ctx)
 	queries := New(conn)
-	zone := public.Zoned(zoned(t, 45296000000, 19800))
+	zone := public.NewZoned(zoned(t, 45296000000, 19800))
 	params := InsertShapeParams{
 		Id:          1,
 		Clock:       pgsid.NullFromPtr(pointer(clock(t, 45296789000))),
@@ -131,7 +131,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The server keeps a box's upper right corner first.
-	if !row.Area.V.IsIdentical(pgsid.NewBox(pgsid.NewPoint(2, 2), pgsid.Point{})) || row.Clock.V.Microseconds() != 45296789000 || row.Zone.V.OffsetSeconds() != 19800 {
+	if !row.Area.V.IsIdentical(pgsid.NewBox(pgsid.NewPoint(2, 2), pgsid.Point{})) || row.Clock.V.Microseconds() != 45296789000 || row.Zone.V.Base().OffsetSeconds() != 19800 {
 		t.Fatalf("read %+v", row)
 	}
 	again := InsertShapeParams{Id: 2, Clock: row.Clock, Zone: row.Zone, Spot: row.Spot, Ray: row.Ray, Segment: row.Segment, Area: row.Area, Route: row.Route, Outline: row.Outline, Ring: row.Ring, Words: row.Words, Transaction: row.Transaction, Spots: row.Spots}

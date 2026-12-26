@@ -208,7 +208,7 @@ import (
 
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-parameter-input-readings/generated/go/queries/pgsid/pgx"
-	public "example.com/pgsid-parameter-input-readings/generated/go/schema/public"
+	pgsiddb "example.com/pgsid-parameter-input-readings/generated/go/queries/pgsid/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -242,10 +242,11 @@ func describe(err error) string {
 	return "unsent " + text[max(0, strings.LastIndex(text, "pgsid: ")):]
 }
 
-func tag(value string) *public.Tag { item := public.Tag(value); return &item }
+func tag(value string) *string { item := string(value); return &item }
 func pointer[T any](value T) *T { return &value }
 
 var _ = time.Time{}
+var _ pgsiddb.Mood
 
 func TestParameterInputReading(t *testing.T) {
 	ctx := context.Background()
@@ -309,9 +310,9 @@ const goDeclaredCases = [
   goCase('an integer', 'i4', 'pointer(int32(-5))', false),
   goCase('an identifier', 'o', 'pointer(pgsid.NewOID(4000000000))', false),
   goCase('a float4', 'f4', 'pointer(float32(0.1))', false),
-  goCase('no label', 'm', 'pointer(public.Mood{})', false, 'tag(long)', tagShort),
-  goCase('no label, passing second', 'm', 'pointer(public.Mood{})', true, 'tag("ok")'),
-  goCase('a captured label', 'm', 'pointer(public.MoodSad)', false),
+  goCase('no label', 'm', 'pointer(pgsiddb.Mood{})', false, 'tag(long)', tagShort),
+  goCase('no label, passing second', 'm', 'pointer(pgsiddb.Mood{})', true, 'tag("ok")'),
+  goCase('a captured label', 'm', 'pointer(pgsiddb.MoodSad)', false),
   goCase('a time', 'ts', 'pointer(pgsid.MustNewTimestamp(1970, 1, 1, 0, 0, 0, 0))', false),
   goCase('no time', 'ts', '(*pgsid.Timestamp)(nil)', false),
   goCase('an LSN', 'l', 'pointer(pgsid.LSNFromUint64(22))', false),
@@ -369,8 +370,8 @@ sql:
           queries:
             types: generated/types
             runtime: generated/runtime
+    # Without a schema a domain's value is its base type's, which the query checks.
     go:
-      schema: { outDir: generated/go/schema }
       queries:
         out:
           queries: generated/go/queries

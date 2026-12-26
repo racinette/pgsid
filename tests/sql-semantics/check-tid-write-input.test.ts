@@ -90,7 +90,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingHeapPointerDB{}
  queries:=New(db)
  position:=values.NewTID(4294967295,65535)
- var domainPosition schema.NestedEdge=values.NewTID(4294967295,65535)
+ var domainPosition=schema.NewNestedEdge(values.NewTID(4294967295,65535))
  wire:=[]byte{255,255,255,255,255,255}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -110,7 +110,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{255,255,255,255,255,255}
  library:=values.Settings{IdentifierInput:values.Null[values.IdentifierInput]{V:values.IdentifierInput{LongBits:64},Valid:true}}
  position:=values.NewTID(4294967295,65535)
- domainPosition:=schema.NestedEdge(values.MustParseTID(library,"( 4294967295, 65535)"))
+ domainPosition:=schema.NewNestedEdge(values.MustParseTID(library,"( 4294967295, 65535)"))
  input:=pgsidcheck.PublicHeapPointerWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicHeapPointerWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}

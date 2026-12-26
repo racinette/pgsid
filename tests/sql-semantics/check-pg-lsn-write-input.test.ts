@@ -90,7 +90,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingWalLocationDB{}
  queries:=New(db)
  position:=values.MustParseLSN("FFFFFFFF/FFFFFFFF")
- var domainPosition schema.NestedEdge=values.LSNFromUint64(1<<64-1)
+ var domainPosition=schema.NewNestedEdge(values.LSNFromUint64(1<<64-1))
  wire:=[]byte{255,255,255,255,255,255,255,255}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -101,7 +101,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{255,255,255,255,255,255,255,255}
  position:=values.MustParseLSN("FFFFFFFF/FFFFFFFF")
- domainPosition:=schema.NestedEdge(values.MustParseLSN("ffffffff/ffffffff"))
+ domainPosition:=schema.NewNestedEdge(values.MustParseLSN("ffffffff/ffffffff"))
  input:=pgsidcheck.PublicWalLocationWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicWalLocationWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}

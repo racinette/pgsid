@@ -90,7 +90,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingByteDB{}
  queries:=New(db)
  position:=pgsid.NewChar('A')
- var domainPosition schema.NestedEdge=position
+ domainPosition:=schema.NewNestedEdge(position)
  wire:=[]byte{65}
  params:=InsertPositionParams{Position:pgsid.NullFromPtr(&position),DomainPosition:pgsid.NullFromPtr(&domainPosition),Expected:pgsid.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -102,7 +102,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{255}
  position:=pgsid.NewChar(255)
  utf8:=pgsid.Settings{ServerEncoding:pgsid.Null[pgsid.ServerEncoding]{V:pgsid.ServerEncodingUTF8,Valid:true}}
- var domainPosition schema.NestedEdge=pgsid.MustParseChar(utf8,"\\\\377")
+ domainPosition:=schema.NewNestedEdge(pgsid.MustParseChar(utf8,"\\\\377"))
  input:=pgsidcheck.PublicSingleByteWritesCheckInput{Position:pgsid.KnownCheckValue(position),DomainPosition:pgsid.KnownCheckValue(domainPosition),Expected:pgsid.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicSingleByteWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}

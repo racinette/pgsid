@@ -11,6 +11,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { arrayOf } from '../support/typescript-arrays.js'
+import { goSettings } from '../support/expression-settings.js'
 import { goElements } from '../support/go-arrays.js'
 
 // A domain violation names the domain as format_type_be prints it: unqualified where the session's
@@ -45,7 +46,10 @@ const statements: Record<string, string> = {
 }
 
 // Each schema's package validates its own domains.
-const goValidators = (schema: 'public' | 'app'): string => `package ${schema}
+const goValidators = (
+  schema: 'public' | 'app',
+  quoteAllIdentifiers: boolean,
+): string => `package ${schema}
 
 import (
 	"encoding/json"
@@ -53,29 +57,36 @@ import (
 	"os"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
 ${goElements}
+${goSettings('madeSettings', { serverEncoding: 'UTF8', quoteAllIdentifiers })}
 // NULL as the input field given takes it.
 func null[T any](pgsid.CheckValue[T]) pgsid.CheckValue[T] { return pgsid.NullCheckValue[T]() }
 
 func TestMessages(t *testing.T) {
 	failures := map[string]interface{ Error() string }{}
+	made := map[string]error{}
+	// The checks of values a server sent, which reading does not evaluate.
 	${
     schema === 'public'
-      ? `long := Code("long")
-	none := Int4(0)
+      ? `long := pgsidtest.SentText[Code]("long")
 	failures["publicCode"] = ValidatePublicCodeDomainChecks(PublicCodeCheckInput{Value: pgsid.KnownCheckValue(long)})
-	failures["int4"] = ValidatePublicInt4DomainChecks(PublicInt4CheckInput{Value: pgsid.KnownCheckValue(none)})
-	// The domain columns the server checks first are NULL, leaving the array's reading to decide.
-	items := PublicItemsCheckInput{Codes: pgsid.KnownCheckValue(elements([]Code{"long"}))}
+	failures["int4"] = ValidatePublicInt4DomainChecks(PublicInt4CheckInput{Value: pgsid.KnownCheckValue(pgsidtest.SentInteger[Int4](0))})
+	_, made["publicCode"] = NewCode(madeSettings(), "long")
+	_, made["int4"] = NewInt4(0)
+	// A value is refused as it is made, before an array holds it: one within an array is not checked again.
+	items := PublicItemsCheckInput{Codes: pgsid.KnownCheckValue(elements([]Code{long}))}
 	items.A, items.C, items.D = null(items.A), null(items.C), null(items.D)
-	failures["element"] = ValidatePublicItemsChecks(items)`
-      : `long := Code("long")
-	zero := Level(0)
-	failures["appCode"] = ValidateAppCodeDomainChecks(AppCodeCheckInput{Value: pgsid.KnownCheckValue(long)})
-	failures["level"] = ValidateAppLevelDomainChecks(AppLevelCheckInput{Value: pgsid.KnownCheckValue(zero)})`
+	if failure := ValidatePublicItemsChecks(items); failure != nil {
+		t.Fatal(failure)
+	}`
+      : `failures["appCode"] = ValidateAppCodeDomainChecks(AppCodeCheckInput{Value: pgsid.KnownCheckValue(pgsidtest.SentText[Code]("long"))})
+	failures["level"] = ValidateAppLevelDomainChecks(AppLevelCheckInput{Value: pgsid.KnownCheckValue(pgsidtest.SentInteger[Level](0))})
+	_, made["appCode"] = NewCode(madeSettings(), "long")
+	_, made["level"] = NewLevel(0)`
   }
 	messages := map[string]string{}
 	for name, failure := range failures {
@@ -83,11 +94,13 @@ func TestMessages(t *testing.T) {
 			t.Fatalf("%s passed", name)
 		}
 		messages[name] = failure.Error()
-		// An element's domain fails the table's check that reads the array, with the server's error.
+	}
+	for name, err := range made {
 		var refused *pgsid.SQLError
-		if errors.As(failure.(error), &refused) {
-			messages[name] = refused.Message()
+		if !errors.As(err, &refused) || refused.SQLState() != "23514" {
+			t.Fatalf("%s made: %v", name, err)
 		}
+		messages["made "+name] = refused.Message()
 	}
 	document, err := json.Marshal(messages)
 	if err != nil {
@@ -104,10 +117,9 @@ const goQueries = `package items
 import (
 	pgsid "github.com/racinette/pgsid/go"
 	"context"
-	"encoding/json"
-	"os"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsidpgx "example.com/pgsid-check-domain-names/generated/go/queries/pgsid/pgx"
 	app "example.com/pgsid-check-domain-names/generated/go/schema/app"
 	public "example.com/pgsid-check-domain-names/generated/go/schema/public"
@@ -127,28 +139,15 @@ func (db *recordingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag,
 func TestPrevalidation(t *testing.T) {
 	db := &recordingDB{}
 	queries := New(db)
-	zero := app.Level(0)
-	none := public.Int4(0)
-	messages := map[string]string{}
-	for name, params := range map[string]InsertItemParams{
-		"level":      {C: pgsid.NullFromPtr(&zero)},
-		"int4":       {D: pgsid.NullFromPtr(&none)},
-	} {
-		err := queries.InsertItem(context.Background(), params)
-		if err == nil {
-			t.Fatalf("%s passed", name)
+	level, int4 := pgsidtest.SentInteger[app.Level](0), pgsidtest.SentInteger[public.Int4](0)
+	for _, params := range []InsertItemParams{{C: pgsid.NullFromPtr(&level)}, {D: pgsid.NullFromPtr(&int4)}} {
+		if err := queries.InsertItem(context.Background(), params); err != nil {
+			t.Fatal(err)
 		}
-		messages[name] = err.Error()
 	}
-	if db.calls != 0 {
-		t.Fatalf("a rejected write was sent: %d", db.calls)
-	}
-	document, err := json.Marshal(messages)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(os.Getenv("PGSID_PREVALIDATION"), document, 0o600); err != nil {
-		t.Fatal(err)
+	// A value past its constructor is the server's to refuse.
+	if db.calls != 2 {
+		t.Fatalf("writes sent: %d", db.calls)
 	}
 }
 `
@@ -322,7 +321,7 @@ sql:
     for (const schema of ['public', 'app'] as const)
       await writeFile(
         join(project, `generated/go/schema/${schema}/messages_test.go`),
-        goValidators(schema),
+        goValidators(schema, false),
       )
     await writeFile(join(project, 'generated/go/queries/items/prevalidation_test.go'), goQueries)
     const env = {
@@ -330,7 +329,6 @@ sql:
       GOTOOLCHAIN: 'local',
       PGSID_MESSAGES_PUBLIC: join(project, 'public.json'),
       PGSID_MESSAGES_APP: join(project, 'app.json'),
-      PGSID_PREVALIDATION: join(project, 'prevalidation.json'),
     }
     await promisify(execFile)(
       process.env.PGSID_GO_BINARY ?? 'go',
@@ -349,10 +347,15 @@ sql:
     expect({
       ...JSON.parse(await readFile(env.PGSID_MESSAGES_PUBLIC, 'utf8')),
       ...JSON.parse(await readFile(env.PGSID_MESSAGES_APP, 'utf8')),
-    }).toEqual(server)
-    expect(JSON.parse(await readFile(env.PGSID_PREVALIDATION, 'utf8'))).toEqual({
+    }).toEqual({
+      publicCode: server['publicCode'],
+      appCode: server['appCode'],
       level: server['level'],
       int4: server['int4'],
+      'made publicCode': server['element'],
+      'made appCode': server['appCode'],
+      'made level': server['level'],
+      'made int4': server['int4'],
     })
   },
   300_000,
@@ -526,7 +529,7 @@ sql:
     for (const schemaName of ['public', 'app'] as const)
       await writeFile(
         join(project, `generated/go/schema/${schemaName}/messages_test.go`),
-        goValidators(schemaName),
+        goValidators(schemaName, true),
       )
     await writeFile(join(project, 'generated/go/queries/items/prevalidation_test.go'), goQueries)
     const env = {
@@ -534,7 +537,6 @@ sql:
       GOTOOLCHAIN: 'local',
       PGSID_MESSAGES_PUBLIC: join(project, 'public.json'),
       PGSID_MESSAGES_APP: join(project, 'app.json'),
-      PGSID_PREVALIDATION: join(project, 'prevalidation.json'),
     }
     await promisify(execFile)(
       process.env.PGSID_GO_BINARY ?? 'go',
@@ -558,11 +560,11 @@ sql:
       appCode: server['appCode'],
       level: server['level'],
       int4: server['int4'],
-      element: server['element'],
-    })
-    expect(JSON.parse(await readFile(env.PGSID_PREVALIDATION, 'utf8'))).toEqual({
-      level: server['level'],
-      int4: server['int4'],
+      'made publicCode': server['element'],
+      'made appCode': server['appCode'],
+      // A constructor of a domain whose checks read no setting takes none, and writes the names unquoted.
+      'made level': server['level']!.replace('"app"."level"', 'app.level'),
+      'made int4': server['int4']!.replace('"public"."int4"', 'public.int4'),
     })
 
     const rustDir = join(project, 'rust')

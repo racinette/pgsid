@@ -134,6 +134,7 @@ import (
 	"testing"
 	"time"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-query-column-inputs/generated/go/queries/pgsid/pgx"
 	schema "example.com/pgsid-query-column-inputs/generated/go/schema/public"
@@ -170,7 +171,7 @@ func describe(err error) string {
 	case errors.As(err, &violation):
 		return violation.SQLState() + " " + violation.Error() + " [" + violation.Constraint() + "]"
 	case errors.As(err, &refused):
-		return refused.SQLState() + " " + refused.Message() + " []"
+		return refused.SQLState() + " " + refused.Message() + " [" + pgsidtest.Violated(refused) + "]"
 	}
 	return "unsent " + err.Error()
 }
@@ -328,8 +329,7 @@ func TestColumnInputs(t *testing.T) {
 	daOutOfRange := []pgsid.Date{*dateOutOfRange}
 	jaOk := []pgsid.JSON[any]{*jsonOk}
 	jaBad := []pgsid.JSON[any]{*jsonBad}
-	paDomOk := []schema.Pos{1, 2}
-	paDomBad := []schema.Pos{1, -3}
+	paDomOk := []schema.Pos{schema.MustNewPos(1), schema.MustNewPos(2)}
 
 	for _, c := range []struct {
 		name      string
@@ -463,12 +463,24 @@ func TestColumnInputs(t *testing.T) {
 			func(q *Queries) error { return q.InsertJa(ctx, InsertJaParams{Ja: array(jaBad)}) }},
 		{"domain array valid", "INSERT INTO shapes (pa_dom) VALUES ($1)", paDomOk,
 			func(q *Queries) error { return q.InsertPaDom(ctx, InsertPaDomParams{PaDom: array(paDomOk)}) }},
-		{"domain array violating element", "INSERT INTO shapes (pa_dom) VALUES ($1)", paDomBad,
-			func(q *Queries) error { return q.InsertPaDom(ctx, InsertPaDomParams{PaDom: array(paDomBad)}) }},
+		{"domain array violating element", "INSERT INTO shapes (pa_dom) VALUES ($1)", []int32{1, -3},
+			func(*Queries) error { _, err := schema.NewPos(-3); return err }},
 		{"a domain point left", "INSERT INTO shapes (sp) VALUES ($1)", given(point(-1, 0)),
-			func(q *Queries) error { return q.InsertSp(ctx, InsertSpParams{Sp: pgsid.NullFromPtr(given(point(-1, 0)))}) }},
+			func(q *Queries) error {
+				spot, err := schema.NewSpot(point(-1, 0))
+				if err != nil {
+					return err
+				}
+				return q.InsertSp(ctx, InsertSpParams{Sp: pgsid.NullFromPtr(&spot)})
+			}},
 		{"a domain point right", "INSERT INTO shapes (sp) VALUES ($1)", given(point(1, 0)),
-			func(q *Queries) error { return q.InsertSp(ctx, InsertSpParams{Sp: pgsid.NullFromPtr(given(point(1, 0)))}) }},
+			func(q *Queries) error {
+				spot, err := schema.NewSpot(point(1, 0))
+				if err != nil {
+					return err
+				}
+				return q.InsertSp(ctx, InsertSpParams{Sp: pgsid.NullFromPtr(&spot)})
+			}},
 	} {
 		_, err := conn.Exec(ctx, c.sql, c.arg)
 		server := describe(err)

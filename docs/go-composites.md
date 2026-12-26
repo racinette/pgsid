@@ -4,8 +4,8 @@ A value of a composite type is a struct whose fields are unexported. Its type's
 constructor makes it, an accessor for each field gives the value in the null
 wrapper, and nothing changes it: a byte slice an accessor gives is a copy. Two
 composite types of the same fields are two types, and a struct literal of one
-that names a field does not compile. A domain over a composite type, where domains
-have types of their own, converts to the composite, which gives its fields.
+that names a field does not compile. A value of a domain over a composite type
+gives the composite, which gives its fields.
 
 Every table, view and materialized view has a row type too, which is a composite
 type like any other, in the package of its schema. It is named after the
@@ -17,24 +17,33 @@ of it may be NULL.
 
 ## Making a composite
 
-The constructor takes the fields in the order the type has them, all of them and
-each in the null wrapper. It brings each to the form the server stores: text
-wider than its field's limit and a number past its precision are refused, a
-fraction is rounded to the field's scale, text of a fixed width is padded, and
-so are the elements of an array. A NULL for a field of a domain is checked
-against the domain's constraints. The refusal is returned as an error with the
-SQLSTATE and message the server gives, and the fields are read in order. A form
-of the constructor panics with the error instead.
+The constructor takes the fields by name, in a struct of its own that is named
+after the type with `Fields` behind. Each is in the null wrapper, and one that is
+left out is NULL, since Go gives it the wrapper's zero value: a column added to a
+relation later is NULL in what older code makes, and nothing says so. A type
+without fields has a constructor without them.
 
-A domain with a Go type of its own is not checked again on a value of it, which
-can hold what the domain's constraints refuse; a CHECK finds it, and the server.
-A field of a domain whose values are of its base type is checked against every
-constraint of the domain, since such a value tells nothing of it.
+The constructor brings each field to the form the server stores: text wider than
+its field's limit and a number past its precision are refused, a fraction is
+rounded to the field's scale, text of a fixed width is padded, and so are the
+elements of an array. A NULL for a field of a domain is checked against the
+domain's constraints. The refusal is returned as an error with the SQLSTATE and
+message the server gives, and the fields are read in the order the type has them.
+A form of the constructor panics with the error instead.
+
+A value of a domain is one its constructor or the server made, and is not checked
+again. Without a schema output a domain has no type of its own, and a field of
+one is checked against every constraint of the domain, since a value of the base
+type tells nothing of it.
 
 Where no field can be refused, the constructor returns the value alone. That is
-so of fields without a modifier, a constrained domain, an enum or text, whatever
-arrays and ranges they hold, since those were checked when they were made. An
-enum is among those for its zero value alone, which is none of its labels.
+so of fields without a modifier, a domain, an enum or text, whatever arrays and
+ranges they hold, since those were checked when they were made. A domain that
+takes NULL and an enum are among those for their zero values, which are none of
+theirs.
+
+A method gives the fields back in the same struct, each as the value holds it.
+Changing one and making the value anew is how a composite is changed.
 
 A second function reads PostgreSQL's text of a composite, each field by its own
 type's reader. A wrong number of fields and an unclosed quote are refused as the
@@ -60,12 +69,13 @@ holds no text and so needs no encoding.
 A field may have any name a column may, and its accessor has the name in Go's
 spelling, whatever else the value has. What is done with a composite is done by
 functions beside its type, whose names begin or end with the type's, so that no
-field can take the place of one. The value has the text and JSON methods of the
+field can take the place of one. The method that gives all the fields ends in an
+underscore where a field has its name. The value has the text and JSON methods of the
 standard library as well, and a field of either name hides it: such a composite
 is not printed or written to JSON as its text, for which its function remains.
 
-A function or a row type whose name another type of the package has, or another
-function made before it, ends in an underscore. Two fields that become one name
+A function, a row type or the struct of a constructor's fields whose name another
+type of the package has, or another function made before it, ends in an underscore. Two fields that become one name
 in Go are refused when the code is generated.
 
 ## Reading and sending

@@ -68,9 +68,11 @@ const goTest = `package public
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -112,7 +114,11 @@ func bytes(value string) pgsid.CheckValue[[]byte] { return pgsid.KnownCheckValue
 
 func TestMapped(t *testing.T) {
 	id := pgsid.KnownCheckValue(int32(1))
-	price := Pos("-1")
+	price := pgsidtest.SentText[Pos]("-1")
+	refusedBy := func(value string) string {
+		_, err := NewPos(pgsid.Settings{}, value)
+		return fmt.Sprint(err)
+	}
 	day := "2001-01-01"
 	tx, item := int64(1), int64(1)
 	results := map[string]string{
@@ -135,6 +141,7 @@ func TestMapped(t *testing.T) {
 	if failure := ValidatePublicMappedChecks(PublicMappedCheckInput{Id: id, Price: pgsid.KnownCheckValue(price)}); failure != nil {
 		results["price"] = failure.Error()
 	}
+	results["new price"], results["new price abc"], results["new price 1"] = refusedBy("-1"), refusedBy("abc"), refusedBy("1")
 	document, err := json.Marshal(results)
 	if err != nil {
 		t.Fatal(err)
@@ -206,6 +213,10 @@ ${Object.entries(columns)
     'spot (0,0)': 'false',
     'spot (0': '22P02 invalid input syntax for type point: "(0"',
     price: 'value for domain pos violates check constraint "pos_check"',
+    // The domain's constructor reads the text it is given too.
+    'new price': 'value for domain pos violates check constraint "pos_check" (SQLSTATE 23514)',
+    'new price abc': 'invalid input syntax for type numeric: "abc" (SQLSTATE 22P02)',
+    'new price 1': '<nil>',
     // Any other type, the date and time types' text, which their input reads under the session's
     // settings, and a container's mapped parts are not read.
     raw: 'unsupported',

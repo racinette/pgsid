@@ -1,14 +1,15 @@
 import { go, type GoDeclaration, type GoExpression, type GoField } from './ast.js'
-import { byQualifiedName, goName, isGoKeyword } from './names.js'
+import { byQualifiedName, goName } from './names.js'
 import type { TypeOperators } from '../shared/type-operators.js'
 
 /** The names a composite type's declarations have in its package. */
 export interface GoCompositeNames {
   readonly type: string
-  /** The name of one of the type's functions, which begins or ends with the type's. */
+  /** The name of one of the type's functions, or of the type of its fields, which begins or ends with the type's. */
   readonly of: (operation: GoCompositeOperation) => string
 }
 const operations = {
+  fields: (type: string) => `${type}Fields`,
   new: (type: string) => `New${type}`,
   mustNew: (type: string) => `MustNew${type}`,
   parse: (type: string) => `Parse${type}`,
@@ -81,29 +82,8 @@ const id = go.ident
 const error: GoField = { type: id('error') }
 
 /**
- * The constructor's parameters, after the settings where it takes them: each field's name in lower case at
- * its beginning. One that is a word of the language or a name the constructor uses ends in an underscore.
- */
-const constructorParameters = (
-  fields: readonly GoCompositeField[],
-  runtime: (name: string) => GoExpression,
-): readonly GoField[] =>
-  fields.map(({ name, type }) => {
-    const accessor = goName(name)
-    const parameter = `${accessor[0]!.toLowerCase()}${accessor.slice(1)}`
-    return {
-      names: [
-        isGoKeyword(parameter) || ['pgsid', 'settings'].includes(parameter)
-          ? `${parameter}_`
-          : parameter,
-      ],
-      type: go.index(runtime('Null'), type),
-    }
-  })
-
-/**
- * What a composite type is in Go: a struct that holds the runtime's part of it, its constructor and reader,
- * an accessor of each field, the method that tells the runtime its fields, and the functions of its values.
+ * What a composite type is in Go: a struct that holds the runtime's part of it, the struct of its fields, its
+ * constructor and reader, an accessor of each field, the method that tells the runtime its fields, and the functions of its values.
  */
 export function goCompositeDeclarations(
   type: GoCompositeType,
@@ -170,13 +150,18 @@ export function goCompositeDeclarations(
       `${name} ${comment}`,
     )
   }
-  const values = constructorParameters(fields, runtime)
-  const makes = [...(type.settings ? [settings] : []), ...values]
+  // A type of no fields has no struct of them, and its constructor takes none.
+  const given = fields.length ? id(names.of('fields')) : null
+  const makes = [
+    ...(type.settings ? [settings] : []),
+    ...(given ? [{ names: ['fields'], type: given }] : []),
+  ]
   const made = go.call(go.index(runtime('NewComposite'), own), [
     under(type.settings),
-    ...called(values),
+    ...fields.map(({ name }) => go.selector(id('fields'), goName(name))),
   ])
-  const order = type.row ? "of the relation's columns" : 'the type has them'
+  // A field of this name has the accessor.
+  const back = fields.some(({ name }) => goName(name) === 'Fields') ? 'Fields_' : 'Fields'
   const equality = type.operators !== 'none'
   return [
     go.alias(part, go.index(runtime('Composite'), own)),
@@ -186,13 +171,28 @@ export function goCompositeDeclarations(
       undefined,
       `${names.type} is ${type.row ? 'the row type of' : 'the composite type'} ${type.schema}.${type.name}. The zero value has NULL for every field.`,
     ),
+    ...(given
+      ? [
+          go.type(
+            names.of('fields'),
+            go.struct(
+              fields.map(({ name, type: held }) => ({
+                names: [goName(name)],
+                type: go.index(runtime('Null'), held),
+              })),
+            ),
+            undefined,
+            `${names.of('fields')} is what ${names.of('new')} makes a value of. A field that is left out is NULL.`,
+          ),
+        ]
+      : []),
     ...(refuses
       ? refusing(
           names.of('new'),
           names.of('mustNew'),
           makes,
           made,
-          `is the value of its fields, in the order ${order}. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses.${type.settings ? ' It panics where the settings lack one the answer turns on.' : ''}`,
+          `is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses.${type.settings ? ' It panics where the settings lack one the answer turns on.' : ''}`,
         )
       : [
           go.function(
@@ -202,7 +202,7 @@ export function goCompositeDeclarations(
             [go.return(go.call(runtime('MustComposite'), [made]))],
             undefined,
             undefined,
-            `${names.of('new')} is the value of its fields, in the order ${order}.`,
+            `${names.of('new')} is the value of its fields.`,
           ),
         ]),
     ...refusing(
@@ -228,6 +228,28 @@ export function goCompositeDeclarations(
         [{ names: ['value'], type: own }],
       ),
     ),
+    ...(given
+      ? [
+          go.function(
+            back,
+            [],
+            [{ type: given }],
+            [
+              go.return(
+                go.composite(
+                  given,
+                  fields.map(({ name }) =>
+                    go.keyValue(goName(name), go.call(go.selector(id('value'), goName(name)), [])),
+                  ),
+                ),
+              ),
+            ],
+            [{ names: ['value'], type: own }],
+            undefined,
+            `${back} is every field of the value.`,
+          ),
+        ]
+      : []),
     go.function(
       'Composite_type',
       [],

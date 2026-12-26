@@ -137,6 +137,7 @@ import (
 	"errors"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -149,7 +150,7 @@ func TestParseErrorMessages(t *testing.T) {
 		}
 	}
 	expect("a table's check", ValidatePublicFoldedChecks(PublicFoldedCheckInput{}), "${code}", ${JSON.stringify(failure)})
-	expect("a domain's check", ValidatePublicDomainedChecks(PublicDomainedCheckInput{D: pgsid.KnownCheckValue(Small(5))}), "${code}", ${JSON.stringify(failure)})
+	expect("a domain's check", ValidatePublicDomainedChecks(PublicDomainedCheckInput{D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Small](5))}), "${code}", ${JSON.stringify(failure)})
 }
 `
 
@@ -162,6 +163,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"example.com/pgsidtest"
 	public "example.com/pgsid-check-parse-error-messages/generated/go/schema/public"
 	pgsidpgx "example.com/pgsid-check-parse-error-messages/generated/go/queries/pgsid/pgx"
 )
@@ -192,7 +194,12 @@ func TestRows(t *testing.T) {
 	db := &recordingDB{}
 	expect("a table's check", New(db).InsertFolded(context.Background(), InsertFoldedParams{N: pgsid.NullFromPtr(pointer(int32(5)))}), db, "${code}", ${JSON.stringify(failure)})
 	db = &recordingDB{}
-	expect("a domain's check", New(db).InsertDomained(context.Background(), InsertDomainedParams{D: pgsid.NullFromPtr(pointer(public.Small(5)))}), db, "${code}", ${JSON.stringify(failure)})
+	_, made := public.NewSmall(5)
+	expect("a domain's check", made, db, "${code}", ${JSON.stringify(failure)})
+	// A value past its constructor is the server's to refuse.
+	if err := New(db).InsertDomained(context.Background(), InsertDomainedParams{D: pgsid.NullFromPtr(pointer(pgsidtest.SentInteger[public.Small](5)))}); err != nil || db.calls != 1 {
+		t.Errorf("a value given past its constructor: %v, sent %d", err, db.calls)
+	}
 }
 `
 

@@ -14,9 +14,20 @@ type ItemsRowType struct {
 	itemsRowType_held
 }
 
-// NewItemsRowType is the value of its fields, in the order of the relation's columns.
-func NewItemsRowType(id pgsid.Null[int32], payload pgsid.Null[pgsid.JSONB[any]], unchecked pgsid.Null[pgsid.JSONB[any]], maybe pgsid.Null[pgsid.JSONB[any]], literal pgsid.Null[pgsid.JSON[any]], numbers pgsid.Null[pgsid.JSONB[any]], audit pgsid.Null[pgsid.JSONB[any]]) ItemsRowType {
-	return pgsid.MustComposite(pgsid.NewComposite[ItemsRowType](pgsid.Settings{}, id, payload, unchecked, maybe, literal, numbers, audit))
+// ItemsRowTypeFields is what NewItemsRowType makes a value of. A field that is left out is NULL.
+type ItemsRowTypeFields struct {
+	Id        pgsid.Null[int32]
+	Payload   pgsid.Null[pgsid.JSONB[any]]
+	Unchecked pgsid.Null[pgsid.JSONB[any]]
+	Maybe     pgsid.Null[pgsid.JSONB[any]]
+	Literal   pgsid.Null[pgsid.JSON[any]]
+	Numbers   pgsid.Null[pgsid.JSONB[any]]
+	Audit     pgsid.Null[pgsid.JSONB[any]]
+}
+
+// NewItemsRowType is the value of its fields.
+func NewItemsRowType(fields ItemsRowTypeFields) ItemsRowType {
+	return pgsid.MustComposite(pgsid.NewComposite[ItemsRowType](pgsid.Settings{}, fields.Id, fields.Payload, fields.Unchecked, fields.Maybe, fields.Literal, fields.Numbers, fields.Audit))
 }
 
 // ParseItemsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -48,6 +59,11 @@ func (value ItemsRowType) Numbers() pgsid.Null[pgsid.JSONB[any]] {
 }
 func (value ItemsRowType) Audit() pgsid.Null[pgsid.JSONB[any]] {
 	return pgsid.CompositeField[pgsid.JSONB[any]](value.itemsRowType_held, 6)
+}
+
+// Fields is every field of the value.
+func (value ItemsRowType) Fields() ItemsRowTypeFields {
+	return ItemsRowTypeFields{Id: value.Id(), Payload: value.Payload(), Unchecked: value.Unchecked(), Maybe: value.Maybe(), Literal: value.Literal(), Numbers: value.Numbers(), Audit: value.Audit()}
 }
 func (ItemsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "items", pgsid.FieldOf[int32]("id"), pgsid.FieldOf[pgsid.JSONB[any]]("payload"), pgsid.FieldOf[pgsid.JSONB[any]]("unchecked"), pgsid.FieldOf[pgsid.JSONB[any]]("maybe"), pgsid.FieldOf[pgsid.JSON[any]]("literal"), pgsid.FieldOf[pgsid.JSONB[any]]("numbers"), pgsid.FieldOf[pgsid.JSONB[any]]("audit"))

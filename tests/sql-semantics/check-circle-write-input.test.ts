@@ -90,7 +90,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingCircleDB{}
  queries:=New(db)
  position:=values.MustNewCircle(values.Point{},3)
- domainPosition:=schema.NestedEdge(position)
+ domainPosition:=schema.NewNestedEdge(position)
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -101,7 +101,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0}
  position:=values.MustNewCircle(values.Point{},3)
- domainPosition:=schema.NestedEdge(position)
+ domainPosition:=schema.NewNestedEdge(position)
  input:=pgsidcheck.PublicCircleWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicCircleWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}

@@ -112,7 +112,7 @@ type encodedTarget interface {
 	receiveEncoded(carried carriedSettings, format int16, raw []byte) error
 }
 
-var encodedTargetType = reflect.TypeFor[encodedTarget]()
+var encodedTargetType, declaredDomainType = reflect.TypeFor[encodedTarget](), reflect.TypeFor[declaredDomain]()
 
 // The null wrappers a type map takes apart itself where a codec has no plan for them.
 type nullWrapperTarget interface {
@@ -128,7 +128,7 @@ func (c *encodedCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, value
 	switch value.(type) {
 	case encodedSource:
 		return encodedPlan{c, format}
-	case nullWrapperValue:
+	case nullWrapperValue, declaredDomain:
 		return nil
 	}
 	return c.Codec.PlanEncode(m, oid, format, value)
@@ -138,11 +138,11 @@ func (c *encodedCodec) PlanScan(m *pgtype.Map, oid uint32, format int16, target 
 	switch target.(type) {
 	case encodedTarget:
 		return encodedPlan{c, format}
-	case nullWrapperTarget:
+	case nullWrapperTarget, declaredDomain:
 		return nil
 	}
 	// The type map takes a pointer to a pointer apart too, for the NULL it can hold.
-	if held := reflect.TypeOf(target); held != nil && held.Kind() == reflect.Pointer && held.Elem().Implements(encodedTargetType) {
+	if held := reflect.TypeOf(target); held != nil && held.Kind() == reflect.Pointer && (held.Elem().Implements(encodedTargetType) || held.Elem().Implements(declaredDomainType)) {
 		return nil
 	}
 	return c.Codec.PlanScan(m, oid, format, target)

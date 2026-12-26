@@ -80,7 +80,7 @@ type recordingJSONDB struct {pgsidpgx.DBTX;arguments []any;calls int;failure err
 func(db *recordingJSONDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawJSONReachesDatabase(t *testing.T){
  db:=&recordingJSONDB{};queries:=New(db)
- document:=documentText(t,"{\\"a\\":9007199254740993,\\"a\\":2}");domainDocument:=schema.NestedDocument(document);kind:="object";source:=document.String()
+ document:=documentText(t,"{\\"a\\":9007199254740993,\\"a\\":2}");domainDocument:=schema.NewNestedDocument(document);kind:="object";source:=document.String()
  given:=func() InsertDocumentParams { return InsertDocumentParams{Document:document,DomainDocument:values.NullFromPtr(&domainDocument),ExpectedKind:values.NullFromPtr(&kind),ExpectedSource:values.NullFromPtr(&source)} }
  if err:=queries.InsertDocument(context.Background(),given());err!=nil{t.Fatal(err)}
  if db.calls!=1 || len(db.arguments)!=4 || !same(db.arguments[0], given().Document) || !same(db.arguments[1], given().DomainDocument) || !same(db.arguments[2], given().ExpectedKind) || !same(db.arguments[3], given().ExpectedSource){t.Fatal("raw JSON parameters changed")}
@@ -90,7 +90,7 @@ func TestRawJSONReachesDatabase(t *testing.T){
  if err:=queries.InsertDocument(context.Background(),given());!errors.Is(err,db.failure) || db.calls!=2{t.Fatal("database JSON error lost",err)}
 }
 func TestPublicJSONInputs(t *testing.T){
- source:="{\\"a\\":9007199254740993,\\"a\\":2}";kind:="object";document:=documentText(t,source);domainDocument:=schema.NestedDocument(document)
+ source:="{\\"a\\":9007199254740993,\\"a\\":2}";kind:="object";document:=documentText(t,source);domainDocument:=schema.NewNestedDocument(document)
  input:=pgsidcheck.PublicJsonWritesCheckInput{Document:values.KnownCheckValue(document),DomainDocument:values.KnownCheckValue(domainDocument),ExpectedKind:values.KnownCheckValue(kind),ExpectedSource:values.KnownCheckValue(source)}
  if err:=pgsidcheck.ValidatePublicJsonWritesChecks(input);err!=nil{t.Fatal(err)}
  kind="array";input.ExpectedKind=values.KnownCheckValue(kind)
@@ -100,7 +100,7 @@ func TestPublicJSONInputs(t *testing.T){
  if err:=pgsidcheck.ValidatePublicJsonWritesChecks(input);err==nil{t.Fatal("SQL NULL passed required presence")}
  input.Document=values.CheckValueOf[values.JSON[any]](nil)
  if err:=pgsidcheck.ValidatePublicJsonWritesChecks(input);err==nil{t.Fatal("nil document passed required presence")}
- var null values.JSON[any];domainNull:=schema.NestedDocument(null);kind="null";source="null";input.ExpectedKind=values.KnownCheckValue(kind);input.ExpectedSource=values.KnownCheckValue(source)
+ var null values.JSON[any];domainNull:=schema.NewNestedDocument(null);kind="null";source="null";input.ExpectedKind=values.KnownCheckValue(kind);input.ExpectedSource=values.KnownCheckValue(source)
  input.Document=values.KnownCheckValue(null);input.DomainDocument=values.KnownCheckValue(domainNull)
  if err:=pgsidcheck.ValidatePublicJsonWritesChecks(input);err!=nil{t.Fatal("JSON null document was treated as SQL NULL",err)}
 }
@@ -121,7 +121,7 @@ func TestJSONTextCastsBeforeWrites(t *testing.T){
 func TestJSONFieldValues(t *testing.T){
  key:="a";expected:="last";bypass:=false;source:=${JSON.stringify('{"a":"first","a":"last"}')}
  document:=documentText(t,source)
- input:=pgsidcheck.PublicJsonFieldWritesCheckInput{Document:values.KnownCheckValue(document),FieldName:values.KnownCheckValue(key),ExpectedText:values.KnownCheckValue(expected),Bypass:values.KnownCheckValue(bypass)}
+ input:=pgsidcheck.PublicJsonFieldWritesCheckInput{Document:values.KnownCheckValue(schema.NewNestedDocument(document)),FieldName:values.KnownCheckValue(key),ExpectedText:values.KnownCheckValue(expected),Bypass:values.KnownCheckValue(bypass)}
  if err:=pgsidcheck.ValidatePublicJsonFieldWritesChecks(input);err!=nil{t.Fatal(err)}
  expected="wrong";input.ExpectedText=values.KnownCheckValue(expected)
  if err:=pgsidcheck.ValidatePublicJsonFieldWritesChecks(input);err==nil{t.Fatal("wrong JSON field accepted")}
@@ -130,14 +130,14 @@ func TestJSONFieldValues(t *testing.T){
   {${JSON.stringify('{"a":1,"bad":"\\ud800"}')},"22P02"},
   {${JSON.stringify('{"a":1,"bad":"\\u00e9"}')},""},
  }{
-  document=documentText(t,c.source);input.Document=values.KnownCheckValue(document)
+  document=documentText(t,c.source);input.Document=values.KnownCheckValue(schema.NewNestedDocument(document))
   _,failure:=checksOf(pgsidcheck.EvaluatePublicJsonFieldWritesChecks(input))[0].Result()
   sql,isSQL:=failure.(interface{ SQLState() string })
   if c.state=="" {if failure==nil||isSQL{t.Fatal("missing encoding context became definite",failure)}} else if !isSQL||sql.SQLState()!=c.state{t.Fatal("JSON decoding error lost",failure)}
  }
  bypass=true;input.Bypass=values.KnownCheckValue(bypass)
  if err:=pgsidcheck.ValidatePublicJsonFieldWritesChecks(input);err!=nil{t.Fatal("skipped JSON extraction failed",err)}
- db:=&recordingJSONDB{};queries:=New(db);raw:=schema.NestedDocument(documentText(t,source));bypass=false
+ db:=&recordingJSONDB{};queries:=New(db);raw:=schema.NewNestedDocument(documentText(t,source));bypass=false
  given:=func() InsertDocumentFieldParams { return InsertDocumentFieldParams{Document:values.NullFromPtr(&raw),FieldName:values.NullFromPtr(&key),ExpectedText:values.NullFromPtr(&expected),Bypass:values.NullFromPtr(&bypass)} }
  if err:=queries.InsertDocumentField(context.Background(),given());err==nil||db.calls!=0{t.Fatal("violating JSON field reached database",err)}
  expected="last"

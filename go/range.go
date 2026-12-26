@@ -149,7 +149,7 @@ func (r rangeOf[B]) Upper() Bound[B] {
 }
 
 // ownedBound is a bound that shares nothing with the one given that its holder can change.
-func ownedBound[B any](element ElementType, bound Bound[B]) Bound[B] {
+func ownedBound[B any](element elementType, bound Bound[B]) Bound[B] {
 	if bound.present && element.owned != nil {
 		bound.value = element.owned(bound.value).(B)
 	}
@@ -251,7 +251,7 @@ func (r rangeOf[B]) key() string {
 }
 
 // orderOf is the order of the values of a bound.
-func (e ElementType) orderOf(function string) func(left, right any, under comparison) int {
+func (e elementType) orderOf(function string) func(left, right any, under comparison) int {
 	if e.compare == nil {
 		e.panicUncompared(function)
 		panic(NewSQLError("42883", "could not identify a comparison function for type "+e.name))
@@ -328,7 +328,7 @@ func settledBounds[B any](kind *rangeKind, settings Settings, checked bool, boun
 					return err
 				}
 			}
-			if kind.text == nameText {
+			if kind.text == nameText && !element.domain {
 				if cut := identifier(settings, textValue{value: text, encoding: knownSetting(settings.ServerEncoding)}); cut != text {
 					bound.value = element.wrap(cut).(B)
 				}
@@ -439,7 +439,7 @@ func rangeTextBounds(text checkruntime.TextValue) (empty bool, lower, upper Boun
 // parsedBounds are what a text of PostgreSQL's range syntax has, each bound read by its type's own reader.
 func parsedBounds[B any](kind *rangeKind, settings Settings, text string) (empty bool, lower, upper Bound[B], err error) {
 	element := elementOf[B]()
-	parse := func(text string) (any, error) { return element.parse(settings, text, false) }
+	parse := func(text string) (any, error) { return element.parse(settings, text) }
 	var zero B
 	if array, ok := any(zero).(parsedArray); ok {
 		parse = func(text string) (any, error) { return array.parsedAs(settings, kind.text, text) }
@@ -744,28 +744,28 @@ func (m UncheckedMultirange[B, M]) IsIdentical(other UncheckedMultirange[B, M]) 
 	return m.alike(other.multirangeOf, rangeOf[B].identicalTo)
 }
 
-func (Range[B, M]) arrayElement() ElementType {
+func (Range[B, M]) arrayElement() elementType {
 	return rangeElement[B](distinct(checkedParts[B, M]().Name, ParseRange[M]))
 }
-func (Multirange[B, M]) arrayElement() ElementType {
+func (Multirange[B, M]) arrayElement() elementType {
 	return rangeElement[B](distinct(checkedParts[B, M]().Multirange, ParseMultirange[M]))
 }
-func (UncheckedRange[B, M]) arrayElement() ElementType {
+func (UncheckedRange[B, M]) arrayElement() elementType {
 	return uncheckedElement[B](unequal(uncheckedParts[B, M]().Name, ParseUncheckedRange[M]))
 }
-func (UncheckedMultirange[B, M]) arrayElement() ElementType {
+func (UncheckedMultirange[B, M]) arrayElement() elementType {
 	return uncheckedElement[B](unequal(uncheckedParts[B, M]().Multirange, ParseUncheckedMultirange[M]))
 }
 
 // rangeElement is an element whose text turns on what that of its bounds does.
-func rangeElement[B any](element ElementType) ElementType {
+func rangeElement[B any](element elementType) elementType {
 	bound := elementOf[B]()
 	element.session, element.partial = bound.session, bound.partial
 	return element
 }
 
 // The server has the operators of every range type.
-func uncheckedElement[B any](element ElementType) ElementType {
+func uncheckedElement[B any](element elementType) elementType {
 	element.uncompared = "Only the server orders the bounds of " + element.name + "."
 	return rangeElement[B](element)
 }

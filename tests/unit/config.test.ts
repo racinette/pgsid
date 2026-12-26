@@ -74,7 +74,6 @@ describe('config schema', () => {
                   runtime: apps/api/src/db/queries/accounts
           go:
             package: db
-            domains: true
             mappings:
               pgType:
                 pg_catalog.numeric:
@@ -125,7 +124,6 @@ describe('config schema', () => {
     expect(cfg.sql.codegen?.typescript?.queries.exclude).toEqual(['**/*_test.sql'])
     expect(cfg.sql.codegen?.go).toMatchObject({
       package: 'db',
-      domains: true,
       mappings: {
         pgType: {
           'pg_catalog.numeric': {
@@ -190,6 +188,20 @@ describe('config schema', () => {
     expect(cfg.sql.codegen?.typescript?.jsonSchemas.runtime).toBeUndefined()
   })
 
+  it('refuses the setting that made a Go domain another name for its base type, saying what it is', () => {
+    for (const domains of [true, false])
+      expect(() =>
+        parseConfigString(`
+          migrations: [{ tool: sql, paths: [schema.sql] }]
+          sql:
+            paths: [queries/*.sql]
+            codegen:
+              go:
+                domains: ${domains}
+      `),
+      ).toThrow(/sql\.codegen\.go\.domains.*a domain is always a type of its own/su)
+  })
+
   it("refuses the setting of a domain's brands, saying what is in its place", () => {
     for (const brands of ['[__brand]', '[]'])
       expect(() =>
@@ -221,7 +233,7 @@ describe('config schema', () => {
     ).toThrow()
   })
 
-  it('enables native Go domain types by default', () => {
+  it('fills in the settings of Go', () => {
     const cfg = parseConfigString(`
       migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
@@ -229,7 +241,6 @@ describe('config schema', () => {
           go: {}
     `)
     expect(cfg.sql.codegen?.go).toEqual({
-      domains: true,
       jsonSchemas: {},
       mappings: { pgType: {}, column: {} },
       queries: { exclude: [], out: {} },

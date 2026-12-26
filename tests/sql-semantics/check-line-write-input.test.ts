@@ -90,7 +90,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingLineDB{}
  queries:=New(db)
  position:=values.MustNewLine(1,-1,0)
- domainPosition:=schema.NestedAxis(position)
+ domainPosition:=schema.NewNestedAxis(position)
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0xbf,0xf0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -101,7 +101,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0xbf,0xf0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
  position:=values.MustNewLine(1,-1,0)
- domainPosition:=schema.NestedAxis(position)
+ domainPosition:=schema.NewNestedAxis(position)
  input:=pgsidcheck.PublicLineWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicLineWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}

@@ -243,6 +243,7 @@ import (
 	"strings"
 
 	db "example.com/labels/generated/go/schema/public"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -282,12 +283,12 @@ func said(settings pgsid.Settings) map[string]any {
 		}
 		add(db.EvaluatePublicLabelsChecks(settings, db.PublicLabelsCheckInput{
 			C: value(text), P: value(text), D: value(text), E: value(text), N: value(text),
-			Dc: pgsid.KnownCheckValue(db.Code(text)), Dd: pgsid.KnownCheckValue(db.Code(text)),
+			Dc: pgsid.KnownCheckValue(pgsidtest.SentText[db.Code](text)), Dd: pgsid.KnownCheckValue(pgsidtest.SentText[db.Code](text)),
 			A: pgsid.KnownCheckValue(pgsid.MustNewArray1WithSettings(settings, []pgsid.Null[string]{some})),
-			F: pgsid.KnownCheckValue(db.MustNewFields(settings, some, some, some)),
+			F: pgsid.KnownCheckValue(db.MustNewFields(settings, db.FieldsFields{C: some, P: some, E: some})),
 		}))
 		add(db.EvaluatePublicClashesChecks(settings, db.PublicClashesCheckInput{C: value(text), P: value(text)}))
-		add(db.EvaluatePublicEarlyDomainChecks(settings, db.PublicEarlyCheckInput{Value: pgsid.KnownCheckValue(db.Early(text))}))
+		add(db.EvaluatePublicEarlyDomainChecks(settings, db.PublicEarlyCheckInput{Value: pgsid.KnownCheckValue(pgsidtest.SentText[db.Early](text))}))
 		rows = append(rows, row)
 	}
 	return map[string]any{"rows": rows, "collations": map[string]any{

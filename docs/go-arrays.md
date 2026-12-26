@@ -40,10 +40,9 @@ a flat slice, whose last dimension varies fastest. What the server refuses is
 returned as an error with its SQLSTATE and message, and a form of each panics
 instead: slices of one depth whose lengths differ, an array past the server's
 limits on dimensions and size, and a NULL of a domain that holds none. The zero
-value of an enum, which is no label, is returned as an error too, without a
-SQLSTATE since the server never sees it. A constraint of a domain is checked on a value by the CHECK of
-a query rather than here. A domain that is an alias of its value's type cannot
-be told from that type, so nothing of the domain is checked in an array.
+value of an enum, which is no label, and that of a domain are returned as an
+error too, without a SQLSTATE since the server never sees it. Any other value of
+a domain is one its constructor or the server made, and is not checked again.
 
 A third constructor reads PostgreSQL's array syntax under the settings, each
 element by its type's own reader, the constraints of its domain included. It
@@ -91,4 +90,4 @@ and fails with an error naming a type that has none.
 A CHECK reads the array's own dimensions and elements. The evaluator's form of
 an array is made once and kept with the value for the settings it was read
 under, so checking a value again converts nothing, unless its elements hold a
-domain's, whose constraints are evaluated each time.
+domain's, whose constraints are asked of a NULL each time.

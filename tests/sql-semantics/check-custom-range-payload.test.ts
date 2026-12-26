@@ -732,7 +732,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     await writeFile(
       join(root, 'schema/public/custom_test.go'),
       `package public
-import("testing";"fmt";checkruntime "github.com/racinette/pgsid/go/checkruntime";custom "custompayload/schema/schema_437573746f6d2e52616e6765")
+import("testing";"fmt";checkruntime "github.com/racinette/pgsid/go/checkruntime")
 func span(name string,lo int,hi int,element string,forge bool)checkruntime.RangeValue{
  support:=checkruntime.RangeSupport{};if forge{support=checkruntime.RangeSupport{Comparison:2,Canonical:2}}
  return checkruntime.MakeCoercedRangeValue(checkruntime.RangePayload{TypeName:"\\"Custom.Range\\"."+name,ElementType:element,ElementKind:2,Support:support,LowerInclusive:true,UpperInclusive:true,Bounds:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt4,Int4:lo},{Kind:checkruntime.ArrayElementInt4,Int4:hi}}})
@@ -780,7 +780,7 @@ func TestCustomProfiles(t *testing.T){
   skipMultis=true;multiInput.Bypass=checkKnownValue(skipMultis);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicCustomMultiArrayPayloadsChecks(multiInput); if e != nil {return nil}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("skipped multirange array",c)}}
  }
  for _,forge:=range []bool{false,true}{
-  v:=span("integer_span",1,2,"pg_catalog.int4",forge);w:=span("integer_span",3,4,"pg_catalog.int4",forge);e:=custom.Positive(1)
+  v:=span("integer_span",1,2,"pg_catalog.int4",forge);w:=span("integer_span",3,4,"pg_catalog.int4",forge);e:=int32(1)
   input:=publicCustomPayloadsCheckInput{V:checkKnownValue(v),W:checkKnownValue(w),M:checkKnownValue(pack("integer_set",v)),N:checkKnownValue(pack("integer_set",w)),P:checkKnownValue(span("positive_span",1,2,"\\"Custom.Range\\".positive",forge)),E:checkKnownValue(e)}
   for _,c:=range func() []checkEvaluation {r, e := evaluatePublicCustomPayloadsChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("captured support",forge,c)}}
   bad:=v;bad.Value.TypeName="pg_catalog.int4range";input.V=checkKnownValue(bad)

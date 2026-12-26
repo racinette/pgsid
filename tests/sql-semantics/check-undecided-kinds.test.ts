@@ -274,7 +274,7 @@ it('tells an unsupported read from one the database decides in Go', async () => 
       join(root, directory),
       `kinds/${directory}`,
     )
-    expect(go.diagnostics).toEqual([])
+    expect(go.diagnostics).toEqual([unmade])
     for (const artifact of go.artifacts) {
       await mkdir(dirname(artifact.path), { recursive: true })
       await writeFile(artifact.path, artifact.content)
@@ -290,6 +290,7 @@ import (
 	"fmt"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -319,8 +320,9 @@ func kinds(t *testing.T, input PublicKindsCheckInput) map[string]string {
 
 func TestKinds(t *testing.T) {
 	one := int32(1)
-	given := kinds(t, PublicKindsCheckInput{Codes: pgsid.KnownCheckValue(elements([]Code{"ab"})), Moods: pgsid.KnownCheckValue(elements([]Mood{MoodCalm})), N: pgsid.KnownCheckValue(one)})
-	if given["codes_present"] != "unsupported" || given["moods_present"] != "certain" || given["n_positive"] != "certain" {
+	given := kinds(t, PublicKindsCheckInput{Codes: pgsid.KnownCheckValue(elements([]Code{pgsidtest.SentText[Code]("ab")})), Moods: pgsid.KnownCheckValue(elements([]Mood{MoodCalm})), N: pgsid.KnownCheckValue(one)})
+	// An element of a domain is read as a value of the type beneath.
+	if given["codes_present"] != "certain" || given["moods_present"] != "certain" || given["n_positive"] != "certain" {
 		t.Errorf("given: %v", given)
 	}
 	omitted := kinds(t, PublicKindsCheckInput{Moods: pgsid.KnownCheckValue(elements([]Mood{MoodCalm}))})
@@ -389,14 +391,9 @@ func TestMalformedInput(t *testing.T) {
 	if _, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{}); err != nil {
 		t.Fatalf("an omitted range: %v", err)
 	}
-	// A domain column's value is named by the column, evaluated or validated.
-	held := PublicWidesCheckInput{Held: pgsid.KnownCheckValue(Wide(span))}
-	results, err = EvaluatePublicWidesChecks(held)
-	if results != nil || !errors.As(err, &input) || input.Input != "held" {
-		t.Fatalf("domain bound of nothing: %v %#v", results, err)
-	}
-	if failure := ValidatePublicWidesChecks(held); !errors.As(failure, &input) || input.Input != "held" {
-		t.Fatalf("domain bound of nothing: %#v", failure)
+	// A domain makes no value of it.
+	if _, err := NewWide(pgsid.Settings{}, span); !errors.As(err, &conversion) || !errors.As(err, &input) || input.Input != "value" {
+		t.Fatalf("domain bound of nothing: %v", err)
 	}
 	polygonResults, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{Area: pgsid.KnownCheckValue(pgsid.Polygon{})})
 	if err != nil || len(polygonResults) != 1 {
@@ -503,17 +500,16 @@ const shownResult = (result: ShownResult): string =>
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
 const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
 
-// A domain's check of a call no target answers for leaves it without a constructor, which Rust reports.
-const unmadeCode = expect.objectContaining({
-  target: 'rust',
-  diagnostic: expect.objectContaining({
-    code: 'unchecked-domain',
-    severity: 'info',
-    message: expect.stringContaining(
-      'Domain public.code has no constructor, since its check "code_words"',
-    ),
-  }),
+// A domain's check of a call no target answers for leaves it without a constructor, which is reported.
+const unmade = expect.objectContaining({
+  code: 'unchecked-domain',
+  severity: 'info',
+  message: expect.stringContaining(
+    'Domain public.code has no constructor, since its check "code_words"',
+  ),
 })
+const unmadeCode = (target: 'go' | 'rust') =>
+  expect.objectContaining({ target, diagnostic: unmade })
 
 // Each check's result: its value, or undecided for the database, with what it waits on and why,
 // or unsupported, with why.
@@ -590,7 +586,7 @@ it.skipIf(!cargoAvailable)(
       'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n',
     )
     const built = await buildProject({ baseDirectory: root, settings: { serverEncoding: 'UTF8' } })
-    expect(built.state.diagnostics).toEqual([unmadeCode])
+    expect(built.state.diagnostics).toEqual([unmadeCode('rust')])
     await writeFile(join(root, 'src', 'main.rs'), main)
     const result = await run(cargo, ['run', '--offline', '--quiet'], {
       cwd: root,
@@ -739,6 +735,9 @@ ${calls.join('\n')}
 }
 
 const measuredGo = (rows: readonly Measured[]): string => {
+  // A value of the domain past its constructor, which refuses some of them.
+  const sent = (domain: string) => (value: number) =>
+    `pgsidtest.SentInteger[public.${domain}](${value})`
   const given = <T>(
     name: string,
     value: T | null | undefined,
@@ -752,16 +751,21 @@ const measuredGo = (rows: readonly Measured[]): string => {
         : [`${name}: pgsid.KnownCheckValue[${type}](${made(value)})`]
   const inputs = rows.map(({ a, label, marks, b, c }) => {
     const fields = [
-      ...given('A', a, 'public.Tiny', String),
-      ...given('Label', label, 'public.Tag', (value) => JSON.stringify(value)),
+      ...given('A', a, 'public.Tiny', sent('Tiny')),
+      ...given(
+        'Label',
+        label,
+        'public.Tag',
+        (value) => `pgsidtest.SentText[public.Tag](${JSON.stringify(value)})`,
+      ),
       ...given(
         'Marks',
         marks,
         'pgsid.Array1[public.Small]',
         (value) =>
-          `pgsid.MustNewArray1([]pgsid.Null[public.Small]{${value.map((mark) => `{V: ${mark}, Valid: true}`).join(', ')}})`,
+          `pgsid.MustNewArray1([]pgsid.Null[public.Small]{${value.map((mark) => `{V: ${sent('Small')(mark)}, Valid: true}`).join(', ')}})`,
       ),
-      ...given('B', b, 'public.Small', String),
+      ...given('B', b, 'public.Small', sent('Small')),
       ...given('C', c, 'int32', String),
     ]
     return `public.PublicMeasuredCheckInput{${fields.join(', ')}}`
@@ -772,6 +776,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 	"measured/schema/public"
 )
@@ -826,7 +831,7 @@ it.skipIf(!cargoAvailable)(
       'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n    go:\n      schema: { outDir: schema }\n',
     )
     const built = await buildProject({ baseDirectory: root, settings: { serverEncoding: 'UTF8' } })
-    expect(built.state.diagnostics).toEqual([unmadeCode])
+    expect(built.state.diagnostics).toEqual([unmadeCode('go'), unmadeCode('rust')])
     const rows = measured.map(({ row }) => row)
     await writeFile(join(root, 'src', 'main.rs'), measuredRust(rows))
     await mkdir(join(root, 'show'))
@@ -866,20 +871,19 @@ it.skipIf(!cargoAvailable)(
       ],
       ['public.measured measured_c_not_null error 23502'],
     ])
-    expect(await lists('go', ['run', './show'])).toEqual([...expected, ...constraints])
+    // An element of a domain is one its constructor or the server made, which Go and Rust check no more.
+    const made = (list: readonly string[]) => {
+      const refused = 'public.measured marks_present error 23514'
+      return list.some((item) => item === refused)
+        ? [...list.filter((item) => item !== refused), 'public.measured marks_present Some(true)']
+        : list
+    }
+    expect(await lists('go', ['run', './show'])).toEqual([...expected, ...constraints].map(made))
     expect(
       await lists(cargo, ['run', '--offline', '--quiet'], {
         CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target'),
       }),
-      // An element of a domain is one its constructor or the server made, which Rust checks no more.
-    ).toEqual(
-      expected.map((list) => {
-        const refused = 'public.measured marks_present error 23514'
-        return list.some((item) => item === refused)
-          ? [...list.filter((item) => item !== refused), 'public.measured marks_present Some(true)']
-          : list
-      }),
-    )
+    ).toEqual(expected.map(made))
   },
   1_000_000,
 )

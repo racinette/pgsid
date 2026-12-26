@@ -137,7 +137,7 @@ func TestRangeRoundTrip(t *testing.T) {
 			Local:     pgsid.NullFromPtr(pointer(pgsid.MustNewTsRange(pgsid.Inclusive(pgsid.TimestampNegInfinity), pgsid.Exclusive(pgsid.MustTimestampFromTime(time.Date(2026, 1, 1, 12, 0, 0, 1000, time.UTC)))))),
 			Instant:   pgsid.NullFromPtr(pointer(pgsid.MustNewTstzRange(pgsid.Exclusive(pgsid.MustTimestamptzFromTime(time.Unix(0, 0))), pgsid.Inclusive(pgsid.TimestamptzInfinity)))),
 			Floats:    pgsid.NullFromPtr(pointer(public.MustNewFloatspan(pgsid.Inclusive(-0.5), pgsid.Exclusive(math.Inf(1))))),
-			Short:     pgsid.NullFromPtr(pointer(ints(pgsid.Exclusive[int32](math.MinInt32), pgsid.Unbounded[int32]()))),
+			Short:     pgsid.NullFromPtr(pointer(public.NewShortspan(ints(pgsid.Exclusive[int32](math.MinInt32), pgsid.Unbounded[int32]())))),
 			Words:     pgsid.NullFromPtr(pointer(words(settings, pgsid.Inclusive(""), pgsid.Exclusive("a \\"quoted\\", \\\\ (value)")))),
 			Many:      pgsid.NullFromPtr(pointer(pgsid.NewInt4Multirange([]pgsid.Int4Range{ints(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](3)), ints(pgsid.Inclusive[int32](2), pgsid.Exclusive[int32](6)), {}}))),
 			ManyDays:  pgsid.NullFromPtr(pointer(pgsid.DateMultirange{})),
@@ -273,14 +273,14 @@ func TestRangeDomains(t *testing.T) {
 	ctx := context.Background()
 	conn, _ := connect(t, ctx)
 	// An inclusive end is what the server brings to its form, and no range made here has.
-	var nested public.Shorterspan = given(t, conn, []byte{6, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 2})
+	nested := public.NewShorterspan(given(t, conn, []byte{6, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 2}))
 	var echoed public.Shorterspan
 	if err := conn.QueryRow(ctx, "SELECT $1::shorterspan", nested).Scan(&echoed); err != nil || nested.String() != "[1,2]" || echoed.String() != "[1,3)" {
 		t.Fatalf("a nested range domain reads as %v, %v", echoed, err)
 	}
-	var moment public.Stamp = pgsid.TimestamptzInfinity
+	moment := public.NewStamp(pgsid.TimestamptzInfinity)
 	var read public.Stamp
-	if err := conn.QueryRow(ctx, "SELECT $1::stamp", moment).Scan(&read); err != nil || read != pgsid.TimestamptzInfinity {
+	if err := conn.QueryRow(ctx, "SELECT $1::stamp", moment).Scan(&read); err != nil || read != moment {
 		t.Fatalf("a timestamptz domain reads as %v, %v", read, err)
 	}
 }

@@ -425,7 +425,6 @@ const settings: Change[] = [
   setting([...typescript, 'queries', 'zod'], true),
   setting([...typescript, 'expressions', 'out', 'expressions', 'types'], 'ts/values'),
   setting([...go, 'package'], 'db'),
-  setting([...go, 'domains'], false),
   setting([...go, 'jsonSchemas', 'runtime', 'validate'], false),
   setting([...go, 'mappings', 'pgType'], { 'pg_catalog.int8': 'int' }),
   setting([...go, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),
@@ -488,7 +487,7 @@ const steps: Step[] = [
   { changes: [named(files, 'a migration rewritten alike')], reaches: false },
   { changes: [named(files, 'an expression rewritten alike')], reaches: false },
   // Two changes in a row, each kept while the next is made.
-  { changes: [together(...history.slice(0, 3)), fields('sql.codegen.go.domains')] },
+  { changes: [together(...history.slice(0, 3)), fields('sql.codegen.go.package')] },
   { changes: [fields('sql.searchPath'), together(...catalog.slice(9, 13))] },
   { changes: [named(files, 'a query rewritten alike'), named(files, 'a query added')] },
   { changes: [together(...within(go)), together(...within(typescript))] },

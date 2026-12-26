@@ -59,7 +59,7 @@ func same(sent any, param any) bool {
 type customDB struct{pgsidpgx.DBTX;args []any;calls int;failure error}
 func(db *customDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.args=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestCustomWrites(t *testing.T){
- db:=&customDB{};queries:=New(db);v:=schema.MustNewWriteSpan(values.Inclusive[int32](1),values.Exclusive[int32](10));var w schema.SavedWrite=v;m:=schema.NewWriteSpanMultirange([]schema.WriteSpan{v});expected:=false
+ db:=&customDB{};queries:=New(db);v:=schema.MustNewWriteSpan(values.Inclusive[int32](1),values.Exclusive[int32](10));w:=schema.NewSavedWrite(v);m:=schema.NewWriteSpanMultirange([]schema.WriteSpan{v});expected:=false
  params:=InsertWindowParams{V:values.NullFromPtr(&v),W:values.NullFromPtr(&w),M:values.NullFromPtr(&m),Expected:values.NullFromPtr(&expected)}
  if err:=queries.InsertWindow(context.Background(),params);err!=nil{t.Fatal(err)}
  if db.calls!=1||len(db.args)!=4||!same(db.args[0], params.V)||!same(db.args[1], params.W)||!same(db.args[2], params.M)||!same(db.args[3], params.Expected){t.Fatal("raw parameters changed")}

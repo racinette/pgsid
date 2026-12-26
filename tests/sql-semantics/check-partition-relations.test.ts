@@ -602,6 +602,8 @@ import (
 	"testing"
 
 	pgsidpgx "example.com/pgsid-check-partition-relations/generated/go/queries/pgsid/pgx"
+	other "example.com/pgsid-check-partition-relations/generated/go/schema/other"
+	"example.com/pgsidtest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -635,6 +637,11 @@ func set(field reflect.Value, value any) bool {
 	case string:
 		target.SetString(given)
 	case float64:
+		if target.Kind() == reflect.Struct {
+			// A value of the domain, past its constructor.
+			target.Set(reflect.ValueOf(pgsidtest.SentInteger[other.Tiny](int64(given))))
+			return true
+		}
 		target.SetInt(int64(given))
 	}
 	return true
@@ -651,6 +658,11 @@ func TestQueries(t *testing.T) {
 	}
 	results := map[string]string{}
 	for index, item := range cases {
+		if x, ok := item.Params["x"].(float64); ok && strings.Contains(item.Statement, "Dp") {
+			if _, err := other.NewTiny(int32(x)); err != nil {
+				results[fmt.Sprint(index)+" made"] = err.(interface{ Message() string }).Message()
+			}
+		}
 		db := &recordingDB{}
 		method := reflect.ValueOf(New(db)).MethodByName(item.Statement)
 		params := reflect.New(method.Type().In(1)).Elem()
@@ -722,8 +734,15 @@ it("validates a Go row and rejects a Go query's with the server's relation, or s
     const result = queried[String(index)]
     if (result === undefined) continue
     run++
+    // The domain's constructor refuses a value of its own, and one forced past it is the server's to refuse.
+    const refusedValue = server.get(item)!.startsWith('value for domain other.tiny')
+    expect(queried[`${index} made`], caseName(item)).toBe(
+      refusedValue ? server.get(item) : undefined,
+    )
     expect(compared(result), caseName(item)).toBe(
-      compared(server.get(item) === 'accepted' || item.sent ? 'sent' : server.get(item)),
+      compared(
+        server.get(item) === 'accepted' || item.sent || refusedValue ? 'sent' : server.get(item),
+      ),
     )
   }
   // Only a NULL for a parameter whose Go type has none leaves a case out.

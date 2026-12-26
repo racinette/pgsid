@@ -14,9 +14,18 @@ type DocumentsRowType struct {
 	documentsRowType_held
 }
 
-// NewDocumentsRowType is the value of its fields, in the order of the relation's columns.
-func NewDocumentsRowType(payload pgsid.Null[pgsid.JSONB[any]], unchecked pgsid.Null[pgsid.JSONB[any]], forced pgsid.Null[pgsid.JSONB[any]], maybe pgsid.Null[pgsid.JSONB[any]], strict pgsid.Null[pgsid.JSONB[any]]) DocumentsRowType {
-	return pgsid.MustComposite(pgsid.NewComposite[DocumentsRowType](pgsid.Settings{}, payload, unchecked, forced, maybe, strict))
+// DocumentsRowTypeFields is what NewDocumentsRowType makes a value of. A field that is left out is NULL.
+type DocumentsRowTypeFields struct {
+	Payload   pgsid.Null[pgsid.JSONB[any]]
+	Unchecked pgsid.Null[pgsid.JSONB[any]]
+	Forced    pgsid.Null[pgsid.JSONB[any]]
+	Maybe     pgsid.Null[pgsid.JSONB[any]]
+	Strict    pgsid.Null[pgsid.JSONB[any]]
+}
+
+// NewDocumentsRowType is the value of its fields.
+func NewDocumentsRowType(fields DocumentsRowTypeFields) DocumentsRowType {
+	return pgsid.MustComposite(pgsid.NewComposite[DocumentsRowType](pgsid.Settings{}, fields.Payload, fields.Unchecked, fields.Forced, fields.Maybe, fields.Strict))
 }
 
 // ParseDocumentsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -42,6 +51,11 @@ func (value DocumentsRowType) Maybe() pgsid.Null[pgsid.JSONB[any]] {
 }
 func (value DocumentsRowType) Strict() pgsid.Null[pgsid.JSONB[any]] {
 	return pgsid.CompositeField[pgsid.JSONB[any]](value.documentsRowType_held, 4)
+}
+
+// Fields is every field of the value.
+func (value DocumentsRowType) Fields() DocumentsRowTypeFields {
+	return DocumentsRowTypeFields{Payload: value.Payload(), Unchecked: value.Unchecked(), Forced: value.Forced(), Maybe: value.Maybe(), Strict: value.Strict()}
 }
 func (DocumentsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "documents", pgsid.FieldOf[pgsid.JSONB[any]]("payload"), pgsid.FieldOf[pgsid.JSONB[any]]("unchecked"), pgsid.FieldOf[pgsid.JSONB[any]]("forced"), pgsid.FieldOf[pgsid.JSONB[any]]("maybe"), pgsid.FieldOf[pgsid.JSONB[any]]("strict"))

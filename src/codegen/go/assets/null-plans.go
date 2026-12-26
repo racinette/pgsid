@@ -49,7 +49,7 @@ func (invalidNullValue) Value() (driver.Value, error) {
 // Whether a value is one the pgsid module reads and writes itself, whatever the type's codec.
 func ownValue(value any) bool {
 	_, own := value.(pgsid.EncodedValue)
-	return own
+	return own || pgsid.IsDomain(value)
 }
 
 // Reads and writes the null wrappers and the values of the pgsid module through a type map, once.

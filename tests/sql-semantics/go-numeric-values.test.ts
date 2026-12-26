@@ -37,6 +37,7 @@ import (
 	"strings"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 	public "example.com/pgsid-numeric/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
@@ -194,7 +195,7 @@ func TestQueries(t *testing.T) {
 	for index, text := range []string{"1.500", "NaN", "Infinity", "-Infinity", "123456789012345678901234567890.000000000000001", "0"} {
 		value := numeric(t, text)
 		id := int32(index + 1)
-		params := InsertAmountParams{Id: id, Exact: pgsid.NullFromPtr(&value), Scaled: pgsid.NullFromPtr(pointer(numeric(t, "1.2"))), Cost: pgsid.NullFromPtr(pointer(numeric(t, "3"))), List: array([]pgsid.Numeric{value, numeric(t, "2.50")})}
+		params := InsertAmountParams{Id: id, Exact: pgsid.NullFromPtr(&value), Scaled: pgsid.NullFromPtr(pointer(numeric(t, "1.2"))), Cost: pgsid.NullFromPtr(pointer(public.MustNewPrice(numeric(t, "3")))), List: array([]pgsid.Numeric{value, numeric(t, "2.50")})}
 		if err := queries.InsertAmount(ctx, params); err != nil {
 			t.Fatal(text, err)
 		}
@@ -221,15 +222,16 @@ func TestQueries(t *testing.T) {
 	// The table's CHECKs see the values as the server would, after the column's and the domain's
 	// scales are applied; the server's own outcome comes from the same insert sent as text.
 	for _, c := range [][2]string{{"999.9994", "1"}, {"999.9995", "1"}, {"1", "-0.004"}, {"1", "-0.005"}, {"NaN", "1"}} {
+		cost := pgsidtest.Sent[public.Price](pgtype.NumericOID, numeric(t, c[1]).String())
 		evaluations, err := public.EvaluatePublicAmountsChecks(public.PublicAmountsCheckInput{
 			Id: pgsid.KnownCheckValue(int32(100)), Exact: pgsid.NullCheckValue[pgsid.Numeric](), Scaled: pgsid.KnownCheckValue(numeric(t, c[0])),
-			Cost: pgsid.KnownCheckValue(numeric(t, c[1])), List: pgsid.NullCheckValue[pgsid.Array1[pgsid.Numeric]](),
+			Cost: pgsid.KnownCheckValue(cost), List: pgsid.NullCheckValue[pgsid.Array1[pgsid.Numeric]](),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		// The column's domain checks its own constraint, as the server does reading the value.
-		domain, err := public.EvaluatePublicPriceDomainChecks(public.PublicPriceCheckInput{Value: pgsid.KnownCheckValue(numeric(t, c[1]))})
+		domain, err := public.EvaluatePublicPriceDomainChecks(public.PublicPriceCheckInput{Value: pgsid.KnownCheckValue(cost)})
 		if err != nil {
 			t.Fatal(err)
 		}

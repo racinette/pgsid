@@ -188,7 +188,7 @@ func (r *UncheckedMultirange[B, M]) receiveRange(received *receivedRange, carrie
 }
 
 // inSession is whether a session's settings give the text of the bounds a form that is not read here.
-func (r *receivedRange) inSession(element ElementType) bool {
+func (r *receivedRange) inSession(element elementType) bool {
 	return r.format == pgtype.TextFormatCode && element.session
 }
 
@@ -338,7 +338,7 @@ func readMultirange[B any](kind *rangeKind, carried carriedSettings, received *r
 
 // resent is whether what the server sent is sent again as it came: to the same subtype, in the same format,
 // where every session reads it alike.
-func (r *receivedRange) resent(encoder *elementEncoder, element ElementType) bool {
+func (r *receivedRange) resent(encoder *elementEncoder, element elementType) bool {
 	return r != nil && r.format == encoder.format && (encoder.oid == 0 || r.subtype.OID == encoder.oid) && !r.inSession(element)
 }
 

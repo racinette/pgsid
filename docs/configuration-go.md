@@ -48,13 +48,6 @@ The package name of every query and expression package. Unset, each takes its
 directory's name. Schema packages are named after their directories. Example:
 `package: db`.
 
-### `sql.codegen.go.domains`
-
-Type: boolean. Default: `true`.
-
-Whether each domain becomes a named Go type that its columns use. `false`
-types those columns as the domain's base type. Example: `domains: false`.
-
 ### `sql.codegen.go.jsonSchemas`
 
 Type: object. Optional.

@@ -110,6 +110,7 @@ import (
 	public "example.com/pgsid-money/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -127,6 +128,10 @@ func outcome(err error) string {
 		return server.Code + " " + server.ConstraintName
 	case errors.As(err, &violation):
 		return violation.SQLState() + " " + violation.Constraint()
+	}
+	var refused *pgsid.SQLError
+	if errors.As(err, &refused) {
+		return refused.SQLState() + " " + pgsidtest.Violated(refused)
 	}
 	return "unsent " + err.Error()
 }
@@ -179,11 +184,11 @@ func TestMoney(t *testing.T) {
 		}
 	}
 	least, most := pgsid.NewMoney(math.MinInt64), pgsid.NewMoney(math.MaxInt64)
-	price := public.MustNewPriced(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, some("two"), some(least))
+	price := public.MustNewPriced(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, public.PricedFields{Label: some("two"), Price: some(least)})
 	for _, row := range []InsertHeldParams{
 		{
 			N: 101, Amount: some(most), FloorAmount: some(least), Amounts: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Money]{some(least), none, some(most)})),
-			Price: some(price), Cost: some(public.Cost(most)), Described: some(least),
+			Price: some(price), Cost: some(public.MustNewCost(most)), Described: some(least),
 			Span: some(public.MustNewMoneySpan(pgsid.Inclusive(least), pgsid.Exclusive(most))),
 		},
 		{N: 102},
@@ -203,15 +208,23 @@ func TestMoney(t *testing.T) {
 			}
 		}
 	}
-	for index, c := range []struct{ params InsertHeldParams; expected string }{${judged
+	for index, c := range []struct{ params InsertHeldParams; cost pgsid.Null[pgsid.Money]; expected string }{${judged
     .map(
       ([amount, floor, cost, described], index) =>
-        `{InsertHeldParams{Amount: ${goLiteral(amount!)}, FloorAmount: ${goLiteral(floor!)}, Cost: ${cost === null ? 'pgsid.Null[public.Cost]{}' : `some(public.Cost(pgsid.NewMoney(${cost})))`}, Described: ${goLiteral(described!)}}, "${expected[index]}"}`,
+        `{InsertHeldParams{Amount: ${goLiteral(amount!)}, FloorAmount: ${goLiteral(floor!)}, Described: ${goLiteral(described!)}}, ${goLiteral(cost!)}, "${expected[index]}"}`,
     )
     .join(',\n\t\t')}} {
 		c.params.N = int32(200 + index)
-		if got := outcome(q.InsertHeld(ctx, c.params)); got != c.expected {
-			t.Errorf("row %d: the generated query gives %q, the server %q", index, got, c.expected)
+		var refused error
+		if c.cost.Valid {
+			c.params.Cost.V, refused = public.NewCost(c.cost.V)
+			c.params.Cost.Valid = true
+		}
+		if refused == nil {
+			refused = q.InsertHeld(ctx, c.params)
+		}
+		if got := outcome(refused); got != c.expected {
+			t.Errorf("row %d: the generated code gives %q, the server %q", index, got, c.expected)
 		}
 	}
 }

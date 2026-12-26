@@ -33,56 +33,117 @@ func MustParseEventState(text string) EventState {
 	return pgsid.MustParseEnum[EventState](text)
 }
 
-type EventId int64
-
-func (EventId) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value EventId) int64 {
-		return int64(value)
-	}, func(base int64) EventId {
-		return EventId(base)
-	}, pgsid.DomainParts[EventId]{Name: "event_id", Refuse: func(settings pgsid.Settings, value pgsid.Null[EventId]) error {
-		evaluations, err := EvaluatePublicEventIdDomainConstraints(settings, PublicEventIdCheckInput{Value: pgsid.CheckValueOfNull(value)})
-		return pgsid.DomainRefusal(pgsid.CheckMessageName(settings, "event_id", "\"event_id\""), evaluations, err)
-	}})
+// DefaultEventId is a value of the domain public.default_event_id. The zero value is none of it.
+type DefaultEventId struct {
+	defaultEventId_held
 }
 
-type OpenState EventState
-
-func (OpenState) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value OpenState) EventState {
-		return EventState(value)
-	}, func(base EventState) OpenState {
-		return OpenState(base)
-	}, pgsid.DomainParts[OpenState]{Name: "open_state", Refuse: func(settings pgsid.Settings, value pgsid.Null[OpenState]) error {
-		evaluations, err := EvaluatePublicOpenStateDomainConstraints(settings, PublicOpenStateCheckInput{Value: pgsid.CheckValueOfNull(value)})
-		return pgsid.DomainRefusal(pgsid.CheckMessageName(settings, "open_state", "\"open_state\""), evaluations, err)
-	}})
+// NewDefaultEventId is the value of the domain the server makes of this one. The error, a *SQLError, is the server's refusing it. It panics where a check turns on what is not known here.
+func NewDefaultEventId(value int64) (DefaultEventId, error) {
+	return pgsid.NewDomain[DefaultEventId](pgsid.Settings{}, value)
 }
 
-type DefaultEventId EventId
-
-func (DefaultEventId) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value DefaultEventId) EventId {
-		return EventId(value)
-	}, func(base EventId) DefaultEventId {
-		return DefaultEventId(base)
-	}, pgsid.DomainParts[DefaultEventId]{Name: "default_event_id", Refuse: func(settings pgsid.Settings, value pgsid.Null[DefaultEventId]) error {
-		evaluations, err := EvaluatePublicDefaultEventIdDomainConstraints(settings, PublicDefaultEventIdCheckInput{Value: pgsid.CheckValueOfNull(value)})
-		return pgsid.DomainRefusal(pgsid.CheckMessageName(settings, "default_event_id", "\"default_event_id\""), evaluations, err)
-	}})
+// MustNewDefaultEventId is NewDefaultEventId for what is known to make one; it panics with the error on any other.
+func MustNewDefaultEventId(value int64) DefaultEventId {
+	return pgsid.MustDomain(NewDefaultEventId(value))
 }
 
-type EarlyEventId DefaultEventId
+type defaultEventId_held = pgsid.Domain[DefaultEventId, EventId]
 
-func (EarlyEventId) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value EarlyEventId) DefaultEventId {
-		return DefaultEventId(value)
-	}, func(base DefaultEventId) EarlyEventId {
-		return EarlyEventId(base)
-	}, pgsid.DomainParts[EarlyEventId]{Name: "early_event_id", Refuse: func(settings pgsid.Settings, value pgsid.Null[EarlyEventId]) error {
-		evaluations, err := EvaluatePublicEarlyEventIdDomainConstraints(settings, PublicEarlyEventIdCheckInput{Value: pgsid.CheckValueOfNull(value)})
-		return pgsid.DomainRefusal(pgsid.CheckMessageName(settings, "early_event_id", "\"early_event_id\""), evaluations, err)
+func (DefaultEventId) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[DefaultEventId, int64]{Schema: "public", Name: "default_event_id", Message: "default_event_id", Quoted: "\"default_event_id\"", Beneath: pgsid.FieldOf[int64]("default_event_id"), Null: pgsid.DomainRefusesNull, Constraints: func(settings pgsid.Settings, value pgsid.CheckValue[DefaultEventId]) ([]pgsid.CheckEvaluation, error) {
+		return EvaluatePublicDefaultEventIdDomainConstraints(settings, PublicDefaultEventIdCheckInput{Value: value})
 	}})
+}
+func (value DefaultEventId) MarshalText() ([]byte, error) {
+	return pgsid.DomainText(value)
+}
+
+// EarlyEventId is a value of the domain public.early_event_id. The zero value is none of it.
+type EarlyEventId struct {
+	earlyEventId_held
+}
+
+// NewEarlyEventId is the value of the domain the server makes of this one. The error, a *SQLError, is the server's refusing it. It panics where a check turns on what is not known here.
+func NewEarlyEventId(value int64) (EarlyEventId, error) {
+	return pgsid.NewDomain[EarlyEventId](pgsid.Settings{}, value)
+}
+
+// MustNewEarlyEventId is NewEarlyEventId for what is known to make one; it panics with the error on any other.
+func MustNewEarlyEventId(value int64) EarlyEventId {
+	return pgsid.MustDomain(NewEarlyEventId(value))
+}
+
+type earlyEventId_held = pgsid.Domain[EarlyEventId, DefaultEventId]
+
+func (EarlyEventId) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[EarlyEventId, int64]{Schema: "public", Name: "early_event_id", Message: "early_event_id", Quoted: "\"early_event_id\"", Beneath: pgsid.FieldOf[int64]("early_event_id"), Null: pgsid.DomainRefusesNull, Constraints: func(settings pgsid.Settings, value pgsid.CheckValue[EarlyEventId]) ([]pgsid.CheckEvaluation, error) {
+		return EvaluatePublicEarlyEventIdDomainConstraints(settings, PublicEarlyEventIdCheckInput{Value: value})
+	}})
+}
+func (value EarlyEventId) MarshalText() ([]byte, error) {
+	return pgsid.DomainText(value)
+}
+
+// EventId is a value of the domain public.event_id. The zero value is none of it.
+type EventId struct {
+	eventId_held
+}
+
+// NewEventId is the value of the domain the server makes of this one. The error, a *SQLError, is the server's refusing it. It panics where a check turns on what is not known here.
+func NewEventId(value int64) (EventId, error) {
+	return pgsid.NewDomain[EventId](pgsid.Settings{}, value)
+}
+
+// MustNewEventId is NewEventId for what is known to make one; it panics with the error on any other.
+func MustNewEventId(value int64) EventId {
+	return pgsid.MustDomain(NewEventId(value))
+}
+
+type eventId_held = pgsid.Domain[EventId, int64]
+
+func (EventId) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[EventId, int64]{Schema: "public", Name: "event_id", Message: "event_id", Quoted: "\"event_id\"", Beneath: pgsid.FieldOf[int64]("event_id"), Null: pgsid.DomainRefusesNull, Constraints: func(settings pgsid.Settings, value pgsid.CheckValue[EventId]) ([]pgsid.CheckEvaluation, error) {
+		return EvaluatePublicEventIdDomainConstraints(settings, PublicEventIdCheckInput{Value: value})
+	}})
+}
+func (value EventId) MarshalText() ([]byte, error) {
+	return pgsid.DomainText(value)
+}
+
+// OpenState is a value of the domain public.open_state. The zero value is none of it.
+type OpenState struct {
+	openState_held
+}
+
+// NewOpenState is the value of the domain the server makes of this one. The error, a *SQLError, is the server's refusing it. It panics where a check turns on what is not known here.
+func NewOpenState(settings pgsid.Settings, value EventState) (OpenState, error) {
+	return pgsid.NewDomain[OpenState](settings, value)
+}
+
+// MustNewOpenState is NewOpenState for what is known to make one; it panics with the error on any other.
+func MustNewOpenState(settings pgsid.Settings, value EventState) OpenState {
+	return pgsid.MustDomain(NewOpenState(settings, value))
+}
+
+type openState_held = pgsid.Domain[OpenState, EventState]
+
+func (OpenState) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[OpenState, EventState]{Schema: "public", Name: "open_state", Message: "open_state", Quoted: "\"open_state\"", Beneath: pgsid.FieldOf[EventState]("open_state"), Null: pgsid.DomainAcceptsNull, Constraints: func(settings pgsid.Settings, value pgsid.CheckValue[OpenState]) ([]pgsid.CheckEvaluation, error) {
+		return EvaluatePublicOpenStateDomainConstraints(settings, PublicOpenStateCheckInput{Value: value})
+	}})
+}
+func (value OpenState) Equal(other OpenState) bool {
+	return value.Base().Equal(other.Base())
+}
+func (value OpenState) Compare(other OpenState) int {
+	return value.Base().Compare(other.Base())
+}
+func (value OpenState) Key() string {
+	return value.Base().Key()
+}
+func (value OpenState) MarshalText() ([]byte, error) {
+	return pgsid.DomainText(value)
 }
 
 type eventMetadata_held = pgsid.Composite[EventMetadata]
@@ -92,14 +153,20 @@ type EventMetadata struct {
 	eventMetadata_held
 }
 
-// NewEventMetadata is the value of its fields, in the order the type has them. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewEventMetadata(settings pgsid.Settings, source pgsid.Null[string], confidence pgsid.Null[pgsid.Numeric]) (EventMetadata, error) {
-	return pgsid.NewComposite[EventMetadata](settings, source, confidence)
+// EventMetadataFields is what NewEventMetadata makes a value of. A field that is left out is NULL.
+type EventMetadataFields struct {
+	Source     pgsid.Null[string]
+	Confidence pgsid.Null[pgsid.Numeric]
+}
+
+// NewEventMetadata is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewEventMetadata(settings pgsid.Settings, fields EventMetadataFields) (EventMetadata, error) {
+	return pgsid.NewComposite[EventMetadata](settings, fields.Source, fields.Confidence)
 }
 
 // MustNewEventMetadata is NewEventMetadata for what is known to make one; it panics with the error on any other.
-func MustNewEventMetadata(settings pgsid.Settings, source pgsid.Null[string], confidence pgsid.Null[pgsid.Numeric]) EventMetadata {
-	return pgsid.MustComposite(NewEventMetadata(settings, source, confidence))
+func MustNewEventMetadata(settings pgsid.Settings, fields EventMetadataFields) EventMetadata {
+	return pgsid.MustComposite(NewEventMetadata(settings, fields))
 }
 
 // ParseEventMetadata reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -116,6 +183,11 @@ func (value EventMetadata) Source() pgsid.Null[string] {
 }
 func (value EventMetadata) Confidence() pgsid.Null[pgsid.Numeric] {
 	return pgsid.CompositeField[pgsid.Numeric](value.eventMetadata_held, 1)
+}
+
+// Fields is every field of the value.
+func (value EventMetadata) Fields() EventMetadataFields {
+	return EventMetadataFields{Source: value.Source(), Confidence: value.Confidence()}
 }
 func (EventMetadata) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "event_metadata", pgsid.FieldOf[string]("source").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[pgsid.Numeric]("confidence"))
@@ -153,14 +225,20 @@ type AccountsRowType struct {
 	accountsRowType_held
 }
 
-// NewAccountsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewAccountsRowType(settings pgsid.Settings, id pgsid.Null[int64], displayName pgsid.Null[string]) (AccountsRowType, error) {
-	return pgsid.NewComposite[AccountsRowType](settings, id, displayName)
+// AccountsRowTypeFields is what NewAccountsRowType makes a value of. A field that is left out is NULL.
+type AccountsRowTypeFields struct {
+	Id          pgsid.Null[int64]
+	DisplayName pgsid.Null[string]
+}
+
+// NewAccountsRowType is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewAccountsRowType(settings pgsid.Settings, fields AccountsRowTypeFields) (AccountsRowType, error) {
+	return pgsid.NewComposite[AccountsRowType](settings, fields.Id, fields.DisplayName)
 }
 
 // MustNewAccountsRowType is NewAccountsRowType for what is known to make one; it panics with the error on any other.
-func MustNewAccountsRowType(settings pgsid.Settings, id pgsid.Null[int64], displayName pgsid.Null[string]) AccountsRowType {
-	return pgsid.MustComposite(NewAccountsRowType(settings, id, displayName))
+func MustNewAccountsRowType(settings pgsid.Settings, fields AccountsRowTypeFields) AccountsRowType {
+	return pgsid.MustComposite(NewAccountsRowType(settings, fields))
 }
 
 // ParseAccountsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -177,6 +255,11 @@ func (value AccountsRowType) Id() pgsid.Null[int64] {
 }
 func (value AccountsRowType) DisplayName() pgsid.Null[string] {
 	return pgsid.CompositeField[string](value.accountsRowType_held, 1)
+}
+
+// Fields is every field of the value.
+func (value AccountsRowType) Fields() AccountsRowTypeFields {
+	return AccountsRowTypeFields{Id: value.Id(), DisplayName: value.DisplayName()}
 }
 func (AccountsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "accounts", pgsid.FieldOf[int64]("id"), pgsid.FieldOf[string]("display_name").Text("text", pgsid.CollationDefault()))
@@ -214,14 +297,22 @@ type EventDetailsRowType struct {
 	eventDetailsRowType_held
 }
 
-// NewEventDetailsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewEventDetailsRowType(settings pgsid.Settings, id pgsid.Null[EventId], actor pgsid.Null[pgsid.JSONB[any]], accountId pgsid.Null[int64], displayName pgsid.Null[string]) (EventDetailsRowType, error) {
-	return pgsid.NewComposite[EventDetailsRowType](settings, id, actor, accountId, displayName)
+// EventDetailsRowTypeFields is what NewEventDetailsRowType makes a value of. A field that is left out is NULL.
+type EventDetailsRowTypeFields struct {
+	Id          pgsid.Null[EventId]
+	Actor       pgsid.Null[pgsid.JSONB[any]]
+	AccountId   pgsid.Null[int64]
+	DisplayName pgsid.Null[string]
+}
+
+// NewEventDetailsRowType is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewEventDetailsRowType(settings pgsid.Settings, fields EventDetailsRowTypeFields) (EventDetailsRowType, error) {
+	return pgsid.NewComposite[EventDetailsRowType](settings, fields.Id, fields.Actor, fields.AccountId, fields.DisplayName)
 }
 
 // MustNewEventDetailsRowType is NewEventDetailsRowType for what is known to make one; it panics with the error on any other.
-func MustNewEventDetailsRowType(settings pgsid.Settings, id pgsid.Null[EventId], actor pgsid.Null[pgsid.JSONB[any]], accountId pgsid.Null[int64], displayName pgsid.Null[string]) EventDetailsRowType {
-	return pgsid.MustComposite(NewEventDetailsRowType(settings, id, actor, accountId, displayName))
+func MustNewEventDetailsRowType(settings pgsid.Settings, fields EventDetailsRowTypeFields) EventDetailsRowType {
+	return pgsid.MustComposite(NewEventDetailsRowType(settings, fields))
 }
 
 // ParseEventDetailsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -244,6 +335,11 @@ func (value EventDetailsRowType) AccountId() pgsid.Null[int64] {
 }
 func (value EventDetailsRowType) DisplayName() pgsid.Null[string] {
 	return pgsid.CompositeField[string](value.eventDetailsRowType_held, 3)
+}
+
+// Fields is every field of the value.
+func (value EventDetailsRowType) Fields() EventDetailsRowTypeFields {
+	return EventDetailsRowTypeFields{Id: value.Id(), Actor: value.Actor(), AccountId: value.AccountId(), DisplayName: value.DisplayName()}
 }
 func (EventDetailsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "event_details", pgsid.FieldOf[EventId]("id"), pgsid.FieldOf[pgsid.JSONB[any]]("actor"), pgsid.FieldOf[int64]("account_id"), pgsid.FieldOf[string]("display_name").Text("text", pgsid.CollationDefault()))
@@ -276,14 +372,20 @@ type EventTotalsRowType struct {
 	eventTotalsRowType_held
 }
 
-// NewEventTotalsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses.
-func NewEventTotalsRowType(state pgsid.Null[EventState], total pgsid.Null[int64]) (EventTotalsRowType, error) {
-	return pgsid.NewComposite[EventTotalsRowType](pgsid.Settings{}, state, total)
+// EventTotalsRowTypeFields is what NewEventTotalsRowType makes a value of. A field that is left out is NULL.
+type EventTotalsRowTypeFields struct {
+	State pgsid.Null[EventState]
+	Total pgsid.Null[int64]
+}
+
+// NewEventTotalsRowType is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses.
+func NewEventTotalsRowType(fields EventTotalsRowTypeFields) (EventTotalsRowType, error) {
+	return pgsid.NewComposite[EventTotalsRowType](pgsid.Settings{}, fields.State, fields.Total)
 }
 
 // MustNewEventTotalsRowType is NewEventTotalsRowType for what is known to make one; it panics with the error on any other.
-func MustNewEventTotalsRowType(state pgsid.Null[EventState], total pgsid.Null[int64]) EventTotalsRowType {
-	return pgsid.MustComposite(NewEventTotalsRowType(state, total))
+func MustNewEventTotalsRowType(fields EventTotalsRowTypeFields) EventTotalsRowType {
+	return pgsid.MustComposite(NewEventTotalsRowType(fields))
 }
 
 // ParseEventTotalsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader.
@@ -300,6 +402,11 @@ func (value EventTotalsRowType) State() pgsid.Null[EventState] {
 }
 func (value EventTotalsRowType) Total() pgsid.Null[int64] {
 	return pgsid.CompositeField[int64](value.eventTotalsRowType_held, 1)
+}
+
+// Fields is every field of the value.
+func (value EventTotalsRowType) Fields() EventTotalsRowTypeFields {
+	return EventTotalsRowTypeFields{State: value.State(), Total: value.Total()}
 }
 func (EventTotalsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "event_totals", pgsid.FieldOf[EventState]("state"), pgsid.FieldOf[int64]("total"))
@@ -337,14 +444,28 @@ type EventsRowType struct {
 	eventsRowType_held
 }
 
-// NewEventsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewEventsRowType(settings pgsid.Settings, id pgsid.Null[EventId], defaultId pgsid.Null[DefaultEventId], accountId pgsid.Null[int64], state pgsid.Null[EventState], states pgsid.Null[pgsid.Array1[EventState]], payload pgsid.Null[pgsid.JSONB[any]], audit pgsid.Null[pgsid.JSONB[any]], metadata pgsid.Null[EventMetadata], note pgsid.Null[string], createdAt pgsid.Null[pgsid.Timestamptz]) (EventsRowType, error) {
-	return pgsid.NewComposite[EventsRowType](settings, id, defaultId, accountId, state, states, payload, audit, metadata, note, createdAt)
+// EventsRowTypeFields is what NewEventsRowType makes a value of. A field that is left out is NULL.
+type EventsRowTypeFields struct {
+	Id        pgsid.Null[EventId]
+	DefaultId pgsid.Null[DefaultEventId]
+	AccountId pgsid.Null[int64]
+	State     pgsid.Null[EventState]
+	States    pgsid.Null[pgsid.Array1[EventState]]
+	Payload   pgsid.Null[pgsid.JSONB[any]]
+	Audit     pgsid.Null[pgsid.JSONB[any]]
+	Metadata  pgsid.Null[EventMetadata]
+	Note      pgsid.Null[string]
+	CreatedAt pgsid.Null[pgsid.Timestamptz]
+}
+
+// NewEventsRowType is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewEventsRowType(settings pgsid.Settings, fields EventsRowTypeFields) (EventsRowType, error) {
+	return pgsid.NewComposite[EventsRowType](settings, fields.Id, fields.DefaultId, fields.AccountId, fields.State, fields.States, fields.Payload, fields.Audit, fields.Metadata, fields.Note, fields.CreatedAt)
 }
 
 // MustNewEventsRowType is NewEventsRowType for what is known to make one; it panics with the error on any other.
-func MustNewEventsRowType(settings pgsid.Settings, id pgsid.Null[EventId], defaultId pgsid.Null[DefaultEventId], accountId pgsid.Null[int64], state pgsid.Null[EventState], states pgsid.Null[pgsid.Array1[EventState]], payload pgsid.Null[pgsid.JSONB[any]], audit pgsid.Null[pgsid.JSONB[any]], metadata pgsid.Null[EventMetadata], note pgsid.Null[string], createdAt pgsid.Null[pgsid.Timestamptz]) EventsRowType {
-	return pgsid.MustComposite(NewEventsRowType(settings, id, defaultId, accountId, state, states, payload, audit, metadata, note, createdAt))
+func MustNewEventsRowType(settings pgsid.Settings, fields EventsRowTypeFields) EventsRowType {
+	return pgsid.MustComposite(NewEventsRowType(settings, fields))
 }
 
 // ParseEventsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -386,6 +507,11 @@ func (value EventsRowType) Note() pgsid.Null[string] {
 func (value EventsRowType) CreatedAt() pgsid.Null[pgsid.Timestamptz] {
 	return pgsid.CompositeField[pgsid.Timestamptz](value.eventsRowType_held, 9)
 }
+
+// Fields is every field of the value.
+func (value EventsRowType) Fields() EventsRowTypeFields {
+	return EventsRowTypeFields{Id: value.Id(), DefaultId: value.DefaultId(), AccountId: value.AccountId(), State: value.State(), States: value.States(), Payload: value.Payload(), Audit: value.Audit(), Metadata: value.Metadata(), Note: value.Note(), CreatedAt: value.CreatedAt()}
+}
 func (EventsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "events", pgsid.FieldOf[EventId]("id"), pgsid.FieldOf[DefaultEventId]("default_id"), pgsid.FieldOf[int64]("account_id"), pgsid.FieldOf[EventState]("state"), pgsid.FieldOf[pgsid.Array1[EventState]]("states"), pgsid.FieldOf[pgsid.JSONB[any]]("payload"), pgsid.FieldOf[pgsid.JSONB[any]]("audit"), pgsid.FieldOf[EventMetadata]("metadata"), pgsid.FieldOf[string]("note").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[pgsid.Timestamptz]("created_at"))
 }
@@ -417,14 +543,23 @@ type LabelsRowType struct {
 	labelsRowType_held
 }
 
-// NewLabelsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewLabelsRowType(settings pgsid.Settings, code pgsid.Null[string], title pgsid.Null[string], sorted pgsid.Null[string], slug pgsid.Null[string], aliases pgsid.Null[pgsid.Array1[string]]) (LabelsRowType, error) {
-	return pgsid.NewComposite[LabelsRowType](settings, code, title, sorted, slug, aliases)
+// LabelsRowTypeFields is what NewLabelsRowType makes a value of. A field that is left out is NULL.
+type LabelsRowTypeFields struct {
+	Code    pgsid.Null[string]
+	Title   pgsid.Null[string]
+	Sorted  pgsid.Null[string]
+	Slug    pgsid.Null[string]
+	Aliases pgsid.Null[pgsid.Array1[string]]
+}
+
+// NewLabelsRowType is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewLabelsRowType(settings pgsid.Settings, fields LabelsRowTypeFields) (LabelsRowType, error) {
+	return pgsid.NewComposite[LabelsRowType](settings, fields.Code, fields.Title, fields.Sorted, fields.Slug, fields.Aliases)
 }
 
 // MustNewLabelsRowType is NewLabelsRowType for what is known to make one; it panics with the error on any other.
-func MustNewLabelsRowType(settings pgsid.Settings, code pgsid.Null[string], title pgsid.Null[string], sorted pgsid.Null[string], slug pgsid.Null[string], aliases pgsid.Null[pgsid.Array1[string]]) LabelsRowType {
-	return pgsid.MustComposite(NewLabelsRowType(settings, code, title, sorted, slug, aliases))
+func MustNewLabelsRowType(settings pgsid.Settings, fields LabelsRowTypeFields) LabelsRowType {
+	return pgsid.MustComposite(NewLabelsRowType(settings, fields))
 }
 
 // ParseLabelsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -450,6 +585,11 @@ func (value LabelsRowType) Slug() pgsid.Null[string] {
 }
 func (value LabelsRowType) Aliases() pgsid.Null[pgsid.Array1[string]] {
 	return pgsid.CompositeField[pgsid.Array1[string]](value.labelsRowType_held, 4)
+}
+
+// Fields is every field of the value.
+func (value LabelsRowType) Fields() LabelsRowTypeFields {
+	return LabelsRowTypeFields{Code: value.Code(), Title: value.Title(), Sorted: value.Sorted(), Slug: value.Slug(), Aliases: value.Aliases()}
 }
 func (LabelsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "labels", pgsid.FieldOf[string]("code").Text("text", pgsid.CollationC()), pgsid.FieldOf[string]("title").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[string]("sorted").Text("varchar", pgsid.MustNewCollation(pgsid.CollationParts{Name: "en_US.utf8", Deterministic: true})).Modified(24), pgsid.FieldOf[string]("slug").Text("name", pgsid.CollationC()), pgsid.FieldOf[pgsid.Array1[string]]("aliases").Text("text", pgsid.CollationC()))

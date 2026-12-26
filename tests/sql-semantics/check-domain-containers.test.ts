@@ -104,7 +104,7 @@ const cases: Case[] = [
     table: 'planned_arrays',
     text: { arr: '{-1}' },
     row: { arr: [-1] },
-    go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue(elements([]OuterD{-1}))})',
+    go: 'refused(NewOuterD(-1))',
     rust: 'refused(OuterD::new(-1))',
   },
   {
@@ -120,7 +120,7 @@ const cases: Case[] = [
     table: 'planned_records',
     text: { p: '(-1,1)' },
     row: { p: { x: -1, y: 1 } },
-    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(MustNewPair(pgsid.Settings{}, pgsid.NullFromPtr(ptr(OuterD(-1))), pgsid.NullFromPtr(ptr(int32(1)))))})',
+    go: 'refused(NewOuterD(-1))',
     rust: 'refused(OuterD::new(-1))',
   },
   {
@@ -128,7 +128,7 @@ const cases: Case[] = [
     table: 'planned_records',
     text: { p: '(,1)' },
     row: { p: { x: null, y: 1 } },
-    go: 'refused(NewPair(pgsid.Settings{}, pgsid.Null[OuterD]{}, pgsid.NullFromPtr(ptr(int32(1)))))',
+    go: 'refused(NewPair(pgsid.Settings{}, PairFields{Y: pgsid.NullFromPtr(ptr(int32(1)))}))',
     rust: 'refused(Pair::new(&Settings::default(), PairFields { x: None, y: Some(1) }))',
   },
   // A slice of values holds no NULL element.
@@ -144,7 +144,7 @@ const cases: Case[] = [
     table: 'planned_strict',
     text: { arr: '{1}' },
     row: { arr: [1] },
-    go: 'ValidatePublicPlannedStrictChecks(PublicPlannedStrictCheckInput{Arr: pgsid.KnownCheckValue(elements([]StrictD{1}))})',
+    go: 'refused(NewStrictD(1))',
     rust: 'refused(StrictD::new(1))',
   },
   {
@@ -202,7 +202,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '0' },
     row: { id: 1, odd: 0 },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(0))})',
+    go: 'refused(NewOddDom(0))',
     rust: 'refused(OddDom::new(0))',
   },
   {
@@ -210,7 +210,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', odds: '{0}' },
     row: { id: 1, odd: 1, odds: [0] },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Odds: pgsid.KnownCheckValue(elements([]OddDom{0}))})',
+    go: 'refused(NewOddDom(0))',
     rust: 'refused(OddDom::new(0))',
   },
   {
@@ -218,7 +218,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', op: '(0,1)' },
     row: { id: 1, odd: 1, op: { x: 0, y: 1 } },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Op: pgsid.KnownCheckValue(MustNewOddPair(pgsid.NullFromPtr(ptr(OddDom(0))), pgsid.NullFromPtr(ptr(int32(1)))))})',
+    go: 'refused(NewOddDom(0))',
     rust: 'refused(OddDom::new(0))',
   },
   {
@@ -233,7 +233,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', pick: '(,1)' },
     row: { id: 1, odd: 1, pick: { x: null, y: 1 } },
-    go: 'refused(NewPicked(pgsid.Null[SelectValue]{}, pgsid.NullFromPtr(ptr(int32(1)))))',
+    go: 'refused(NewPicked(PickedFields{Y: pgsid.NullFromPtr(ptr(int32(1)))}))',
     rust: 'refused(Picked::new(PickedFields { x: None, y: Some(1) }))',
   },
   {
@@ -249,7 +249,7 @@ const cases: Case[] = [
         upper: { value: 3, inclusive: false },
       },
     },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Span: pgsid.KnownCheckValue(MustNewOddRange(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3))))})',
+    go: 'refused(NewOddDom(0))',
     rust: 'refused(OddDom::new(0))',
   },
   {
@@ -267,7 +267,7 @@ const cases: Case[] = [
         },
       ],
     },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Spans: pgsid.KnownCheckValue(NewOddMultirange([]OddRange{MustNewOddRange(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))}))})',
+    go: 'refused(NewOddDom(0))',
     rust: 'refused(OddDom::new(0))',
   },
   {
@@ -282,6 +282,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { odd: '0' },
     row: { odd: 0 },
+    go: 'refused(NewOddDom(0))',
     rust: 'refused(OddDom::new(0))',
   },
 ]
@@ -477,6 +478,7 @@ import (
 	"fmt"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -501,12 +503,13 @@ func show(label, table string, failure error) {
 	}
 }
 
-// A composite that is not made, whose field its domain refuses.
+// A value its constructor does not make.
 func refused[T any](_ T, err error) error { return err }
 
 func TestContainers(t *testing.T) {
 ${lines.join('\n')}
-	show("domain column", "public.odd_values", ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(0))}))
+	// The checks of a value a server sent, which reading does not evaluate.
+	show("domain column", "public.odd_values", ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(pgsidtest.SentInteger[OddDom](0))}))
 }
 `,
     )

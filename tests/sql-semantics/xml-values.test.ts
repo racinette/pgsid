@@ -201,6 +201,7 @@ import (
 	public "example.com/pgsid-xml/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -272,7 +273,10 @@ func TestTheOptionDecidesContent(t *testing.T) {
 		}
 		value := pgsid.MustParseXMLContent(settings, c[1])
 		held := pgsid.Null[pgsid.XML]{V: value, Valid: true}
-		page, box := public.Leaf(value), public.NewBoxed(held)
+		// A session of content takes any text of a value.
+		content := settings
+		content.XMLOption = some(pgsid.MustParseXMLOption("content"))
+		page, box := public.MustNewLeaf(content, value), public.NewBoxed(public.BoxedFields{X: held})
 		results, err := public.EvaluatePublicDirectChecks(settings, public.PublicDirectCheckInput{
 			Body: pgsid.KnownCheckValue(value), Page: pgsid.KnownCheckValue(page), Box: pgsid.KnownCheckValue(box),
 			Many: pgsid.KnownCheckValue(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, held})), Boxes: pgsid.KnownCheckValue(pgsid.MustNewArray1([]pgsid.Null[public.Boxed]{some(box)})),
@@ -339,13 +343,14 @@ func TestExchange(t *testing.T) {
 	q := New(connection)
 	utf8 := under("UTF8")
 	made := under(os.Getenv("PGSID_ENCODING"))
+	made.ClientEncoding = some(pgsid.ClientEncodingUTF8)
 	document := func(text string) pgsid.XML { return pgsid.MustParseXMLDocument(made, text) }
 	content := func(text string) pgsid.XML { return pgsid.MustParseXMLContent(made, text) }
 	row, err := q.GetHeld(ctx, GetHeldParams{N: some(int32(1))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []pgsid.XML{row.Body.V, row.Page.V, row.Box.V.X().V, row.Many.V.List()[1].V} {
+	for _, value := range []pgsid.XML{row.Body.V, row.Page.V.Base(), row.Box.V.X().V, row.Many.V.List()[1].V} {
 		if shown(value) != "true|<a>é</a>" || !value.IsIdentical(pgsid.MustParseXMLContent(utf8, "<a>é</a>")) {
 			t.Errorf("read as %s", shown(value))
 		}
@@ -369,7 +374,8 @@ func TestExchange(t *testing.T) {
 		}
 	}
 	// Whether it is a document is for the server's library to say.
-	library, marked := content(${JSON.stringify(libraryText)}), content("<a/>")
+	const libraryText = ${JSON.stringify(libraryText)}
+	library, marked := content(libraryText), content("<a/>")
 	if os.Getenv("PGSID_ENCODING") == "UTF8" {
 		marked = content("\\ufeff<a/>")
 	}
@@ -381,13 +387,18 @@ func TestExchange(t *testing.T) {
 	}
 	taken := func(refusal string) string { return answer("PGSID_TAKES", refusal) }
 	takesMark := func(refusal string) string { return answer("PGSID_TAKES_MARK", refusal) }
+	var refused *pgsid.SQLError
+	underContent := made
+	underContent.XMLOption = some(pgsid.MustParseXMLOption("content"))
+	if _, err := public.NewPage(underContent, content("a<b/>")); !errors.As(err, &refused) || pgsidtest.Violated(refused) != "whole_page" {
+		t.Errorf("a page that is no document is refused with %v", err)
+	}
 	for index, c := range []struct { params InsertHeldParams; want string }{
 		{InsertHeldParams{}, "stored"},
 		{InsertHeldParams{Body: some(document("<note/>"))}, "local no_note"},
-		{InsertHeldParams{Page: some(public.Page(content("a<b/>")))}, "local whole_page"},
 		{InsertHeldParams{Body: some(content("<a/><b/>"))}, "stored"},
-		{InsertHeldParams{Page: some(public.Page(library))}, taken("server 23514")},
-		{InsertHeldParams{Page: some(public.Page(marked))}, takesMark("server 23514")},
+		{InsertHeldParams{Page: some(pgsidtest.SentText[public.Page](libraryText))}, taken("server 23514")},
+		{InsertHeldParams{Page: some(pgsidtest.SentText[public.Page](marked.String()))}, takesMark("server 23514")},
 	} {
 		c.params.N = int32(150 + index)
 		if got := outcome(q.InsertHeld(ctx, c.params)); got != c.want {
@@ -406,9 +417,12 @@ func TestExchange(t *testing.T) {
 		t.Errorf("as a string %v, %v", text, err)
 	}
 
+	// A session of content takes any text of a value, and a UTF8 server any character of one.
+	taking := utf8
+	taking.ClientEncoding, taking.XMLOption = underContent.ClientEncoding, underContent.XMLOption
 	direct := func(n int, text string) InsertDirectParams {
 		value := some(content(text))
-		page, box := some(public.Leaf(value.V)), some(public.NewBoxed(value))
+		page, box := some(public.MustNewLeaf(taking, value.V)), some(public.NewBoxed(public.BoxedFields{X: value}))
 		return InsertDirectParams{N: int32(n), Body: value, Page: page, Box: box, Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, value})), Boxes: some(pgsid.MustNewArray1([]pgsid.Null[public.Boxed]{box})), Pages: some(pgsid.MustNewArray1([]pgsid.Null[public.Leaf]{page}))}
 	}
 	binaryTexts, textOnly := []string{${goTexts(binaryTexts)}}, []string{${goTexts(textOnlyTexts)}}
@@ -463,12 +477,12 @@ func TestExchange(t *testing.T) {
 	local := func(parameter string) string { return "local " + parameter + " invalid XML document (SQLSTATE 2200M)" }
 	for index, c := range []struct { params InsertHeldParams; want string }{
 		{InsertHeldParams{Body: some(parts)}, local("body")},
-		{InsertHeldParams{Page: some(public.Page(parts))}, local("page")},
-		{InsertHeldParams{Box: some(public.NewBoxed(some(parts)))}, server},
+		{InsertHeldParams{Page: some(pgsidtest.SentText[public.Page](parts.String()))}, server},
+		{InsertHeldParams{Box: some(public.NewBoxed(public.BoxedFields{X: some(parts)}))}, server},
 		{InsertHeldParams{Body: some(library)}, taken(server)},
-		{InsertHeldParams{Page: some(public.Page(library))}, taken(server)},
+		{InsertHeldParams{Page: some(pgsidtest.SentText[public.Page](libraryText))}, taken(server)},
 		{InsertHeldParams{Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, some(whole), some(parts)}))}, server},
-		{InsertHeldParams{Body: some(whole), Page: some(public.Page(whole)), Box: some(public.NewBoxed(some(whole))), Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, some(whole)}))}, "stored"},
+		{InsertHeldParams{Body: some(whole), Page: some(public.MustNewPage(made, whole)), Box: some(public.NewBoxed(public.BoxedFields{X: some(whole)})), Many: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.XML]{{}, some(whole)}))}, "stored"},
 	} {
 		c.params.N = int32(170 + index)
 		if got := outcome(q.InsertHeld(ctx, c.params)); got != c.want {

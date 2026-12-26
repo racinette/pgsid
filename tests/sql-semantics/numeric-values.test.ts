@@ -63,6 +63,7 @@ import (
 	"strings"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-numeric-values/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-numeric-values/generated/go/schema/public"
@@ -105,8 +106,8 @@ func TestRoundTrip(t *testing.T) {
 	largest := "1" + strings.Repeat("0", 131071)
 	row, err := q.InsertSale(ctx, InsertSaleParams{
 		N: 101, Exact: number("-10000.50"), Maybe: some(number(largest)), Scaled: some(number("1.005")),
-		List: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Numeric]{some(number("0.00")), {}, some(number("NaN"))})), Cost: some(number("3")),
-		Entry: some(public.MustNewItem(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, some(number("1.50")), some("x"))), Span: some(span("-1.50", "2.0")),
+		List: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Numeric]{some(number("0.00")), {}, some(number("NaN"))})), Cost: some(public.MustNewPrice(number("3"))),
+		Entry: some(public.MustNewItem(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, public.ItemFields{Amount: some(number("1.50")), Label: some("x")})), Span: some(span("-1.50", "2.0")),
 		Spans: some(pgsid.NewNumMultirange([]pgsid.NumRange{span("1.0", "2"), span("3.00", "Infinity")})),
 	})
 	if err != nil {
@@ -180,14 +181,25 @@ func TestChecks(t *testing.T) {
 		{InsertSaleParams{Maybe: some(number("1.00"))}, "maybe", "1.00"},
 		{InsertSaleParams{List: list("999.99")}, "list", "'{999.99}'"},
 		{InsertSaleParams{List: list("1e3")}, "list", "'{1000}'"},
-		{InsertSaleParams{Cost: some(number("-0.004"))}, "cost", "-0.004"},
-		{InsertSaleParams{Cost: some(number("-0.005"))}, "cost", "-0.005"},
-		{InsertSaleParams{Entry: some(public.MustNewItem(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, some(number("1000")), pgsid.Null[string]{}))}, "entry", "ROW(1000, NULL)"},
+		{InsertSaleParams{}, "cost", "-0.004"},
+		{InsertSaleParams{}, "cost", "-0.005"},
+		{InsertSaleParams{Entry: some(public.MustNewItem(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, public.ItemFields{Amount: some(number("1000"))}))}, "entry", "ROW(1000, NULL)"},
 		{InsertSaleParams{Span: some(span("1", "1000"))}, "span", "'[1,1000)'"},
 		{InsertSaleParams{Span: some(sentRange[pgsid.NumRange](pgtype.NumrangeOID, lowerIncluded, boundBytes(pgtype.NumericOID, number("2")), boundBytes(pgtype.NumericOID, number("1"))))}, "span", "'[2,1)'"},
 	} {
 		want := server(int32(301+index), c.column, c.value)
 		c.params.N, c.params.Exact = int32(201+index), number("1")
+		if c.column == "cost" {
+			cost, err := public.NewPrice(number(c.value))
+			var refused *pgsid.SQLError
+			if errors.As(err, &refused) {
+				if got := refused.SQLState() + " " + pgsidtest.Violated(refused); got != want {
+					t.Errorf("cost %s: the constructor gives %q, the server %q", c.value, got, want)
+				}
+				continue
+			}
+			c.params.Cost = some(cost)
+		}
 		if got := local(c.params); got != want {
 			t.Errorf("%s %s: the generated query gives %q, the server %q", c.column, c.value, got, want)
 		}

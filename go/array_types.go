@@ -15,7 +15,7 @@ func MustNewArray1[T any](list []Null[T]) Array1[T] {
 	return mustArray(NewArray1[T](list))
 }
 
-// NewArray1WithSettings is NewArray1 for elements of a domain whose constraints read a setting as they meet a NULL.
+// NewArray1WithSettings is NewArray1 for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func NewArray1WithSettings[T any](settings Settings, list []Null[T]) (Array1[T], error) {
 	made, err := flatten1(list).array(arrayGiven{settings: settings})
 	return Array1[T]{made}, err
@@ -37,7 +37,7 @@ func MustArray1Of[T any](dimensions []ArrayDimension, elements []Null[T]) Array1
 	return mustArray(Array1Of[T](dimensions, elements))
 }
 
-// Array1OfWithSettings is Array1Of for elements of a domain whose constraints read a setting as they meet a NULL.
+// Array1OfWithSettings is Array1Of for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func Array1OfWithSettings[T any](settings Settings, dimensions []ArrayDimension, elements []Null[T]) (Array1[T], error) {
 	made, err := newArray(1, dimensions, elements, arrayGiven{settings: settings})
 	return Array1[T]{made}, err
@@ -291,7 +291,7 @@ func MustNewArray2[T any](list [][]Null[T]) Array2[T] {
 	return mustArray(NewArray2[T](list))
 }
 
-// NewArray2WithSettings is NewArray2 for elements of a domain whose constraints read a setting as they meet a NULL.
+// NewArray2WithSettings is NewArray2 for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func NewArray2WithSettings[T any](settings Settings, list [][]Null[T]) (Array2[T], error) {
 	made, err := flatten2(list).array(arrayGiven{settings: settings})
 	return Array2[T]{made}, err
@@ -313,7 +313,7 @@ func MustArray2Of[T any](dimensions []ArrayDimension, elements []Null[T]) Array2
 	return mustArray(Array2Of[T](dimensions, elements))
 }
 
-// Array2OfWithSettings is Array2Of for elements of a domain whose constraints read a setting as they meet a NULL.
+// Array2OfWithSettings is Array2Of for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func Array2OfWithSettings[T any](settings Settings, dimensions []ArrayDimension, elements []Null[T]) (Array2[T], error) {
 	made, err := newArray(2, dimensions, elements, arrayGiven{settings: settings})
 	return Array2[T]{made}, err
@@ -570,7 +570,7 @@ func MustNewArray3[T any](list [][][]Null[T]) Array3[T] {
 	return mustArray(NewArray3[T](list))
 }
 
-// NewArray3WithSettings is NewArray3 for elements of a domain whose constraints read a setting as they meet a NULL.
+// NewArray3WithSettings is NewArray3 for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func NewArray3WithSettings[T any](settings Settings, list [][][]Null[T]) (Array3[T], error) {
 	made, err := flatten3(list).array(arrayGiven{settings: settings})
 	return Array3[T]{made}, err
@@ -592,7 +592,7 @@ func MustArray3Of[T any](dimensions []ArrayDimension, elements []Null[T]) Array3
 	return mustArray(Array3Of[T](dimensions, elements))
 }
 
-// Array3OfWithSettings is Array3Of for elements of a domain whose constraints read a setting as they meet a NULL.
+// Array3OfWithSettings is Array3Of for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func Array3OfWithSettings[T any](settings Settings, dimensions []ArrayDimension, elements []Null[T]) (Array3[T], error) {
 	made, err := newArray(3, dimensions, elements, arrayGiven{settings: settings})
 	return Array3[T]{made}, err
@@ -849,7 +849,7 @@ func MustNewArray4[T any](list [][][][]Null[T]) Array4[T] {
 	return mustArray(NewArray4[T](list))
 }
 
-// NewArray4WithSettings is NewArray4 for elements of a domain whose constraints read a setting as they meet a NULL.
+// NewArray4WithSettings is NewArray4 for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func NewArray4WithSettings[T any](settings Settings, list [][][][]Null[T]) (Array4[T], error) {
 	made, err := flatten4(list).array(arrayGiven{settings: settings})
 	return Array4[T]{made}, err
@@ -871,7 +871,7 @@ func MustArray4Of[T any](dimensions []ArrayDimension, elements []Null[T]) Array4
 	return mustArray(Array4Of[T](dimensions, elements))
 }
 
-// Array4OfWithSettings is Array4Of for elements of a domain whose constraints read a setting as they meet a NULL.
+// Array4OfWithSettings is Array4Of for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func Array4OfWithSettings[T any](settings Settings, dimensions []ArrayDimension, elements []Null[T]) (Array4[T], error) {
 	made, err := newArray(4, dimensions, elements, arrayGiven{settings: settings})
 	return Array4[T]{made}, err
@@ -1128,7 +1128,7 @@ func MustNewArray5[T any](list [][][][][]Null[T]) Array5[T] {
 	return mustArray(NewArray5[T](list))
 }
 
-// NewArray5WithSettings is NewArray5 for elements of a domain whose constraints read a setting as they meet a NULL.
+// NewArray5WithSettings is NewArray5 for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func NewArray5WithSettings[T any](settings Settings, list [][][][][]Null[T]) (Array5[T], error) {
 	made, err := flatten5(list).array(arrayGiven{settings: settings})
 	return Array5[T]{made}, err
@@ -1150,7 +1150,7 @@ func MustArray5Of[T any](dimensions []ArrayDimension, elements []Null[T]) Array5
 	return mustArray(Array5Of[T](dimensions, elements))
 }
 
-// Array5OfWithSettings is Array5Of for elements of a domain whose constraints read a setting as they meet a NULL.
+// Array5OfWithSettings is Array5Of for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func Array5OfWithSettings[T any](settings Settings, dimensions []ArrayDimension, elements []Null[T]) (Array5[T], error) {
 	made, err := newArray(5, dimensions, elements, arrayGiven{settings: settings})
 	return Array5[T]{made}, err
@@ -1407,7 +1407,7 @@ func MustNewArray6[T any](list [][][][][][]Null[T]) Array6[T] {
 	return mustArray(NewArray6[T](list))
 }
 
-// NewArray6WithSettings is NewArray6 for elements of a domain whose constraints read a setting as they meet a NULL.
+// NewArray6WithSettings is NewArray6 for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func NewArray6WithSettings[T any](settings Settings, list [][][][][][]Null[T]) (Array6[T], error) {
 	made, err := flatten6(list).array(arrayGiven{settings: settings})
 	return Array6[T]{made}, err
@@ -1429,7 +1429,7 @@ func MustArray6Of[T any](dimensions []ArrayDimension, elements []Null[T]) Array6
 	return mustArray(Array6Of[T](dimensions, elements))
 }
 
-// Array6OfWithSettings is Array6Of for elements of a domain whose constraints read a setting as they meet a NULL.
+// Array6OfWithSettings is Array6Of for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.
 func Array6OfWithSettings[T any](settings Settings, dimensions []ArrayDimension, elements []Null[T]) (Array6[T], error) {
 	made, err := newArray(6, dimensions, elements, arrayGiven{settings: settings})
 	return Array6[T]{made}, err

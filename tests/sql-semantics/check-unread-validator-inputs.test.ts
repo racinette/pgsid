@@ -432,6 +432,7 @@ import (
 	"strings"
 	"testing"
 
+	"example.com/pgsidtest"
 	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 )
@@ -480,28 +481,33 @@ func TestUnreadValidatorInputs(t *testing.T) {
 		t.Errorf("valid unread evals: %v %v", evals, err)
 	}
 	check("order1", fmtFailure(ValidatePublicUnreadOrderChecks(PublicUnreadOrderCheckInput{
-		S: pgsid.KnownCheckValue("a\\x00b"), D: pgsid.KnownCheckValue(Dpos(-1)), K: pgsid.KnownCheckValue(int32(-1)),
+		S: pgsid.KnownCheckValue("a\\x00b"), D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Dpos](-1)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(nulByte)})
 	check("order2", fmtFailure(ValidatePublicUnreadOrderChecks(PublicUnreadOrderCheckInput{
-		S: pgsid.KnownCheckValue("ok"), D: pgsid.KnownCheckValue(Dpos(-1)), T: pgsid.KnownCheckValue("a\\x00b"), K: pgsid.KnownCheckValue(int32(-1)),
+		S: pgsid.KnownCheckValue("ok"), D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Dpos](-1)), T: pgsid.KnownCheckValue("a\\x00b"), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(domainPos)})
 	check("order3", fmtFailure(ValidatePublicUnreadOrderChecks(PublicUnreadOrderCheckInput{
-		S: pgsid.KnownCheckValue("ok"), D: pgsid.KnownCheckValue(Dpos(5)), T: pgsid.KnownCheckValue("a\\x00b"), K: pgsid.KnownCheckValue(int32(-1)),
+		S: pgsid.KnownCheckValue("ok"), D: pgsid.KnownCheckValue(MustNewDpos(5)), T: pgsid.KnownCheckValue("a\\x00b"), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(nulByte)})
-	check("containerFail", fmtFailure(ValidatePublicUnreadContainerChecks(PublicUnreadContainerCheckInput{
-		Xs: pgsid.KnownCheckValue(elements([]Dpos{1, -1})), K: pgsid.KnownCheckValue(int32(-1)),
-	})), ${JSON.stringify(domainPos)})
+	// An element is refused as it is made, and not asked again within the array.
+	var made *pgsid.SQLError
+	if _, err := NewDpos(-1); !errors.As(err, &made) || made.SQLState()+":"+made.Message() != ${JSON.stringify(domainPos)} {
+		t.Errorf("-1 as a dpos: %v", err)
+	}
+	check("containerSent", fmtFailure(ValidatePublicUnreadContainerChecks(PublicUnreadContainerCheckInput{
+		Xs: pgsid.KnownCheckValue(elements([]Dpos{MustNewDpos(1), pgsidtest.SentInteger[Dpos](-1)})), K: pgsid.KnownCheckValue(int32(-1)),
+	})), ${JSON.stringify(kPos('unread_container'))})
 	check("containerOk", fmtFailure(ValidatePublicUnreadContainerChecks(PublicUnreadContainerCheckInput{
-		Xs: pgsid.KnownCheckValue(elements([]Dpos{1, 2})), K: pgsid.KnownCheckValue(int32(-1)),
+		Xs: pgsid.KnownCheckValue(elements([]Dpos{MustNewDpos(1), MustNewDpos(2)})), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_container'))})
 	check("nnDomNull", fmtFailure(ValidatePublicUnreadNnDomChecks(PublicUnreadNnDomCheckInput{
-		X: pgsid.NullCheckValue[NnInt](), Y: pgsid.KnownCheckValue(NnDef(1)), K: pgsid.KnownCheckValue(int32(-1)),
+		X: pgsid.NullCheckValue[NnInt](), Y: pgsid.KnownCheckValue(NewNnDef(1)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(domainNull)})
 	check("nnDomOmitted", fmtFailure(ValidatePublicUnreadNnDomChecks(PublicUnreadNnDomCheckInput{
-		Y: pgsid.KnownCheckValue(NnDef(1)), K: pgsid.KnownCheckValue(int32(-1)),
+		Y: pgsid.KnownCheckValue(NewNnDef(1)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_nn_dom'))})
 	check("nnDomFilled", fmtFailure(ValidatePublicUnreadNnDomChecks(PublicUnreadNnDomCheckInput{
-		X: pgsid.KnownCheckValue(NnInt(1)), K: pgsid.KnownCheckValue(int32(-1)),
+		X: pgsid.KnownCheckValue(NewNnInt(1)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_nn_dom'))})
 	check("partNulBeforeReject", fmtFailure(ValidatePublicUnreadPartChecks(PublicUnreadPartCheckInput{
 		K: pgsid.KnownCheckValue(int32(99)), Note: pgsid.KnownCheckValue("a\\x00b"), V: pgsid.KnownCheckValue(int32(1)),

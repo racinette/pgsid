@@ -390,6 +390,9 @@ import (
 	"strings"
 	"testing"
 
+	public "example.com/expression-instants/generated/go/schema/public"
+	"example.com/pgsidtest"
+	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -452,7 +455,7 @@ func TestInstants(t *testing.T) {
 			add(shown(value), err)
 		}
 		{
-			value, err := Bounded(settings, BoundedParams{At: some(at)})
+			value, err := Bounded(settings, BoundedParams{At: some(public.MustNewMoment(at))})
 			add(shown(value), err)
 		}
 		{
@@ -494,7 +497,7 @@ func TestInstants(t *testing.T) {
 			add(shown(value), err)
 		}
 		{
-			value, err := Brief(settings, BriefParams{Span: some(lasting)})
+			value, err := Brief(settings, BriefParams{Span: some(public.MustNewBrief(lasting))})
 			add(shown(value), err)
 		}
 		{
@@ -523,10 +526,16 @@ func TestInstants(t *testing.T) {
 		if value, err := Same(SameParams{}); err != nil || value.Valid {
 			t.Errorf("NULL answered as %v, %v", value, err)
 		}
-		if _, err := Bounded(settings, BoundedParams{At: some(pgsid.MustParseTimestamptz("${beyond}"))}); err == nil || !strings.Contains(err.Error(), "moment_near") {
+		if _, err := public.NewMoment(pgsid.MustParseTimestamptz("${beyond}")); err == nil || !strings.Contains(err.Error(), "moment_near") {
+			t.Errorf("a moment is made as %v", err)
+		}
+		if _, err := public.NewBrief(pgsid.IntervalOf(1, 0, 1)); err == nil || !strings.Contains(err.Error(), "brief_month") {
+			t.Errorf("a span is made as %v", err)
+		}
+		if _, err := Bounded(settings, BoundedParams{At: some(pgsidtest.Sent[public.Moment](pgtype.TimestamptzOID, "3000-01-01 00:00:00+00"))}); err == nil || !strings.Contains(err.Error(), "moment_near") {
 			t.Errorf("a moment refused as %v", err)
 		}
-		if _, err := Brief(settings, BriefParams{Span: some(pgsid.IntervalOf(1, 0, 1))}); err == nil || !strings.Contains(err.Error(), "brief_month") {
+		if _, err := Brief(settings, BriefParams{Span: some(pgsidtest.Sent[public.Brief](pgtype.IntervalOID, "1 mon 00:00:00.000001"))}); err == nil || !strings.Contains(err.Error(), "brief_month") {
 			t.Errorf("a span refused as %v", err)
 		}
 		// The server holds the first moment after the range its input reads, and refuses it.

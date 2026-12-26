@@ -97,6 +97,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -135,9 +136,9 @@ func valid() PublicContainersCheckInput {
 		Many:      pgsid.KnownCheckValue(pgsid.MustParseInt4Multirange("{[1,10)}")),
 		Items:     pgsid.KnownCheckValue(elements([]int32{1, 2})),
 		Grid:      pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](pgsid.MustNewArray2([][]pgsid.Null[int32]{nulls([]int32{1, 2}), nulls([]int32{3, 4})})),
-		Positives: pgsid.KnownCheckValue(elements([]Positive{1, 2})),
-		Pairs:     pgsid.KnownCheckValue(elements([]Pair{MustNewPair(elementSettings(), pgsid.NullFromPtr(ptr[int32](1)), pgsid.NullFromPtr(ptr[Positive](2)), pgsid.NullFromPtr(ptr("abc")))})),
-		One:       pgsid.KnownCheckValue(MustNewPair(elementSettings(), pgsid.NullFromPtr(ptr[int32](1)), pgsid.NullFromPtr(ptr[Positive](2)), pgsid.NullFromPtr(ptr("ab")))),
+		Positives: pgsid.KnownCheckValue(elements([]Positive{MustNewPositive(1), MustNewPositive(2)})),
+		Pairs:     pgsid.KnownCheckValue(elements([]Pair{MustNewPair(elementSettings(), PairFields{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr(MustNewPositive(2))), Label: pgsid.NullFromPtr(ptr("abc"))})})),
+		One:       pgsid.KnownCheckValue(MustNewPair(elementSettings(), PairFields{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr(MustNewPositive(2))), Label: pgsid.NullFromPtr(ptr("ab"))})),
 		Short:     pgsid.KnownCheckValue("abc"),
 		Labels:    pgsid.KnownCheckValue(elements([]string{"abc"})),
 		Bypass:    pgsid.KnownCheckValue(false),
@@ -187,9 +188,9 @@ func TestServerOutcomes(t *testing.T) {
 		"unbounded stamps": func(input *PublicContainersCheckInput) {
 			input.Stamps = pgsid.KnownCheckValue(pgsid.MustNewTstzRange(pgsid.Inclusive(start), pgsid.Unbounded[pgsid.Timestamptz]()))
 		},
-		"domain element": func(input *PublicContainersCheckInput) { input.Positives = pgsid.KnownCheckValue(elements([]Positive{1, -1})) },
+		"domain element": func(input *PublicContainersCheckInput) { input.Positives = pgsid.KnownCheckValue(elements([]Positive{MustNewPositive(1), pgsidtest.SentInteger[Positive](-1)})) },
 		"domain field": func(input *PublicContainersCheckInput) {
-			input.Pairs = pgsid.KnownCheckValue(elements([]Pair{MustNewPair(elementSettings(), pgsid.NullFromPtr(ptr[int32](1)), pgsid.NullFromPtr(ptr[Positive](-1)), pgsid.Null[string]{})}))
+			input.Pairs = pgsid.KnownCheckValue(elements([]Pair{MustNewPair(elementSettings(), PairFields{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr(pgsidtest.SentInteger[Positive](-1)))})}))
 		},
 		"long short past CASE": func(input *PublicContainersCheckInput) {
 			input.Short = pgsid.KnownCheckValue("abcd")
@@ -221,13 +222,21 @@ func TestServerOutcomes(t *testing.T) {
 		t.Errorf("a ragged text: %v", err)
 	}
 	// Nor does a label too long for its field make a composite.
-	if _, err := NewPair(elementSettings(), pgsid.NullFromPtr(ptr[int32](1)), pgsid.NullFromPtr(ptr[Positive](2)), pgsid.NullFromPtr(ptr("abcd"))); !errors.As(err, &ragged) || ragged.SQLState() != expected["long label"] {
+	if _, err := NewPair(elementSettings(), PairFields{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr(MustNewPositive(2))), Label: pgsid.NullFromPtr(ptr("abcd"))}); !errors.As(err, &ragged) || ragged.SQLState() != expected["long label"] {
 		t.Errorf("a long label: %v", err)
 	}
 	for name, apply := range cases {
 		input := valid()
 		apply(&input)
-		if got := outcome(t, input); got != expected[name] {
+		want := expected[name]
+		if strings.HasPrefix(name, "domain ") {
+			// The part's constructor refuses it as the server does, and one past it is not checked again.
+			if _, err := NewPositive(-1); !errors.As(err, &ragged) || ragged.SQLState() != want {
+				t.Errorf("%s: made with %v, the server %q", name, err, want)
+			}
+			want = ""
+		}
+		if got := outcome(t, input); got != want {
 			t.Errorf("%s: got %q, the server %q", name, got, expected[name])
 		}
 	}

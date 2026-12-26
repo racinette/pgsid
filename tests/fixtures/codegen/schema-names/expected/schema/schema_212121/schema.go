@@ -4,19 +4,23 @@ package schema_212121
 
 import pgsid "github.com/racinette/pgsid/go"
 
-type EventId int64
+// EventId is a value of the domain !!!.event_id. The zero value is none of it.
+type EventId struct {
+	eventId_held
+}
 
-func (EventId) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value EventId) int64 {
-		return int64(value)
-	}, func(base int64) EventId {
-		return EventId(base)
-	}, pgsid.DomainParts[EventId]{Name: "event_id", Refuse: func(settings pgsid.Settings, value pgsid.Null[EventId]) error {
-		if value.Valid {
-			return nil
-		}
-		return pgsid.NewSQLError("23502", pgsid.CheckMessageName(settings, "domain \"!!!\".event_id does not allow null values", "domain \"!!!\".\"event_id\" does not allow null values"))
-	}})
+// NewEventId is the value of the domain, which refuses none of the type beneath it.
+func NewEventId(value int64) EventId {
+	return pgsid.DirectDomain[EventId](value)
+}
+
+type eventId_held = pgsid.Domain[EventId, int64]
+
+func (EventId) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[EventId, int64]{Schema: "!!!", Name: "event_id", Message: "\"!!!\".event_id", Quoted: "\"!!!\".\"event_id\"", Beneath: pgsid.FieldOf[int64]("event_id"), Null: pgsid.DomainRefusesNull})
+}
+func (value EventId) MarshalText() ([]byte, error) {
+	return pgsid.DomainText(value)
 }
 
 type eventsRowType_held = pgsid.Composite[EventsRowType]
@@ -26,14 +30,19 @@ type EventsRowType struct {
 	eventsRowType_held
 }
 
-// NewEventsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewEventsRowType(settings pgsid.Settings, id pgsid.Null[EventId]) (EventsRowType, error) {
-	return pgsid.NewComposite[EventsRowType](settings, id)
+// EventsRowTypeFields is what NewEventsRowType makes a value of. A field that is left out is NULL.
+type EventsRowTypeFields struct {
+	Id pgsid.Null[EventId]
+}
+
+// NewEventsRowType is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewEventsRowType(settings pgsid.Settings, fields EventsRowTypeFields) (EventsRowType, error) {
+	return pgsid.NewComposite[EventsRowType](settings, fields.Id)
 }
 
 // MustNewEventsRowType is NewEventsRowType for what is known to make one; it panics with the error on any other.
-func MustNewEventsRowType(settings pgsid.Settings, id pgsid.Null[EventId]) EventsRowType {
-	return pgsid.MustComposite(NewEventsRowType(settings, id))
+func MustNewEventsRowType(settings pgsid.Settings, fields EventsRowTypeFields) EventsRowType {
+	return pgsid.MustComposite(NewEventsRowType(settings, fields))
 }
 
 // ParseEventsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -47,6 +56,11 @@ func MustParseEventsRowType(settings pgsid.Settings, text string) EventsRowType 
 }
 func (value EventsRowType) Id() pgsid.Null[EventId] {
 	return pgsid.CompositeField[EventId](value.eventsRowType_held, 0)
+}
+
+// Fields is every field of the value.
+func (value EventsRowType) Fields() EventsRowTypeFields {
+	return EventsRowTypeFields{Id: value.Id()}
 }
 func (EventsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("!!!", "events", pgsid.FieldOf[EventId]("id"))

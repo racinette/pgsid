@@ -105,7 +105,7 @@ func TestSQLNullsAndCodecs(t *testing.T) {
 	if payloadErr != nil || maybeErr != nil || nullableErr != nil {
 		t.Fatal(payloadErr, maybeErr, nullableErr)
 	}
-	if !got.UserId.Valid || got.UserId.V != 7 || !got.State.Valid || !got.Payload.Valid || payload.RequiredNullable.Valid || maybe.Valid || !got.NullableValue.Valid || nullable.Valid || !got.Numbers.Valid || got.Numbers.V.At(2).Valid || !got.Numbers.V.At(3).Valid || !got.Metadata.Valid || got.Metadata.V.Label().Valid || !got.Metadata.V.Payload().Valid || got.Metadata.V.Payload().V.String() != "null" {
+	if !got.UserId.Valid || got.UserId.V != public.NewUserId(7) || !got.State.Valid || !got.Payload.Valid || payload.RequiredNullable.Valid || maybe.Valid || !got.NullableValue.Valid || nullable.Valid || !got.Numbers.Valid || got.Numbers.V.At(2).Valid || !got.Numbers.V.At(3).Valid || !got.Metadata.Valid || got.Metadata.V.Label().Valid || !got.Metadata.V.Payload().Valid || got.Metadata.V.Payload().V.String() != "null" {
 		t.Fatalf("wrong values: %+v", got)
 	}
 	encoded, err := d.rows.m.Encode(90002, pgtype.TextFormatCode, got.Metadata.V, nil)
@@ -156,12 +156,12 @@ func TestParameters(t *testing.T) {
 			t.Fatalf("NULL param: %v", v)
 		}
 	}
-	params := SetItemParams{UserId: pgsid.Null[public.UserId]{V: 0, Valid: true}}
+	params := SetItemParams{UserId: pgsid.Null[public.UserId]{V: public.NewUserId(0), Valid: true}}
 	params.Payload.Valid = true
 	if err := q.SetItem(context.Background(), params); err != nil {
 		t.Fatal(err)
 	}
-	if d.args[0] != public.UserId(0) {
+	if d.args[0] != public.NewUserId(0) {
 		t.Fatalf("zero became NULL: %v", d.args[0])
 	}
 	// The zero document is the JSON null document, which is not SQL NULL.

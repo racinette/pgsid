@@ -30,6 +30,7 @@ import (
 	public "example.com/pgsid-arrays/generated/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -208,20 +209,22 @@ func things(settings pgsid.Settings) public.Things {
 		return pgsid.MustNewTextArray1WithCollation(settings, list(words...), pgsid.CollationC())
 	}
 	corner := func(x float64) pgsid.Null[public.Corner] {
-		return some(pgsid.NewBox(pgsid.NewPoint(x, x), pgsid.NewPoint(0, 0)))
+		return some(public.NewCorner(pgsid.NewBox(pgsid.NewPoint(x, x), pgsid.NewPoint(0, 0))))
 	}
+	digit := public.MustNewDigit
+	label := func(text string) public.Label { return public.MustNewLabel(settings, text) }
 	numeric := pgsid.MustParseNumeric
 	return public.Things{
 		Id:      1,
 		Levels:  some(pgsid.MustNewArray1([]pgsid.Null[public.Level]{some(public.LevelHigh), {}, some(public.LevelAB)})),
-		Digits:  some(pgsid.MustArray1FromSlice([]public.Digit{1, 9})),
-		Sizes:   some(pgsid.MustNewArray1WithSettings(settings, []pgsid.Null[public.Size]{some[public.Size]("small"), {}})),
-		Labels:  some(pgsid.MustNewArray1WithSettings(settings, list[public.Label]("NULL", "é", "a,b"))),
+		Digits:  some(pgsid.MustArray1FromSlice([]public.Digit{digit(1), digit(9)})),
+		Sizes:   some(pgsid.MustNewArray1WithSettings(settings, []pgsid.Null[public.Size]{some(public.MustNewSize(settings, "small")), {}})),
+		Labels:  some(pgsid.MustNewArray1WithSettings(settings, list(label("NULL"), label("é"), label("a,b")))),
 		Corners: some(pgsid.MustNewArray1([]pgsid.Null[public.Corner]{corner(1), {}, corner(2)})),
-		Tag:     some(words("x", "y z")),
+		Tag:     some(public.NewTags(words("x", "y z"))),
 		Pairs: some(pgsid.MustNewArray1([]pgsid.Null[public.Pair]{
-			some(public.MustNewPair(settings, some[public.Digit](3), some("a (b), \\"c\\""), some(words("w")))),
-			some(public.MustNewPair(settings, some[public.Digit](4), pgsid.Null[string]{}, pgsid.Null[pgsid.Array1[string]]{})),
+			some(public.MustNewPair(settings, public.PairFields{N: some(digit(3)), AWord: some("a (b), \\"c\\""), Words: some(words("w"))})),
+			some(public.MustNewPair(settings, public.PairFields{N: some(digit(4))})),
 			{},
 		})),
 		Spans: some(pgsid.MustNewArray1([]pgsid.Null[public.Span]{
@@ -297,13 +300,13 @@ func TestThings(t *testing.T) {
 		t.Errorf("%d rows of %d kinds, %v", count, distinct, err)
 	}
 	// The elements are the values of the project's types.
-	if list := back.Labels.V.List(); len(list) != 3 || list[1].V != public.Label("é") {
+	if list := back.Labels.V.List(); len(list) != 3 || list[1].V != public.MustNewLabel(settings, "é") {
 		t.Errorf("labels %v", list)
 	}
 	if box := back.Corners.V.At(3).V; !box.IsIdentical(row.Corners.V.At(3).V) {
 		t.Errorf("a corner %v", box)
 	}
-	if pair := back.Pairs.V.At(1).V; pair.N().V != 3 || pair.Words().V.At(1).V != "w" || back.Pairs.V.At(3).Valid {
+	if pair := back.Pairs.V.At(1).V; pair.N().V != public.MustNewDigit(3) || pair.Words().V.At(1).V != "w" || back.Pairs.V.At(3).Valid {
 		t.Errorf("a pair %v", pair)
 	}
 }
@@ -434,7 +437,7 @@ func TestBounds(t *testing.T) {
 	level := func(value public.Positive) pgsid.Null[pgsid.Array1[public.Positive]] {
 		return some(pgsid.MustNewArray1(list(value)))
 	}
-	row := BoundParams{Id: 1, Counts: counts(0), Words: words("b"), Level: level(1)}
+	row := BoundParams{Id: 1, Counts: counts(0), Words: words("b"), Level: level(public.MustNewPositive(1))}
 	if err := q.Bound(ctx, row); err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +449,6 @@ func TestBounds(t *testing.T) {
 		{"short", func(row *BoundParams) { row.Words = words("d") }},
 		{"short", func(row *BoundParams) { row.Words = words("a", "b", "c") }},
 		{"22001", func(row *BoundParams) { row.Words = words("abcd") }},
-		{"above", func(row *BoundParams) { row.Level = level(0) }},
 	} {
 		changed := row
 		changed.Id = 2
@@ -466,6 +468,17 @@ func TestBounds(t *testing.T) {
 		if !(errors.As(here, &violation) && violation.Constraint() == c.name) && !(errors.As(here, &refusal) && refusal.SQLState() == c.name) {
 			t.Errorf("%s: refused with %v", c.name, here)
 		}
+	}
+	// An element's own constructor refuses what the domain does, and one past it is the server's to refuse.
+	var made *pgsid.SQLError
+	if _, err := public.NewPositive(0); !errors.As(err, &made) || pgsidtest.Violated(made) != "above" {
+		t.Errorf("above: made with %v", err)
+	}
+	past := row
+	past.Id, past.Level = 2, level(pgsidtest.SentInteger[public.Positive](0))
+	var server *pgconn.PgError
+	if err := q.Bound(ctx, past); !errors.As(err, &server) || server.ConstraintName != "above" {
+		t.Errorf("above: the server answers %v", err)
 	}
 }
 `

@@ -104,26 +104,27 @@ func arrayMap(settings pgsid.Settings) *pgtype.Map {
 	return m
 }
 
-type domainText string
+type domainText_held = pgsid.Domain[domainText, string]
+type domainText struct{ domainText_held }
 
-func (domainText) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value domainText) string { return string(value) }, func(base string) domainText { return domainText(base) }, pgsid.DomainParts[domainText]{
-		Name: "tag", Text: "varchar",
-		Refuse: func(_ pgsid.Settings, value pgsid.Null[domainText]) error {
-			if !value.Valid {
-				return pgsid.NewSQLError("23502", "domain tag does not allow null values")
-			}
-			return nil
-		},
-		Collation: pgsid.CollationC(),
+func (domainText) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[domainText, string]{
+		Schema: "public", Name: "tag", Message: "tag", Quoted: `"tag"`,
+		Beneath: pgsid.FieldOf[string]("tag").Text("varchar", pgsid.CollationC()),
+		Null:    pgsid.DomainRefusesNull,
 	})
 }
+func newDomainText(value string) domainText { return pgsid.DirectDomain[domainText](value) }
 
-type domainCount int32
+type domainCount_held = pgsid.Domain[domainCount, int32]
+type domainCount struct{ domainCount_held }
 
-func (domainCount) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value domainCount) int32 { return int32(value) }, func(base int32) domainCount { return domainCount(base) }, pgsid.DomainParts[domainCount]{Name: "count"})
+func (domainCount) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[domainCount, int32]{
+		Schema: "public", Name: "count", Message: "count", Quoted: `"count"`, Beneath: pgsid.FieldOf[int32]("count"),
+	})
 }
+func newDomainCount(value int32) domainCount { return pgsid.DirectDomain[domainCount](value) }
 
 type mood_held = pgsid.Enum[mood]
 type mood struct{ mood_held }
@@ -562,16 +563,16 @@ func TestArraysOfAProjectsTypes(t *testing.T) {
 	expect(t, answered[bool](t)(parsed[mood]("{sad,NULL}").Equal(pgsid.MustNewArray1(nulls[mood](sad, nil)))), true)
 	_, err := pgsid.ParseArray1[mood](arraySettings(), "{glad}")
 	systemRefusal(t, err, `invalid input value for enum mood: "glad" (SQLSTATE 22P02)`)
-	_, err = pgsid.NewTextArray1(arraySettings(), nulls[domainText](nil))
+	_, err = pgsid.NewArray1WithSettings(arraySettings(), nulls[domainText](nil))
 	systemRefusal(t, err, "domain tag does not allow null values (SQLSTATE 23502)")
 	_, err = pgsid.ParseArray1[domainText](arraySettings(), "{NULL}")
 	systemRefusal(t, err, "domain tag does not allow null values (SQLSTATE 23502)")
 	// Its own collation is one with an order here, which the settings do not have the default's of.
 	tag := func(value string) pgsid.Array1[domainText] {
-		return pgsid.MustNewTextArray1(arraySettings(), nulls[domainText](domainText(value)))
+		return pgsid.MustNewArray1WithSettings(arraySettings(), nulls[domainText](newDomainText(value)))
 	}
 	expect(t, answered[int](t)(tag("a").Compare(tag("b"))), -1)
-	counts := pgsid.MustArray1FromSlice([]domainCount{1, 2})
+	counts := pgsid.MustArray1FromSlice([]domainCount{newDomainCount(1), newDomainCount(2)})
 	expect(t, counts.String(), "{1,2}")
 	expect(t, answered[bool](t)(counts.Equal(parsed[domainCount]("{1,2}"))), true)
 	nested := pgsid.MustArray1FromSlice([]pgsid.Array1[int32]{integers(int32(1), nil)})
@@ -681,7 +682,7 @@ func TestArraysReadByManyGoroutines(t *testing.T) {
 				if order, err := tags.Compare(tags); order != 0 || err != nil || tags.String() != "{x}" {
 					t.Error(order, err, tags)
 				}
-				if feelings.At(1).V != "sad" {
+				if feelings.At(1).V != newDomainText("sad") {
 					t.Error(feelings)
 				}
 				if !documents.At(1).V.Equal(documents.At(2).V) {

@@ -32,14 +32,23 @@ func MustParseEventState(text string) EventState {
 	return pgsid.MustParseEnum[EventState](text)
 }
 
-type EventId int64
+// EventId is a value of the domain billing.event_id. The zero value is none of it.
+type EventId struct {
+	eventId_held
+}
 
-func (EventId) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value EventId) int64 {
-		return int64(value)
-	}, func(base int64) EventId {
-		return EventId(base)
-	}, pgsid.DomainParts[EventId]{Name: "event_id"})
+// NewEventId is the value of the domain, which refuses none of the type beneath it.
+func NewEventId(value int64) EventId {
+	return pgsid.DirectDomain[EventId](value)
+}
+
+type eventId_held = pgsid.Domain[EventId, int64]
+
+func (EventId) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[EventId, int64]{Schema: "billing", Name: "event_id", Message: "billing.event_id", Quoted: "\"billing\".\"event_id\"", Beneath: pgsid.FieldOf[int64]("event_id"), Null: pgsid.DomainAcceptsNull})
+}
+func (value EventId) MarshalText() ([]byte, error) {
+	return pgsid.DomainText(value)
 }
 
 type eventMetadata_held = pgsid.Composite[EventMetadata]
@@ -49,14 +58,19 @@ type EventMetadata struct {
 	eventMetadata_held
 }
 
-// NewEventMetadata is the value of its fields, in the order the type has them. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewEventMetadata(settings pgsid.Settings, event pgsid.Null[public.EventId]) (EventMetadata, error) {
-	return pgsid.NewComposite[EventMetadata](settings, event)
+// EventMetadataFields is what NewEventMetadata makes a value of. A field that is left out is NULL.
+type EventMetadataFields struct {
+	Event pgsid.Null[public.EventId]
+}
+
+// NewEventMetadata is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewEventMetadata(settings pgsid.Settings, fields EventMetadataFields) (EventMetadata, error) {
+	return pgsid.NewComposite[EventMetadata](settings, fields.Event)
 }
 
 // MustNewEventMetadata is NewEventMetadata for what is known to make one; it panics with the error on any other.
-func MustNewEventMetadata(settings pgsid.Settings, event pgsid.Null[public.EventId]) EventMetadata {
-	return pgsid.MustComposite(NewEventMetadata(settings, event))
+func MustNewEventMetadata(settings pgsid.Settings, fields EventMetadataFields) EventMetadata {
+	return pgsid.MustComposite(NewEventMetadata(settings, fields))
 }
 
 // ParseEventMetadata reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -70,6 +84,11 @@ func MustParseEventMetadata(settings pgsid.Settings, text string) EventMetadata 
 }
 func (value EventMetadata) Event() pgsid.Null[public.EventId] {
 	return pgsid.CompositeField[public.EventId](value.eventMetadata_held, 0)
+}
+
+// Fields is every field of the value.
+func (value EventMetadata) Fields() EventMetadataFields {
+	return EventMetadataFields{Event: value.Event()}
 }
 func (EventMetadata) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("billing", "event_metadata", pgsid.FieldOf[public.EventId]("event"))
@@ -107,14 +126,22 @@ type EventsRowType struct {
 	eventsRowType_held
 }
 
-// NewEventsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewEventsRowType(settings pgsid.Settings, id pgsid.Null[EventId], sourceId pgsid.Null[public.EventId], state pgsid.Null[EventState], metadata pgsid.Null[EventMetadata]) (EventsRowType, error) {
-	return pgsid.NewComposite[EventsRowType](settings, id, sourceId, state, metadata)
+// EventsRowTypeFields is what NewEventsRowType makes a value of. A field that is left out is NULL.
+type EventsRowTypeFields struct {
+	Id       pgsid.Null[EventId]
+	SourceId pgsid.Null[public.EventId]
+	State    pgsid.Null[EventState]
+	Metadata pgsid.Null[EventMetadata]
+}
+
+// NewEventsRowType is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewEventsRowType(settings pgsid.Settings, fields EventsRowTypeFields) (EventsRowType, error) {
+	return pgsid.NewComposite[EventsRowType](settings, fields.Id, fields.SourceId, fields.State, fields.Metadata)
 }
 
 // MustNewEventsRowType is NewEventsRowType for what is known to make one; it panics with the error on any other.
-func MustNewEventsRowType(settings pgsid.Settings, id pgsid.Null[EventId], sourceId pgsid.Null[public.EventId], state pgsid.Null[EventState], metadata pgsid.Null[EventMetadata]) EventsRowType {
-	return pgsid.MustComposite(NewEventsRowType(settings, id, sourceId, state, metadata))
+func MustNewEventsRowType(settings pgsid.Settings, fields EventsRowTypeFields) EventsRowType {
+	return pgsid.MustComposite(NewEventsRowType(settings, fields))
 }
 
 // ParseEventsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -137,6 +164,11 @@ func (value EventsRowType) State() pgsid.Null[EventState] {
 }
 func (value EventsRowType) Metadata() pgsid.Null[EventMetadata] {
 	return pgsid.CompositeField[EventMetadata](value.eventsRowType_held, 3)
+}
+
+// Fields is every field of the value.
+func (value EventsRowType) Fields() EventsRowTypeFields {
+	return EventsRowTypeFields{Id: value.Id(), SourceId: value.SourceId(), State: value.State(), Metadata: value.Metadata()}
 }
 func (EventsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("billing", "events", pgsid.FieldOf[EventId]("id"), pgsid.FieldOf[public.EventId]("source_id"), pgsid.FieldOf[EventState]("state"), pgsid.FieldOf[EventMetadata]("metadata"))

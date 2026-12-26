@@ -402,16 +402,17 @@ import (
 	"errors"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
 ${goElements}
 func TestFailureOrder(t *testing.T) {
 	var sql *pgsid.SQLError
-	if failure := ValidatePublicR1Checks(PublicR1CheckInput{T: pgsid.KnownCheckValue("a\\x00b"), D: pgsid.KnownCheckValue(Dpos(-1))}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {
+	if failure := ValidatePublicR1Checks(PublicR1CheckInput{T: pgsid.KnownCheckValue("a\\x00b"), D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Dpos](-1))}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {
 		t.Errorf("a reading before a domain's check: %v", failure)
 	}
-	if violation, ok := ValidatePublicR2Checks(PublicR2CheckInput{D: pgsid.KnownCheckValue(Dpos(-1)), T: pgsid.KnownCheckValue("a\\x00b")}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dpos_positive" {
+	if violation, ok := ValidatePublicR2Checks(PublicR2CheckInput{D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Dpos](-1)), T: pgsid.KnownCheckValue("a\\x00b")}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dpos_positive" {
 		t.Errorf("a domain's check before a reading: %v", violation)
 	}
 	if violation, ok := ValidatePublicR3Checks(PublicR3CheckInput{N: pgsid.KnownCheckValue(int32(0)), S: pgsid.KnownCheckValue("é")}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "a_pos" {
@@ -436,8 +437,12 @@ func TestFailureOrder(t *testing.T) {
 	if domain, ok := ValidatePublicDnChecks(PublicDnCheckInput{X: pgsid.NullCheckValue[Dnn](), K: pgsid.KnownCheckValue(int32(0))}).(*pgsid.NotNullViolation); !ok || domain.Error() != ${JSON.stringify(nullDomain)} || domain.Owner() != "public.dnn" {
 		t.Errorf("a NULL a domain refuses: %v", domain)
 	}
-	if element, ok := ValidatePublicTgChecks(PublicTgCheckInput{Tags: pgsid.KnownCheckValue(elements([]Dshort{"long"}))}).(*pgsid.CheckViolation); !ok || element.Error() != ${JSON.stringify(elementViolation)} || element.Owner() != "public.dshort" || element.Constraint() != "dshort_short" {
-		t.Errorf("a domain's check false for an element: %v", element)
+	// An element is refused as it is made, and not asked again within the array.
+	if _, err := NewDshort(elementSettings(), "long"); !errors.As(err, &sql) || sql.SQLState() != "23514" || sql.Message() != ${JSON.stringify(elementViolation)} {
+		t.Errorf("a domain's check false for an element: %v", err)
+	}
+	if failure := ValidatePublicTgChecks(PublicTgCheckInput{Tags: pgsid.KnownCheckValue(elements([]Dshort{pgsidtest.SentText[Dshort]("long")}))}); failure != nil {
+		t.Errorf("an element checked again: %v", failure)
 	}
 	if partition, ok := ValidatePublicPnChecks(PublicPnCheckInput{K: pgsid.KnownCheckValue(int32(1)), V: pgsid.NullCheckValue[int32]()}).(*pgsid.NotNullViolation); !ok || partition.Error() != ${JSON.stringify(nullV)} {
 		t.Errorf("a NULL the partition refuses: %v", partition)
@@ -457,6 +462,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"example.com/pgsidtest"
 	public "example.com/pgsid-check-failure-order/generated/go/schema/public"
 	pgsidpgx "example.com/pgsid-check-failure-order/generated/go/queries/pgsid/pgx"
 	pgsid "github.com/racinette/pgsid/go"
@@ -503,7 +509,7 @@ func TestRows(t *testing.T) {
 		}
 	}
 	db := &recordingDB{}
-	expect("a reading first", New(db).InsertR1(context.Background(), InsertR1Params{T: pgsid.NullFromPtr(pointer("a\\x00b")), D: pgsid.NullFromPtr(pointer(public.Dpos(-1)))}), db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
+	expect("a reading first", New(db).InsertR1(context.Background(), InsertR1Params{T: pgsid.NullFromPtr(pointer("a\\x00b")), D: pgsid.NullFromPtr(pointer(pgsidtest.SentInteger[public.Dpos](-1)))}), db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
 	aPos := "new row for relation \\"pl\\" violates check constraint \\"a_pos\\""
 	db = &recordingDB{}
 	expect("an undecided planning", New(db).InsertPl(context.Background(), InsertPlParams{N: pgsid.NullFromPtr(pointer(int32(0)))}), db, aPos, 0)
@@ -534,7 +540,7 @@ func TestRows(t *testing.T) {
 	_, err = New(db).UpdateNnRows(context.Background(), UpdateNnRowsParams{K: pgsid.NullFromPtr(pointer(int32(0))), Key: pgsid.NullFromPtr(pointer(int32(1)))})
 	expect("an UPDATE counting rows", err, db, kPos, 0)
 	db = &recordingDB{}
-	_, err = New(db).InsertR1Returning(context.Background(), InsertR1ReturningParams{T: pgsid.NullFromPtr(pointer("a\\x00b")), D: pgsid.NullFromPtr(pointer(public.Dpos(-1)))})
+	_, err = New(db).InsertR1Returning(context.Background(), InsertR1ReturningParams{T: pgsid.NullFromPtr(pointer("a\\x00b")), D: pgsid.NullFromPtr(pointer(pgsidtest.SentInteger[public.Dpos](-1)))})
 	expect("a reading first, returning rows", err, db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
 	db = &recordingDB{}
 	_, err = New(db).InsertPlReturning(context.Background(), InsertPlReturningParams{N: pgsid.NullFromPtr(pointer(int32(0)))})

@@ -391,8 +391,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-parameter-undecided/generated/go/queries/pgsid/pgx"
-	public "example.com/pgsid-parameter-undecided/generated/go/schema/public"
-	app "example.com/pgsid-parameter-undecided/generated/go/schema/app"
+	pgsiddb "example.com/pgsid-parameter-undecided/generated/go/queries/pgsid/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -432,12 +431,12 @@ func describe(err error) string {
 }
 
 func text(value string) *string { return &value }
-func tag(value string) *public.Tag { item := public.Tag(value); return &item }
-func dyn(value string) *public.Dyn { item := public.Dyn(value); return &item }
-func twofold(value string) *public.Twofold { item := public.Twofold(value); return &item }
-func num(value uint32) *public.Num { item := public.Num(pgsid.NewOID(value)); return &item }
-func word(value string) *public.Word { item := public.Word(value); return &item }
-func apptag(value string) *app.Tag { item := app.Tag(value); return &item }
+func tag(value string) *string { item := string(value); return &item }
+func dyn(value string) *string { item := string(value); return &item }
+func twofold(value string) *string { item := string(value); return &item }
+func num(value uint32) *pgsid.OID { item := pgsid.OID(pgsid.NewOID(value)); return &item }
+func word(value string) *string { item := string(value); return &item }
+func apptag(value string) *string { item := string(value); return &item }
 
 var _ = text
 var _ = dyn
@@ -462,8 +461,8 @@ func TestParameterReading(t *testing.T) {
 	long := "${long}"
 	one := int32(1)
 	var _ = one
-	bounded := func(d, v string) public.DynBounded {
-		return composite[public.DynBounded](conn.TypeMap(), "dyn_bounded", "dyn", d, "varchar", v)
+	bounded := func(d, v string) pgsiddb.DynBounded {
+		return composite[pgsiddb.DynBounded](conn.TypeMap(), "dyn_bounded", "dyn", d, "varchar", v)
 	}
 	var _ = bounded
 	for _, c := range []struct {
@@ -504,26 +503,26 @@ const goClientUtf8Cases = `		{"text the server encoding decides", "INSERT INTO n
 			func(q *Queries) error { return q.InsertDA(ctx, InsertDAParams{D: pgsid.NullFromPtr(dyn("postgres")), A: pgsid.NullFromPtr(tag("ok"))}) }, true, ""},
 		{"a check the database decides before a false one", "INSERT INTO notes (e) VALUES ($1)", []any{twofold("postgres")},
 			func(q *Queries) error { return q.InsertE(ctx, InsertEParams{E: pgsid.NullFromPtr(twofold("postgres"))}) }, false, ${JSON.stringify(bShort)}},
-		{"its domain's element", "INSERT INTO notes (dyns, a) VALUES ($1, $2)", []any{[]public.Dyn{"postgres"}, tag(long)},
-			func(q *Queries) error { return q.InsertDynsA(ctx, InsertDynsAParams{Dyns: array([]public.Dyn{"postgres"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
-		{"its domain's element, passing second", "INSERT INTO notes (dyns, a) VALUES ($1, $2)", []any{[]public.Dyn{"postgres"}, tag("ok")},
-			func(q *Queries) error { return q.InsertDynsA(ctx, InsertDynsAParams{Dyns: array([]public.Dyn{"postgres"}), A: pgsid.NullFromPtr(tag("ok"))}) }, true, ""},
+		{"its domain's element", "INSERT INTO notes (dyns, a) VALUES ($1, $2)", []any{[]string{"postgres"}, tag(long)},
+			func(q *Queries) error { return q.InsertDynsA(ctx, InsertDynsAParams{Dyns: array([]string{"postgres"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
+		{"its domain's element, passing second", "INSERT INTO notes (dyns, a) VALUES ($1, $2)", []any{[]string{"postgres"}, tag("ok")},
+			func(q *Queries) error { return q.InsertDynsA(ctx, InsertDynsAParams{Dyns: array([]string{"postgres"}), A: pgsid.NullFromPtr(tag("ok"))}) }, true, ""},
 		{"a field the database decides before a refused one", "INSERT INTO notes (db, a) VALUES ($1, $2)", []any{bounded("postgres", "123456"), tag("ok")},
-			func(q *Queries) error { return q.InsertDbA(ctx, InsertDbAParams{A: pgsid.NullFromPtr(tag("ok")), Db: pgsid.Null[public.DynBounded]{V: bounded("postgres", "123456"), Valid: true}}) }, false, ${JSON.stringify(tooLong)}},
-		{"an element the database decides before a refused one", "INSERT INTO notes (dbs, a) VALUES ($1, $2)", []any{[]public.DynBounded{bounded("postgres", "ok"), bounded("other", "123456")}, tag("ok")},
-			func(q *Queries) error { return q.InsertDbsA(ctx, InsertDbsAParams{A: pgsid.NullFromPtr(tag("ok")), Dbs: array([]public.DynBounded{bounded("postgres", "ok"), bounded("other", "123456")})}) }, false, ${JSON.stringify(tooLong)}},
+			func(q *Queries) error { return q.InsertDbA(ctx, InsertDbAParams{A: pgsid.NullFromPtr(tag("ok")), Db: pgsid.Null[pgsiddb.DynBounded]{V: bounded("postgres", "123456"), Valid: true}}) }, false, ${JSON.stringify(tooLong)}},
+		{"an element the database decides before a refused one", "INSERT INTO notes (dbs, a) VALUES ($1, $2)", []any{[]pgsiddb.DynBounded{bounded("postgres", "ok"), bounded("other", "123456")}, tag("ok")},
+			func(q *Queries) error { return q.InsertDbsA(ctx, InsertDbsAParams{A: pgsid.NullFromPtr(tag("ok")), Dbs: array([]pgsiddb.DynBounded{bounded("postgres", "ok"), bounded("other", "123456")})}) }, false, ${JSON.stringify(tooLong)}},
 		{"checks not run", "INSERT INTO notes (n, a) VALUES ($1, $2)", []any{num(1), tag(long)},
 			func(q *Queries) error { return q.InsertNA(ctx, InsertNAParams{N: pgsid.NullFromPtr(num(1)), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
-		{"a domain element", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"ok", "1"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]public.Word{"ok", "1"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
-		{"a domain element before refused bytes", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"1", "x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]public.Word{"1", "x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
-		{"refused bytes before a domain element", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"x\\x00", "1"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]public.Word{"x\\x00", "1"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
-		{"passing domain elements", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"ok"}, pgsid.NullFromPtr(tag(long))},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]public.Word{"ok"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
-		{"a domain field", "INSERT INTO notes (wd, a) VALUES ($1, $2)", []any{public.MustNewWorded(elementSettings(), pgsid.NullFromPtr(word("1")), pgsid.NullFromPtr(&one)), pgsid.NullFromPtr(tag(long))},
-			func(q *Queries) error { return q.InsertWdA(ctx, InsertWdAParams{Wd: pgsid.Null[public.Worded]{V: public.MustNewWorded(elementSettings(), pgsid.NullFromPtr(word("1")), pgsid.NullFromPtr(&one)), Valid: true}, A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
+		{"a domain element", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]string{"ok", "1"}, tag(long)},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]string{"ok", "1"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
+		{"a domain element before refused bytes", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]string{"1", "x\\x00"}, tag(long)},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]string{"1", "x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
+		{"refused bytes before a domain element", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]string{"x\\x00", "1"}, tag(long)},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]string{"x\\x00", "1"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
+		{"passing domain elements", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]string{"ok"}, pgsid.NullFromPtr(tag(long))},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: array([]string{"ok"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
+		{"a domain field", "INSERT INTO notes (wd, a) VALUES ($1, $2)", []any{pgsiddb.MustNewWorded(elementSettings(), pgsiddb.WordedFields{W: pgsid.NullFromPtr(word("1")), N: pgsid.NullFromPtr(&one)}), pgsid.NullFromPtr(tag(long))},
+			func(q *Queries) error { return q.InsertWdA(ctx, InsertWdAParams{Wd: pgsid.Null[pgsiddb.Worded]{V: pgsiddb.MustNewWorded(elementSettings(), pgsiddb.WordedFields{W: pgsid.NullFromPtr(word("1")), N: pgsid.NullFromPtr(&one)}), Valid: true}, A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
 		{"decided", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("ok"), tag(long)},
 			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: pgsid.NullFromPtr(text("ok")), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},
 		{"a domain named like another", "INSERT INTO notes (a) VALUES ($1)", []any{tag(long)},
@@ -540,8 +539,8 @@ const goUndeclaredCases = `		{"a NUL", "INSERT INTO notes (c, a) VALUES ($1, $2)
 			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: pgsid.NullFromPtr(text("\\xff")), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
 		{"a checked NUL", "INSERT INTO notes (b, a) VALUES ($1, $2)", []any{text("x\\x00"), pgsid.NullFromPtr(tag(long))},
 			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: pgsid.NullFromPtr(text("x\\x00")), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
-		{"an element's NUL", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]public.Word{"x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
+		{"an element's NUL", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]string{"x\\x00"}, tag(long)},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: received([]string{"x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, false, ${JSON.stringify(tagShort)}},
 		{"decided", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("ok"), tag(long)},
 			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: pgsid.NullFromPtr(text("ok")), A: pgsid.NullFromPtr(tag(long))}) }, false, ""},`
 
@@ -582,8 +581,8 @@ sql:
           queries:
             types: generated/types
             runtime: generated/runtime
+    # Without a schema a domain's value is its base type's, which the query checks.
     go:
-      schema: { outDir: generated/go/schema }
       queries:
         out:
           queries: generated/go/queries

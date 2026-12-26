@@ -96,7 +96,7 @@ const constructors = (count: number): GoDeclaration[] => {
       `MustNew${type}WithSettings`,
       [settings, list],
       nested(under),
-      `is New${type} for elements of a domain whose constraints read a setting as they meet a NULL.`,
+      `is New${type} for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.`,
     ),
     ...constructor(
       count,
@@ -112,7 +112,7 @@ const constructors = (count: number): GoDeclaration[] => {
       `Must${type}OfWithSettings`,
       [settings, dimensions, flat],
       parts(under),
-      `is ${type}Of for elements of a domain whose constraints read a setting as they meet a NULL.`,
+      `is ${type}Of for elements of a domain over text, or of one whose constraints read a setting as they meet a NULL.`,
     ),
     ...constructor(
       count,

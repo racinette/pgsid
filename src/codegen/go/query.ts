@@ -70,6 +70,7 @@ import {
   nullableGoType,
   resolveGoPgType,
   resolveGoValueType,
+  type ResolvedGoType,
 } from './type-mapping.js'
 
 export interface GoQueryArtifacts {
@@ -536,12 +537,13 @@ const renderQuery = (
       const domain = checkCatalog.domains.find((item) => item.oid === column?.typeOid)
       const target = parameterField(parameter)
       if (!target || !domain) return []
-      const domainType = goCheckDomainType(domain, checkCatalog, config, checkContext).type
+      const resolved = goCheckDomainType(domain, checkCatalog, config, checkContext)
+      const domainType = resolved.type
       const parameterValue = go.selector(go.ident('params'), target.name)
       const name = named.get(parameter) ?? `$${parameter}`
       return JSON.stringify(domainType) === JSON.stringify(target.type) ||
         JSON.stringify(nullableGoType(domainType, false)) === JSON.stringify(target.type)
-        ? [{ domain, parameter, name, value: parameterValue }]
+        ? [{ domain, parameter, name, value: parameterValue, made: resolved.domain !== undefined }]
         : []
     })
     return columns.length || domains.length || plan.notNullColumns.length || plan.nulls.length
@@ -625,7 +627,7 @@ const renderQuery = (
   )
   const lineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
   const setTypes: GoExpression[] = []
-  const outputEnums: boolean[] = []
+  const outputTests: ((value: GoExpression) => GoExpression)[] = []
   const outputFields: GoField[] = outputNames.map((name, index) => {
     const declared = declaredDimensions(definition, { column: name }, outputTypes[index])
     const resolved =
@@ -642,7 +644,7 @@ const renderQuery = (
       resolveGoValueType(lineage?.[index], config, schemas, catalog, context) ??
       resolveGoPgType(outputTypes[index] ?? 'unknown', config, catalog, undefined, context)
     setTypes[index] = resolved.type
-    outputEnums[index] = resolved.enumeration ?? false
+    outputTests[index] = goTested(resolved)
     imports.push(...resolved.imports)
     addGoNullImport(
       imports,
@@ -717,7 +719,7 @@ const renderQuery = (
       scanned: outputFields.map((field) => field.type),
       set: setTypes,
       notNull: outputNames.map((_, index) => outputs[index]?.notNull ?? false),
-      enums: outputEnums,
+      tested: outputTests,
     },
   )
   // A group's field takes the place of its first column.
@@ -747,6 +749,16 @@ const renderQuery = (
       ),
     )
 }
+
+// A value as a literal is compared with it: a domain's as the type beneath, and an enum's as its label.
+const goTested =
+  (type: ResolvedGoType) =>
+  (value: GoExpression): GoExpression =>
+    type.domain
+      ? goTested(type.domain.base)(go.call(go.selector(value, 'Base'), []))
+      : type.enumeration
+        ? go.call(go.selector(value, 'String'), [])
+        : value
 
 const positionalTypes = (
   analysis: QueryAnalysisItem,

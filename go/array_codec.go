@@ -138,7 +138,8 @@ func registerContainers(m *pgtype.Map) {
 				return &containerTextPlan{m: m, exchange: exchange}, containerAsText{}, true
 			}
 			return nil, nil, false
-		}}, m.TryWrapEncodePlanFuncs...)
+		}, wrapDomainEncode}, m.TryWrapEncodePlanFuncs...)
+		m.TryWrapScanPlanFuncs = append([]pgtype.TryWrapScanPlanFunc{wrapDomainScan}, m.TryWrapScanPlanFuncs...)
 	}
 	registerRanges(m, exchange)
 	// The types pgx gives a map without their arrays.
@@ -271,6 +272,9 @@ func (a arrayArgument) appendArray(encoder *arrayEncoder, to []byte) ([]byte, er
 // ArrayArgument is an array as a query's argument, sent under the settings. A nil, which a choice of arrays
 // holds where it is given none, fails as it is sent. It is for generated code.
 func ArrayArgument(settings Settings, value any) any {
+	if held, made, domain := DomainHeld(value); domain && made {
+		value = held
+	}
 	switch value := value.(type) {
 	case nil:
 		return missingArray{}
@@ -337,7 +341,7 @@ func (a *array[T]) receiveInto(received *receivedArray, m *pgtype.Map, declared 
 	return nil
 }
 
-func receivedKind(base uint32, element ElementType) textKind {
+func receivedKind(base uint32, element elementType) textKind {
 	switch base {
 	case pgtype.TextOID:
 		return plainText
@@ -355,7 +359,7 @@ func receivedKind(base uint32, element ElementType) textKind {
 }
 
 // inSession is whether a setting of the session changes the text the server writes for an element.
-func (r *receivedArray) inSession(element ElementType) bool {
+func (r *receivedArray) inSession(element elementType) bool {
 	switch r.base {
 	case pgtype.DateOID, pgtype.TimestampOID, pgtype.TimestamptzOID, pgtype.IntervalOID, moneyOID:
 		return true
@@ -538,7 +542,7 @@ func (a array[T]) appendArray(encoder *arrayEncoder, to []byte) ([]byte, error) 
 	text := encoder.format == pgtype.TextFormatCode
 	separator := element.separator()
 	if encoder.base != 0 {
-		separator = ElementType{semicolons: encoder.base == pgtype.BoxOID}.separator()
+		separator = elementType{semicolons: encoder.base == pgtype.BoxOID}.separator()
 	}
 	if sent := held.received; sent != nil && sent.format == encoder.format && (encoder.oid == 0 || sent.element.OID == encoder.oid) && !(text && sent.inSession(element)) {
 		if text {
@@ -702,6 +706,14 @@ func (t *arrayColumnTarget) receiveArray(received *receivedArray, m *pgtype.Map)
 	if received == nil {
 		return fmt.Errorf("%s.%s: SQL NULL array is not allowed", t.column.Query, t.column.Column)
 	}
+	column, domains := target, []domainTarget(nil)
+	for {
+		domain, ok := target.(domainTarget)
+		if !ok {
+			break
+		}
+		domains, target = append(domains, domain), domain.target()
+	}
 	own, ok := target.(arrayTarget)
 	if !ok {
 		return fmt.Errorf("%s.%s: a %T holds no array", t.column.Query, t.column.Column, target)
@@ -713,8 +725,11 @@ func (t *arrayColumnTarget) receiveArray(received *receivedArray, m *pgtype.Map)
 		}
 		return err
 	}
+	for _, domain := range domains {
+		domain.holds()
+	}
 	if t.column.Collation.parts.Name != "" {
-		CarryCollation(target, t.column.Collation)
+		CarryCollation(column, t.column.Collation)
 	}
 	return nil
 }
@@ -782,6 +797,12 @@ func (c carriedSettings) defaultCollation() Collation {
 		return c.collation
 	}
 	return CollationDefault()
+}
+
+func (a array[T]) dropCollation() {
+	if a.held != nil && a.held.text != nil {
+		a.held.text.collation = Null[Collation]{}
+	}
 }
 
 // CarryCollation gives an array of text just read the collation of what it was read from. It is for

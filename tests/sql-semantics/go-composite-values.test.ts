@@ -105,7 +105,9 @@ import (
 
 	"example.com/composites/generated/db/app"
 	support "example.com/composites/generated/queries/pgsid/pgx"
+	"example.com/pgsidtest"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -289,24 +291,24 @@ func texts(settings pgsid.Settings, words ...string) pgsid.Null[pgsid.Array1[str
 
 func TestMakesAValueTheServerWouldHold(t *testing.T) {
 	utf8 := under(pgsid.ServerEncodingUTF8)
-	address := must(app.NewAddress(utf8, given("1 Main St"), null[string]()))
+	address := must(app.NewAddress(utf8, app.AddressFields{Street: given("1 Main St")}))
 	same(t, address.Street(), given("1 Main St"))
 	same(t, address.City(), null[string]())
 	same(t, fmt.Sprint(address), "(\\"1 Main St\\",)")
 	same(t, string(must(json.Marshal([]any{address}))), "[\\"(\\\\\\"1 Main St\\\\\\",)\\"]")
-	if message := panicked(t, func() { _, _ = app.NewAddress(pgsid.Settings{}, given("a"), null[string]()) }); !strings.Contains(message, "serverEncoding") {
+	if message := panicked(t, func() { _, _ = app.NewAddress(pgsid.Settings{}, app.AddressFields{Street: given("a")}) }); !strings.Contains(message, "serverEncoding") {
 		t.Error(message)
 	}
 
 	// A modifier refuses, rounds and cuts, in arrays too.
 	const long = "value too long for type character varying(3)"
-	_, err := app.NewM(utf8, given("abcd"), null[pgsid.Numeric]())
+	_, err := app.NewM(utf8, app.MFields{S: given("abcd")})
 	refused(t, err, "22001", long)
-	_, err = app.NewM(utf8, null[string](), n("1000"))
+	_, err = app.NewM(utf8, app.MFields{N: n("1000")})
 	refused(t, err, "22003", "numeric field overflow")
-	same(t, must(app.NewM(utf8, given("abc  "), n("1.005"))).String(), "(abc,1.01)")
+	same(t, must(app.NewM(utf8, app.MFields{S: given("abc  "), N: n("1.005")})).String(), "(abc,1.01)")
 	mods := func(v pgsid.Null[pgsid.Array1[string]], numbers pgsid.Null[pgsid.Array1[pgsid.Numeric]], b pgsid.Null[pgsid.Bit], c pgsid.Null[string]) (app.Mods, error) {
-		return app.NewMods(utf8, v, numbers, null[pgsid.Timestamp](), null[pgsid.Timestamptz](), null[pgsid.Time](), null[pgsid.Timetz](), b, null[pgsid.Varbit](), null[pgsid.Interval](), null[pgsid.Interval](), c)
+		return app.NewMods(utf8, app.ModsFields{V: v, N: numbers, B: b, C: c})
 	}
 	noNumbers, noBits := null[pgsid.Array1[pgsid.Numeric]](), null[pgsid.Bit]()
 	numbers := given(must(pgsid.NewArray1([]pgsid.Null[pgsid.Numeric]{n("1.005"), {}})))
@@ -319,21 +321,24 @@ func TestMakesAValueTheServerWouldHold(t *testing.T) {
 	refused(t, err, "22026", "")
 
 	// NOT NULL and CHECK of a field's domain, by the domain's own name, base domains first.
-	_, err = app.NewC(utf8, null[app.Dnn](), n("2"))
+	_, err = app.NewC(utf8, app.CFields{B: given(app.MustNewDck(pgsid.MustParseNumeric("2")))})
 	refused(t, err, "23502", "domain app.dnn does not allow null values")
-	_, err = app.NewC(utf8, given(app.Dnn(1)), null[app.Dck]())
+	_, err = app.NewC(utf8, app.CFields{A: given(app.NewDnn(1))})
 	refused(t, err, "23514", "")
 	// The domain's own modifier rounds the value before its CHECK sees it.
-	_, err = app.NewC(utf8, given(app.Dnn(1)), n("1.004"))
+	_, err = app.NewDck(pgsid.MustParseNumeric("1.004"))
 	refused(t, err, "23514", "")
-	same(t, must(app.NewC(utf8, given(app.Dnn(1)), n("1.005"))).String(), "(1,1.01)")
+	// A present value of a domain is one its constructor or the server made, and is checked no more.
+	same(t, must(app.NewC(utf8, app.CFields{A: given(app.NewDnn(1)), B: given(pgsidtest.Sent[app.Dck](pgtype.NumericOID, "1.00"))})).String(), "(1,1.00)")
+	same(t, must(app.NewC(utf8, app.CFields{A: given(app.NewDnn(1)), B: given(app.MustNewDck(pgsid.MustParseNumeric("1.005")))})).String(), "(1,1.01)")
 	deep := func(word pgsid.Null[app.OuterText]) (app.Deep, error) {
-		return app.NewDeep(utf8, word, null[app.Home](), null[pgsid.Array1[app.M]]())
+		return app.NewDeep(utf8, app.DeepFields{T: word})
 	}
 	_, err = deep(null[app.OuterText]())
 	refused(t, err, "23502", "domain app.outer_text does not allow null values")
-	_, err = deep(given(app.OuterText("abcd")))
+	_, err = app.NewOuterText(utf8, "abcd")
 	refused(t, err, "22001", long)
+	same(t, must(deep(given(pgsidtest.SentText[app.OuterText]("abcd")))).String(), "(abcd,,)")
 	_, err = app.ParseDeep(utf8, "(no,,)")
 	refused(t, err, "23514", "")
 	_, err = pgsid.ParseArray1[app.OuterText](utf8, "{abcd}")
@@ -341,34 +346,34 @@ func TestMakesAValueTheServerWouldHold(t *testing.T) {
 
 	// The zero value of a type is of NULL fields, and refused where one of them is.
 	same(t, app.Address{}.String(), "(,)")
-	same(t, app.AddressIsIdentical(app.Address{}, must(app.NewAddress(utf8, null[string](), null[string]()))), true)
+	same(t, app.AddressIsIdentical(app.Address{}, must(app.NewAddress(utf8, app.AddressFields{}))), true)
 	_, err = pgsid.NewArray1([]pgsid.Null[app.C]{given(app.C{})})
 	refused(t, err, "23502", "domain app.dnn does not allow null values")
 
 	// A row type has the relation's modifiers and none of its constraints.
-	same(t, must(app.NewTblRowType(utf8, null[int32](), null[string]())).String(), "(,)")
-	same(t, must(app.NewTblRowType(utf8, given[int32](-5), given("abc"))).String(), "(-5,abc)")
-	_, err = app.NewTblRowType(utf8, given[int32](1), given("abcd"))
+	same(t, must(app.NewTblRowType(utf8, app.TblRowTypeFields{})).String(), "(,)")
+	same(t, must(app.NewTblRowType(utf8, app.TblRowTypeFields{A: given[int32](-5), S: given("abc")})).String(), "(-5,abc)")
+	_, err = app.NewTblRowType(utf8, app.TblRowTypeFields{A: given[int32](1), S: given("abcd")})
 	refused(t, err, "22001", long)
 
 	// A width is of the server's characters, which are bytes in SQL_ASCII, and a text of its encoding.
-	_, err = app.NewAddress(under(pgsid.ServerEncodingLATIN1), given("€"), null[string]())
+	_, err = app.NewAddress(under(pgsid.ServerEncodingLATIN1), app.AddressFields{Street: given("€")})
 	refused(t, err, "22P05", "")
 	ascii := under(pgsid.ServerEncodingSQLASCII)
-	same(t, must(app.NewM(ascii, given("éa"), null[pgsid.Numeric]())).S(), given("éa"))
-	_, err = app.NewM(ascii, given("éé"), null[pgsid.Numeric]())
+	same(t, must(app.NewM(ascii, app.MFields{S: given("éa")})).S(), given("éa"))
+	_, err = app.NewM(ascii, app.MFields{S: given("éé")})
 	refused(t, err, "22001", long)
 
 	// An array of text is no array of names until the field cuts its elements, by the settings.
 	limited := under(pgsid.ServerEncodingUTF8)
 	limited.MaxIdentifierBytes = given(must(pgsid.NewMaxIdentifierBytes(63)))
-	same(t, must(app.NewNamed(limited, texts(utf8, strings.Repeat("é", 40)))).String(), "({"+strings.Repeat("é", 31)+"})")
+	same(t, must(app.NewNamed(limited, app.NamedFields{N: texts(utf8, strings.Repeat("é", 40))})).String(), "({"+strings.Repeat("é", 31)+"})")
 
 	// What a slice or an array an accessor gave is changed to is not the composite's.
-	raw := app.NewRaw(given([]byte{1}), null[pgsid.Date](), null[pgsid.XML](), null[pgsid.JSONB[any]](), null[pgsid.JSONPath]())
+	raw := app.NewRaw(app.RawFields{B: given([]byte{1})})
 	raw.B().V[0] = 2
 	same(t, raw.B().V[0], 1)
-	geo := func(x float64) app.Geo { return app.NewGeo(given(pgsid.NewPoint(x, 0)), given[int32](1)) }
+	geo := func(x float64) app.Geo { return app.NewGeo(app.GeoFields{P: given(pgsid.NewPoint(x, 0)), N: given[int32](1)}) }
 	same(t, app.GeoIsIdentical(geo(1), geo(1)) && !app.GeoIsIdentical(geo(1), geo(2)), true)
 }
 
@@ -376,7 +381,7 @@ func TestNamesFieldsAsTheTypeDoes(t *testing.T) {
 	settings := under(pgsid.ServerEncodingUTF8)
 	i := given[int32]
 	of := func(last int32) app.Words {
-		return must(app.NewWords(settings, i(1), i(2), i(3), i(4), i(5), i(6), i(7), i(8), i(9), given("ten"), i(11), i(12), i(13), i(last)))
+		return must(app.NewWords(settings, app.WordsFields{New: i(1), Parse: i(2), NewValue: i(3), String: i(4), Eq: i(5), MarshalText: i(6), TypeValue: i(7), Self: i(8), Held: i(9), Settings: given("ten"), Key: i(11), Pgsid: i(12), IsIdentical: i(13), CompositeType: i(last)}))
 	}
 	words := of(14)
 	// An accessor has its field's name, whatever the value has of its own, which the type's functions keep.
@@ -395,14 +400,14 @@ func TestNamesFieldsAsTheTypeDoes(t *testing.T) {
 		same(t, field, i([]int32{2, 3, 5, 6, 7, 8}[index]))
 	}
 	// A type of the project keeps the name it has.
-	same(t, app.NewAmtKey(i(1)).String()+app.NewNewAmt(i(1)).String()+app.NewAmt_(n("1"), null[float64]()).String()+app.NewWideTableRowType(i(1)).String()+app.WideTableRowType_{}.String()[:2], "(1)(1)(1,)(1)(,")
+	same(t, app.NewAmtKey(app.AmtKeyFields{N: i(1)}).String()+app.NewNewAmt(app.NewAmtFields{N: i(1)}).String()+app.NewAmt_(app.AmtFields{N: n("1")}).String()+app.NewWideTableRowType(app.WideTableRowTypeFields{N: i(1)}).String()+app.WideTableRowType_{}.String()[:2], "(1)(1)(1,)(1)(,")
 }
 
 func TestComparesUnderTheCollationsItsFieldsHave(t *testing.T) {
 	settings := under(pgsid.ServerEncodingUTF8)
 	unknown := pgsid.Settings{ServerEncoding: settings.ServerEncoding}
 	of := func(street string, settings pgsid.Settings) app.Address {
-		return must(app.NewAddress(settings, given(street), null[string]()))
+		return must(app.NewAddress(settings, app.AddressFields{Street: given(street)}))
 	}
 	same(t, app.AddressEqual(of("a", unknown), of("B", unknown)), false)
 	if message := panicked(t, func() { app.AddressCompare(of("a", unknown), of("B", unknown)) }); !strings.Contains(message, "(waits on defaultCollation)") {
@@ -411,7 +416,7 @@ func TestComparesUnderTheCollationsItsFieldsHave(t *testing.T) {
 	same(t, app.AddressCompare(of("a", settings), of("B", settings)), 1)
 	// A field of a collation of its own needs no setting, nor does an array of text in one.
 	colls := func(a string, b pgsid.Null[pgsid.Array1[string]]) app.Colls {
-		return must(app.NewColls(unknown, given(a), b, null[string](), null[string]()))
+		return must(app.NewColls(unknown, app.CollsFields{A: given(a), B: b}))
 	}
 	none := null[pgsid.Array1[string]]()
 	same(t, app.CollsCompare(colls("a", none), colls("B", none)), 1)
@@ -459,15 +464,15 @@ ${names
   })
   .join('\n')}
 	addresses := append(append([]pgsid.Null[app.Address]{}, addressValues...), null[app.Address](), given(app.Address{}))
-	amt := func(n string, f float64) app.Amt { return app.NewAmt_(given(pgsid.MustParseNumeric(n)), given(f)) }
+	amt := func(n string, f float64) app.Amt { return app.NewAmt_(app.AmtFields{N: given(pgsid.MustParseNumeric(n)), F: given(f)}) }
 	amts := must(app.NewAmtRange(pgsid.Inclusive(amt("1.0", 0.5)), pgsid.Exclusive(amt("2", -1))))
 	same(t, amts.String(), "[\\"(1.0,0.5)\\",\\"(2,-1)\\")")
 	// Its bounds are in the order of its composites.
 	_, err := app.NewAmtRange(pgsid.Inclusive(amt("1", 1)), pgsid.Inclusive(amt("1.0", 0.5)))
 	refused(t, err, "22000", "")
-	m := must(app.NewM(settings, given("abc"), n("1.005")))
-	deep := must(app.NewDeep(settings, given(app.OuterText("abc")), given(app.Home(must(app.ParseAddress(settings, "(a,b)")))), given(must(pgsid.NewArray1([]pgsid.Null[app.M]{given(m), {}})))))
-	wide := must(app.NewWide(settings, ${numbered(200, (index) => (index % 2 ? `given[int32](${index})` : `given("${index}")`)).join(', ')}))
+	m := must(app.NewM(settings, app.MFields{S: given("abc"), N: n("1.005")}))
+	deep := must(app.NewDeep(settings, app.DeepFields{T: given(app.MustNewOuterText(settings, "abc")), H: given(app.MustNewHome(settings, must(app.ParseAddress(settings, "(a,b)")))), L: given(must(pgsid.NewArray1([]pgsid.Null[app.M]{given(m), {}})))}))
+	wide := must(app.NewWide(settings, app.WideFields{${numbered(200, (index) => `F${index}: ${index % 2 ? `given[int32](${index})` : `given("${index}")`}`).join(', ')}}))
 	same(t, wide.F0(), given("0"))
 	same(t, wide.F199(), given[int32](199))
 	words := must(app.ParseWords(settings, "(1,2,3,4,5,6,7,8,9,ten,11,12,13,14)"))
@@ -522,7 +527,7 @@ ${[...names, 'app.deep', 'app.wide', 'app.words']
 		t.Fatal(err)
 	}
 	whole := must(queries.WholeRow(ctx, WholeRowParams{A: given[int32](7)}))
-	same(t, whole.T.Valid && app.TblRowTypeEqual(whole.T.V, must(app.NewTblRowType(settings, given[int32](7), given("abc")))), true)
+	same(t, whole.T.Valid && app.TblRowTypeEqual(whole.T.V, must(app.NewTblRowType(settings, app.TblRowTypeFields{A: given[int32](7), S: given("abc")}))), true)
 	// A value of a type the server refuses is refused by it where nothing here has made it.
 	_, err = conn.Exec(ctx, "SELECT $1::app.c", app.C{})
 	if err == nil || !strings.Contains(err.Error(), "23502") {
@@ -530,7 +535,7 @@ ${[...names, 'app.deep', 'app.wide', 'app.words']
 	}
 	// A type with no binary form sends the composite as text.
 	var grants string
-	if err := conn.QueryRow(ctx, "SELECT $1::app.grants::text", app.NewGrants(given[int32](1), given(pgsid.ACLItemFromText(settings, "=r/postgres")))).Scan(&grants); err != nil || grants != "(1,=r/postgres)" {
+	if err := conn.QueryRow(ctx, "SELECT $1::app.grants::text", app.NewGrants(app.GrantsFields{N: given[int32](1), A: given(pgsid.ACLItemFromText(settings, "=r/postgres"))})).Scan(&grants); err != nil || grants != "(1,=r/postgres)" {
 		t.Errorf("%s, %v", grants, err)
 	}
 }
@@ -566,7 +571,7 @@ func TestOrdersRanges(t *testing.T) {
 	ctx := context.Background()
 	conn, settings := connect(t, "utf8")
 	of := func(settings pgsid.Settings, street string) app.Address {
-		return must(app.NewAddress(settings, given(street), null[string]()))
+		return must(app.NewAddress(settings, app.AddressFields{Street: given(street)}))
 	}
 	span := must(app.NewAddressRange(pgsid.Inclusive(of(settings, "B")), pgsid.Exclusive(of(settings, "a"))))
 	var read app.AddressRange
@@ -601,31 +606,30 @@ func TestOrdersRanges(t *testing.T) {
 func TestChecksTheValueItHolds(t *testing.T) {
 	_, settings := connect(t, "utf8")
 	address := func(street, city pgsid.Null[string]) pgsid.Null[app.Address] {
-		return given(must(app.NewAddress(settings, street, city)))
+		return given(must(app.NewAddress(settings, app.AddressFields{Street: street, City: city})))
 	}
-	amt := func(n string, f float64) app.Amt { return app.NewAmt_(given(pgsid.MustParseNumeric(n)), given(f)) }
+	amt := func(n string, f float64) app.Amt { return app.NewAmt_(app.AmtFields{N: given(pgsid.MustParseNumeric(n)), F: given(f)}) }
 	words := func(last string) pgsid.Null[app.Words] {
-		no := null[int32]()
-		return given(must(app.NewWords(settings, given[int32](3), given[int32](2), no, no, no, no, given[int32](1), no, no, given(last), no, no, no, no)))
+		return given(must(app.NewWords(settings, app.WordsFields{New: given[int32](3), Parse: given[int32](2), TypeValue: given[int32](1), Settings: given(last)})))
 	}
 	none := null[string]()
 	bad := app.Checked{
 		Addr:  address(given("bad"), none),
-		M:     given(must(app.NewM(settings, none, n("1.005")))),
-		C:     given(must(app.NewC(settings, given(app.Dnn(0)), n("2")))),
-		Place: given(app.NewPlace(null[int32](), address(none, given("no")), texts(settings, "y"))),
+		M:     given(must(app.NewM(settings, app.MFields{N: n("1.005")}))),
+		C:     given(must(app.NewC(settings, app.CFields{A: given(app.NewDnn(0)), B: given(app.MustNewDck(pgsid.MustParseNumeric("2")))}))),
+		Place: given(app.NewPlace(app.PlaceFields{Addr: address(none, given("no")), Tags: texts(settings, "y")})),
 		Amts:  given(must(app.NewAmtRange(pgsid.Inclusive(amt("1", 2)), pgsid.Unbounded[app.Amt]()))),
 		Words: words("no"),
-		Label: given(must(app.NewLabel(settings, given("c"), none))),
+		Label: given(must(app.NewLabel(settings, app.LabelFields{Street: given("c")}))),
 	}
 	good := app.Checked{
 		Addr:  address(given("good"), none),
-		M:     given(must(app.NewM(settings, none, n("1.004")))),
-		C:     given(must(app.NewC(settings, given(app.Dnn(1)), n("2")))),
-		Place: given(app.NewPlace(null[int32](), null[app.Address](), texts(settings, "y"))),
+		M:     given(must(app.NewM(settings, app.MFields{N: n("1.004")}))),
+		C:     given(must(app.NewC(settings, app.CFields{A: given(app.NewDnn(1)), B: given(app.MustNewDck(pgsid.MustParseNumeric("2")))}))),
+		Place: given(app.NewPlace(app.PlaceFields{Tags: texts(settings, "y")})),
 		Amts:  given(must(app.NewAmtRange(pgsid.Inclusive(amt("1", 0)), pgsid.Exclusive(amt("1", 1.5))))),
 		Words: words("yes"),
-		Label: given(must(app.NewLabel(settings, given("a"), none))),
+		Label: given(must(app.NewLabel(settings, app.LabelFields{Street: given("a")}))),
 	}
 	decided := func(row app.Checked, settings pgsid.Settings) (results []pgsid.Null[bool], failures []error) {
 		evaluated, err := app.EvaluateAppCheckedChecks(settings, app.AppCheckedCheckInput{
@@ -715,7 +719,7 @@ func TestZRefusesAChangedType(t *testing.T) {
 				}
 			}
 		}
-		gone := must(app.NewGone(settings, given[int32](1), given[int32](2), null[string]()))
+		gone := must(app.NewGone(settings, app.GoneFields{A: given[int32](1), C: given[int32](2)}))
 		if _, err := fresh.Exec(ctx, "SELECT $1::app.gone::text", gone); err == nil || !strings.Contains(err.Error(), wants) {
 			t.Error(err)
 		}
@@ -733,7 +737,7 @@ const mistakes: Readonly<Record<string, readonly [string, string]>> = {
   'a changed field': ['cannot assign to', 'geo := app.Geo{}; geo.N = none'],
   'another type of the same fields': [
     'cannot use',
-    'var label pgsid.Null[app.Label]; _ = app.NewPlace(none, label, pgsid.Null[pgsid.Array1[string]]{})',
+    'var label pgsid.Null[app.Label]; _ = app.NewPlace(app.PlaceFields{Addr: label})',
   ],
   "a relation's row for its row type": ['cannot use', 'var _ app.TblRowType = app.Tbl{A: 1}'],
   'the operator of a type with a function for it': [
@@ -749,10 +753,10 @@ const mistakes: Readonly<Record<string, readonly [string, string]>> = {
     'undefined: app.RawCompare',
     '_ = app.RawCompare(app.Raw{}, app.Raw{})',
   ],
-  'a field left out': ['not enough arguments', '_ = app.NewGeo(pgsid.Null[pgsid.Point]{})'],
+  'a field given without its name': ['cannot use', '_ = app.NewGeo(pgsid.Null[pgsid.Point]{})'],
   'text without the settings': [
     'not enough arguments',
-    '_, _ = app.NewAddress(pgsid.Null[string]{}, pgsid.Null[string]{})',
+    '_, _ = app.NewAddress(app.AddressFields{})',
   ],
 }
 
@@ -892,12 +896,10 @@ func main() {
       )
       return run('build', '-o', '/dev/null', `./${name}`)
     }
-    expect(await program('right', '_ = app.NewGeo(pgsid.Null[pgsid.Point]{}, none)')).toMatchObject(
-      {
-        stderr: '',
-        failed: false,
-      },
-    )
+    expect(await program('right', '_ = app.NewGeo(app.GeoFields{})')).toMatchObject({
+      stderr: '',
+      failed: false,
+    })
     for (const [index, [title, [words, body]]] of Object.entries(mistakes).entries()) {
       const { stderr } = await program(`mistake${index}`, body)
       expect([title, stderr]).toEqual([title, expect.stringContaining(words)])

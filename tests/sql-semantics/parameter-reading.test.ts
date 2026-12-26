@@ -186,7 +186,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-parameter-reading/generated/go/queries/pgsid/pgx"
-	public "example.com/pgsid-parameter-reading/generated/go/schema/public"
+	pgsiddb "example.com/pgsid-parameter-reading/generated/go/queries/pgsid/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -243,8 +243,8 @@ func describe(err error, names []string) string {
 }
 
 func text(value string) *string { return &value }
-func tag(value string) *public.Tag { item := public.Tag(value); return &item }
-func small(value int16) *public.Small { item := public.Small(value); return &item }
+func tag(value string) *string { item := string(value); return &item }
+func small(value int16) *int16 { item := int16(value); return &item }
 func int2(value int16) *int16 { return &value }
 
 func TestParameterReading(t *testing.T) {
@@ -262,30 +262,30 @@ func TestParameterReading(t *testing.T) {
 	}
 	long := "${long}"
 	// A range whose bound is no bytes, which pgx refuses to send.
-	unbounded := public.MustNewKeyspan(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
+	unbounded := pgsiddb.MustNewKeyspan(pgsid.Inclusive[[]byte](nil), pgsid.Unbounded[[]byte]())
 	one := int32(1)
-	keyed := public.NewKeyed(pgsid.NullFromPtr(&unbounded), pgsid.NullFromPtr(&one))
+	keyed := pgsiddb.NewKeyed(pgsiddb.KeyedFields{Keys: pgsid.NullFromPtr(&unbounded), N: pgsid.NullFromPtr(&one)})
 	// A constructor refuses a field's value before a query is given it, as the server does reading it.
 	for value, want := range map[string]string{
 		"\\xff": "22021 invalid byte sequence for encoding \\"UTF8\\": 0xff",
 		"\\x00": "22021 invalid byte sequence for encoding \\"UTF8\\": 0x00",
 		"too long": "22001 value too long for type character varying(5)",
 	} {
-		_, err := public.NewLabelled(elementSettings(), pgsid.NullFromPtr(&value), pgsid.NullFromPtr(&one))
+		_, err := pgsiddb.NewLabelled(elementSettings(), pgsiddb.LabelledFields{Label: pgsid.NullFromPtr(&value), N: pgsid.NullFromPtr(&one)})
 		var refused *pgsid.SQLError
 		if !errors.As(err, &refused) || refused.SQLState()+" "+refused.Message() != want {
 			t.Errorf("a label %q is refused with %v, not %s", value, err, want)
 		}
 	}
-	labelled := func(label string) public.Labelled {
-		return composite[public.Labelled](conn.TypeMap(), "labelled", "varchar", label, "int4", one)
+	labelled := func(label string) pgsiddb.Labelled {
+		return composite[pgsiddb.Labelled](conn.TypeMap(), "labelled", "varchar", label, "int4", one)
 	}
-	bundle := func(items []public.Labelled, note string) public.Bundle {
+	bundle := func(items []pgsiddb.Labelled, note string) pgsiddb.Bundle {
 		data, err := pgsid.ParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, "{}")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return composite[public.Bundle](conn.TypeMap(), "bundle", "_labelled", elements(items), "text", note, "jsonb", data)
+		return composite[pgsiddb.Bundle](conn.TypeMap(), "bundle", "_labelled", elements(items), "text", note, "jsonb", data)
 	}
 	negative := pgsid.IntervalOf(0, -1, 0)
 	for _, c := range []struct {
@@ -322,18 +322,18 @@ func TestParameterReading(t *testing.T) {
 			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: array([]string{"ok", "é"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"composite field", "INSERT INTO boxes (l, a) VALUES ($1, $2)", []string{"l", "a"}, []any{labelled("\\xff"), tag(long)},
 			func(q *Queries) error { l := labelled("\\xff"); return q.InsertLabelled(ctx, InsertLabelledParams{L: pgsid.NullFromPtr(&l), A: pgsid.NullFromPtr(tag(long))}) }, ""},
-		{"nested field", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}, tag(long)},
-			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
-		{"nested element", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, tag(long)},
-			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
-		{"earlier field refused", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, tag("ok")},
-			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}), A: pgsid.NullFromPtr(tag("ok"))}) }, ""},
-		{"domain element", "INSERT INTO boxes (tags, a) VALUES ($1, $2)", []string{"tags", "a"}, []any{[]public.Tag{"x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: received([]public.Tag{"x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
-		{"domain element violated through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]public.Tag{public.Tag(long)}},
-			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: array([]public.Tag{public.Tag(long)})}) }, ""},
-		{"domain element's bytes through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]public.Tag{"ok", "x\\x00"}},
-			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: received([]public.Tag{"ok", "x\\x00"})}) }, ""},
+		{"nested field", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]pgsiddb.Bundle{bundle([]pgsiddb.Labelled{labelled("ok")}, "a\\xe9")}, tag(long)},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]pgsiddb.Bundle{bundle([]pgsiddb.Labelled{labelled("ok")}, "a\\xe9")}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
+		{"nested element", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]pgsiddb.Bundle{bundle([]pgsiddb.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, tag(long)},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]pgsiddb.Bundle{bundle([]pgsiddb.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
+		{"earlier field refused", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]pgsiddb.Bundle{bundle([]pgsiddb.Labelled{labelled("too long")}, "\\x00")}, tag("ok")},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]pgsiddb.Bundle{bundle([]pgsiddb.Labelled{labelled("too long")}, "\\x00")}), A: pgsid.NullFromPtr(tag("ok"))}) }, ""},
+		{"domain element", "INSERT INTO boxes (tags, a) VALUES ($1, $2)", []string{"tags", "a"}, []any{[]string{"x\\x00"}, tag(long)},
+			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: received([]string{"x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
+		{"domain element violated through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]string{string(long)}},
+			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: array([]string{string(long)})}) }, ""},
+		{"domain element's bytes through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]string{"ok", "x\\x00"}},
+			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: received([]string{"ok", "x\\x00"})}) }, ""},
 		{"interval check", "INSERT INTO boxes (i) VALUES ($1)", []string{"i"}, []any{&negative},
 			func(q *Queries) error { return q.InsertInterval(ctx, InsertIntervalParams{I: pgsid.NullFromPtr(&negative)}) }, ""},
 		{"interval domain", "INSERT INTO boxes (sp) VALUES ($1)", []string{"sp"}, []any{&negative},
@@ -387,8 +387,8 @@ sql:
           queries:
             types: generated/types
             runtime: generated/runtime
+    # Without a schema a domain's value is its base type's, which the query checks.
     go:
-      schema: { outDir: generated/go/schema }
       queries:
         out:
           queries: generated/go/queries

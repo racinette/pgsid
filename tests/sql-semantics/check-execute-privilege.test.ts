@@ -232,6 +232,7 @@ const goValidators = `package public
 import (
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -258,9 +259,13 @@ func TestExecuteAssumed(t *testing.T) {
 	refused(t, "own 500", ValidatePublicOwnChecks(PublicOwnCheckInput{N: pgsid.KnownCheckValue(int32(500))}), "b_small")
 	refused(t, "own 0", ValidatePublicOwnChecks(PublicOwnCheckInput{N: pgsid.KnownCheckValue(int32(0))}), "a_rejects")
 	refused(t, "own 5", ValidatePublicOwnChecks(PublicOwnCheckInput{N: pgsid.KnownCheckValue(int32(5))}), "")
-	refused(t, "domained 0 500", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: pgsid.KnownCheckValue(int32(0)), D: pgsid.KnownCheckValue(Small(500))}), "small_abs")
-	refused(t, "domained 0 5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: pgsid.KnownCheckValue(int32(0)), D: pgsid.KnownCheckValue(Small(5))}), "a_rejects")
-	refused(t, "domained 1 -5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: pgsid.KnownCheckValue(int32(1)), D: pgsid.KnownCheckValue(Small(-5))}), "")
+	refused(t, "domained 0 500", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: pgsid.KnownCheckValue(int32(0)), D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Small](500))}), "small_abs")
+	refused(t, "domained 0 5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: pgsid.KnownCheckValue(int32(0)), D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Small](5))}), "a_rejects")
+	refused(t, "domained 1 -5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: pgsid.KnownCheckValue(int32(1)), D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Small](-5))}), "")
+	_, err := NewSmall(500)
+	if made, ok := err.(*pgsid.SQLError); !ok || made.SQLState() != "23514" || made.Message() != "value for domain small violates check constraint \\"small_abs\\"" {
+		t.Errorf("500 as a small: %v", err)
+	}
 }
 `
 

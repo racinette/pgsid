@@ -124,6 +124,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -165,8 +166,8 @@ func TestRoundTrip(t *testing.T) {
 			Days:   some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Date]{some(day(-43, 3, 15)), {}, some(pgsid.DateNegInfinity)})),
 			Clocks: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Time]{some(pgsid.MustNewTime(24, 0, 0, 0)), {}})),
 			Zones:  some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Timetz]{some(zoned), {}})),
-			Span:   some(quarter), Spans: some(pgsid.NewDateMultirange([]pgsid.DateRange{quarter})), Office: some(day(2026, 12, 21)),
-			Shift: some(public.NewShift(some(day(2026, 12, 21)), some(noon), some(zoned)))},
+			Span:   some(quarter), Spans: some(pgsid.NewDateMultirange([]pgsid.DateRange{quarter})), Office: some(public.MustNewWorkday(pgsid.Settings{}, day(2026, 12, 21))),
+			Shift: some(public.NewShift(public.ShiftFields{Day: some(day(2026, 12, 21)), Opens: some(noon), Closes: some(zoned)}))},
 		{N: 102, Day: pgsid.DateNegInfinity},
 	}
 	for _, row := range rows {
@@ -236,7 +237,7 @@ func outcome(err error) string {
 	case errors.As(err, &violation):
 		return violation.SQLState() + " " + violation.Constraint()
 	case errors.As(err, &refused):
-		return refused.SQLState() + " "
+		return refused.SQLState() + " " + pgsidtest.Violated(refused)
 	}
 	return "unsent " + err.Error()
 }
@@ -248,6 +249,7 @@ func TestChecks(t *testing.T) {
 	day := pgsid.MustNewDate(2026, 12, 20)
 	for index, c := range [][2]string{${quoted(refusals)}} {
 		row := InsertPlanParams{N: int32(200 + index), Day: day}
+		var refused error
 		switch c[0] {
 		case "until":
 			row.Until = some(pgsid.MustParseDate(c[1]))
@@ -256,11 +258,15 @@ func TestChecks(t *testing.T) {
 		case "zoned":
 			row.Zoned = some(pgsid.MustParseTimetz(c[1]))
 		case "office":
-			row.Office = some(pgsid.MustParseDate(c[1]))
+			office, err := public.NewWorkday(pgsid.Settings{}, pgsid.MustParseDate(c[1]))
+			row.Office, refused = some(office), err
 		}
 		_, err := conn.Exec(ctx, "INSERT INTO plans (n, day, "+c[0]+") VALUES ($1, $2, $3::text::"+map[string]string{"until": "date", "clock": "time", "zoned": "timetz", "office": "workday"}[c[0]]+")", 300+index, day, c[1])
-		if got, want := outcome(q.InsertPlan(ctx, row)), outcome(err); got != want {
-			t.Errorf("%v: the generated query gives %q, the server %q", c, got, want)
+		if refused == nil {
+			refused = q.InsertPlan(ctx, row)
+		}
+		if got, want := outcome(refused), outcome(err); got != want {
+			t.Errorf("%v: the generated code gives %q, the server %q", c, got, want)
 		}
 	}
 }

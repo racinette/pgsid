@@ -284,6 +284,8 @@ export const removedSettings: Readonly<Record<string, string>> = {
   'sql.codegen.checks': removedChecks,
   'sql.codegen.typescript.brands':
     'The brands setting is removed: a domain is always a type of its own, a value of which its constructor makes; delete the setting',
+  'sql.codegen.go.domains':
+    'The domains setting is removed: a domain is always a type of its own, a value of which its constructor makes; delete the setting',
   'sql.codegen.go.nulls': removedGoNulls,
   'sql.codegen.go.jsonSchemas.nulls': removedGoNulls,
 }
@@ -291,7 +293,6 @@ export const removedSettings: Readonly<Record<string, string>> = {
 export const goCodegenSchema = z
   .object({
     package: goPackageSchema.optional(),
-    domains: z.boolean().default(true),
     jsonSchemas: z
       .object({
         runtime: z

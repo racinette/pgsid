@@ -39,6 +39,11 @@ decide. The same holds for `xid`, `cid`, `xid8`, `oid` and `"char"` mapped to a
 type other than pgsid's own, and for a mapped value inside an array, range or
 composite. A CHECK that reads such a value is unsupported.
 
+A domain over a type with a mapping has a value of the mapped Go type beneath
+it, which its constructor takes. A type modifier the domain declares is left to
+the server, and a check that reads a value the evaluator does not leaves the
+domain without a constructor, as any check without a translation does.
+
 ## Keys
 
 ### `sql.codegen.go.mappings`

@@ -106,10 +106,12 @@ const goSource = `package held
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-system-values/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-system-values/generated/go/schema/public"
@@ -173,9 +175,9 @@ func TestHeld(t *testing.T) {
 			t.Errorf("%s copied: %v", what, err)
 		}
 	}
-	refused("regclass", copied(31, GetHeldRow{Position: read[1].Position, Relation: some(public.Relation(pgsid.RegclassFromName("pg_class")))}))
-	refused("int2vector", copied(32, GetHeldRow{Position: read[1].Position, Keys: some(public.Keys(pgsid.Int2vector{}))}))
-	empty := GetHeldRow{Position: read[1].Position, Keys: some(public.Keys(pgsid.Int2vector{}))}
+	refused("regclass", copied(31, GetHeldRow{Position: read[1].Position, Relation: some(public.NewRelation(pgsid.RegclassFromName("pg_class")))}))
+	refused("int2vector", copied(32, GetHeldRow{Position: read[1].Position, Keys: some(public.NewKeys(pgsid.Int2vector{}))}))
+	empty := GetHeldRow{Position: read[1].Position, Keys: some(public.NewKeys(pgsid.Int2vector{}))}
 	if err := insert(33, empty); err != nil {
 		t.Error(err)
 	}
@@ -195,16 +197,20 @@ func TestHeld(t *testing.T) {
 		refused("aclitem", err)
 	}
 
-	if name, ok := read[1].Relation.V.Name(); !ok || name != "pg_class" {
+	if name, ok := read[1].Relation.V.Base().Name(); !ok || name != "pg_class" {
 		t.Errorf("read %v", read[1].Relation)
 	}
-	if oid, ok := read[2].Relation.V.OID(); !ok || oid != pgsid.NewOID(999999) {
+	if oid, ok := read[2].Relation.V.Base().OID(); !ok || oid != pgsid.NewOID(999999) {
 		t.Errorf("read %v", read[2].Relation)
 	}
-	if err := insert(34, GetHeldRow{Position: read[1].Position, Relation: some(public.Relation(pgsid.RegclassFromName("no_such_table")))}); err == nil || !strings.Contains(err.Error(), "relation \\"no_such_table\\" does not exist") {
+	if err := insert(34, GetHeldRow{Position: read[1].Position, Relation: some(public.NewRelation(pgsid.RegclassFromName("no_such_table")))}); err == nil || !strings.Contains(err.Error(), "relation \\"no_such_table\\" does not exist") {
 		t.Errorf("a name of no table: %v", err)
 	}
-	if err := insert(35, GetHeldRow{}); err == nil || !strings.Contains(err.Error(), "real_position") {
+	var rejected *pgsid.SQLError
+	if _, err := public.NewLogPosition(pgsid.LSN{}); !errors.As(err, &rejected) || pgsidtest.Violated(rejected) != "real_position" {
+		t.Errorf("the position 0/0 is made with %v", err)
+	}
+	if err := insert(35, GetHeldRow{Position: pgsidtest.Sent[public.LogPosition](3220, "0/0")}); err == nil || !strings.Contains(err.Error(), "real_position") {
 		t.Errorf("the position 0/0: %v", err)
 	}
 }

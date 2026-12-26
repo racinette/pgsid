@@ -112,7 +112,7 @@ func TestRefusedComposites(t *testing.T) {
 		_, err := pgsid.NewComposite[held](compositeSettings(), tag, positive, inner, feeling)
 		return err
 	}
-	good := given(domainText("a"))
+	good := given(newDomainText("a"))
 	refusedAs(t, make(pgsid.Null[domainText]{}, given(int32(-1)), pgsid.Null[labelled]{}, pgsid.Null[mood]{}), "domain tag does not allow null values (SQLSTATE 23502)")
 	refusedAs(t, make(good, given(int32(-1)), pgsid.Null[labelled]{}, pgsid.Null[mood]{}), `value for domain positive violates check constraint "positive_check" (SQLSTATE 23514)`)
 	refusedAs(t, make(good, pgsid.Null[int32]{}, pgsid.Null[labelled]{}, given(mood{})), "pgsid: the zero value of public.mood is none of its labels")

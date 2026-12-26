@@ -45,7 +45,7 @@ import {
   type TypeRules,
 } from '../shared/type-operators.js'
 import { domainMessageName } from '../shared/check-inputs.js'
-import { goMessageName, goSettings, goSettingsParameter } from './setting-parameter.js'
+import { goMessageName, goSettingsParameter } from './setting-parameter.js'
 import { normalizeGoImports } from './imports.js'
 import { goRuntimeModule } from './runtime-source.js'
 import {
@@ -54,9 +54,27 @@ import {
   type GoCompositeNames,
 } from './composite-types.js'
 import { goEnumDeclarations, goEnumNames, type GoEnumNames } from './enum-types.js'
+import {
+  goDomainDeclarations,
+  goDomainNames,
+  type GoDomainBottom,
+  type GoDomainNames,
+} from './domain-types.js'
+import {
+  domainConstructor,
+  domainModifier,
+  domainNull,
+  type DomainNull,
+  domainPlanningMayFail,
+  uncheckedDomainMessage,
+  unlistedDomainChecks,
+  type RenderedDomainChecks,
+  type UntranslatedDomainCheck,
+} from '../shared/domain-constructors.js'
+import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { enumType } from '../../sql-semantics/expressions.js'
 import { formatSqlTypeBe } from '../shared/check-rust-evaluator.js'
-import { goRangeDeclarations } from './range-types.js'
+import { goRangeDeclarations, goRangeFunctions } from './range-types.js'
 import { printedTypeName, uncheckedRangeMessage } from '../shared/range-support.js'
 import {
   goJsonSchemasOutDir,
@@ -88,16 +106,13 @@ import {
   goRangeNames,
   goRangeSupport,
   goSchemaCompositeNames,
-  goSchemaMember,
-  goTextType,
   goTypeIsMapped,
   nullableGoType,
-  nullableGoValue,
   storedGoColumnNotNull,
   addGoNullImport,
   resolveGoColumnType,
   resolveGoDomainBase,
-  ownsGoValue,
+  goBeneathDomains,
   resolveGoPgType,
   resolveGoRangeBound,
   resolveGoValueType,
@@ -108,27 +123,6 @@ import {
 } from './type-mapping.js'
 
 const runtimeType = (name: string) => go.selector(go.ident('pgsid'), name)
-
-// What an array does with elements of a type the generated code declares. The underscore, which no
-// other generated name has, tells the method from a field.
-const elementMethod = (
-  typeName: string,
-  element: GoExpression,
-  imports: GoTypeImport[],
-): GoDeclaration => {
-  imports.push({ path: goRuntimeModule, as: 'pgsid' })
-  return go.function(
-    'Array_element',
-    [],
-    [{ type: runtimeType('ElementType') }],
-    [go.return(element)],
-    [{ type: go.ident(typeName) }],
-  )
-}
-
-// A type's name as the text of its refusals has it.
-const quotedName = (name: string): string =>
-  /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
 
 const enumDeclarations = (
   enumeration: EnumInfo,
@@ -157,59 +151,52 @@ const domainConstraints = (domain: DomainInfo): { evaluate: string; input: strin
   return { evaluate: `Evaluate${name}DomainConstraints`, input: `${name}CheckInput` }
 }
 
+// What a domain answers for a NULL. One none of whose checks has a result here answers by its NOT NULL alone.
+const domainNullAnswer = (
+  domain: DomainInfo,
+  catalog: CatalogSnapshot,
+  functions: GoCheckFunctions,
+): DomainNull => {
+  const chain = domainChain(domain, catalog)
+  if (
+    functions(domain.schema)?.has(domainConstraints(domain).evaluate) ||
+    !chain.some((layer) => layer.checks.length)
+  )
+    return domainNull(domain, catalog)
+  return chain.some((layer) => layer.notNull) ? 'refuses' : 'accepts'
+}
+
+// Whether what a domain answers for a NULL turns on a setting: its generated checks read one, or its name in a
+// message does.
+const domainNullReadsSettings = (
+  domain: DomainInfo,
+  catalog: CatalogSnapshot,
+  functions: GoCheckFunctions,
+): boolean => {
+  const answer = domainNullAnswer(domain, catalog, functions)
+  return (
+    (answer === 'evaluated' &&
+      functions(domain.schema)?.get(domainConstraints(domain).evaluate) === true) ||
+    (answer !== 'accepts' && domainMessageName(domain) !== domainMessageName(domain, true))
+  )
+}
+
 // Whether the generated checks of a domain read a setting, or its name in a message turns on one.
 const domainReadsSettings = (domain: DomainInfo, functions: GoCheckFunctions): boolean =>
   functions(domain.schema)?.get(domainConstraints(domain).evaluate) === true ||
   domainMessageName(domain) !== domainMessageName(domain, true)
 
-// The body of a function of the settings and a \`value\`, which gives the error of the first of a domain's
-// constraints that refuses it; nothing where there is no constraint that is decided here.
-const domainRefusal = (
-  domain: DomainInfo,
-  catalog: CatalogSnapshot,
-  functions: GoCheckFunctions,
-  context: GoTypeContext,
-  imports: GoTypeImport[],
-): GoStatement[] | null => {
-  const value = go.ident('value')
-  const message = (of: (name: string) => string) =>
-    goMessageName(of(domainMessageName(domain)), of(domainMessageName(domain, true)))
-  const { evaluate, input } = domainConstraints(domain)
-  const settings = functions(domain.schema)?.get(evaluate)
-  if (settings !== undefined) {
-    const member = (name: string): GoExpression => {
-      const found = goSchemaMember(name, domain.schema, context)
-      imports.push(...found.imports)
-      return found.type
-    }
-    return [
-      go.assign(
-        [go.ident('evaluations'), go.ident('err')],
-        [
-          go.call(member(evaluate), [
-            ...(settings ? [goSettings()] : []),
-            go.composite(member(input), [
-              go.keyValue('Value', go.call(runtimeType('CheckValueOfNull'), [value])),
-            ]),
-          ]),
-        ],
-      ),
-      go.return(
-        go.call(runtimeType('DomainRefusal'), [
-          message((name) => name),
-          go.ident('evaluations'),
-          go.ident('err'),
-        ]),
-      ),
-    ]
-  }
+// The body of a function of the settings and a `value`, which gives the error of a domain that has no Go type of its
+// own refusing a NULL; nothing where it takes one.
+const nullRefusal = (domain: DomainInfo, catalog: CatalogSnapshot): GoStatement[] | null => {
   if (!domainChain(domain, catalog).some((layer) => layer.notNull)) return null
+  const message = (name: string) => `domain ${name} does not allow null values`
   return [
-    go.if(go.selector(value, 'Valid'), [go.return(go.ident('nil'))]),
+    go.if(go.selector(go.ident('value'), 'Valid'), [go.return(go.ident('nil'))]),
     go.return(
       go.call(runtimeType('NewSQLError'), [
         go.string('23502'),
-        message((name) => `domain ${name} does not allow null values`),
+        goMessageName(message(domainMessageName(domain)), message(domainMessageName(domain, true))),
       ]),
     ),
   ]
@@ -234,56 +221,88 @@ const appliedModifier = (type: string, typeMod: number | null | undefined): numb
     ? typeMod
     : null
 
-// A domain that is a type of its own as an array's element, which is its base type's under its
-// constraints; none where a configured type is beneath it, which the method could not be given.
-const domainElement = (
+// What a domain is in the package of its schema.
+const domainDeclarations = (
   domain: DomainInfo,
-  base: GoExpression,
-  catalog: CatalogSnapshot,
+  names: GoDomainNames,
+  checks: RenderedDomainChecks,
   config: Config,
+  catalog: CatalogSnapshot,
   context: GoTypeContext,
   imports: GoTypeImport[],
   functions: GoCheckFunctions,
-): GoDeclaration[] => {
+): { declarations: GoDeclaration[]; unchecked: readonly UntranslatedDomainCheck[] } => {
   const chain = domainChain(domain, catalog)
-  if (
-    chain.some((layer) => goTypeIsMapped(layer.baseTypeName, config)) ||
-    (base.kind === 'parsed' && base.value === 'any')
-  )
-    return []
-  const typeName = goName(domain.name)
-  const own = go.ident(typeName)
-  const text = goTextType(chain.at(-1)!.baseTypeName, config)
-  const collation = text && domainCollation(domain, catalog)
-  // A domain over another has the other's modifier with its reading.
-  const modifier =
-    text && chain.length === 1 ? appliedModifier(domain.baseTypeName, domain.baseTypeMod) : null
-  const refusal = domainRefusal(domain, catalog, functions, context, imports)
-  const convert = (parameter: string, from: GoExpression, to: GoExpression): GoExpression => ({
-    kind: 'function-literal',
-    parameters: [{ names: [parameter], type: from }],
-    results: [{ type: to }],
-    body: [go.return(go.call(to, [go.ident(parameter)]))],
-  })
-  return [
-    elementMethod(
-      typeName,
-      go.call(runtimeType('DomainElement'), [
-        convert('value', own, base),
-        convert('base', base, own),
-        go.composite(go.index(runtimeType('DomainParts'), own), [
-          go.keyValue('Name', go.string(quotedName(domain.name))),
-          ...(text ? [go.keyValue('Text', go.string(text))] : []),
-          ...(modifier === null
-            ? []
-            : [go.keyValue('Modifier', nullableGoValue(go.number(modifier), go.ident('int32')))]),
-          ...(refusal ? [go.keyValue('Refuse', refusalFunction(own, refusal))] : []),
-          ...(collation ? [go.keyValue('Collation', goCollation(collation))] : []),
-        ]),
-      ]),
-      imports,
+  const base = resolveGoDomainBase(domain, catalog, config, context)
+  const bottom = goBeneathDomains(base)
+  imports.push(...base.imports, ...bottom.imports, { path: goRuntimeModule, as: 'pgsid' })
+  const mapped = goDomainIsMapped(domain, config, catalog)
+  const { evaluate, input } = domainConstraints(domain)
+  const settings = functions(domain.schema)?.get(evaluate)
+  const { untranslated } = checks
+  const rules = goTypeRules(catalog, functions)
+  const decided = domainConstructor(domain, catalog, checks, rules.textArrays)
+  const unmade = unmadeChecking(chain.at(-1)!.baseTypeName, catalog, rules, true)
+  // The modifier of a type the application chose the Go type of is the server's alone to apply.
+  const constructor = {
+    constructed: decided.constructed,
+    refuses: mapped ? checks.translated > 0 : decided.refuses || unmade.refuses,
+    settings: mapped
+      ? checks.translated > 0 && checks.settings.length > 0
+      : decided.settings || unmade.settings,
+  }
+  const text = mapped ? null : goBoundText(domain.baseTypeName, config, catalog)
+  return {
+    declarations: goDomainDeclarations(
+      {
+        names,
+        schema: domain.schema,
+        name: domain.name,
+        message: domainMessageName(domain),
+        quoted: domainMessageName(domain, true),
+        base: base.type,
+        bottom: bottom.type,
+        of: mapped ? { kind: 'other' } : domainBottom(chain.at(-1)!, bottom, config, catalog),
+        text: text
+          ? {
+              type: text,
+              collation: goCollation(
+                domainCollation(domain, catalog) ?? (text === 'name' ? 'C' : 'default'),
+              ),
+            }
+          : null,
+        modifier: mapped ? null : (domainModifier(domain, catalog)?.typeMod ?? null),
+        mapped,
+        null: domainNullAnswer(domain, catalog, functions),
+        planned: settings !== undefined && domainPlanningMayFail(domain, catalog),
+        constraints: settings === undefined ? null : { evaluate, input, settings },
+        constructor,
+      },
+      runtimeType,
     ),
-  ]
+    unchecked: untranslated,
+  }
+}
+
+// What the type beneath every domain is, by what its values are compared and written with.
+const domainBottom = (
+  { baseTypeName }: DomainInfo,
+  { type, enumeration, arrayDimensions }: ResolvedGoType,
+  config: Config,
+  catalog: CatalogSnapshot,
+): GoDomainBottom => {
+  if (enumeration) return { kind: 'enum' }
+  if (arrayDimensions) return { kind: 'array' }
+  if (goComposites(catalog).some((item) => printedTypeName(item) === baseTypeName))
+    return { kind: 'composite' }
+  const { schema, name } = splitQualifiedName(baseTypeName)
+  const range = goRangeSupport(schema, name, config, catalog)
+  if (range) return { kind: 'range', checked: range.unchecked === null }
+  const held = type.kind === 'index' ? type.left : type
+  if (held.kind === 'selector') return { kind: 'runtime', name: held.name }
+  return held.kind === 'parsed' && ['string', 'int16', 'int32', 'int64'].includes(held.value)
+    ? { kind: 'plain' }
+    : { kind: 'other' }
 }
 
 const goTypeRules = (catalog: CatalogSnapshot, functions: GoCheckFunctions): TypeRules => ({
@@ -324,17 +343,11 @@ const goCompositeTypeDeclarations = (
     return {
       name: field.name,
       type,
-      ...goFieldDeclaration(
-        field,
-        type,
-        config,
-        catalog,
-        declaring,
-        context,
-        imports,
-        functions,
-        rules,
-      ),
+      ...goFieldDeclaration(field, type, config, catalog, declaring, {
+        ...rules,
+        // The constructor asks a domain of a NULL alone.
+        domainReadsSettings: (domain) => domainNullReadsSettings(domain, catalog, functions),
+      }),
     }
   })
   const printed = printedTypeName(composite)
@@ -361,9 +374,6 @@ const goFieldDeclaration = (
   config: Config,
   catalog: CatalogSnapshot,
   declaring: CatalogSnapshot | undefined,
-  context: GoTypeContext,
-  imports: GoTypeImport[],
-  functions: GoCheckFunctions,
   rules: TypeRules,
 ): { declaration: GoExpression; checking: FieldChecking } => {
   const domain =
@@ -376,11 +386,7 @@ const goFieldDeclaration = (
   // A domain with a Go type of its own refuses a NULL by that type, as an array's elements do, and its values
   // are not checked again.
   const typed =
-    domain !== undefined &&
-    declaring !== undefined &&
-    config.sql.codegen?.go?.domains === true &&
-    !mapped &&
-    !ownsGoValue(domain, catalog, config, context)
+    domain !== undefined && declaring !== undefined && !goTypeIsMapped(field.type, config)
   let declaration = go.call(go.index(runtimeType('FieldOf'), type), [go.string(field.name)])
   const told = (method: string, ...given: GoExpression[]): void => {
     declaration = go.call(go.selector(declaration, method), given)
@@ -396,24 +402,14 @@ const goFieldDeclaration = (
   const modifier = base
     ? appliedModifier(base.baseTypeName, base.baseTypeMod)
     : appliedModifier(field.type, field.typeMod)
-  if (modifier !== null && !mapped) told('Modified', go.number(modifier))
-  const refusal =
-    domain && !typed
-      ? domainRefusal(
-          domain,
-          catalog,
-          // A value of a mapped type is not one the checks here read.
-          mapped ? () => undefined : functions,
-          context,
-          imports,
-        )
-      : null
+  if (modifier !== null && !mapped && !typed) told('Modified', go.number(modifier))
+  const refusal = domain && !typed ? nullRefusal(domain, catalog) : null
   if (refusal) told('Constrained', refusalFunction(type, refusal))
   if (mapped) told('Mapped')
   const checking = mapped
-    ? { refuses: refusal !== null, settings: false }
+    ? { refuses: refusal !== null, settings: typed && rules.domainReadsSettings(domain) }
     : fieldChecking(field.type, field.typeMod, rules, typed ? 'own' : 'base')
-  const unmade = unmadeChecking(field.type, catalog, rules)
+  const unmade = unmadeChecking(field.type, catalog, rules, typed)
   return {
     declaration,
     checking: {
@@ -424,16 +420,22 @@ const goFieldDeclaration = (
 }
 
 // What a constructor does with a value of a Go type that its own constructor did not make: the zero value of an
-// enum is no label, and that of a composite has a NULL for each field, which a domain may refuse.
+// enum is no label, that of a domain is none of its values, and that of a composite has a NULL for each field, which
+// a domain may refuse.
 const unmadeChecking = (
   type: string,
   catalog: CatalogSnapshot,
   rules: TypeRules,
+  // Whether a domain has a Go type of its own.
+  typed: boolean,
 ): FieldChecking => {
   const named = (item: { schema: string; name: string }) => printedTypeName(item) === type
   if (catalog.enums.some(named)) return { refuses: true, settings: false }
   const domain = catalog.domains.find(named)
-  if (domain) return unmadeChecking(domain.baseTypeName, catalog, rules)
+  if (domain)
+    return typed
+      ? { refuses: true, settings: false }
+      : unmadeChecking(domain.baseTypeName, catalog, rules, typed)
   const parts = (goComposites(catalog).find(named)?.fields ?? []).map((field): FieldChecking => {
     const constrained = catalog.domains.find((item) => printedTypeName(item) === field.type)
     if (!constrained) return { refuses: false, settings: false }
@@ -678,6 +680,7 @@ export interface GoSchemaArtifacts {
       | 'invalid-type-mapping'
       | 'check-before-trigger'
       | 'unchecked-range-type'
+      | 'unchecked-domain'
     severity: 'error' | 'warning' | 'info'
     message: string
   }[]
@@ -712,6 +715,7 @@ export function renderGoSchemaArtifacts(
     // The pgsid value package's types the schema's files name.
     const values = new Set<string>()
     const dependencies = new Map<string, string[]>()
+    const unchecked: { domain: DomainInfo; check: UntranslatedDomainCheck }[] = []
     const ranges = goProjectRanges(catalog)
       .map((range) => ({ ...goRangeNames(range, config, catalog), type: range }))
       .sort((left, right) => byQualifiedName(left.type, right.type))
@@ -752,9 +756,7 @@ export function renderGoSchemaArtifacts(
       }),
     )
     for (const [scope, { context, directory, currentPath, checks }] of packages) {
-      // A domain of another schema has a package to name only where its values have its Go type.
-      const functions: GoCheckFunctions = (schema) =>
-        schema === scope || target.domains ? packages.get(schema)?.checks.functions : undefined
+      const functions: GoCheckFunctions = (schema) => packages.get(schema)?.checks.functions
       const declarations: GoDeclaration[] = []
       const imports: GoTypeImport[] = []
       const named = [
@@ -764,14 +766,12 @@ export function renderGoSchemaArtifacts(
             source: `enum ${item.schema}.${item.name}`,
             generated: goName(item.name),
           })),
-        ...(target.domains
-          ? catalog.domains
-              .filter((item) => item.schema === scope)
-              .map((item) => ({
-                source: `domain ${item.schema}.${item.name}`,
-                generated: goName(item.name),
-              }))
-          : []),
+        ...catalog.domains
+          .filter((item) => item.schema === scope)
+          .map((item) => ({
+            source: `domain ${item.schema}.${item.name}`,
+            generated: goName(item.name),
+          })),
         ...catalog.compositeTypes
           .filter((item) => item.schema === scope)
           .map((item) => ({
@@ -796,11 +796,27 @@ export function renderGoSchemaArtifacts(
       ]
       assertUniqueGoNames(named, 'generated Go type')
       const own = catalog.enums.filter((item) => item.schema === scope)
-      const enums = goEnumNames(own, [
+      const taken = [
         ...named.map(({ generated }) => generated),
         ...[...composites].flatMap(([{ schema }, names]) =>
           schema === scope ? [names.type, ...compositeFunctions([names])] : [],
         ),
+      ]
+      const enums = goEnumNames(own, taken)
+      const domains = catalog.domains.filter((item) => item.schema === scope)
+      const domainNames = goDomainNames(domains, [
+        ...taken,
+        ...[...enums.values()].flatMap(({ labels, parse, mustParse }) => [
+          ...labels,
+          parse,
+          mustParse,
+        ]),
+        ...ranges
+          .filter((item) => item.schema === scope)
+          .flatMap(({ range, multirange }) => [
+            ...goRangeFunctions(goName(range)),
+            ...goRangeFunctions(goName(multirange)),
+          ]),
       ])
 
       // Each declaration's name, with the object it is generated from.
@@ -814,31 +830,23 @@ export function renderGoSchemaArtifacts(
           `enum ${enumeration.schema}.${enumeration.name}`,
           enumDeclarations(enumeration, enums, imports),
         )
-      if (target.domains) {
-        for (const domain of orderedDomains(catalog.domains).filter(
-          (item) => item.schema === scope,
-        )) {
-          const resolved = resolveGoDomainBase(domain, catalog, config, context)
-          imports.push(...resolved.imports)
-          addGoNullImport(imports, context, resolved.type)
-          // A defined type drops the methods pgx moves a pgsid value with; an alias keeps them.
-          declare(`domain ${domain.schema}.${domain.name}`, [
-            ...(ownsGoValue(domain, catalog, config, context)
-              ? [go.alias(goName(domain.name), resolved.type)]
-              : [
-                  go.type(goName(domain.name), resolved.type),
-                  ...domainElement(
-                    domain,
-                    resolved.type,
-                    catalog,
-                    config,
-                    context,
-                    imports,
-                    functions,
-                  ),
-                ]),
-          ])
-        }
+      for (const domain of [...domains].sort(byQualifiedName)) {
+        const made = domainDeclarations(
+          domain,
+          domainNames.get(domain)!,
+          checks.domains.get(domain) ?? {
+            translated: 0,
+            untranslated: unlistedDomainChecks(domainChain(domain, catalog)),
+            settings: [],
+          },
+          config,
+          catalog,
+          context,
+          imports,
+          functions,
+        )
+        declare(`domain ${domain.schema}.${domain.name}`, made.declarations)
+        unchecked.push(...made.unchecked.map((check) => ({ domain, check })))
       }
       for (const composite of [...composites.keys()]
         .filter((item) => item.schema === scope)
@@ -934,6 +942,12 @@ export function renderGoSchemaArtifacts(
           message: uncheckedRangeMessage({ type: printedTypeName(range), reason: unchecked }),
         })
     }
+    for (const { domain, check } of unchecked)
+      diagnostics.push({
+        code: 'unchecked-domain',
+        severity: 'info',
+        message: uncheckedDomainMessage(domain, catalog, check),
+      })
     return {
       artifacts: [
         ...artifacts,
@@ -1057,22 +1071,6 @@ const field = (column: ColumnInfo, resolved: ResolvedGoType, notNull: boolean): 
   type: nullableGoType(resolved.type, notNull),
   tag: `db:${JSON.stringify(column.name)}`,
 })
-
-const orderedDomains = (domains: readonly DomainInfo[]): DomainInfo[] => {
-  const result: DomainInfo[] = []
-  const remaining = new Map(domains.map((domain) => [domain.oid, domain]))
-  while (remaining.size) {
-    const ready = [...remaining.values()]
-      .filter((domain) => !remaining.has(domain.baseTypeOid))
-      .sort(byQualifiedName)
-    if (ready.length === 0) return [...result, ...remaining.values()].sort(byQualifiedName)
-    for (const domain of ready) {
-      result.push(domain)
-      remaining.delete(domain.oid)
-    }
-  }
-  return result
-}
 
 const assertUniqueFields = (columns: readonly ColumnInfo[], relation: string): void =>
   assertUniqueGoNames(

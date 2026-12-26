@@ -89,7 +89,7 @@ sql:
     message:
       'Domain public.dyn has no constructor, since its check "dyn_not_user" is left to the server: only the database or the session decides it. A query can make its value by a cast, such as $1::text::public.dyn',
   })
-  expect(built.state.diagnostics.map(({ diagnostic }) => diagnostic)).toEqual([left, left])
+  expect(built.state.diagnostics.map(({ diagnostic }) => diagnostic)).toEqual([left, left, left])
   db = new PGlite()
   await db.exec(schema)
 }, 600_000)
@@ -292,6 +292,7 @@ import (
 	"errors"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -299,7 +300,7 @@ func TestFirstFailure(t *testing.T) {
 	if violation, ok := ValidatePublicWChecks(PublicWCheckInput{T: pgsid.KnownCheckValue("postgres"), N: pgsid.KnownCheckValue(int32(0))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "b_positive" {
 		t.Errorf("a false check after an undecided one: %v", violation)
 	}
-	if violation, ok := ValidatePublicDwChecks(PublicDwCheckInput{D: pgsid.KnownCheckValue(Dyn("postgres")), N: pgsid.KnownCheckValue(int32(0))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dw_positive" {
+	if violation, ok := ValidatePublicDwChecks(PublicDwCheckInput{D: pgsid.KnownCheckValue(pgsidtest.SentText[Dyn]("postgres")), N: pgsid.KnownCheckValue(int32(0))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dw_positive" {
 		t.Errorf("a table check after an undecided domain check: %v", violation)
 	}
 	if violation, ok := ValidatePublicUsersChecks(PublicUsersCheckInput{Age: pgsid.KnownCheckValue(int32(12))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "b_age_adult" {

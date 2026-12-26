@@ -48,6 +48,34 @@ func checkFrom[T any](field pgsid.CheckValue[T]) checkOptional[T] {
 	value, _ := field.Value()
 	return checkOptional[T]{value: value, set: true}
 }
+func checkBeneath[V, D any](unmade *[]string, input string, field checkOptional[D]) checkOptional[V] {
+	if !field.set {
+		return checkOptional[V]{}
+	}
+	if field.null {
+		return checkOptional[V]{set: true, null: true}
+	}
+	held, made, _ := pgsid.DomainHeld(any(field.value))
+	if !made {
+		*unmade = append(*unmade, input)
+		return checkOptional[V]{}
+	}
+	if held == nil {
+		return checkOptional[V]{set: true}
+	}
+	return checkKnownValue(held.(V))
+}
+func checkUnmade(unmade []string, input string) bool {
+	for _, name := range unmade {
+		if name == input {
+			return true
+		}
+	}
+	return false
+}
+func checkUnmadeReason(input string) string {
+	return "The value given for " + input + " is the zero value of its domain, which is no value of it."
+}
 func checkPublicNilable[P any](field checkOptional[P]) checkOptional[P] {
 	if !field.set || field.null {
 		return field
@@ -493,8 +521,9 @@ func checkRustSQLError(failure checkruntime.SqlError) *pgsid.SQLError {
 }
 
 type checkInput struct {
-	name string
-	set  bool
+	name   string
+	set    bool
+	unmade bool
 }
 
 const checkUnsupportedReason = "An evaluated expression is not supported by the evaluator."
@@ -530,6 +559,11 @@ func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint
 	case checkruntime.CheckOutcomeNull:
 		return pgsid.Null[bool]{}, nil
 	case checkruntime.CheckOutcomeUnknown:
+		for _, input := range inputs {
+			if input.unmade {
+				return pgsid.Null[bool]{}, pgsid.NewUndecidedDatabase(checkUnmadeReason(input.name), nil)
+			}
+		}
 		if !diagnosed {
 			omitted := checkOmitted(inputs)
 			reason = checkDatabaseReasonFor(omitted, hint)
@@ -1925,8 +1959,8 @@ func checkRustReadTimestamptzValue(supplied bool, input string, value checkrunti
 }
 
 type publicEventsCheckInput struct {
-	Id        checkOptional[EventId]
-	DefaultId checkOptional[DefaultEventId]
+	Id        checkOptional[int64]
+	DefaultId checkOptional[int64]
 	AccountId checkOptional[int64]
 	State     checkOptional[EventState]
 	States    checkOptional[checkruntime.ArrayValue]
@@ -1936,6 +1970,7 @@ type publicEventsCheckInput struct {
 	Note      checkOptional[string]
 	CreatedAt checkOptional[checkruntime.TimestamptzValue]
 	eager     bool
+	unmade    []string
 	messages  map[string]checkReadNote
 	nulls     map[string]bool
 	filled    []string
@@ -1954,8 +1989,9 @@ type PublicEventsCheckInput struct {
 	filled    []string
 }
 type publicDefaultEventIdCheckInput struct {
-	Value  checkOptional[DefaultEventId]
+	Value  checkOptional[int64]
 	eager  bool
+	unmade []string
 	nulls  map[string]bool
 	filled []string
 }
@@ -1963,8 +1999,9 @@ type PublicDefaultEventIdCheckInput struct {
 	Value pgsid.CheckValue[DefaultEventId]
 }
 type publicEarlyEventIdCheckInput struct {
-	Value  checkOptional[EarlyEventId]
+	Value  checkOptional[int64]
 	eager  bool
+	unmade []string
 	nulls  map[string]bool
 	filled []string
 }
@@ -1972,8 +2009,9 @@ type PublicEarlyEventIdCheckInput struct {
 	Value pgsid.CheckValue[EarlyEventId]
 }
 type publicEventIdCheckInput struct {
-	Value  checkOptional[EventId]
+	Value  checkOptional[int64]
 	eager  bool
+	unmade []string
 	nulls  map[string]bool
 	filled []string
 }
@@ -1981,8 +2019,9 @@ type PublicEventIdCheckInput struct {
 	Value pgsid.CheckValue[EventId]
 }
 type publicOpenStateCheckInput struct {
-	Value checkOptional[OpenState]
-	eager bool
+	Value  checkOptional[EventState]
+	eager  bool
+	unmade []string
 }
 type PublicOpenStateCheckInput struct {
 	Value pgsid.CheckValue[OpenState]
@@ -2025,8 +2064,11 @@ func (e checkEvaluation) Relation() (string, bool) {
 	return e.relation, e.named
 }
 func evaluatePublicEventsConstraintsFrom(settings pgsid.Settings, input PublicEventsCheckInput) ([]checkEvaluation, error) {
+	var unmade []string
+	held0 := checkBeneath[int64](&unmade, "id", checkFrom(input.Id))
+	held1 := checkBeneath[int64](&unmade, "default_id", checkFrom(input.DefaultId))
 	nulls := map[string]bool{}
-	checkGiven(nulls, "id", checkFrom(input.Id))
+	checkGiven(nulls, "id", held0)
 	checkGiven(nulls, "state", checkFrom(input.State))
 	checkGiven(nulls, "payload", checkFrom(input.Payload))
 	checkGiven(nulls, "created_at", checkFrom(input.CreatedAt))
@@ -2048,7 +2090,7 @@ func evaluatePublicEventsConstraintsFrom(settings pgsid.Settings, input PublicEv
 	if !ok {
 		return nil, checkMalformed("metadata")
 	}
-	return evaluatePublicEventsConstraints(settings, publicEventsCheckInput{Id: checkFrom(input.Id), DefaultId: checkFrom(input.DefaultId), AccountId: checkFrom(input.AccountId), State: checkFrom(input.State), States: field0, Payload: field1, Audit: field2, Metadata: field3, Note: checkFrom(input.Note), CreatedAt: checkPublic(checkFrom(input.CreatedAt), checkPublicTimestamptz), eager: true, messages: map[string]checkReadNote{"states": message0, "payload": message1, "audit": message2, "metadata": message3}, nulls: nulls, filled: checkFilled(input.filled, []string{"state", "created_at"})})
+	return evaluatePublicEventsConstraints(settings, publicEventsCheckInput{Id: held0, DefaultId: held1, AccountId: checkFrom(input.AccountId), State: checkFrom(input.State), States: field0, Payload: field1, Audit: field2, Metadata: field3, Note: checkFrom(input.Note), CreatedAt: checkPublic(checkFrom(input.CreatedAt), checkPublicTimestamptz), eager: true, unmade: unmade, messages: map[string]checkReadNote{"states": message0, "payload": message1, "audit": message2, "metadata": message3}, nulls: nulls, filled: checkFilled(input.filled, []string{"state", "created_at"})})
 }
 func evaluatePublicEventsResultsFrom(settings pgsid.Settings, input PublicEventsCheckInput) ([]checkEvaluation, error) {
 	return checkRowResults([]string{"id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"}, checkStage{domain: pgsid.CheckMessageName(settings, "event_id", "\"event_id\""), column: "id", evaluate: func() ([]checkEvaluation, error) {
@@ -2069,9 +2111,11 @@ func EvaluatePublicEventsChecks(settings pgsid.Settings, input PublicEventsCheck
 	return checkPublicEvaluations(evaluatePublicEventsChecksFrom(settings, input))
 }
 func evaluatePublicDefaultEventIdDomainConstraintsFrom(settings pgsid.Settings, input PublicDefaultEventIdCheckInput) ([]checkEvaluation, error) {
+	var unmade []string
+	held0 := checkBeneath[int64](&unmade, "value", checkFrom(input.Value))
 	nulls := map[string]bool{}
-	checkGiven(nulls, "value", checkFrom(input.Value))
-	return evaluatePublicDefaultEventIdDomainConstraints(settings, publicDefaultEventIdCheckInput{Value: checkFrom(input.Value), eager: true, nulls: nulls})
+	checkGiven(nulls, "value", held0)
+	return evaluatePublicDefaultEventIdDomainConstraints(settings, publicDefaultEventIdCheckInput{Value: held0, eager: true, unmade: unmade, nulls: nulls})
 }
 func evaluatePublicDefaultEventIdDomainChecksFrom(settings pgsid.Settings, input PublicDefaultEventIdCheckInput) ([]checkEvaluation, error) {
 	return checkChecksAlone(evaluatePublicDefaultEventIdDomainConstraintsFrom(settings, input))
@@ -2083,9 +2127,11 @@ func EvaluatePublicDefaultEventIdDomainChecks(settings pgsid.Settings, input Pub
 	return checkPublicEvaluations(evaluatePublicDefaultEventIdDomainChecksFrom(settings, input))
 }
 func evaluatePublicEarlyEventIdDomainConstraintsFrom(settings pgsid.Settings, input PublicEarlyEventIdCheckInput) ([]checkEvaluation, error) {
+	var unmade []string
+	held0 := checkBeneath[int64](&unmade, "value", checkFrom(input.Value))
 	nulls := map[string]bool{}
-	checkGiven(nulls, "value", checkFrom(input.Value))
-	return evaluatePublicEarlyEventIdDomainConstraints(settings, publicEarlyEventIdCheckInput{Value: checkFrom(input.Value), eager: true, nulls: nulls})
+	checkGiven(nulls, "value", held0)
+	return evaluatePublicEarlyEventIdDomainConstraints(settings, publicEarlyEventIdCheckInput{Value: held0, eager: true, unmade: unmade, nulls: nulls})
 }
 func evaluatePublicEarlyEventIdDomainChecksFrom(settings pgsid.Settings, input PublicEarlyEventIdCheckInput) ([]checkEvaluation, error) {
 	return checkChecksAlone(evaluatePublicEarlyEventIdDomainConstraintsFrom(settings, input))
@@ -2097,9 +2143,11 @@ func EvaluatePublicEarlyEventIdDomainChecks(settings pgsid.Settings, input Publi
 	return checkPublicEvaluations(evaluatePublicEarlyEventIdDomainChecksFrom(settings, input))
 }
 func evaluatePublicEventIdDomainConstraintsFrom(settings pgsid.Settings, input PublicEventIdCheckInput) ([]checkEvaluation, error) {
+	var unmade []string
+	held0 := checkBeneath[int64](&unmade, "value", checkFrom(input.Value))
 	nulls := map[string]bool{}
-	checkGiven(nulls, "value", checkFrom(input.Value))
-	return evaluatePublicEventIdDomainConstraints(settings, publicEventIdCheckInput{Value: checkFrom(input.Value), eager: true, nulls: nulls})
+	checkGiven(nulls, "value", held0)
+	return evaluatePublicEventIdDomainConstraints(settings, publicEventIdCheckInput{Value: held0, eager: true, unmade: unmade, nulls: nulls})
 }
 func evaluatePublicEventIdDomainChecksFrom(settings pgsid.Settings, input PublicEventIdCheckInput) ([]checkEvaluation, error) {
 	return checkChecksAlone(evaluatePublicEventIdDomainConstraintsFrom(settings, input))
@@ -2111,7 +2159,9 @@ func EvaluatePublicEventIdDomainChecks(settings pgsid.Settings, input PublicEven
 	return checkPublicEvaluations(evaluatePublicEventIdDomainChecksFrom(settings, input))
 }
 func evaluatePublicOpenStateDomainConstraintsFrom(settings pgsid.Settings, input PublicOpenStateCheckInput) ([]checkEvaluation, error) {
-	return evaluatePublicOpenStateDomainConstraints(settings, publicOpenStateCheckInput{Value: checkFrom(input.Value), eager: true})
+	var unmade []string
+	held0 := checkBeneath[EventState](&unmade, "value", checkFrom(input.Value))
+	return evaluatePublicOpenStateDomainConstraints(settings, publicOpenStateCheckInput{Value: held0, eager: true, unmade: unmade})
 }
 func evaluatePublicOpenStateDomainChecksFrom(settings pgsid.Settings, input PublicOpenStateCheckInput) ([]checkEvaluation, error) {
 	return checkChecksAlone(evaluatePublicOpenStateDomainConstraintsFrom(settings, input))
@@ -2248,7 +2298,7 @@ func evaluatePublicEventsChecks(settings pgsid.Settings, row publicEventsCheckIn
 	return checkChecksAlone(evaluatePublicEventsConstraints(settings, row))
 }
 func evaluatePublicDefaultEventIdDomainConstraints(settings pgsid.Settings, row publicDefaultEventIdCheckInput) ([]checkEvaluation, error) {
-	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
+	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set, unmade: checkUnmade(row.unmade, "value")}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
 		value0, ok := checkRustInt8(row.Value)
 		if !ok {
 			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}
@@ -2268,7 +2318,7 @@ func evaluatePublicDefaultEventIdDomainChecks(settings pgsid.Settings, row publi
 	return checkChecksAlone(evaluatePublicDefaultEventIdDomainConstraints(settings, row))
 }
 func evaluatePublicEarlyEventIdDomainConstraints(settings pgsid.Settings, row publicEarlyEventIdCheckInput) ([]checkEvaluation, error) {
-	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
+	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set, unmade: checkUnmade(row.unmade, "value")}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
 		value0, ok := checkRustInt8(row.Value)
 		if !ok {
 			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}
@@ -2282,7 +2332,7 @@ func evaluatePublicEarlyEventIdDomainConstraints(settings pgsid.Settings, row pu
 	if err != nil {
 		return nil, err
 	}
-	check1, err := checkRustEvaluate("public.early_event_id", "early_event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
+	check1, err := checkRustEvaluate("public.early_event_id", "early_event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set, unmade: checkUnmade(row.unmade, "value")}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
 		value0, ok := checkRustInt8(row.Value)
 		if !ok {
 			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}
@@ -2302,7 +2352,7 @@ func evaluatePublicEarlyEventIdDomainChecks(settings pgsid.Settings, row publicE
 	return checkChecksAlone(evaluatePublicEarlyEventIdDomainConstraints(settings, row))
 }
 func evaluatePublicEventIdDomainConstraints(settings pgsid.Settings, row publicEventIdCheckInput) ([]checkEvaluation, error) {
-	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
+	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set, unmade: checkUnmade(row.unmade, "value")}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
 		value0, ok := checkRustInt8(row.Value)
 		if !ok {
 			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}
@@ -2322,7 +2372,7 @@ func evaluatePublicEventIdDomainChecks(settings pgsid.Settings, row publicEventI
 	return checkChecksAlone(evaluatePublicEventIdDomainConstraints(settings, row))
 }
 func evaluatePublicOpenStateDomainConstraints(settings pgsid.Settings, row publicOpenStateCheckInput) ([]checkEvaluation, error) {
-	check0, err := checkRustEvaluate("public.open_state", "open_state_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
+	check0, err := checkRustEvaluate("public.open_state", "open_state_check", []checkInput{checkInput{name: "value", set: row.Value.set, unmade: checkUnmade(row.unmade, "value")}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
 		read0, fault := checkRustReadEnumValue(row.Value.set, "value", checkRustEnum(row.Value, pgsid.ClientUTF8Argument(settings), []string{"ready", "in-progress", "done"}))
 		if fault != nil {
 			return checkruntime.CheckOutcome{}, fault

@@ -34,6 +34,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	pgsid "github.com/racinette/pgsid/go"
@@ -53,9 +54,9 @@ func (c *counting) Exec(ctx context.Context, sql string, args ...any) (pgconn.Co
 	return c.DBTX.Exec(ctx, sql, args...)
 }
 
-func numbered(number int32, area *pgsid.Polygon, keys *public.Keyspan) public.Numbered {
+func address(number int32, area *pgsid.Polygon, keys *public.Keyspan) public.Address {
 	settings := pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}
-	return public.Numbered(public.MustNewAddress(settings, pgsid.Null[string]{}, pgsid.NullFromPtr(&number), pgsid.NullFromPtr(area), pgsid.NullFromPtr(keys)))
+	return public.MustNewAddress(settings, public.AddressFields{Number: pgsid.NullFromPtr(&number), Area: pgsid.NullFromPtr(area), Keys: pgsid.NullFromPtr(keys)})
 }
 
 func TestDomainParameters(t *testing.T) {
@@ -87,8 +88,8 @@ func TestDomainParameters(t *testing.T) {
 		{"bound of nothing", 1, nil, &unbounded, "unsent"},
 	} {
 		number := c.number
-		value := numbered(number, c.area, c.keys)
-		_, err := conn.Exec(ctx, "INSERT INTO people (id, mail) VALUES ($1, $2)", int32(1), value)
+		whole := address(number, c.area, c.keys)
+		_, err := conn.Exec(ctx, "INSERT INTO people (id, mail) VALUES ($1, $2)", int32(1), whole)
 		var pgErr *pgconn.PgError
 		got := "stored"
 		if errors.As(err, &pgErr) {
@@ -99,38 +100,36 @@ func TestDomainParameters(t *testing.T) {
 		if got != c.server {
 			t.Errorf("%s: the server and pgx give %s (%v), not %s", c.name, got, err, c.server)
 		}
+		// The domain's constructor refuses it as the server does, before the check it may fail.
+		_, err = public.NewNumbered(pgsid.Settings{}, whole)
+		var refused *pgsid.SQLError
+		var unsent *pgsid.CheckInputError
+		if c.server == "unsent" {
+			if !errors.As(err, &unsent) {
+				t.Errorf("%s: made with %v", c.name, err)
+			}
+		} else if !errors.As(err, &refused) || refused.SQLState()+" "+refused.Message() != c.server {
+			t.Errorf("%s: made with %v", c.name, err)
+		}
+	}
+	// The value no constructor made is not sent either, and the refusal names no input of the check.
+	{
+		value := public.Numbered{}
 		for parameter, send := range map[string]func(*Queries) error{
 			"mail": func(q *Queries) error { return q.InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.NullFromPtr(&value)}) },
 			"$2": func(q *Queries) error { return q.InsertPositional(ctx, InsertPositionalParams{Param1: 1, Param2: pgsid.NullFromPtr(&value)}) },
 		} {
 			db := &counting{DBTX: conn}
 			err := send(New(db))
-			var conversion *pgsid.ConversionError
-			var refused *pgsid.ParameterError
-			var server *pgsid.SQLError
-			if c.server == "unsent" {
-				if !errors.As(err, &conversion) || !errors.As(err, &refused) || refused.Parameter != parameter || err.Error() != "Parameter "+parameter+" holds a malformed value" || db.sent != 0 {
-					t.Errorf("%s as %s: %T %v, sent %d", c.name, parameter, err, err, db.sent)
-				}
-			} else if !errors.As(err, &server) || server.SQLState()+" "+server.Message() != c.server || db.sent != 0 {
-				t.Errorf("%s as %s: %T %v, sent %d", c.name, parameter, err, err, db.sent)
-			}
+			var server *pgconn.PgError
 			var input *pgsid.CheckInputError
-			if errors.As(err, &input) {
-				t.Errorf("%s as %s: names the check's input %s", c.name, parameter, input.Input)
+			if err == nil || errors.As(err, &server) || errors.As(err, &input) || !strings.Contains(err.Error(), "the zero value of public.numbered is no value of it") {
+				t.Errorf("the zero value as %s: %T %v", parameter, err, err)
 			}
 		}
 	}
-	// A value the base type reads meets the domain's check, as before.
-	number := int32(0)
 	db := &counting{DBTX: conn}
-	err = New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.Null[public.Numbered]{V: numbered(number, nil, nil), Valid: true}})
-	var violation *pgsid.CheckViolation
-	if !errors.As(err, &violation) || violation.Constraint() != "numbered_check" || db.sent != 0 {
-		t.Errorf("failing check: %T %v, sent %d", err, err, db.sent)
-	}
-	number = 1
-	if err := New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.Null[public.Numbered]{V: numbered(number, nil, nil), Valid: true}}); err != nil || db.sent != 1 {
+	if err := New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.Null[public.Numbered]{V: public.MustNewNumbered(pgsid.Settings{}, address(1, nil, nil)), Valid: true}}); err != nil || db.sent != 1 {
 		t.Errorf("passing check: %v, sent %d", err, db.sent)
 	}
 }

@@ -153,21 +153,24 @@ import (
 	"encoding/json"
 	"os"
 
+	"example.com/pgsidtest"
 	db "example.com/validators/generated/go/schema/public"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
 func validated(settings pgsid.Settings) []string {
 	number, text := pgsid.KnownCheckValue[int32], pgsid.KnownCheckValue[string]
-	room, guest := pgsid.KnownCheckValue[db.Positive], pgsid.KnownCheckValue[db.Late]
+	// Values past their constructors, which refuse some of them.
+	room := func(number int64) pgsid.CheckValue[db.Positive] { return pgsid.KnownCheckValue(pgsidtest.SentInteger[db.Positive](number)) }
+	guest := func(text string) pgsid.CheckValue[db.Late] { return pgsid.KnownCheckValue(pgsidtest.SentText[db.Late](text)) }
 	said := []string{}
 	for _, failure := range []pgsid.CheckValidationFailure{
 		db.ValidatePublicPositiveDomainChecks(db.PublicPositiveCheckInput{Value: room(0)}),
 		db.ValidatePublicLateDomainChecks(settings, db.PublicLateCheckInput{Value: guest("A")}),
 		db.ValidatePublicRoomsChecks(db.PublicRoomsCheckInput{Room: room(0), Beds: number(1)}),
-		db.ValidatePublicRoomsRow(db.Rooms{Room: pgsid.Null[db.Positive]{V: 1, Valid: true}, Beds: pgsid.Null[int32]{Valid: true}}),
+		db.ValidatePublicRoomsRow(db.Rooms{Room: pgsid.Null[db.Positive]{V: db.MustNewPositive(1), Valid: true}, Beds: pgsid.Null[int32]{Valid: true}}),
 		db.ValidatePublicGuestsChecks(settings, db.PublicGuestsCheckInput{Guest: guest("A"), Town: text("C")}),
-		db.ValidatePublicGuestsRow(settings, db.Guests{Guest: pgsid.Null[db.Late]{V: "C", Valid: true}, Town: pgsid.Null[string]{V: "A", Valid: true}}),
+		db.ValidatePublicGuestsRow(settings, db.Guests{Guest: pgsid.Null[db.Late]{V: pgsidtest.SentText[db.Late]("C"), Valid: true}, Town: pgsid.Null[string]{V: "A", Valid: true}}),
 		db.ValidatePublicStaysChecks(settings, db.PublicStaysCheckInput{Room: room(0), Guest: guest("C"), Nights: number(1)}),
 		db.ValidatePublicStaysChecks(settings, db.PublicStaysCheckInput{Room: room(1), Guest: guest("A"), Nights: number(1)}),
 		db.ValidatePublicStaysChecks(settings, db.PublicStaysCheckInput{Room: room(1), Guest: guest("C"), Nights: number(0)}),

@@ -59,7 +59,7 @@ partition-key rejection is still reported.
 Generated queries validate before sending the statement: each parameter assigned
 to a column of a domain with CHECKs against that domain, in column order, then
 each candidate row against the table's validation, in the order the statement
-writes them. In TypeScript and Rust a parameter typed as the domain holds a
+writes them. A parameter typed as the domain holds a
 value the domain's constructor made or the server sent, and so do the parts of a
 container. Such a value is not checked against the domain again, alone or with
 its row, and a NULL is. The server reads every parameter through its type's

@@ -64,7 +64,7 @@ type Case = {
   row: Record<string, unknown>
   // The row as Go and Rust give it, where their types hold it.
   go?: string
-  // What Go's constructor makes no composite of.
+  // The value Go's constructor does not make for the row.
   goRefused?: string
   rust?: string
   // The elements of an array Rust does not make, as the domain refuses one of them.
@@ -73,8 +73,11 @@ type Case = {
   unmade?: string
 }
 
-const goCode = (codes: readonly string[]) =>
-  `elements([]Code{${codes.map((code) => JSON.stringify(code)).join(', ')}})`
+const goMade = (domain: string, text: string) =>
+  `New${domain}(elementSettings(), ${JSON.stringify(text)})`
+const goCodes = (domain: string, codes: readonly string[]) =>
+  `elements([]${domain}{${codes.map((code) => `Must${goMade(domain, code)}`).join(', ')}})`
+const goCode = (codes: readonly string[]) => goCodes('Code', codes)
 const rustMade = (domain: string, text: string) =>
   `${domain}::new(declared_settings(), ${JSON.stringify(text)}.to_owned())`
 const rustCode = (code: string | null) =>
@@ -89,21 +92,21 @@ const cases: Case[] = [
     label: 'element too long',
     text: { id: '1', codes: '{abcd}' },
     row: { id: 1, codes: ['abcd'] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['abcd'])})`,
+    goRefused: goMade('Code', 'abcd'),
     unmade: rustMade('Code', 'abcd'),
   },
   {
     label: 'element cut to the modifier, then failing the domain CHECK',
     text: { id: '1', codes: '{"bad  "}' },
     row: { id: 1, codes: ['bad  '] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['bad  '])})`,
+    goRefused: goMade('Code', 'bad  '),
     unmade: rustMade('Code', 'bad  '),
   },
   {
     label: 'element failing the domain CHECK',
     text: { id: '1', codes: '{ok,bad}' },
     row: { id: 1, codes: ['ok', 'bad'] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'bad'])})`,
+    goRefused: goMade('Code', 'bad'),
     unmade: rustMade('Code', 'bad'),
   },
   // A slice of values holds no NULL element.
@@ -117,42 +120,42 @@ const cases: Case[] = [
     label: 'element too long for the domain beneath',
     text: { id: '1', stricts: '{abcd}' },
     row: { id: 1, stricts: ['abcd'] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"abcd"}))`,
+    goRefused: goMade('StrictCode', 'abcd'),
     unmade: rustMade('StrictCode', 'abcd'),
   },
   {
     label: 'valid arrays',
     text: { id: '1', codes: '{ok,"ab "}', stricts: '{ok}', grid: '{{ok},{no}}' },
     row: { id: 1, codes: ['ok', 'ab '], stricts: ['ok'], grid: [['ok'], ['no']] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'ab '])}), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"ok"})), Grid: pgsid.KnownCheckValue(pgsid.MustNewArray2WithSettings(elementSettings(), [][]pgsid.Null[Code]{elements([]Code{"ok"}).List(), elements([]Code{"no"}).List()}))`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'ab '])}), Stricts: pgsid.KnownCheckValue(${goCodes('StrictCode', ['ok'])}), Grid: pgsid.KnownCheckValue(pgsid.MustNewArray2WithSettings(elementSettings(), [][]pgsid.Null[Code]{${goCode(['ok'])}.List(), ${goCode(['no'])}.List()}))`,
     rust: `id: CheckValue::Value(1), codes: CheckValue::Value(words(vec![${rustCode('ok')}, ${rustCode('ab ')}])), stricts: CheckValue::Value(words(vec![${rustStrict('ok')}])), grid: CheckValue::Value(words(vec![vec![${rustCode('ok')}], vec![${rustCode('no')}]]))`,
   },
   {
     label: 'valid elements and another CHECK false',
     text: { id: '-1', codes: '{ok}', stricts: '{ok}' },
     row: { id: -1, codes: ['ok'], stricts: ['ok'] },
-    go: `Id: pgsid.KnownCheckValue(int32(-1)), Codes: pgsid.KnownCheckValue(${goCode(['ok'])}), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"ok"}))`,
+    go: `Id: pgsid.KnownCheckValue(int32(-1)), Codes: pgsid.KnownCheckValue(${goCode(['ok'])}), Stricts: pgsid.KnownCheckValue(${goCodes('StrictCode', ['ok'])})`,
     rust: `id: CheckValue::Value(-1), codes: CheckValue::Value(words(vec![${rustCode('ok')}])), stricts: CheckValue::Value(words(vec![${rustStrict('ok')}]))`,
   },
   {
     label: 'element too long in a two-dimensional array',
     text: { id: '1', grid: '{{ok},{abcd}}' },
     row: { id: 1, grid: [['ok'], ['abcd']] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Grid: pgsid.KnownCheckValue(pgsid.MustNewArray2WithSettings(elementSettings(), [][]pgsid.Null[Code]{elements([]Code{"ok"}).List(), elements([]Code{"abcd"}).List()}))`,
+    goRefused: goMade('Code', 'abcd'),
     unmade: rustMade('Code', 'abcd'),
   },
   {
     label: 'record field too long',
     text: { id: '1', h: '(abcd,{})' },
     row: { id: 1, h: { c: 'abcd', cs: [] } },
-    goRefused: `NewHolder(elementSettings(), pgsid.NullFromPtr(ptr(Code("abcd"))), array([]StrictCode{}))`,
+    goRefused: goMade('Code', 'abcd'),
     unmade: rustMade('Code', 'abcd'),
   },
   {
     label: 'element of a record field failing the domain CHECK',
     text: { id: '1', h: '(ok,{bad})' },
     row: { id: 1, h: { c: 'ok', cs: ['bad'] } },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(MustNewHolder(elementSettings(), pgsid.NullFromPtr(ptr(Code("ok"))), array([]StrictCode{"bad"})))`,
+    goRefused: goMade('StrictCode', 'bad'),
     unmade: rustMade('StrictCode', 'bad'),
   },
   {
@@ -165,7 +168,7 @@ const cases: Case[] = [
     label: 'valid array of records and another CHECK false',
     text: { id: '-1', hs: '{"(ok,{ok})"}' },
     row: { id: -1, hs: [{ c: 'ok', cs: ['ok'] }] },
-    go: `Id: pgsid.KnownCheckValue(int32(-1)), Hs: pgsid.KnownCheckValue(elements([]Holder{MustNewHolder(elementSettings(), pgsid.NullFromPtr(ptr(Code("ok"))), array([]StrictCode{"ok"}))}))`,
+    go: `Id: pgsid.KnownCheckValue(int32(-1)), Hs: pgsid.KnownCheckValue(elements([]Holder{MustNewHolder(elementSettings(), HolderFields{C: pgsid.NullFromPtr(ptr(Must${goMade('Code', 'ok')})), Cs: array([]StrictCode{Must${goMade('StrictCode', 'ok')}})})}))`,
     rust: `id: CheckValue::Value(-1), hs: CheckValue::Value(PgArray::new(vec![Some(Holder::new(declared_settings(), HolderFields { c: ${rustCode('ok')}, cs: Some(words(vec![${rustStrict('ok')}])) }).unwrap())]).unwrap())`,
   },
   {
@@ -179,7 +182,7 @@ const cases: Case[] = [
         upper: { value: 'numeric:6', inclusive: false },
       },
     },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(MustNewAmountRange(pgsid.Inclusive(num("4.96")), pgsid.Exclusive(num("6"))))`,
+    goRefused: `NewAmount(num("4.96"))`,
     unmade: `Amount::new(Numeric::parse("4.96").unwrap())`,
   },
   {
@@ -193,7 +196,7 @@ const cases: Case[] = [
         upper: { value: 'numeric:2000', inclusive: false },
       },
     },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Span: pgsid.KnownCheckValue(MustNewAmountRange(pgsid.Inclusive(num("1000")), pgsid.Exclusive(num("2000"))))`,
+    goRefused: `NewAmount(num("1000"))`,
     unmade: `Amount::new(Numeric::parse("1000").unwrap())`,
   },
   {
@@ -201,7 +204,7 @@ const cases: Case[] = [
     table: 'coded_column',
     text: { id: '-1', c: 'abcd' },
     row: { id: -1, c: 'abcd' },
-    go: `Id: pgsid.KnownCheckValue(int32(-1)), C: pgsid.KnownCheckValue(Code("abcd"))`,
+    goRefused: goMade('Code', 'abcd'),
     unmade: rustMade('Code', 'abcd'),
   },
   {
@@ -209,7 +212,7 @@ const cases: Case[] = [
     table: 'coded_column',
     text: { id: '-1', c: 'ok  ' },
     row: { id: -1, c: 'ok  ' },
-    go: `Id: pgsid.KnownCheckValue(int32(-1)), C: pgsid.KnownCheckValue(Code("ok  "))`,
+    go: `Id: pgsid.KnownCheckValue(int32(-1)), C: pgsid.KnownCheckValue(Must${goMade('Code', 'ok  ')})`,
     rust: `id: CheckValue::Value(-1), c: CheckValue::Value(${rustMade('Code', 'ok  ')}.unwrap())`,
   },
 ]
@@ -576,7 +579,7 @@ import (
 func ptr[T any](value T) *T { return &value }
 
 ${goArrays}
-func num(text string) Amount {
+func num(text string) pgsid.Numeric {
 	value, err := pgsid.ParseNumeric(text)
 	if err != nil {
 		panic(err)
@@ -602,7 +605,7 @@ func show(label, table string, failure error) {
 	}
 }
 
-// A composite that is not made, as a value of its fields is refused.
+// A value that is not made.
 func refused[T any](_ T, err error) error { return err }
 
 func TestModifiers(t *testing.T) {
@@ -637,6 +640,33 @@ ${lines.join('\n')}
   // through its own modifier, then the table's CHECKs. It sends the statement only where the server
   // stores the row.
   it('send or refuse a Go query writing such columns as the server answers', async () => {
+    const made = (domain: string, text: string) =>
+      `public.New${domain}(elementSettings(), ${JSON.stringify(text)})`
+    const must = (domain: string, text: string) => made(domain, text).replace('New', 'MustNew')
+    const oks = `Codes: array([]public.Code{${must('Code', 'ok')}})`
+    // What the constructor refuses, with the row as the server is given it instead.
+    const refusedCases: [string, string, string][] = [
+      [
+        'written domain element too long',
+        made('Code', 'abcd'),
+        'int32(1), nil, nil, []string{"abcd"}, nil',
+      ],
+      [
+        'written domain element failing its CHECK',
+        made('Code', 'bad'),
+        'int32(1), nil, nil, []string{"bad"}, nil',
+      ],
+      [
+        "a later parameter's input before an earlier column's modifier",
+        made('Code', 'abcd'),
+        'int32(1), nil, array([]pgsid.Numeric{num("1000")}), []string{"abcd"}, nil',
+      ],
+      [
+        'written modifier-domain column too long',
+        made('Short', 'abcd'),
+        'int32(1), nil, nil, nil, "abcd"',
+      ],
+    ]
     const queryCases: [string, string][] = [
       [
         'written varchar(3)[] element too long',
@@ -655,40 +685,24 @@ ${lines.join('\n')}
         'Id: pgsid.NullFromPtr(ptr(int32(1))), Ns: array([]pgsid.Numeric{num("4.96")})',
       ],
       [
-        'written domain element too long',
-        'Id: pgsid.NullFromPtr(ptr(int32(1))), Codes: array([]public.Code{"abcd"})',
-      ],
-      [
-        'written domain element failing its CHECK',
-        'Id: pgsid.NullFromPtr(ptr(int32(1))), Codes: array([]public.Code{"bad"})',
-      ],
-      [
-        "a later parameter's input before an earlier column's modifier",
-        'Id: pgsid.NullFromPtr(ptr(int32(1))), Ns: array([]pgsid.Numeric{num("1000")}), Codes: array([]public.Code{"abcd"})',
-      ],
-      [
         "an earlier column's modifier before a later one's",
         'Id: pgsid.NullFromPtr(ptr(int32(1))), Vs: array([]string{"abcd"}), Ns: array([]pgsid.Numeric{num("1000")})',
       ],
       [
         'valid arrays and a later CHECK false',
-        'Id: pgsid.NullFromPtr(ptr(int32(-1))), Vs: array([]string{"ok"}), Ns: array([]pgsid.Numeric{num("1.25")}), Codes: array([]public.Code{"ok"})',
+        `Id: pgsid.NullFromPtr(ptr(int32(-1))), Vs: array([]string{"ok"}), Ns: array([]pgsid.Numeric{num("1.25")}), ${oks}`,
       ],
       [
         'valid row',
-        'Id: pgsid.NullFromPtr(ptr(int32(1))), Vs: array([]string{"ok"}), Ns: array([]pgsid.Numeric{num("1.25")}), Codes: array([]public.Code{"ok"})',
-      ],
-      [
-        'written modifier-domain column too long',
-        'Id: pgsid.NullFromPtr(ptr(int32(1))), S: pgsid.NullFromPtr(ptr(public.Short("abcd")))',
+        `Id: pgsid.NullFromPtr(ptr(int32(1))), Vs: array([]string{"ok"}), Ns: array([]pgsid.Numeric{num("1.25")}), ${oks}`,
       ],
       [
         'valid modifier-domain column and a later CHECK false',
-        'Id: pgsid.NullFromPtr(ptr(int32(-1))), S: pgsid.NullFromPtr(ptr(public.Short("ok  ")))',
+        `Id: pgsid.NullFromPtr(ptr(int32(-1))), S: pgsid.NullFromPtr(ptr(${must('Short', 'ok  ')}))`,
       ],
       [
         'valid modifier-domain column',
-        'Id: pgsid.NullFromPtr(ptr(int32(1))), S: pgsid.NullFromPtr(ptr(public.Short("ok  ")))',
+        `Id: pgsid.NullFromPtr(ptr(int32(1))), S: pgsid.NullFromPtr(ptr(${must('Short', 'ok  ')}))`,
       ],
     ]
     const served = await PGlite.create()
@@ -705,14 +719,13 @@ import (
 	"os"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-domain-modifier-elements/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-domain-modifier-elements/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
-
-var _ = public.Code("")
 
 type counting struct {
 	pgsidpgx.DBTX
@@ -748,7 +761,7 @@ func describe(err error) string {
 	case errors.As(err, &violation):
 		return violation.SQLState() + " " + violation.Error() + " [" + violation.Constraint() + "]"
 	case errors.As(err, &refused):
-		return refused.SQLState() + " " + refused.Message() + " []"
+		return refused.SQLState() + " " + refused.Message() + " [" + pgsidtest.Violated(refused) + "]"
 	}
 	return "unsent " + err.Error()
 }
@@ -781,7 +794,22 @@ ${queryCases.map(([name, params]) => `\t\t{${JSON.stringify(name)}, InsertWritte
 		}
 		t.Logf("%s: %s", c.name, got)
 	}
+	for _, c := range []struct {
+		name string
+		made error
+		row  []any
+	}{
+${refusedCases.map(([name, made, row]) => `\t\t{${JSON.stringify(name)}, refused(${made}), []any{${row}}},`).join('\n')}
+	} {
+		_, err := conn.Exec(ctx, InsertWrittenSQL, c.row...)
+		if got, server := describe(c.made), describe(err); got != server || got == "stored" {
+			t.Errorf("%s: the constructor gives %q, the server %q", c.name, got, server)
+		}
+		t.Logf("%s: refused", c.name)
+	}
 }
+
+func refused[T any](_ T, err error) error { return err }
 `,
       )
       const result = await run(
@@ -807,7 +835,8 @@ ${queryCases.map(([name, params]) => `\t\t{${JSON.stringify(name)}, InsertWritte
       ).catch((error: { stdout?: string; stderr?: string }) => {
         throw new Error(`${error.stdout}${error.stderr}`)
       })
-      for (const [name] of queryCases) expect(result.stdout).toContain(`${name}: `)
+      for (const [name] of [...queryCases, ...refusedCases])
+        expect(result.stdout).toContain(`${name}: `)
       expect(result.stdout).toContain('valid row: stored')
     } finally {
       await listener.close()

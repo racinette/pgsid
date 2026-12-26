@@ -120,6 +120,8 @@ import (
 	public "example.com/pgsid-intervals/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -159,7 +161,7 @@ func TestRoundTrip(t *testing.T) {
 		{N: 101, Span: span, Rest: some(pgsid.IntervalInfinity),
 			Spans:  some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Interval]{some(back), {}, some(pgsid.IntervalNegInfinity)})),
 			Period: some(public.MustNewSpanrange(pgsid.Inclusive(back), pgsid.Exclusive(span))),
-			Kept:   some(pgsid.IntervalOf(0, 30, 0)), Leg: some(public.MustNewLeg(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, some(span), some("slow")))},
+			Kept:   some(public.MustNewBrief(pgsid.IntervalOf(0, 30, 0))), Leg: some(public.MustNewLeg(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, public.LegFields{Span: some(span), Note: some("slow")}))},
 		{N: 102, Span: pgsid.IntervalNegInfinity},
 	}
 	for _, row := range rows {
@@ -250,7 +252,14 @@ func TestChecks(t *testing.T) {
 		if c[0] == "rest" {
 			row.Rest = value
 		} else {
-			row.Kept = value
+			_, made := public.NewBrief(value.V)
+			var refused *pgsid.SQLError
+			var server *pgconn.PgError
+			_, err := conn.Exec(ctx, "SELECT $1::text::brief", c[1])
+			if errors.As(err, &server) != errors.As(made, &refused) || server != nil && server.Message != refused.Message() {
+				t.Errorf("%v: made with %v, the server %v", c, made, err)
+			}
+			row.Kept = some(pgsidtest.Sent[public.Brief](pgtype.IntervalOID, c[1]))
 		}
 		_, err := conn.Exec(ctx, "INSERT INTO trips (n, span, "+c[0]+") VALUES ($1, $2, $3::text::interval)", 300+index, month, c[1])
 		if got, want := outcome(q.InsertTrip(ctx, row)), outcome(err); got != want {

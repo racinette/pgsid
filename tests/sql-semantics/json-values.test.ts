@@ -191,6 +191,8 @@ import (
 	pgsidpgx "example.com/pgsid-json/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-json/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -284,10 +286,16 @@ func TestExchange(t *testing.T) {
 	}
 	q := New(connection)
 	made := under(os.Getenv("PGSID_ENCODING"))
+	made.ClientEncoding = some(pgsid.ClientEncodingUTF8)
 	texts := []string{${quoted(roundTexts)}}
 	row := func(n int, text string) InsertHeldParams {
 		j, b := some(pgsid.MustParseJSON[any](made, text)), some(pgsid.MustParseJSONB[any](made, text))
-		d, box := some(public.Tagged(b.V)), some(public.NewBoxed(b, j))
+		// Whether a text beyond ASCII has the tag is decided for a UTF8 server alone.
+		tagged := pgsidtest.Sent[public.Tagged](pgtype.JSONBOID, b.V.String())
+		if made.ServerEncoding.V == pgsid.ServerEncodingUTF8 {
+			tagged = public.MustNewTagged(made, b.V)
+		}
+		d, box := some(tagged), some(public.NewBoxed(public.BoxedFields{X: b, Y: j}))
 		return InsertHeldParams{
 			N: int32(n), J: j, B: b, D: d, Box: box, Js: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.JSON[any]]{{}, j})), Bs: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.JSONB[any]]{{}, b})),
 			Boxes: some(pgsid.MustNewArray1([]pgsid.Null[public.Boxed]{box})), Ds: some(pgsid.MustNewArray1([]pgsid.Null[public.Tagged]{{}, d})),
@@ -309,7 +317,7 @@ func TestExchange(t *testing.T) {
 				t.Errorf("json %q comes back as %q", text, value)
 			}
 		}
-		for _, value := range []pgsid.JSONB[any]{back.B.V, pgsid.JSONB[any](back.D.V), back.Box.V.X().V, back.Bs.V.List()[1].V, back.Boxes.V.List()[0].V.X().V, pgsid.JSONB[any](back.Ds.V.List()[1].V)} {
+		for _, value := range []pgsid.JSONB[any]{back.B.V, back.D.V.Base(), back.Box.V.X().V, back.Bs.V.List()[1].V, back.Boxes.V.List()[0].V.X().V, back.Ds.V.List()[1].V.Base()} {
 			if !value.IsIdentical(p.B.V) || !value.Equal(p.B.V) || value.Key() != p.B.V.Key() {
 				t.Errorf("jsonb %q comes back as %q", text, value)
 			}
@@ -341,10 +349,13 @@ func TestExchange(t *testing.T) {
 		t.Errorf("a zero value comes back as %v: %v", zero, err)
 	}
 	tagged := some(pgsid.MustParseJSONB[any](made, "{\\"tag\\":\\"none\\"}"))
+	var refused *pgsid.SQLError
+	if _, err := public.NewTagged(made, tagged.V); !errors.As(err, &refused) || pgsidtest.Violated(refused) != "no_tag_none" {
+		t.Errorf("no_tag_none: %v", err)
+	}
 	for want, params := range map[string]InsertHeldParams{
 		"no_none":     {N: 190, B: tagged},
-		"no_tag_none": {N: 190, D: some(public.Tagged(tagged.V))},
-		"box_full":    {N: 190, Box: some(public.NewBoxed(tagged, pgsid.Null[pgsid.JSON[any]]{}))},
+		"box_full":    {N: 190, Box: some(public.NewBoxed(public.BoxedFields{X: tagged}))},
 		"no_raw":      {N: 190, J: some(pgsid.MustParseJSON[any](made, " \\"raw\\""))},
 	} {
 		var violation interface{ SQLState() string; Constraint() string }

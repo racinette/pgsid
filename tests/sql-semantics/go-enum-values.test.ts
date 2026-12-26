@@ -188,8 +188,8 @@ func row(id int32, level pgsid.Null[app.Level], odd pgsid.Null[app.Odd]) InsertH
 			span(pgsid.Inclusive(app.LevelHigh), pgsid.Unbounded[app.Level]()),
 			span(pgsid.Inclusive(app.LevelLow_), pgsid.Exclusive(app.LevelMid_)),
 		})),
-		Least: given(app.Least(app.LevelHigh)),
-		Pair:  given(must(app.NewPair(level, given(pgsid.MustNewArray1([]pgsid.Null[app.Level]{given(app.LevelMid_)}))))),
+		Least: given(must(app.NewLeast(pgsid.Settings{ClientEncoding: given(pgsid.ClientEncodingUTF8)}, app.LevelHigh))),
+		Pair:  given(must(app.NewPair(app.PairFields{One: level, Many: given(pgsid.MustNewArray1([]pgsid.Null[app.Level]{given(app.LevelMid_)}))}))),
 	}
 }
 func shown(values ...any) string { return fmt.Sprint(values...) }
@@ -239,7 +239,7 @@ func TestContainersOfTheZeroValue(t *testing.T) {
 	const zero = "pgsid: the zero value of app.level is none of its labels"
 	_, array := pgsid.NewArray1([]pgsid.Null[app.Level]{given(app.LevelLow_), given(app.Level{})})
 	_, bounds := app.NewLevelRange(pgsid.Inclusive(app.Level{}), pgsid.Unbounded[app.Level]())
-	_, pair := app.NewPair(given(app.Level{}), pgsid.Null[pgsid.Array1[app.Level]]{})
+	_, pair := app.NewPair(app.PairFields{One: given(app.Level{})})
 	same(t, []string{shown(array), shown(bounds), shown(pair)}, []string{zero, zero, zero})
 	_, disordered := app.NewLevelRange(pgsid.Inclusive(app.LevelHigh), pgsid.Exclusive(app.LevelLow_))
 	var failure *pgsid.SQLError

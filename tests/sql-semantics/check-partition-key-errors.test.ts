@@ -241,6 +241,7 @@ import (
 	"errors"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -253,18 +254,22 @@ func TestPartitionKeyErrors(t *testing.T) {
 			t.Errorf("%s: %v", name, failure)
 		}
 	}
-	key("NULL in a NOT NULL column", ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.NullCheckValue[int32](), D: pgsid.KnownCheckValue(Dpos(5))}), "public.ek")
-	key("a false check", ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.KnownCheckValue(int32(50)), D: pgsid.KnownCheckValue(Dpos(5))}), "public.ek")
+	key("NULL in a NOT NULL column", ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.NullCheckValue[int32](), D: pgsid.KnownCheckValue(MustNewDpos(5))}), "public.ek")
+	key("a false check", ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.KnownCheckValue(int32(50)), D: pgsid.KnownCheckValue(MustNewDpos(5))}), "public.ek")
 	key("a level below another", ValidatePublicEnChecks(PublicEnCheckInput{K: pgsid.KnownCheckValue(int32(1)), V: pgsid.KnownCheckValue(int32(0))}), "public.en1")
 	key("a partition written directly", ValidatePublicEn1Checks(PublicEn1CheckInput{K: pgsid.KnownCheckValue(int32(1)), V: pgsid.KnownCheckValue(int32(0))}), "public.en1")
 	key("a range key", ValidatePublicEoChecks(PublicEoCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.KnownCheckValue(int32(50))}), "public.eo")
-	if violation, ok := ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.KnownCheckValue(int32(1)), D: pgsid.KnownCheckValue(Dpos(-1))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dpos_positive" {
+	if violation, ok := ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.KnownCheckValue(int32(1)), D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Dpos](-1))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dpos_positive" {
 		t.Errorf("a domain's check before routing: %v", violation)
 	}
-	if violation, ok := ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(100)), B: pgsid.KnownCheckValue(int32(50)), D: pgsid.KnownCheckValue(Dpos(5))}).(*pgsid.CheckViolation); !ok || violation.Error() != "new row for relation \\"ek1\\" violates check constraint \\"ek_small\\"" {
+	var made *pgsid.SQLError
+	if _, err := NewDpos(-1); !errors.As(err, &made) || made.SQLState() != "23514" || made.Message() != "value for domain dpos violates check constraint \\"dpos_positive\\"" {
+		t.Errorf("-1 as a dpos: %v", err)
+	}
+	if violation, ok := ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(100)), B: pgsid.KnownCheckValue(int32(50)), D: pgsid.KnownCheckValue(MustNewDpos(5))}).(*pgsid.CheckViolation); !ok || violation.Error() != "new row for relation \\"ek1\\" violates check constraint \\"ek_small\\"" {
 		t.Errorf("a key that computes: %v", violation)
 	}
-	if null, ok := ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(100)), B: pgsid.NullCheckValue[int32](), D: pgsid.KnownCheckValue(Dpos(5))}).(*pgsid.NotNullViolation); !ok || null.Error() != ${JSON.stringify(nullB)} {
+	if null, ok := ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(100)), B: pgsid.NullCheckValue[int32](), D: pgsid.KnownCheckValue(MustNewDpos(5))}).(*pgsid.NotNullViolation); !ok || null.Error() != ${JSON.stringify(nullB)} {
 		t.Errorf("a NULL in the partition: %v", null)
 	}
 }
@@ -304,7 +309,7 @@ func TestRows(t *testing.T) {
 		}
 	}
 	db := &recordingDB{}
-	expect("a key that raises", New(db).InsertEk(context.Background(), InsertEkParams{A: pgsid.NullFromPtr(pointer(int32(0))), B: 50, D: pgsid.NullFromPtr(pointer(public.Dpos(5)))}), db, ${JSON.stringify(division)}, 0)
+	expect("a key that raises", New(db).InsertEk(context.Background(), InsertEkParams{A: pgsid.NullFromPtr(pointer(int32(0))), B: 50, D: pgsid.NullFromPtr(pointer(public.MustNewDpos(5)))}), db, ${JSON.stringify(division)}, 0)
 	db = &recordingDB{}
 	expect("a range key", New(db).InsertEo(context.Background(), InsertEoParams{A: pgsid.NullFromPtr(pointer(int32(0))), B: pgsid.NullFromPtr(pointer(int32(50)))}), db, ${JSON.stringify(division)}, 0)
 	db = &recordingDB{}

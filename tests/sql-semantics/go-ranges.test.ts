@@ -117,6 +117,7 @@ import (
 
 	pgsidpgx "example.com/pgsid-ranges/generated/queries/pgsid/pgx"
 	public "example.com/pgsid-ranges/generated/schema/public"
+	"example.com/pgsidtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	pgsid "github.com/racinette/pgsid/go"
@@ -390,13 +391,13 @@ func TestEverySubtype(t *testing.T) {
 	sent := InsertKindsParams{
 		Id:        1,
 		Moods:     some(pgsid.MustNewArray1([]pgsid.Null[public.Moodrange]{some(moods), some(public.Moodrange{}), {}})),
-		Tags:      some(public.MustNewTagrange(settings, pgsid.Inclusive(public.Tag("a")), pgsid.Exclusive(public.Tag("c")))),
+		Tags:      some(public.MustNewTagrange(settings, pgsid.Inclusive(public.MustNewTag(settings, "a")), pgsid.Exclusive(public.MustNewTag(settings, "c")))),
 		Lists:     some(lists),
 		Documents: some(public.MustParseDocumentrange(settings, \`["{""é"": 1}",)\`)),
 		Within:    some(within),
 		Withins:   some(public.NewWithins([]public.OtherWithin{within})),
-		Days:      some[public.OpenDays](days),
-		Span:      some(public.NewSpan(some(days), some(public.NewMoodmultirange([]public.Moodrange{moods})))),
+		Days:      some(public.MustNewOpenDays(pgsid.Settings{}, days)),
+		Span:      some(public.NewSpan(public.SpanFields{Days: some(days), Moods: some(public.NewMoodmultirange([]public.Moodrange{moods}))})),
 	}
 	if err := q.InsertKinds(ctx, sent); err != nil {
 		t.Fatal(err)
@@ -415,7 +416,7 @@ func TestEverySubtype(t *testing.T) {
 	same(t, "documents", document.Equal(first), true)
 	same(t, "a range of ranges", back.Within.V.Equal(within), true)
 	same(t, "a multirange of ranges", back.Withins.V.Equal(sent.Withins.V), true)
-	same(t, "a domain", back.Days.V.Equal(days), true)
+	same(t, "a domain", back.Days.V.Base().Equal(days), true)
 	same(t, "a composite", back.Span.V.Days().V.Equal(days) && back.Span.V.Moods().V.Equal(sent.Span.V.Moods().V), true)
 
 	// What a domain or an enum refuses of a bound's text, as the server words it.
@@ -456,15 +457,20 @@ func TestEverySubtype(t *testing.T) {
 			t.Errorf("%d checks hold: %v", hold, evaluations)
 		}
 	}
-	// The checks of the table and of a bound's domain are made before a statement is sent.
-	for constraint, tags := range map[string]public.Tagrange{
-		"kinds_tags_check": public.MustParseTagrange(settings, "[d,e)"),
-		"tag_check":        public.MustNewTagrange(settings, pgsid.Inclusive(public.Tag("no")), pgsid.Unbounded[public.Tag]()),
-	} {
-		var violation *pgsid.CheckViolation
-		if err := q.InsertKinds(ctx, InsertKindsParams{Id: 2, Tags: some(tags)}); !errors.As(err, &violation) || violation.Constraint() != constraint {
-			t.Errorf("%s: %v", constraint, err)
-		}
+	// The check of a bound's domain is its constructor's, and that of the table is made before a statement is sent.
+	var refusal *pgsid.SQLError
+	if _, err := public.NewTag(settings, "no"); !errors.As(err, &refusal) || pgsidtest.Violated(refusal) != "tag_check" {
+		t.Errorf("tag_check: %v", err)
+	}
+	var violation *pgsid.CheckViolation
+	if err := q.InsertKinds(ctx, InsertKindsParams{Id: 2, Tags: some(public.MustParseTagrange(settings, "[d,e)"))}); !errors.As(err, &violation) || violation.Constraint() != "kinds_tags_check" {
+		t.Errorf("kinds_tags_check: %v", err)
+	}
+	// A bound its constructor did not make is for the server to refuse.
+	var server *pgconn.PgError
+	past := public.MustNewTagrange(settings, pgsid.Unbounded[public.Tag](), pgsid.Inclusive(pgsidtest.SentText[public.Tag]("no")))
+	if err := q.InsertKinds(ctx, InsertKindsParams{Id: 2, Tags: some(past)}); !errors.As(err, &server) || server.ConstraintName != "tag_check" {
+		t.Errorf("a bound past its constructor: %v", err)
 	}
 }
 
@@ -688,7 +694,7 @@ ${body}
 	"example.com/pgsid-ranges/generated/schema/b"
 	pgsid "github.com/racinette/pgsid/go"`
       // The bounds are of the types the ranges order, whatever a mapping gives their columns.
-      const uses = `	counts := b.MustNewACounts(pgsid.Inclusive[b.Tally](1), pgsid.Exclusive[b.Tally](3))
+      const uses = `	counts := b.MustNewACounts(pgsid.Inclusive(b.MustNewTally(1)), pgsid.Exclusive(b.MustNewTally(3)))
 	nested := b.MustNewNested(pgsid.Inclusive(counts), pgsid.Unbounded[b.ACounts]())
 	prices := b.MustNewPrices(pgsid.Inclusive(pgsid.MustParseNumeric("1.50")), pgsid.Unbounded[pgsid.Numeric]())
 	first := a.Held{Counts: some(counts), Sets: some(b.NewCountsets([]b.ACounts{counts})), Nested: some(nested),

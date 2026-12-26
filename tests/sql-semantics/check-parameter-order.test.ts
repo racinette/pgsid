@@ -192,15 +192,9 @@ describe('domain parameter checks', () => {
     expect(calls).toBe(0)
   })
 
-  it('report the error the server reports first in Go', async () => {
-    const call = ({ query, params }: (typeof cases)[number]) =>
-      `queries.${query}(ctx, ${query}Params{${Object.entries(params)
-        .map(([name, value]) => {
-          const field = name[0]!.toUpperCase() + name.slice(1)
-          const domain = name.startsWith('a') ? 'Da' : name.startsWith('b') ? 'Db' : null
-          return `${field}: pgsid.NullFromPtr(ptr(${domain ? `public.${domain}` : 'int32'}(${value})))`
-        })
-        .join(', ')}})`
+  it('report the error the server reports first, making a value or writing a row, in Go', async () => {
+    const domainOf = (name: string): string | null =>
+      name.startsWith('a') ? 'Da' : name.startsWith('b') ? 'Db' : null
     const test = `package pairs
 
 import (
@@ -208,6 +202,7 @@ import (
 	"errors"
 	"testing"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-check-parameter-order/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-check-parameter-order/generated/go/schema/public"
@@ -224,21 +219,42 @@ func (db *recordingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag,
 	return pgconn.NewCommandTag("INSERT 0 1"), nil
 }
 
-func ptr[T any](value T) *T { return &value }
+func some[T any](value T) pgsid.Null[T] { return pgsid.Null[T]{V: value, Valid: true} }
+func first(failures ...error) error {
+	for _, failure := range failures {
+		if failure != nil {
+			return failure
+		}
+	}
+	return nil
+}
+func refusal[T any](_ T, err error) error { return err }
 
 func TestParameterOrder(t *testing.T) {
 	db := &recordingDB{}
 	queries := New(db)
 	ctx := context.Background()
 	var violation *pgsid.CheckViolation
+	var refused *pgsid.SQLError
 ${cases
   .map(
-    (item, index) =>
-      `	if err := ${call(item)}; !errors.As(err, &violation) || violation.Constraint() != ${JSON.stringify(item.constraint)} {
+    ({ params, constraint }, index) =>
+      `	if err := first(${Object.entries(params)
+        .filter(([name]) => domainOf(name))
+        .map(([name, value]) => `refusal(public.New${domainOf(name)!}(${value}))`)
+        .join(', ')}); !errors.As(err, &refused) || pgsidtest.Violated(refused) != "${constraint}" {
 		t.Fatalf("case ${index}: %v", err)
 	}`,
   )
   .join('\n')}
+	for constraint, params := range map[string]InsertCheckedParams{
+		"t_b": {B: some(public.MustNewDb(200)), C: some(int32(0)), A: some(public.MustNewDa(1))},
+		"t_c": {B: some(public.MustNewDb(1)), C: some(int32(0)), A: some(public.MustNewDa(1))},
+	} {
+		if err := queries.InsertChecked(ctx, params); !errors.As(err, &violation) || violation.Constraint() != constraint {
+			t.Fatalf("%s: %v", constraint, err)
+		}
+	}
 	if db.calls != 0 {
 		t.Fatalf("a rejected write was sent: %d", db.calls)
 	}

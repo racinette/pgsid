@@ -183,6 +183,7 @@ func enumForm(position int32) checkruntime.EnumValue {
 // EnumLabelOf is the label of a value of an enum or of a domain over one, none for the zero value, and whether
 // the value is of such a type. It is for generated code.
 func EnumLabelOf(value any) (label Null[string], enum bool) {
+	value, _, _ = DomainHeld(value)
 	held, enum := value.(interface {
 		anyEnum
 		String() string
@@ -194,11 +195,11 @@ func EnumLabelOf(value any) (label Null[string], enum bool) {
 }
 
 // arrayElement is an enum as the type of an array's elements, of a range's bounds and of a composite's fields.
-func (Enum[E]) arrayElement() ElementType { return enumElement(enumTypeOf[E](), ParseEnum[E]) }
+func (Enum[E]) arrayElement() elementType { return enumElement(enumTypeOf[E](), ParseEnum[E]) }
 
-func enumElement[E any](kind EnumType, parse func(text string) (E, error)) ElementType {
+func enumElement[E any](kind EnumType, parse func(text string) (E, error)) elementType {
 	order := func(left, right any) int { return any(left.(E)).(interface{ Compare(E) int }).Compare(right.(E)) }
-	return ElementType{
+	return elementType{
 		name:      quotedTypeName(kind.name),
 		partial:   true,
 		text:      func(value any) string { return kind.labels[value.(anyEnum).place()-1] },
@@ -206,7 +207,7 @@ func enumElement[E any](kind EnumType, parse func(text string) (E, error)) Eleme
 		equal:     func(left, right any, _ comparison) bool { return order(left, right) == 0 },
 		key:       func(value any, _ comparison) string { return kind.labels[value.(anyEnum).place()-1] },
 		compare:   func(left, right any, _ comparison) int { return order(left, right) },
-		parse:     func(_ Settings, text string, _ bool) (any, error) { return parse(text) },
+		parse:     func(_ Settings, text string) (any, error) { return parse(text) },
 		refuse: func(_ Settings, value any) error {
 			if value.(anyEnum).place() == 0 {
 				return kind.zero()

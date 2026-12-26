@@ -150,7 +150,7 @@ func registerTypesInOrder(ctx context.Context, conn *pgx.Conn, names []string) e
 	unread := map[uint32]bool{}
 	for _, oid := range order {
 		item := reached[oid]
-		codec, err := reachedCodec(conn.TypeMap(), item, bases)
+		codec, err := reachedCodec(conn.TypeMap(), item, bases, unread)
 		if err != nil {
 			if item.row || item.kind == "b" && len(item.needs) == 1 && unread[item.needs[0]] {
 				unread[oid] = true
@@ -166,7 +166,7 @@ func registerTypesInOrder(ctx context.Context, conn *pgx.Conn, names []string) e
 	return nil
 }
 
-func reachedCodec(m *pgtype.Map, item reachedType, bases map[uint32]uint32) (pgtype.Codec, error) {
+func reachedCodec(m *pgtype.Map, item reachedType, bases map[uint32]uint32, unread map[uint32]bool) (pgtype.Codec, error) {
 	registered := func(oid uint32) (*pgtype.Type, error) {
 		if known, ok := m.TypeForOID(oid); ok {
 			return known, nil
@@ -190,6 +190,10 @@ func reachedCodec(m *pgtype.Map, item reachedType, bases map[uint32]uint32) (pgt
 		return pgsid.CompositeCodec(m, item.schema, item.name, fields), nil
 	}
 	if len(item.needs) == 1 {
+		if _, known := m.TypeForOID(item.needs[0]); !known && item.kind == "d" && !unread[item.needs[0]] {
+			// A scalar pgx does not know travels as text, and so do the domain's values, also in an array.
+			return &pgtype.TextFormatOnlyCodec{Codec: pgtype.TextCodec{}}, nil
+		}
 		held, err := registered(item.needs[0])
 		if err != nil {
 			return nil, err

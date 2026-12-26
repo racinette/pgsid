@@ -147,7 +147,7 @@ func TestOneDecodesValuesAndNulls(t *testing.T) {
 	if !row.Actor.Valid {
 		t.Fatalf("wrong decoded row: %#v", row)
 	}
-	if row.Id != public.EventId(7) || decoded(t, row.Payload).Actor.Id != 42 || decoded(t, row.Actor.V).Id != 42 || row.State != public.EventStateReady || !finite || !createdAt.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || row.Accounts != (GetEventAccountsAbsent{}) {
+	if row.Id != public.MustNewEventId(7) || decoded(t, row.Payload).Actor.Id != 42 || decoded(t, row.Actor.V).Id != 42 || row.State != public.EventStateReady || !finite || !createdAt.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || row.Accounts != (GetEventAccountsAbsent{}) {
 		t.Fatalf("wrong decoded row: %#v", row)
 	}
 }
@@ -229,7 +229,7 @@ func TestManyLifecycle(t *testing.T) {
 			if test.rows != nil && !test.rows.closed {
 				t.Fatal("rows leaked")
 			}
-			if len(rows) == 2 && (rows[0].Id != 1 || rows[1].Id != 2 || rows[0].Note.Valid || rows[1].Note != (pgsid.Null[string]{V: "note", Valid: true})) {
+			if len(rows) == 2 && (rows[0].Id != public.MustNewEventId(1) || rows[1].Id != public.MustNewEventId(2) || rows[0].Note.Valid || rows[1].Note != (pgsid.Null[string]{V: "note", Valid: true})) {
 				t.Fatalf("wrong row ordering or nulls: %#v", rows)
 			}
 		})

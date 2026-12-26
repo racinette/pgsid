@@ -113,7 +113,7 @@ func (db *recordingAliasDB) Exec(ctx context.Context, sql string, arguments ...a
 }
 func TestRawNamesReachDatabase(t *testing.T) {
  db:=&recordingAliasDB{};queries:=New(db);wire:=[]byte{0,0,0,125}
- ${names.map((name) => `position${capital(name)}:=values.${capital(name)}FromName(${goName(name)});domainPosition${capital(name)}:=schema.NestedEdge${capital(name)}(position${capital(name)})`).join('\n')}
+ ${names.map((name) => `position${capital(name)}:=values.${capital(name)}FromName(${goName(name)});domainPosition${capital(name)}:=schema.NewNestedEdge${capital(name)}(position${capital(name)})`).join('\n')}
  params:=InsertAliasesParams{
  ${names.map((name) => `Position${capital(name)}:values.NullFromPtr(&position${capital(name)}),DomainPosition${capital(name)}:values.NullFromPtr(&domainPosition${capital(name)}),`).join('\n')}
  Expected:values.NullFromPtr(&wire),
@@ -128,7 +128,7 @@ func TestRawNamesReachDatabase(t *testing.T) {
 func TestPublicAliases(t *testing.T) {
  wire:=[]byte{0,0,0,125}
  numeric:=values.NewOID(125)
- ${names.map((name) => `domainPosition${capital(name)}:=schema.NestedEdge${capital(name)}(values.${capital(name)}FromOID(numeric))`).join('\n')}
+ ${names.map((name) => `domainPosition${capital(name)}:=schema.NewNestedEdge${capital(name)}(values.${capital(name)}FromOID(numeric))`).join('\n')}
  input:=pgsidcheck.PublicAliasWritesCheckInput{
  ${names.map((name) => `Position${capital(name)}:values.KnownCheckValue(values.${capital(name)}FromOID(numeric)),DomainPosition${capital(name)}:values.KnownCheckValue(domainPosition${capital(name)}),`).join('\n')}
  Expected:values.KnownCheckValue(wire),

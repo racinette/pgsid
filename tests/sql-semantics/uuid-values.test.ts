@@ -57,6 +57,7 @@ import (
 	"testing"
 	"time"
 
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-uuid-values/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-uuid-values/generated/go/schema/public"
@@ -92,9 +93,9 @@ func TestRoundTrip(t *testing.T) {
 	}
 	zero, ones, sample := pgsid.MustParseUUID("${zero}"), pgsid.MustParseUUID("${ones}"), pgsid.MustParseUUID("${sample}")
 	rows := []InsertThingParams{
-		{N: 101, Id: zero, Ids: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.UUID]{some(ones), {}})), Owner: some(sample), Pair: some(public.MustNewTagged(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, some(made.Made), some("x")))},
+		{N: 101, Id: zero, Ids: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.UUID]{some(ones), {}})), Owner: some(public.MustNewIdent(sample)), Pair: some(public.MustNewTagged(pgsid.Settings{ServerEncoding: some(pgsid.ServerEncodingUTF8)}, public.TaggedFields{Id: some(made.Made), Label: some("x")}))},
 		{N: 102, Id: ones, Maybe: some(sample), Ids: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.UUID]{})), Pair: some(public.Tagged{})},
-		{N: 103, Id: made.Made, Maybe: some(zero), Owner: some(pgsid.NewUUIDV7())},
+		{N: 103, Id: made.Made, Maybe: some(zero), Owner: some(public.MustNewIdent(pgsid.NewUUIDV7()))},
 	}
 	for _, row := range rows {
 		if err := q.InsertThing(ctx, row); err != nil {
@@ -158,10 +159,18 @@ func TestChecks(t *testing.T) {
 		args   []any
 	}{
 		{InsertThingParams{N: 201, Id: same, Maybe: some(same)}, "INSERT INTO things (n, id, maybe) VALUES (301, $1, $2)", []any{same, same}},
-		{InsertThingParams{N: 202, Id: same, Owner: some(pgsid.UUID{})}, "INSERT INTO things (n, id, owner) VALUES (302, $1, $2)", []any{same, pgsid.UUID{}}},
-		{InsertThingParams{N: 203, Id: same, Maybe: some(pgsid.NewUUIDV7()), Owner: some(same)}, "INSERT INTO things (n, id, owner) VALUES (303, $1, $2)", []any{same, same}},
+		{InsertThingParams{N: 202, Id: same}, "INSERT INTO things (n, id, owner) VALUES (302, $1, $2)", []any{same, pgsid.UUID{}}},
+		{InsertThingParams{N: 203, Id: same, Maybe: some(pgsid.NewUUIDV7()), Owner: some(public.MustNewIdent(same))}, "INSERT INTO things (n, id, owner) VALUES (303, $1, $2)", []any{same, same}},
 	} {
 		want := server(c.sql, c.args...)
+		if c.params.N == 202 {
+			_, err := public.NewIdent(pgsid.UUID{})
+			var refused *pgsid.SQLError
+			if !errors.As(err, &refused) || refused.SQLState()+" "+pgsidtest.Violated(refused) != want {
+				t.Errorf("%d: the constructor gives %v, the server %q", c.params.N, err, want)
+			}
+			continue
+		}
 		if got := local(q.InsertThing(ctx, c.params)); got != want {
 			t.Errorf("%d: the generated query gives %q, the server %q", c.params.N, got, want)
 		}

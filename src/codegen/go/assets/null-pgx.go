@@ -66,7 +66,7 @@ func (s scanTargets) ScanRow(rows pgx.Rows) error {
 			pointers[i] = pointer
 			destinations[i] = pointer.Interface()
 		} else {
-			if isJSON(i) {
+			if isJSON(i) && !ownValue(target) {
 				destinations[i] = jsonScanTarget{target: target}
 			} else {
 				destinations[i] = target

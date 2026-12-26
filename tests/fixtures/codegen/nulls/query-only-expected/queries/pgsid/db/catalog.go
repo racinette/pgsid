@@ -36,14 +36,21 @@ type Profile struct {
 	profile_held
 }
 
-// NewProfile is the value of its fields, in the order the type has them. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewProfile(settings pgsid.Settings, id pgsid.Null[int64], label pgsid.Null[string], payload pgsid.Null[pgsid.JSONB[any]]) (Profile, error) {
-	return pgsid.NewComposite[Profile](settings, id, label, payload)
+// ProfileFields is what NewProfile makes a value of. A field that is left out is NULL.
+type ProfileFields struct {
+	Id      pgsid.Null[int64]
+	Label   pgsid.Null[string]
+	Payload pgsid.Null[pgsid.JSONB[any]]
+}
+
+// NewProfile is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewProfile(settings pgsid.Settings, fields ProfileFields) (Profile, error) {
+	return pgsid.NewComposite[Profile](settings, fields.Id, fields.Label, fields.Payload)
 }
 
 // MustNewProfile is NewProfile for what is known to make one; it panics with the error on any other.
-func MustNewProfile(settings pgsid.Settings, id pgsid.Null[int64], label pgsid.Null[string], payload pgsid.Null[pgsid.JSONB[any]]) Profile {
-	return pgsid.MustComposite(NewProfile(settings, id, label, payload))
+func MustNewProfile(settings pgsid.Settings, fields ProfileFields) Profile {
+	return pgsid.MustComposite(NewProfile(settings, fields))
 }
 
 // ParseProfile reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -63,6 +70,11 @@ func (value Profile) Label() pgsid.Null[string] {
 }
 func (value Profile) Payload() pgsid.Null[pgsid.JSONB[any]] {
 	return pgsid.CompositeField[pgsid.JSONB[any]](value.profile_held, 2)
+}
+
+// Fields is every field of the value.
+func (value Profile) Fields() ProfileFields {
+	return ProfileFields{Id: value.Id(), Label: value.Label(), Payload: value.Payload()}
 }
 func (Profile) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "profile", pgsid.FieldOf[int64]("id"), pgsid.FieldOf[string]("label").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[pgsid.JSONB[any]]("payload"))

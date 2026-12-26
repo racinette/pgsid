@@ -60,6 +60,7 @@ import { goDeclaredNames } from '../shared/check-rust-transpile.js'
 import {
   addGoNullImport,
   goArrayColumn,
+  goBeneathDomains,
   goEncodedReached,
   goTypeIsMapped,
   nullableGoType,
@@ -137,6 +138,20 @@ func expressionInput(name string, settings pgsid.Settings, oid uint32, value any
 		return checkruntime.ByteaNull(), nil
 	}
 	return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: text}, nil
+}
+// A parameter of a domain as the value of the type beneath it. The zero value is none of the domain's, and
+// fails as a query sending it would.
+func expressionBeneath[V any](value any, valid bool) (V, pgsid.ExpressionFailure) {
+	var none V
+	if !valid {
+		return none, nil
+	}
+	held, made, _ := pgsid.DomainHeld(value)
+	if !made {
+		_, err := pgsid.DomainText(value)
+		return none, pgsid.NewConversionError(err)
+	}
+	return held.(V), nil
 }
 // The text of the value of the expression named. A value the evaluator does not answer panics,
 // saying why and naming the settings it waits on: those the evaluation tells through the
@@ -630,6 +645,8 @@ export function renderGoExpressionPackage(
         oid: parameterOids[position]!,
         type,
         array: resolved.arrayDimensions !== undefined,
+        // What a value of a domain holds, whose zero value holds none.
+        beneath: resolved.domain ? goBeneathDomains(resolved).type : null,
       }
     })
     const valueType = resolveGoPgType(
@@ -658,7 +675,7 @@ export function renderGoExpressionPackage(
           return {
             nullable,
             textFact: 'any',
-            canInputConversion: false,
+            canInputConversion: fields[position]!.beneath !== null,
             canInputUnsupported: false,
             payload: received,
             ...(zeroRefusals.has(payloadNames[received]!) ? { payloadRefusal: '22P02' } : {}),
@@ -839,14 +856,24 @@ export function renderGoExpressionPackage(
         const selected = go.selector(id('params'), field.field)
         if (payload !== undefined) {
           payloadsUsed.add(payload)
+          const given = field.nullStruct
+            ? [go.selector(selected, 'V'), go.selector(selected, 'Valid')]
+            : [selected, id('true')]
           return [
+            ...(field.beneath
+              ? [
+                  go.assign(
+                    [id(variable), rawErr],
+                    [go.call(go.index(id('expressionBeneath'), field.beneath), given)],
+                  ),
+                  onRawErr(),
+                ]
+              : []),
             go.assign(
               [id(received)],
               [
                 go.call(id(`expressionInput${payload}`), [
-                  ...(field.nullStruct
-                    ? [go.selector(selected, 'V'), go.selector(selected, 'Valid')]
-                    : [selected, id('true')]),
+                  ...(field.beneath ? [id(variable), given[1]!] : given),
                   ...(documentPayloads.has(payload) ? [id(settingConstant('server_utf8'))] : []),
                 ]),
               ],

@@ -32,14 +32,23 @@ func MustParseState(text string) State {
 	return pgsid.MustParseEnum[State](text)
 }
 
-type UserId int64
+// UserId is a value of the domain public.user_id. The zero value is none of it.
+type UserId struct {
+	userId_held
+}
 
-func (UserId) Array_element() pgsid.ElementType {
-	return pgsid.DomainElement(func(value UserId) int64 {
-		return int64(value)
-	}, func(base int64) UserId {
-		return UserId(base)
-	}, pgsid.DomainParts[UserId]{Name: "user_id"})
+// NewUserId is the value of the domain, which refuses none of the type beneath it.
+func NewUserId(value int64) UserId {
+	return pgsid.DirectDomain[UserId](value)
+}
+
+type userId_held = pgsid.Domain[UserId, int64]
+
+func (UserId) Domain_type() pgsid.DomainType {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[UserId, int64]{Schema: "public", Name: "user_id", Message: "user_id", Quoted: "\"user_id\"", Beneath: pgsid.FieldOf[int64]("user_id"), Null: pgsid.DomainAcceptsNull})
+}
+func (value UserId) MarshalText() ([]byte, error) {
+	return pgsid.DomainText(value)
 }
 
 type profile_held = pgsid.Composite[Profile]
@@ -49,14 +58,21 @@ type Profile struct {
 	profile_held
 }
 
-// NewProfile is the value of its fields, in the order the type has them. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewProfile(settings pgsid.Settings, id pgsid.Null[UserId], label pgsid.Null[string], payload pgsid.Null[pgsid.JSONB[any]]) (Profile, error) {
-	return pgsid.NewComposite[Profile](settings, id, label, payload)
+// ProfileFields is what NewProfile makes a value of. A field that is left out is NULL.
+type ProfileFields struct {
+	Id      pgsid.Null[UserId]
+	Label   pgsid.Null[string]
+	Payload pgsid.Null[pgsid.JSONB[any]]
+}
+
+// NewProfile is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
+func NewProfile(settings pgsid.Settings, fields ProfileFields) (Profile, error) {
+	return pgsid.NewComposite[Profile](settings, fields.Id, fields.Label, fields.Payload)
 }
 
 // MustNewProfile is NewProfile for what is known to make one; it panics with the error on any other.
-func MustNewProfile(settings pgsid.Settings, id pgsid.Null[UserId], label pgsid.Null[string], payload pgsid.Null[pgsid.JSONB[any]]) Profile {
-	return pgsid.MustComposite(NewProfile(settings, id, label, payload))
+func MustNewProfile(settings pgsid.Settings, fields ProfileFields) Profile {
+	return pgsid.MustComposite(NewProfile(settings, fields))
 }
 
 // ParseProfile reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -76,6 +92,11 @@ func (value Profile) Label() pgsid.Null[string] {
 }
 func (value Profile) Payload() pgsid.Null[pgsid.JSONB[any]] {
 	return pgsid.CompositeField[pgsid.JSONB[any]](value.profile_held, 2)
+}
+
+// Fields is every field of the value.
+func (value Profile) Fields() ProfileFields {
+	return ProfileFields{Id: value.Id(), Label: value.Label(), Payload: value.Payload()}
 }
 func (Profile) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "profile", pgsid.FieldOf[UserId]("id"), pgsid.FieldOf[string]("label").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[pgsid.JSONB[any]]("payload"))
@@ -108,14 +129,25 @@ type ItemsRowType struct {
 	itemsRowType_held
 }
 
-// NewItemsRowType is the value of its fields, in the order of the relation's columns. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses. It panics where the settings lack one the answer turns on.
-func NewItemsRowType(settings pgsid.Settings, id pgsid.Null[int64], userId pgsid.Null[UserId], state pgsid.Null[State], payload pgsid.Null[pgsid.JSONB[any]], maybePayload pgsid.Null[pgsid.JSONB[any]], numbers pgsid.Null[pgsid.Array1[int64]], metadata pgsid.Null[Profile]) (ItemsRowType, error) {
-	return pgsid.NewComposite[ItemsRowType](settings, id, userId, state, payload, maybePayload, numbers, metadata)
+// ItemsRowTypeFields is what NewItemsRowType makes a value of. A field that is left out is NULL.
+type ItemsRowTypeFields struct {
+	Id           pgsid.Null[int64]
+	UserId       pgsid.Null[UserId]
+	State        pgsid.Null[State]
+	Payload      pgsid.Null[pgsid.JSONB[any]]
+	MaybePayload pgsid.Null[pgsid.JSONB[any]]
+	Numbers      pgsid.Null[pgsid.Array1[int64]]
+	Metadata     pgsid.Null[Profile]
+}
+
+// NewItemsRowType is the value of its fields. A field the server rounds, pads or cuts is held so, and the error, a *SQLError, is the server's for the first it refuses.
+func NewItemsRowType(fields ItemsRowTypeFields) (ItemsRowType, error) {
+	return pgsid.NewComposite[ItemsRowType](pgsid.Settings{}, fields.Id, fields.UserId, fields.State, fields.Payload, fields.MaybePayload, fields.Numbers, fields.Metadata)
 }
 
 // MustNewItemsRowType is NewItemsRowType for what is known to make one; it panics with the error on any other.
-func MustNewItemsRowType(settings pgsid.Settings, id pgsid.Null[int64], userId pgsid.Null[UserId], state pgsid.Null[State], payload pgsid.Null[pgsid.JSONB[any]], maybePayload pgsid.Null[pgsid.JSONB[any]], numbers pgsid.Null[pgsid.Array1[int64]], metadata pgsid.Null[Profile]) ItemsRowType {
-	return pgsid.MustComposite(NewItemsRowType(settings, id, userId, state, payload, maybePayload, numbers, metadata))
+func MustNewItemsRowType(fields ItemsRowTypeFields) ItemsRowType {
+	return pgsid.MustComposite(NewItemsRowType(fields))
 }
 
 // ParseItemsRowType reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader. It panics where the settings lack one the reading turns on.
@@ -147,6 +179,11 @@ func (value ItemsRowType) Numbers() pgsid.Null[pgsid.Array1[int64]] {
 }
 func (value ItemsRowType) Metadata() pgsid.Null[Profile] {
 	return pgsid.CompositeField[Profile](value.itemsRowType_held, 6)
+}
+
+// Fields is every field of the value.
+func (value ItemsRowType) Fields() ItemsRowTypeFields {
+	return ItemsRowTypeFields{Id: value.Id(), UserId: value.UserId(), State: value.State(), Payload: value.Payload(), MaybePayload: value.MaybePayload(), Numbers: value.Numbers(), Metadata: value.Metadata()}
 }
 func (ItemsRowType) Composite_type() pgsid.CompositeType {
 	return pgsid.CompositeTypeOf("public", "items", pgsid.FieldOf[int64]("id"), pgsid.FieldOf[UserId]("user_id"), pgsid.FieldOf[State]("state"), pgsid.FieldOf[pgsid.JSONB[any]]("payload"), pgsid.FieldOf[pgsid.JSONB[any]]("maybe_payload"), pgsid.FieldOf[pgsid.Array1[int64]]("numbers"), pgsid.FieldOf[Profile]("metadata"))

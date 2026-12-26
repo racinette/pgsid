@@ -62,6 +62,7 @@ func same(sent any, param any) bool {
 	}
 	return reflect.DeepEqual(sent, param)
 }
+var utf8=values.Settings{ServerEncoding:values.Null[values.ServerEncoding]{V:values.ServerEncodingUTF8,Valid:true},MaxIdentifierBytes:values.Null[values.MaxIdentifierBytes]{V:63,Valid:true}}
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func checkResultDecided(check interface{ Result() (values.Null[bool], values.CheckFailure) }) bool {
@@ -76,7 +77,7 @@ func (db *recordingNameDB) Exec(ctx context.Context, sql string, arguments ...an
 }
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingNameDB{};queries:=New(db)
- position:=strings.Repeat("a",256);domainPosition:=schema.NestedNameEdge(position);wire:=[]byte("x")
+ position:=strings.Repeat("a",256);domainPosition:=schema.MustNewNestedNameEdge(utf8,position);wire:=[]byte("x")
  params:=InsertNameParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertName(context.Background(),params);err!=nil {t.Fatal(err)}
  if db.calls!=1 || len(db.arguments)!=3 || !same(db.arguments[0], params.Position) || !same(db.arguments[1], params.DomainPosition) || !same(db.arguments[2], params.Expected) {t.Fatal("raw name parameters changed")}
@@ -84,7 +85,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
  if err:=queries.InsertName(context.Background(),params);!errors.Is(err,db.failure) {t.Fatal("database rejection lost",err)}
 }
 func TestCoercedNameInputs(t *testing.T) {
- position:="ascii_name";domainPosition:=schema.NestedNameEdge(position);wire:=[]byte(position)
+ position:="ascii_name";domainPosition:=schema.MustNewNestedNameEdge(utf8,position);wire:=[]byte(position)
  input:=pgsidcheck.PublicNameWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicNameWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte("wrong");input.Expected=values.KnownCheckValue(wrong)

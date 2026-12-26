@@ -63,14 +63,15 @@ const part = (name: string, args: GoExpression[] = []): GoExpression =>
 /**
  * How the server reads a parameter, as its receive functions read the binary form pgx sends, part
  * by part for an array or composite, and whether pgx sends that form; null for a parameter whose
- * type was not described.
+ * type was not described. Of a parameter of a domain, `beneath` is how the value is read before the domain is asked
+ * of it.
  */
 export function goParameterParts(
   oid: number | undefined,
   types: readonly DescribedType[],
   catalog: CatalogSnapshot,
   settings: GoExpression,
-): { part: GoExpression; binary: boolean; container: boolean } | null {
+): { part: GoExpression; beneath: GoExpression; binary: boolean; container: boolean } | null {
   const described = new Map(types.map((type) => [type.oid, type]))
   let container = false
   let binary = true
@@ -97,6 +98,7 @@ export function goParameterParts(
       checks.some((check) => plannedFirst(check.plan) || hasRuntimePlanning(check.plan))
     )
   }
+  let beneath: GoExpression | undefined
   // A part of the type, under the type modifier its place gives it, null where that is not known.
   const read = (
     typeOid: number,
@@ -152,6 +154,7 @@ export function goParameterParts(
         }
         if (!base) return other()
         const value = read(base.oid, chain.at(-1)!.baseTypeMod ?? null, inner)
+        if (!seen.size) beneath = value
         const notNull = chain.some((layer) => layer.notNull)
         const checked = chain.some((layer) => layer.checks.length > 0)
         if (!notNull && !checked) return value
@@ -262,5 +265,5 @@ export function goParameterParts(
   }
   if (oid === undefined || !described.has(oid)) return null
   const result = read(oid, -1, new Set())
-  return { part: result, binary, container }
+  return { part: result, beneath: beneath ?? result, binary, container }
 }

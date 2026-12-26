@@ -13,8 +13,8 @@ export interface GoRowGroupColumns {
   /** The column's type when set. */
   set: readonly GoExpression[]
   notNull: readonly boolean[]
-  /** Whether the column's type is that of an enum, which is compared by its label. */
-  enums: readonly boolean[]
+  /** The column's value as a literal is compared with it. */
+  tested: readonly ((value: GoExpression) => GoExpression)[]
 }
 
 export interface GoRowGroupField {
@@ -68,10 +68,7 @@ export function renderGoRowGroups(
         return null
       case 'value': {
         const held = value(test.column)
-        const equal = go.equal(
-          columns.enums[test.column] ? go.call(go.selector(held, 'String'), []) : held,
-          literal(test),
-        )
+        const equal = go.equal(columns.tested[test.column]!(held), literal(test))
         return nullable(test.column) ? go.and(go.not(isNull(test.column)), equal) : equal
       }
       case 'other':

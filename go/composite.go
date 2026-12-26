@@ -29,7 +29,7 @@ type CompositeType struct {
 // compositeField is a field with what is done with its values.
 type compositeField struct {
 	CompositeFieldType
-	element ElementType
+	element elementType
 }
 
 // CompositeTypeOf is the composite type of a schema with these fields, in the type's order. It is for
@@ -50,10 +50,10 @@ type CompositeFieldType interface {
 	fieldName() string
 	// Whether the field's values are of a text type.
 	strings() bool
-	valueType() ElementType
+	valueType() elementType
 	null() any
-	parsed(element ElementType, settings Settings, text string) (any, error)
-	held(element ElementType, settings Settings, value any) (any, error)
+	parsed(element elementType, settings Settings, text string) (any, error)
+	held(element elementType, settings Settings, value any) (any, error)
 	// The present value of a cell, and whether the cell has one.
 	present(cell any) (any, bool)
 	under(function string, left, right carriedSettings) comparison
@@ -101,7 +101,7 @@ func (f FieldType[T]) Mapped() FieldType[T] {
 
 func (f FieldType[T]) fieldName() string { return f.name }
 func (f FieldType[T]) null() any         { return Null[T]{} }
-func (f FieldType[T]) valueType() ElementType {
+func (f FieldType[T]) valueType() elementType {
 	element := elementOf[T]()
 	if f.mapped {
 		element.equal, element.key, element.compare = nil, nil, nil
@@ -110,8 +110,15 @@ func (f FieldType[T]) valueType() ElementType {
 	return element
 }
 func (f FieldType[T]) strings() bool {
-	_, array := any(new(T)).(fieldArray)
-	return f.kind != noText && !array
+	if f.kind == noText {
+		return false
+	}
+	var zero T
+	if domain, ok := any(zero).(declaredDomain); ok {
+		return domain.Domain_type().kind != noText
+	}
+	_, array := any(&zero).(fieldArray)
+	return !array
 }
 func (f FieldType[T]) present(cell any) (any, bool) {
 	value := cell.(Null[T])
@@ -119,7 +126,7 @@ func (f FieldType[T]) present(cell any) (any, bool) {
 }
 
 // parsed reads the text of a value as its type's reader does.
-func (f FieldType[T]) parsed(element ElementType, settings Settings, text string) (any, error) {
+func (f FieldType[T]) parsed(element elementType, settings Settings, text string) (any, error) {
 	var zero T
 	if array, ok := any(zero).(parsedArray); ok {
 		value, err := array.parsedAs(settings, f.kind, text)
@@ -131,7 +138,7 @@ func (f FieldType[T]) parsed(element ElementType, settings Settings, text string
 	if element.parse == nil {
 		panic(UnansweredError{Function: "record_in", Reason: "The text of a field of the type " + element.name + " is not read here."})
 	}
-	value, err := element.parse(settings, text, false)
+	value, err := element.parse(settings, text)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +146,7 @@ func (f FieldType[T]) parsed(element ElementType, settings Settings, text string
 }
 
 // held is what the server makes of a value it reads for the field, or its error refusing it.
-func (f FieldType[T]) held(element ElementType, settings Settings, value any) (any, error) {
+func (f FieldType[T]) held(element elementType, settings Settings, value any) (any, error) {
 	cell := value.(Null[T])
 	if cell.Valid {
 		if err := f.settle(element, settings, &cell.V); err != nil {
@@ -158,9 +165,12 @@ func (f FieldType[T]) held(element ElementType, settings Settings, value any) (a
 	return cell, nil
 }
 
-func (f FieldType[T]) settle(element ElementType, settings Settings, value *T) error {
+func (f FieldType[T]) settle(element elementType, settings Settings, value *T) error {
 	if array, ok := any(value).(fieldArray); ok {
 		return array.holdAs(settings, f.kind, f.collation, f.modifier)
+	}
+	if element.domain {
+		return heldDomain(element, settings, f.kind, *value)
 	}
 	if element.kind != noText && f.kind != noText {
 		text, err := settledText(f.kind, f.modifier, settings, element.unwrap(*value))
@@ -318,7 +328,8 @@ type fieldArray interface {
 func (a *array[T]) holdAs(settings Settings, kind textKind, collation Collation, modifier Null[int32]) error {
 	element := elementOf[T]()
 	textual := element.kind != noText
-	cut := textual && kind == nameText
+	// The values of a domain are held under its own type modifier.
+	cut := textual && kind == nameText && !element.domain
 	if !textual && !modifier.Valid || a.held == nil {
 		return nil
 	}
@@ -578,7 +589,7 @@ func CompositeEqual[C any](left, right Composite[C]) bool {
 }
 
 func equalComposites(left, right anyComposite) bool {
-	return comparedComposites(left, right, "record_eq", true, func(element ElementType, one, other any, under comparison) int {
+	return comparedComposites(left, right, "record_eq", true, func(element elementType, one, other any, under comparison) int {
 		if element.equal == nil {
 			panic(missingEquality("record_eq", element))
 		}
@@ -592,7 +603,7 @@ func CompositeCompare[C any](left, right Composite[C]) int {
 }
 
 func orderedComposites(left, right anyComposite) int {
-	order := comparedComposites(left, right, "btrecordcmp", false, func(element ElementType, one, other any, under comparison) int {
+	order := comparedComposites(left, right, "btrecordcmp", false, func(element elementType, one, other any, under comparison) int {
 		return element.orderOf("btrecordcmp")(one, other, under)
 	})
 	return boolIndex(order > 0) - boolIndex(order < 0)
@@ -600,7 +611,7 @@ func orderedComposites(left, right anyComposite) int {
 
 // comparedComposites is the order of the first two fields that differ, 0 where none do. The evaluator has the
 // rules of a NULL.
-func comparedComposites(left, right anyComposite, function string, equality bool, compare func(element ElementType, one, other any, under comparison) int) int {
+func comparedComposites(left, right anyComposite, function string, equality bool, compare func(element elementType, one, other any, under comparison) int) int {
 	carried, others := compositeCarries(left), compositeCarries(right)
 	sameEncoding(function, carried.encoding, others.encoding)
 	outline := func(present bool) checkruntime.ArrayElement {
@@ -646,18 +657,18 @@ func compositeKey(value anyComposite) string {
 }
 
 // elementType is a composite type as the type of an array's elements and of a range's bounds.
-func (Composite[C]) elementType() ElementType {
+func (Composite[C]) elementType() elementType {
 	return compositeElement(compositeTypeOf[C](), func(held *heldComposite, err error) (any, error) { return holding[C](held, err) })
 }
 
-func compositeElement(kind CompositeType, holding func(held *heldComposite, err error) (any, error)) ElementType {
-	element := ElementType{
+func compositeElement(kind CompositeType, holding func(held *heldComposite, err error) (any, error)) elementType {
+	element := elementType{
 		name: quotedTypeName(kind.name),
 		text: func(value any) string { return compositeText(value.(anyComposite)) },
 		identical: func(left, right any) bool {
 			return identicalComposites(left.(anyComposite), right.(anyComposite))
 		},
-		parse: func(settings Settings, text string, _ bool) (any, error) {
+		parse: func(settings Settings, text string) (any, error) {
 			return holding(parsedComposite(kind, settings, text))
 		},
 		// The zero value alone was not checked as it was made.

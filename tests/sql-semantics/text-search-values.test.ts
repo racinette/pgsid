@@ -158,6 +158,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"example.com/pgsidtest"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -329,7 +330,7 @@ func exchange(t *testing.T, ctx context.Context, db pgsid.DBTX, first int32) {
 	if encoding != "UTF8" {
 		vector, query = fmt.Sprintf(wait, "tsvector"), fmt.Sprintf(wait, "tsquery")
 	}
-	for _, value := range []pgsid.Tsvector{row.Words.V, row.Doc.V, row.BothOf.V.V().V, row.Many.V.List()[1].V} {
+	for _, value := range []pgsid.Tsvector{row.Words.V, row.Doc.V.Base(), row.BothOf.V.V().V, row.Many.V.List()[1].V} {
 		if value.String() != "'a':2A 'é':1" {
 			t.Errorf("read as %s", value)
 		}
@@ -352,11 +353,16 @@ func exchange(t *testing.T, ctx context.Context, db pgsid.DBTX, first int32) {
 	trees(t, ctx, q, 1000*first)
 	utf8 := under("UTF8")
 	long := pgsid.MustParseTsquery(utf8, "a & b & c")
+	var refused *pgsid.SQLError
+	clientUTF8 := under(encoding)
+	clientUTF8.ClientEncoding = some(pgsid.ClientEncodingUTF8)
+	if _, err := public.NewDoc(clientUTF8, pgsid.MustParseTsvector(under(encoding), "a b c")); !errors.As(err, &refused) || pgsidtest.Violated(refused) != "short_doc" {
+		t.Errorf("a long document is refused with %v", err)
+	}
 	for index, c := range []struct { params InsertHeldParams; want string }{
 		{InsertHeldParams{}, "stored"},
 		{InsertHeldParams{Words: some(pgsid.MustParseTsvector(under(encoding), "a b c"))}, "local few_words"},
 		{InsertHeldParams{Search: some(pgsid.MustParseTsquery(under(encoding), "a & b & c"))}, "local small_search"},
-		{InsertHeldParams{Doc: some(public.Doc(pgsid.MustParseTsvector(under(encoding), "a b c")))}, "local short_doc"},
 		{InsertHeldParams{Queries: some(pgsid.MustNewArray1([]pgsid.Null[pgsid.Tsquery]{some(long), {}}))}, "stored"},
 		{InsertHeldParams{Words: some(pgsid.MustParseTsvector(utf8, "é b c"))}, map[bool]string{true: "local few_words", false: "server few_words"}[encoding == "UTF8"]},
 	} {

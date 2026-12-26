@@ -153,7 +153,7 @@ func newArray[T any](declared int, dimensions []ArrayDimension, elements []Null[
 			if _, err := settledEncoding(carried.kind.String()+"[]", settings, value); err != nil {
 				return array[T]{}, err
 			}
-			if carried.kind == nameText {
+			if carried.kind == nameText && !element.domain {
 				if cut := identifier(settings, textValue{value: value, encoding: carried.encoding}); cut != value {
 					elements[index].V = element.wrap(cut).(T)
 				}
@@ -203,7 +203,7 @@ func ofTextUnder(settings Settings, kind textKind, collation Collation) arrayGiv
 
 // text is what an array of the element type carries. A domain over a text type says itself which it is
 // over, and may have a collation.
-func (g arrayGiven) text(element ElementType) *arrayText {
+func (g arrayGiven) text(element elementType) *arrayText {
 	kind := element.kind
 	if !element.domain && g.kind != noText {
 		kind = g.kind
@@ -287,7 +287,7 @@ func parseArray[T any](declared int, settings Settings, kind textKind, text stri
 			if carried != nil && carried.kind == nameText {
 				text = identifier(settings, textValue{value: text, encoding: carried.encoding})
 			}
-			value, err := element.parse(settings, text, false)
+			value, err := element.parse(settings, text)
 			if err != nil {
 				return array[T]{}, err
 			}
@@ -424,7 +424,7 @@ func (p arrayParts[T]) written(to []byte, separator byte, item func(to []byte, v
 	return to, nil
 }
 
-func (e ElementType) separator() byte {
+func (e elementType) separator() byte {
 	if e.semicolons {
 		return ';'
 	}
@@ -584,12 +584,12 @@ func (a array[T]) orderUnder(other array[T], container comparison) (int, error) 
 
 // missingEquality is the server's error for elements without the operator. It panics where the server may
 // have it.
-func missingEquality(function string, element ElementType) error {
+func missingEquality(function string, element elementType) error {
 	element.panicUncompared(function)
 	return NewSQLError("42883", "could not identify an equality operator for type "+element.name)
 }
 
-func (e ElementType) panicUncompared(function string) {
+func (e elementType) panicUncompared(function string) {
 	if e.uncompared != "" {
 		panic(UnansweredError{Function: function, Reason: e.uncompared})
 	}
@@ -617,9 +617,9 @@ func (a array[T]) inner() array[T] { return a }
 func innerArray[T any](value any) array[T] { return value.(interface{ inner() array[T] }).inner() }
 
 // An array is an element where its type is a domain's over an array type, and a bound of a range over arrays.
-func (a array[T]) arrayElement() ElementType {
+func (a array[T]) arrayElement() elementType {
 	item := elementOf[T]()
-	element := ElementType{
+	element := elementType{
 		name:       item.name + "[]",
 		session:    item.session,
 		partial:    item.partial,

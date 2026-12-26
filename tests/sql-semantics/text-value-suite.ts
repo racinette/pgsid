@@ -44,7 +44,7 @@ export type TextValueFamily = {
         typescript: (pg: TextValueModule) => unknown
         go: string
         rust: string
-        // The Rust type of the domain a column has.
+        // The type of the domain a column has, as Go and Rust name it.
         domain?: string
       }
     >
@@ -149,6 +149,7 @@ import (
 
 	pgsidpgx "${module}/generated/go/queries/pgsid/pgx"
 	public "${module}/generated/go/schema/public"
+	"example.com/pgsidtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	pgsid "github.com/racinette/pgsid/go"
@@ -281,7 +282,7 @@ func outcome(err error) string {
 	}
 	var refused *pgsid.SQLError
 	if errors.As(err, &refused) {
-		return refused.SQLState() + " "
+		return refused.SQLState() + " " + pgsidtest.Violated(refused)
 	}
 	return "unsent " + err.Error()
 }
@@ -294,8 +295,12 @@ ${family.judged
     ([column, type, text], index) => `	{
 		value := pgsid.MustParse${type}(${quoted(text)})
 		_, err := conn.Exec(ctx, "INSERT INTO held (n, ${column}) VALUES (${300 + index}, '${text}')")
-		if got, want := outcome(q.InsertHeld(ctx, InsertHeldParams{N: ${200 + index}, ${pascal(column)}: some(value)})), outcome(err); got != want {
-			t.Errorf("${column} ${text}: the generated query gives %q, the server %q", got, want)
+		${family.columns[column]!.domain ? `made, refused := public.New${family.columns[column]!.domain}(value)` : 'made, refused := value, error(nil)'}
+		if refused == nil {
+			refused = q.InsertHeld(ctx, InsertHeldParams{N: ${200 + index}, ${pascal(column)}: some(made)})
+		}
+		if got, want := outcome(refused), outcome(err); got != want {
+			t.Errorf("${column} ${text}: the generated code gives %q, the server %q", got, want)
 		}
 	}
 `,

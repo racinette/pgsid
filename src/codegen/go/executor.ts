@@ -31,7 +31,14 @@ export interface GoCheckInputPlan extends CheckInputPlan {
     parameterName: string
     value: GoExpression
   }[]
-  domains: readonly { domain: DomainInfo; parameter: number; name: string; value: GoExpression }[]
+  domains: readonly {
+    domain: DomainInfo
+    parameter: number
+    name: string
+    value: GoExpression
+    // Whether the value is of a type of the domain's own, which holds what the domain has made.
+    made: boolean
+  }[]
   // The parameters of domain columns the table's checks do not read, as the table's input takes
   // them.
   rowDomains: readonly { name: string; value: GoExpression }[]
@@ -178,7 +185,12 @@ export function goExecutorDeclaration(
   parameterTypes: {
     readonly parts?: ReadonlyMap<
       number,
-      { readonly part: GoExpression; readonly binary: boolean; readonly container: boolean }
+      {
+        readonly part: GoExpression
+        readonly beneath: GoExpression
+        readonly binary: boolean
+        readonly container: boolean
+      }
     >
     // The catalog's domains, which the parameters' types may be or hold.
     readonly domains?: readonly DomainInfo[]
@@ -379,7 +391,10 @@ export function goExecutorDeclaration(
     group: string,
     suffix: string,
     fields: GoExpression[],
+    // The value evaluated only where it is NULL.
+    asked?: GoExpression,
   ): GoExpression => {
+    const evaluate = member('pgsidcheck', `Evaluate${group}${suffix}`)
     const read = id(`read${reads.length + 1}`)
     reads.push(read)
     readings.push(
@@ -389,7 +404,7 @@ export function goExecutorDeclaration(
           go.call(member('pgsidcheck', 'ReadCheckParameter'), [
             goQuerySettings,
             go.string(parameterName),
-            member('pgsidcheck', `Evaluate${group}${suffix}`),
+            asked ? go.call(member('pgsidcheck', 'EvaluateNull'), [asked, evaluate]) : evaluate,
             go.composite(member('pgsidcheck', `${group}CheckInput`), fields),
           ]),
         ],
@@ -406,7 +421,11 @@ export function goExecutorDeclaration(
       go.selector(go.composite(member('pgsidcheck', input), []), field),
     ])
   const tableRead = new Set(tablePlans.flatMap((plan) => plan.columns.map((c) => c.parameter)))
-  const domainRead = new Set(domainParameters.map((item) => item.parameter))
+  // A value the domain has made is read as one of the type beneath, and its checks are asked of a NULL alone.
+  const made = new Set(domainParameters.flatMap((item) => (item.made ? [item.parameter] : [])))
+  const domainRead = new Set(
+    domainParameters.flatMap((item) => (item.made ? [] : [item.parameter])),
+  )
   // A parameter carries no type modifier: the server reads it by its type, and applies a written
   // column's own modifier as the statement runs, once every parameter is read. A parameter
   // written to such a column is read here by its parts, and the column's modifier with the table's
@@ -446,7 +465,7 @@ export function goExecutorDeclaration(
       modified.has(parameter) ||
       (!tableRead.has(parameter) &&
         !domainRead.has(parameter) &&
-        (described?.container || untouched))
+        (described?.container || untouched || made.has(parameter)))
         ? described
         : undefined
     reading(
@@ -456,7 +475,7 @@ export function goExecutorDeclaration(
             go.call(member('pgsidcheck', 'CheckParameterParts'), [
               parameterName,
               value,
-              parts.part,
+              made.has(parameter) ? parts.beneath : parts.part,
               id(parts.binary ? 'true' : 'false'),
               goQuerySettings,
             ]),
@@ -473,7 +492,7 @@ export function goExecutorDeclaration(
     )
     // Its domain's NOT NULL refuses NULL, naming the parameter's domain, where no checks of the
     // domain run here, which meet it in its place among them.
-    if (domain && notNull && !(domain && constrained) && !domainRead.has(parameter))
+    if (domain && notNull && !constrained && !domainRead.has(parameter) && !made.has(parameter))
       reading(
         parameter,
         checked(
@@ -510,7 +529,7 @@ export function goExecutorDeclaration(
   // A domain parameter meets its domain's checks as the server reads it through the domain's
   // input; the domain's validation reports a violation naming that domain. A check undecided here
   // before any rejects leaves the reading undecided.
-  for (const { domain, parameter, name: parameterName, value } of domainParameters) {
+  for (const { domain, parameter, name: parameterName, value, made } of domainParameters) {
     const read = readThrough(
       parameter,
       parameterName,
@@ -519,9 +538,25 @@ export function goExecutorDeclaration(
       [
         go.keyValue(
           'Value',
-          checkInputOf(value, `${goName(`${domain.schema}_${domain.name}`)}CheckInput`, 'Value'),
+          made
+            ? go.call(member('pgsidcheck', 'NullCheckValueWhen'), [
+                value,
+                go.selector(
+                  go.composite(
+                    member('pgsidcheck', `${goName(`${domain.schema}_${domain.name}`)}CheckInput`),
+                    [],
+                  ),
+                  'Value',
+                ),
+              ])
+            : checkInputOf(
+                value,
+                `${goName(`${domain.schema}_${domain.name}`)}CheckInput`,
+                'Value',
+              ),
         ),
       ],
+      made ? value : undefined,
     )
     reading(
       parameter,

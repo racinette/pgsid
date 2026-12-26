@@ -90,7 +90,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingOidDB{}
  queries:=New(db)
  position:=values.NewOID(125)
- domainPosition:=schema.NestedEdge(values.NewOID(125))
+ domainPosition:=schema.NewNestedEdge(values.NewOID(125))
  wire:=[]byte{0,0,0,125}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -101,7 +101,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,125}
  position:=values.NewOID(125)
- domainPosition:=schema.NestedEdge(values.NewOID(125))
+ domainPosition:=schema.NewNestedEdge(values.NewOID(125))
  input:=pgsidcheck.PublicOidWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicOidWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}

@@ -420,7 +420,7 @@ func (f *fakeExec) QueryRow(ctx context.Context, sql string, args ...any) pgx.Ro
 func probe(note, tag string, n int32) map[string]any {
   exec := &fakeExec{}
   // A composite holds no text the encoding refuses, whose message its constructor gives.
-  box, err := schema.NewTagBox(pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncoding${encoding.replace('_', '')}, Valid: true}}, pgsid.NullFromPtr(&tag))
+  box, err := schema.NewTagBox(pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncoding${encoding.replace('_', '')}, Valid: true}}, schema.TagBoxFields{Tag: pgsid.NullFromPtr(&tag)})
   if err == nil {
     err = New(exec).InsertItem(context.Background(), InsertItemParams{Id: 1, Note: pgsid.NullFromPtr(&note), Box: pgsid.NullFromPtr(&box), N: pgsid.NullFromPtr(&n)})
   }
