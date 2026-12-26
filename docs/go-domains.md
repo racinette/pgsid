@@ -82,11 +82,25 @@ array, a range or a composite, and for a row a statement writes. A NULL is
 checked before the statement is sent, by the domain's NOT NULL and by the checks
 that see one.
 
-A column read straight from a table or a view has the domain's type, and reading
-it evaluates no check. Any other column of the domain has the type the server
-describes, which is the one beneath. Without a schema output no type is
-generated for a domain. Its values are then of the type beneath, and are checked
-against the domain before they are sent.
+A result's column has the domain's type where the server's own typing gives its
+expression that type. So it does for a column of a table or a view, also one
+read through a subquery or an outer join, whose NULL is a NULL of the nullable
+place; for a cast to the domain; for an element or a field of the domain; and
+for the result of a function declared to return it, or of one that returns the
+type of its argument. An operation on the type beneath gives that type.
+COALESCE, CASE, GREATEST, LEAST, VALUES, a set operation and a column that a
+join merges keep the domain only where each input is of that same domain. A
+literal without a cast, a bare NULL and the ELSE that a CASE leaves out are
+inputs of no domain, and make the result one of the type beneath.
+
+Where generation does not know the type of an expression, the column has the
+type the server describes, which is the one beneath, and a cast to the domain in
+the query makes it one of the domain. A declared mapping, a JSON Schema and
+declared array dimensions come before the domain. Reading a column evaluates no
+check.
+
+Without a schema output no type is generated for a domain. Its values are then
+of the type beneath, and are checked against the domain before they are sent.
 
 Values of a domain over a type the driver does not know, such as one of an
 extension, travel as text, as those of the type itself do.

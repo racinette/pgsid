@@ -897,10 +897,13 @@ export async function buildNullabilityCatalog(
     return !!t && partitionedRels.has(`${t.schema}.${t.name}`)
   }
 
-  const compositeTypes = new Map<string, { fields: { name: string; typeOid: number }[] }>()
+  const compositeTypes = new Map<
+    string,
+    { fields: { name: string; typeOid: number; typeName: string }[] }
+  >()
   for (const ct of snapshot.compositeTypes) {
     compositeTypes.set(`${ct.schema}.${ct.name}`, {
-      fields: ct.attributes.map((a) => ({ name: a.name, typeOid: a.typeOid })),
+      fields: ct.attributes.map(({ name, typeOid, typeName }) => ({ name, typeOid, typeName })),
     })
   }
 
@@ -943,7 +946,7 @@ export async function buildNullabilityCatalog(
   const resolveCompositeType = (
     schema: string | undefined,
     name: string,
-  ): { fields: { name: string; typeOid: number }[] } | null => {
+  ): { fields: { name: string; typeOid: number; typeName: string }[] } | null => {
     return (schema === undefined ? undefined : compositeTypes.get(`${schema}.${name}`)) ?? null
   }
 
@@ -1188,7 +1191,23 @@ export async function buildNullabilityCatalog(
     else valueOpSigsByName.set(sig.name, [sig])
   }
 
+  // Where nothing takes an operand of a domain as it is, PostgreSQL looks again with the types
+  // beneath the domains.
   const resolveOperatorIdentity = (
+    schema: string | undefined,
+    name: string,
+    leftType: string | null,
+    rightType: string,
+  ): ResolvedOperatorIdentity | null =>
+    operatorTaking(schema, name, leftType, rightType) ??
+    operatorTaking(
+      schema,
+      name,
+      leftType && resolveBaseTypeName(leftType),
+      resolveBaseTypeName(rightType),
+    )
+
+  const operatorTaking = (
     schema: string | undefined,
     name: string,
     leftType: string | null,
@@ -1246,6 +1265,18 @@ export async function buildNullabilityCatalog(
   }
 
   const resolveFunctionIdentity = (
+    schema: string | undefined,
+    name: string,
+    argTypes: readonly (string | null)[],
+  ): ResolvedFunctionIdentity | null =>
+    functionTaking(schema, name, argTypes) ??
+    functionTaking(
+      schema,
+      name,
+      argTypes.map((type) => type && resolveBaseTypeName(type)),
+    )
+
+  const functionTaking = (
     schema: string | undefined,
     name: string,
     argTypes: readonly (string | null)[],
@@ -1361,9 +1392,8 @@ export async function buildNullabilityCatalog(
   // comparison here use the same rendering, which is what makes string
   // equality sound. A statement's names are qualified so before the walk.
   const domainBaseOfRendered = (rendered: string): string | null => {
-    const direct = domainBaseNames.get(rendered)
-    if (direct !== undefined) return direct
-    return null
+    const { schema, name } = splitQualifiedName(rendered)
+    return resolveDomainBaseTypeName(schema, name)
   }
 
   const resolveCanonicalTypeName = (typeName: string): string => {
@@ -1451,6 +1481,141 @@ export async function buildNullabilityCatalog(
     // No clause holds. Eliminate only when BOTH sides are fully explained;
     // an unrecognised type on either side keeps the candidate.
     return !(typeUnderstood(from) && typeUnderstood(to))
+  }
+
+  // An array of a domain is a type of its own, whose base is itself.
+  const resolveBaseTypeName = (typeName: string): string =>
+    typeName.endsWith('[]') ? typeName : resolveCanonicalTypeName(typeName)
+
+  // The element type of an array, and the type of a range's or a multirange's bounds.
+  const elementTypeOf = (typeName: string, family: 'array' | 'range'): string | null => {
+    const base = resolveBaseTypeName(typeName)
+    if (family === 'array') return base.endsWith('[]') ? base.slice(0, -2) : null
+    const { schema, name } = splitQualifiedName(base)
+    return (
+      snapshot.rangeTypes.find(
+        (range) =>
+          (range.schema === schema && range.name === name) ||
+          (range.multirangeSchema === schema && range.multirangeName === name),
+      )?.subtype ?? null
+    )
+  }
+
+  // The type a polymorphic result has, from the arguments of its family. An argument with no type
+  // here leaves it open, unless it is an unknown literal, which takes the type of the others.
+  const polymorphicResult = (
+    result: string,
+    args: readonly (string | null)[],
+    parameterAt: (index: number) => string | undefined,
+  ): string | null => {
+    const family = result.startsWith('anycompatible') ? 'anycompatible' : 'any'
+    const kind = result.slice(family.length)
+    if (!['', 'element', 'array'].includes(kind)) return null
+    const elements = new Set<string>()
+    for (const [index, arg] of args.entries()) {
+      const parameter = parameterAt(index)
+      if (!parameter?.startsWith(family)) continue
+      if (family === 'any' && parameter.startsWith('anycompatible')) continue
+      if (arg === null) return null
+      if (arg === 'unknown') continue
+      const element = parameter.endsWith('range')
+        ? elementTypeOf(arg, 'range')
+        : parameter.endsWith('array') && !parameter.endsWith('nonarray')
+          ? elementTypeOf(arg, 'array')
+          : arg
+      if (element === null) return null
+      elements.add(element)
+    }
+    const types =
+      elements.size > 1 ? new Set([...elements].map((type) => resolveBaseTypeName(type))) : elements
+    const [element] = types
+    if (element === undefined || types.size > 1) return null
+    return kind === 'array' ? `${element}[]` : element
+  }
+
+  const resolveCallTypeName = (
+    schema: string | undefined,
+    name: string,
+    args: readonly (string | null)[],
+  ): string | null => {
+    interface Candidate {
+      signature: string
+      result: string | null
+      required: number
+      maximum: number
+      variadic: boolean
+      parameterAt(index: number): string | undefined
+    }
+    const candidate = (
+      parameters: readonly string[],
+      defaults: number,
+      variadic: string | null,
+      result: string | null,
+    ): Candidate => {
+      const fixed = variadic === null ? parameters.length : parameters.length - 1
+      return {
+        signature: parameters.join('\u0000'),
+        result,
+        required: Math.min(fixed, parameters.length - defaults),
+        maximum: variadic === null ? parameters.length : Infinity,
+        variadic: variadic !== null,
+        parameterAt: (index) => (index < fixed ? parameters[index] : (variadic ?? undefined)),
+      }
+    }
+    const declaredIn = (candidateSchema: string): Candidate[] =>
+      candidateSchema === 'pg_catalog'
+        ? (snapshot.builtinFunctionVolatilities ?? [])
+            .filter((fn) => fn.name === name)
+            .map((fn) => candidate(fn.args, fn.numArgDefaults, fn.variadic, fn.returns))
+        : (fnMap.get(`${candidateSchema}.${name}`) ?? [])
+            .filter((fn) => !fn.isProcedure)
+            .map((fn) => {
+              const parameters = fn.args.filter(({ mode }) =>
+                ['in', 'inout', 'variadic'].includes(mode),
+              )
+              const outputs = fn.args.filter(({ mode }) => ['out', 'inout', 'table'].includes(mode))
+              const last = parameters.at(-1)
+              return candidate(
+                parameters.map(({ typeName }) => typeName),
+                parameters.filter(({ hasDefault }) => hasDefault).length,
+                last?.mode === 'variadic' ? last.typeName.replace(/\[\]$/u, '') : null,
+                outputs.length > 1
+                  ? null
+                  : (outputs[0]?.typeName ?? fn.returnType.replace(/^SETOF /u, '')),
+              )
+            })
+    const path = schema
+      ? [schema]
+      : searchPath.includes('pg_catalog')
+        ? searchPath
+        : ['pg_catalog', ...searchPath]
+    const candidates = new Map<string, Candidate>()
+    for (const row of path.flatMap(declaredIn))
+      if (!candidates.has(row.signature)) candidates.set(row.signature, row)
+    const reachable = [...candidates.values()].filter(
+      ({ required, maximum }) => args.length >= required && args.length <= maximum,
+    )
+    const exact = reachable.filter(
+      (row) =>
+        !row.variadic &&
+        args.length === row.maximum &&
+        args.length > 0 &&
+        args.every((type, index) => type === row.parameterAt(index)),
+    )
+    const remaining = exact.length
+      ? exact
+      : reachable.filter((row) =>
+          args.every(
+            (type, index) =>
+              type === null || mayCoerceImplicitly(type, row.parameterAt(index) ?? '"any"'),
+          ),
+        )
+    const results = new Set(
+      remaining.map(({ result, parameterAt }) =>
+        result?.startsWith('any') ? polymorphicResult(result, args, parameterAt) : result,
+      ),
+    )
+    return results.size === 1 ? [...results][0]! : null
   }
 
   // A cast's type name arrives in the GRAMMAR's spelling (`x::integer`
@@ -2250,6 +2415,8 @@ export async function buildNullabilityCatalog(
     resolveFunctionIdentity,
     resolveOperatorIdentity,
     resolveCanonicalTypeName,
+    resolveBaseTypeName,
+    resolveCallTypeName,
     snapshotTypeName: (printed: string) => snapshotTypeName(printed, searchPath, typeHolder),
     qualifyTypeNames: <T>(tree: T): T => writtenTypeNameTree(tree, searchPath, typeHolder),
     mayCoerceImplicitly,

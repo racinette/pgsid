@@ -78,10 +78,21 @@ array, a range or a composite, and for a row a statement writes. A NULL is
 checked before the statement is sent, by the domain's NOT NULL and by the checks
 that see one.
 
-A column read straight from a table or a view has the domain's type, and reading
-it evaluates no check. Any other column of the domain has the type the server
-describes, which is the one beneath, and is made a value of the domain by the
-constructor.
+A result's column has the domain's type where the server's own typing gives its
+expression that type. So it does for a column of a table or a view, also one
+read through a subquery or an outer join, whose NULL is a NULL of the nullable
+place; for a cast to the domain; for an element or a field of the domain; and
+for the result of a function declared to return it, or of one that returns the
+type of its argument. An operation on the type beneath gives that type.
+COALESCE, CASE, GREATEST, LEAST, VALUES, a set operation and a column that a
+join merges keep the domain only where each input is of that same domain. A
+literal without a cast, a bare NULL and the ELSE that a CASE leaves out are
+inputs of no domain, and make the result one of the type beneath.
+
+Where generation does not know the type of an expression, the column has the
+type the server describes, which is the one beneath, and a cast to the domain in
+the query makes it one of the domain. Declared array dimensions come before the
+domain. Reading a column evaluates no check.
 
 An expression evaluated here checks its parameter of a domain before it answers,
 as the server does when it reads one. The domain's checks can also be asked of a

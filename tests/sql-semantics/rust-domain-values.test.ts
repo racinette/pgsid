@@ -240,7 +240,7 @@ fn cases(database: &str) -> HashMap<String, Case> {
 
 // Each text through the constructor and, where that gives a value, through a query, against the server's answer.
 macro_rules! constructed {
-    ($client:ident, $cases:ident, $undecided:ident, $($name:literal $type:ty, $below:literal $bottom:ty, $echo:ident $echoed:ident, $put:ident $given:ident, |$settings:ident, $value:ident| $make:expr, |$owned:ident| $param:expr;)*) => {
+    ($client:ident, $cases:ident, $undecided:ident, $($name:literal $type:ty, $bottom:ty, $echo:ident $echoed:ident, $put:ident $given:ident, |$settings:ident, $value:ident| $make:expr, |$owned:ident| $param:expr;)*) => {
         $({
             let case = &$cases[$name];
             for (text, answer) in case.texts.iter().zip(&case.answers) {
@@ -263,10 +263,9 @@ macro_rules! constructed {
                     }
                 };
                 let sent = q::$echo($client, &q::$echoed { v: { let $owned = value.clone(); $param } }).await.unwrap().unwrap();
-                // The server describes a result of the domain as the type beneath it.
-                let echoes: [(&str, &(dyn postgres_types::ToSql + Sync)); 2] = [($name, &value), ($below, &sent.v)];
-                for (of, value) in echoes {
-                    let row = $client.query_one(&format!("SELECT concat($1::{of})"), &[value]).await.unwrap();
+                let echoes: [&(dyn postgres_types::ToSql + Sync); 2] = [&value, &sent.v];
+                for value in echoes {
+                    let row = $client.query_one(concat!("SELECT concat($1::", $name, ")"), &[value]).await.unwrap();
                     assert_eq!(Ok(row.get::<_, Option<String>>(0)), answer.given(), "{shown}");
                 }
                 q::$put($client, &q::$given { v: { let $owned = value.clone(); $param } }).await.unwrap();
@@ -292,7 +291,7 @@ ${names
       'settings and value, may refuse': `<${own}>::new(settings, value)`,
       none: '',
     }[form ?? 'none']
-    return `        "${name}" ${own}, "${domainCases[name].bottom}" ${bottoms[domainCases[name].bottom]}, echo_${query} Echo${pascal(query)}Params, put_${query} Put${pascal(query)}Params, |${form?.startsWith('settings') ? '' : '_'}settings, value| ${make}, |owned| ${required.has(name) ? 'owned' : 'Some(owned)'};`
+    return `        "${name}" ${own}, ${bottoms[domainCases[name].bottom]}, echo_${query} Echo${pascal(query)}Params, put_${query} Put${pascal(query)}Params, |${form?.startsWith('settings') ? '' : '_'}settings, value| ${make}, |owned| ${required.has(name) ? 'owned' : 'Some(owned)'};`
   })
   .join('\n')}
     }
@@ -367,10 +366,10 @@ async fn leaves_a_value_cast_to_the_domain_to_the_server(client: &Db) {
     let text = |text: &str| Some(text.to_owned());
     let list = |texts: &[&str]| Some(PgArray::<String, 1>::text(settings, texts.iter().map(|item| text(item)).collect()).unwrap());
     let by_server = |constraint: &str| ("sent", violated("app.email", constraint));
-    let email = async |v: &str| q::cast_email(client, &q::CastEmailParams { v: text(v) }).await.map(|row| row.unwrap().v.unwrap());
+    let email = async |v: &str| q::cast_email(client, &q::CastEmailParams { v: text(v) }).await.map(|row| row.unwrap().v.unwrap().to_string());
     assert_eq!(email("a@x").await.unwrap(), "a@x");
     assert_eq!(failure(&email("nope").await.unwrap_err()), by_server("base_ck"));
-    let asked = async |v: &str| q::cast_asked(client, &q::CastAskedParams { v: text(v) }).await.map(|row| row.unwrap().v.unwrap());
+    let asked = async |v: &str| q::cast_asked(client, &q::CastAskedParams { v: text(v) }).await.map(|row| row.unwrap().v.unwrap().to_string());
     assert_eq!(asked("ok").await.unwrap(), "ok");
     assert_eq!(failure(&asked("bad").await.unwrap_err()).1, violated("app.asked", "a_ck"));
     assert_eq!(failure(&asked("no").await.unwrap_err()).1, violated("app.asked", "b_ck"));
@@ -383,7 +382,7 @@ async fn leaves_a_value_cast_to_the_domain_to_the_server(client: &Db) {
     assert_eq!(failure(&contact("nope").await.unwrap_err()), by_server("base_ck"));
     let guarded = async |e: &str, a: &str| {
         let sent = q::put_guarded(client, &q::PutGuardedParams { e: text(e), a: text(a) }).await;
-        sent.map(|row| row.unwrap().v.unwrap()).map_err(|error| failure(&error).1)
+        sent.map(|row| row.unwrap().v.unwrap().to_string()).map_err(|error| failure(&error).1)
     };
     let long = format!("{}@", "x".repeat(30));
     assert_eq!(guarded("a@x", "fine").await.unwrap(), "a@x");

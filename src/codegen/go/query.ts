@@ -39,7 +39,6 @@ import {
 } from '../../sql-semantics/expressions.js'
 import { compositeFieldType, compositeProfile } from '../../sql-semantics/composite-profiles.js'
 import { multirangeTypeProfile, rangeTypeProfile } from '../../sql-semantics/range-profiles.js'
-import { interpretValueLineage } from '../../query/value-lineage.js'
 import {
   planArrayDimensionInputs,
   resolveArrayDimensions,
@@ -57,6 +56,7 @@ import {
   type GoField,
 } from './ast.js'
 import { outputCollation } from '../shared/column-collations.js'
+import { outputValues } from '../shared/output-types.js'
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import { renderGoRowGroups } from './row-groups.js'
 import { normalizeGoImports } from './imports.js'
@@ -625,7 +625,13 @@ const renderQuery = (
     'output-type-shape',
     diagnostics,
   )
-  const lineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
+  const values = outputValues(
+    analysis,
+    outputNames,
+    outputTypes,
+    config.sql.codegen?.go?.mappings.column ?? {},
+    catalog,
+  )
   const setTypes: GoExpression[] = []
   const outputTests: ((value: GoExpression) => GoExpression)[] = []
   const outputFields: GoField[] = outputNames.map((name, index) => {
@@ -641,7 +647,7 @@ const renderQuery = (
             declared.dimensions,
           )
         : null) ??
-      resolveGoValueType(lineage?.[index], config, schemas, catalog, context) ??
+      resolveGoValueType(values[index], config, schemas, catalog, context) ??
       resolveGoPgType(outputTypes[index] ?? 'unknown', config, catalog, undefined, context)
     setTypes[index] = resolved.type
     outputTests[index] = goTested(resolved)
@@ -651,7 +657,8 @@ const renderQuery = (
       context,
       nullableGoType(resolved.type, analysis.contract.outputs[index]?.notNull ?? false),
     )
-    const validation = executor ? goValidationSchema(lineage?.[index], bindings) : undefined
+    const validation = executor ? goValidationSchema(values[index], bindings) : undefined
+    if (executor && resolved.arrayDimensions) imports.push({ path: goRuntimeModule, as: 'pgsid' })
     return {
       ...(executor && resolved.arrayDimensions
         ? {
@@ -663,12 +670,12 @@ const renderQuery = (
                 setting: entryDimensionsSetting(
                   definition,
                   { column: name },
-                  lineage?.[index],
+                  values[index],
                   'go',
                   config.sql.codegen?.go?.mappings.column ?? {},
                 ),
               },
-              outputCollation(lineage?.[index], checkCatalog),
+              outputCollation(values[index], checkCatalog),
             ),
           }
         : {}),

@@ -1,5 +1,5 @@
 import type { JsonSchemaDocument, JsonValue } from '../../config/schema.js'
-import type { DatabaseColumn, ValueLineage } from '../../query/value-lineage.js'
+import { typeBeneath, type DatabaseColumn, type ValueLineage } from '../../query/value-lineage.js'
 
 export interface ColumnJsonSchemaBinding {
   schemaName: string
@@ -83,10 +83,7 @@ const resolve = (value: ValueLineage, bindings: JsonSchemaBindings): JsonSchemaL
     return { alternatives, complete }
   }
 
-  if (
-    value.operation.kind === 'cast' &&
-    (value.resolvedType === 'json' || value.resolvedType === 'jsonb')
-  ) {
+  if (value.operation.kind === 'cast' && ['json', 'jsonb'].includes(typeBeneath(value) ?? '')) {
     const input = resolve(value.inputs[0]!, bindings)
     return {
       alternatives: input.alternatives.map((alternative) => ({

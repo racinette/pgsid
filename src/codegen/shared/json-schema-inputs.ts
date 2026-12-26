@@ -1,4 +1,8 @@
-import type { ValueLineage, WriteValueLineage } from '../../query/value-lineage.js'
+import {
+  typeBeneath,
+  type ValueLineage,
+  type WriteValueLineage,
+} from '../../query/value-lineage.js'
 import type { JsonSchemaBindings } from './json-schema-lineage.js'
 
 export interface JsonSchemaInputPlan {
@@ -57,8 +61,8 @@ const directParameters = (value: ValueLineage): number[] | null => {
   if (value.operation.kind === 'assignment') return directParameters(value.inputs[0]!)
   if (
     value.operation.kind === 'cast' &&
-    ['json', 'jsonb'].includes(value.resolvedType ?? '') &&
-    ['json', 'jsonb'].includes(value.inputs[0]?.resolvedType ?? '')
+    ['json', 'jsonb'].includes(typeBeneath(value) ?? '') &&
+    ['json', 'jsonb'].includes(typeBeneath(value.inputs[0]) ?? '')
   )
     return directParameters(value.inputs[0]!)
   if (value.operation.kind === 'choice' && ['values', 'union'].includes(value.operation.form)) {

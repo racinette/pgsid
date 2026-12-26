@@ -90,7 +90,7 @@ async fn main() {
         assert_eq!(row.m, Some(m.clone()));
         assert_eq!(row.fs.map(|fs| fs.to_list()), Some(vec![Some(sorted.clone()), None, Some(Floatmultirange::new(vec![]))]));
         assert_eq!(row.s, Some(Spanned::new(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, SpannedFields { f: Some(sorted.clone()), label: Some("x".to_owned()) }).unwrap()));
-        assert_eq!(row.d, Some(sorted.clone()));
+        assert_eq!(row.d.map(|d| d.into_base()), Some(sorted.clone()));
         assert_eq!(row.dt.as_deref(), Some("{(,1],[5.5,9]}"));
     };
 

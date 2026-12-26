@@ -1,6 +1,11 @@
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { ArrayDimensionsMapping } from '../../config/schema.js'
-import type { DatabaseColumn, ValueLineage, WriteValueLineage } from '../../query/value-lineage.js'
+import {
+  typeBeneath,
+  type DatabaseColumn,
+  type ValueLineage,
+  type WriteValueLineage,
+} from '../../query/value-lineage.js'
 import type { QueryDefinition } from '../../query-file.js'
 import { InvalidTypeMappingError } from './invalid-type-mapping.js'
 
@@ -67,8 +72,8 @@ export function resolveArrayDimensions(
   }
   if (
     (value.operation.kind === 'cast' &&
-      value.resolvedType?.endsWith('[]') &&
-      value.inputs[0]?.resolvedType?.endsWith('[]')) ||
+      typeBeneath(value)?.endsWith('[]') &&
+      typeBeneath(value.inputs[0])?.endsWith('[]')) ||
     (value.operation.kind === 'array-access' && value.operation.slice)
   )
     return resolveArrayDimensions(value.inputs[0], mappings)
@@ -113,8 +118,8 @@ function directParameters(value: ValueLineage): number[] {
   if (
     value.operation.kind === 'assignment' ||
     (value.operation.kind === 'cast' &&
-      value.resolvedType?.endsWith('[]') &&
-      value.inputs[0]?.resolvedType?.endsWith('[]'))
+      typeBeneath(value)?.endsWith('[]') &&
+      typeBeneath(value.inputs[0])?.endsWith('[]'))
   )
     return value.inputs[0] ? directParameters(value.inputs[0]) : []
   if (value.operation.kind === 'choice' && ['values', 'union'].includes(value.operation.form))

@@ -750,8 +750,7 @@ export function resolveGoValueType(
       return { type, imports }
   }
   const column = directColumn(value)
-  if (!column) return null
-  const mapping = config.sql.codegen?.go?.mappings.column[columnKey(column)]
+  const mapping = column && config.sql.codegen?.go?.mappings.column[columnKey(column)]
   if (mapping && !(typeof mapping === 'object' && 'jsonSchema' in mapping)) {
     if (!(typeof mapping === 'object' && 'dimensions' in mapping)) return mapped(mapping)
   }

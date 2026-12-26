@@ -565,7 +565,7 @@ export interface NullabilityCatalog {
   resolveCompositeType(
     schema: string | undefined,
     name: string,
-  ): { fields: { name: string; typeOid: number }[] } | null
+  ): { fields: { name: string; typeOid: number; typeName: string }[] } | null
 
   /**
    * Function metadata (for FuncCall dispatch).

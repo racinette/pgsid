@@ -65,7 +65,7 @@ async fn main() {
     };
     let row = q::echo(&client, &echo).await.unwrap().unwrap();
     assert_eq!(row.vs, Some(::pgsid::PgArray::new(vec![Some(vector("'a':2 'b':1")), None]).unwrap()));
-    assert_eq!(row.d, Some(vector("'x' 'y'")));
+    assert_eq!(row.d.map(|d| d.into_base()), Some(vector("'x' 'y'")));
     same(row.s, Some(Searchable::new(SearchableFields { v: Some(vector("'c':3A")), q: Some(query("'c' & !'d'")) })));
     // The client gives the values it reads its server's encoding, in a container too.
     let terms = row.qs.as_ref().unwrap().at([3]).unwrap();

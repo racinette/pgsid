@@ -352,10 +352,9 @@ func constructed[V any, D fmt.Stringer](s *session, name, below string, read fun
 			s.t.Errorf("%s %s: %v, %v", s.settings.ServerEncoding.V, shown, err, value)
 			continue
 		}
-		// The server describes a result of the domain as the type beneath it.
-		for _, each := range []struct{ of string; value any }{{name, value}, {below, sent}} {
+		for _, each := range []any{value, sent} {
 			var back answer
-			if err := s.conn.QueryRow(s.ctx, "SELECT concat($1::"+each.of+")", each.value).Scan(&back.Text); err != nil || back.String() != wants {
+			if err := s.conn.QueryRow(s.ctx, "SELECT concat($1::"+name+")", each).Scan(&back.Text); err != nil || back.String() != wants {
 				s.t.Errorf("%s: %s, %v, not %s", shown, back, err, wants)
 			}
 		}
@@ -497,11 +496,11 @@ func TestLeavesAValueCastToTheDomainToTheServer(t *testing.T) {
 			t.Errorf("%s: %s with %s, not %s", name, where, what, wants)
 		}
 	}
-	email := func(text string) (string, error) { row, err := q.CastEmail(ctx, CastEmailParams{V: some(text)}); return row.V.V, err }
+	email := func(text string) (string, error) { row, err := q.CastEmail(ctx, CastEmailParams{V: some(text)}); return fmt.Sprint(row.V.V), err }
 	same(t, must(email("a@x")), "a@x")
 	_, err := email("nope")
 	byServer("a value", err, violated("app.email", "base_ck"))
-	asked := func(text string) (string, error) { row, err := q.CastAsked(ctx, CastAskedParams{V: some(text)}); return row.V.V, err }
+	asked := func(text string) (string, error) { row, err := q.CastAsked(ctx, CastAskedParams{V: some(text)}); return fmt.Sprint(row.V.V), err }
 	same(t, must(asked("ok")), "ok")
 	for text, constraint := range map[string]string{"bad": "a_ck", "no": "b_ck"} {
 		_, err := asked(text)
@@ -540,7 +539,7 @@ func TestLeavesAValueCastToTheDomainToTheServer(t *testing.T) {
 	if err := s.conn.QueryRow(ctx, "SELECT 'fine'::text::app.asked").Scan(&fine); err != nil {
 		t.Fatal(err)
 	}
-	same(t, must(q.PutAppAsked(ctx, PutAppAskedParams{V: some(fine)})).V.V, "fine")
+	same(t, must(q.PutAppAsked(ctx, PutAppAskedParams{V: some(fine)})).V.V, fine)
 	// An explicit cast cuts what the constructor refuses, as a parameter of the domain is.
 	var cut app.Code
 	if err := s.conn.QueryRow(ctx, "SELECT 'abcd'::text::app.code").Scan(&cut); err != nil {
@@ -558,7 +557,7 @@ func TestKeepsAValueInAContainer(t *testing.T) {
 	same(t, fmt.Sprint(back, back.IsIdentical(list)), "{b@x,NULL,a@x} true")
 	few := must(app.NewEmails(settings, must(pgsid.NewArray1WithSettings(settings, []pgsid.Null[app.Email]{email("b@x")}))))
 	stored := must(q.PutEmails(ctx, PutEmailsParams{V: some(few)})).V.V
-	same(t, fmt.Sprint(stored, stored.IsIdentical(few.Base()), len(stored.List())), "{b@x} true 1")
+	same(t, fmt.Sprint(stored, stored.IsIdentical(few), len(stored.Base().List())), "{b@x} true 1")
 	amts := must(app.NewAmtSpan(pgsid.Inclusive(must(app.NewAmt(pgsid.MustParseNumeric("1.005")))), pgsid.Exclusive(must(app.NewAmt(pgsid.MustParseNumeric("2"))))))
 	emails := must(app.NewEmailSpan(settings, pgsid.Inclusive(email("B@").V), pgsid.Inclusive(email("a@").V)))
 	spans := must(q.PutSpans(ctx, PutSpansParams{Id: 1, Amts: some(amts), Emails: some(emails)}))

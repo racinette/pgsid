@@ -1,9 +1,8 @@
-import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../catalog/types.js'
+import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import { domainCheckLiterals, tableColumnCases } from '../../query/check-cases.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
-import { interpretValueLineage, type ValueLineage } from '../../query/value-lineage.js'
 import {
   assertDeclaredDimensionTargets,
   declaredDimensions,
@@ -47,6 +46,7 @@ import { rustMessageName } from './setting-parameter.js'
 import { renderRustRowGroups, rustRowGroupLocal, rustRowGroupTestable } from './row-groups.js'
 import { carriedValue, literalBase, literalItems, literalVariant } from './schema.js'
 import { outputCollation } from '../shared/column-collations.js'
+import { outputValues } from '../shared/output-types.js'
 import {
   nullableRustType,
   resolveRustColumnType,
@@ -327,7 +327,6 @@ function queryItems(
     columnOids[index] !== undefined && declaredMultirange(analysis, [columnOids[index]])
   // A value that carries the server's encoding is read with the client's.
   const columnTypes = analysis.description?.columnTypes ?? []
-  const lineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
   const encodedColumn = (index: number) =>
     rustEncodedReached(columnTypes[index] ?? 'unknown', catalog, columnOids[index]) ||
     (columnOids[index] !== undefined &&
@@ -432,21 +431,17 @@ function queryItems(
   const notNull = outputNames.map((_, index) => outputs[index]?.notNull ?? false)
   // A column whose CHECKs admit only some literals holds one of them, as an enum of its own.
   const literalEnums = new Map<number, { name: string; variants: Map<string, string> }>()
+  const traced = outputValues(analysis, outputNames, outputTypes, mappings, catalog)
   const setTypes = outputNames.map((column, index): RustType => {
     const dimensions = entryDimensions(
       definition,
       { column },
       outputTypes[index],
-      lineage?.[index],
+      traced[index],
       mappings,
     )?.dimensions
-    // A column read as it is has the column's own type, such as its domain, which the server
-    // describes as the base type.
     const type = resolveRustColumnType(
-      storedColumn(lineage?.[index], catalog) ?? {
-        typeName: outputTypes[index] ?? 'unknown',
-        typeOid: 0,
-      },
+      { typeName: traced[index]?.resolvedType ?? 'unknown', typeOid: 0 },
       dimensions,
       catalog,
       context,
@@ -583,7 +578,7 @@ function queryItems(
       ? carriedValue(
           value,
           { typeName: columnTypes[index] ?? 'unknown', typeOid: columnOids[index] },
-          outputCollation(lineage?.[index], catalog),
+          outputCollation(traced[index], catalog),
           catalog,
           context,
         )
@@ -1112,18 +1107,6 @@ function writeChecks(
       rust.expression(rust.try(rust.method(rust.ident('reading'), 'check', step))),
     ),
   ]
-}
-
-const storedColumn = (
-  value: ValueLineage | undefined,
-  catalog: CatalogSnapshot,
-): ColumnInfo | undefined => {
-  if (value?.kind === 'row-absence') return storedColumn(value.origin, catalog)
-  if (value?.kind !== 'column') return undefined
-  const column = value.column
-  return [...catalog.tables, ...catalog.views, ...catalog.materializedViews]
-    .find((relation) => relation.schema === column.schema && relation.name === column.relation)
-    ?.columns.find((item) => item.name === column.column)
 }
 
 const positional = (

@@ -64,8 +64,24 @@ alone.
 A query's parameter of a domain takes a value of it, and does not check it
 again: the constructor did, or the server sent it. The same holds for a value
 within an array, a range or a composite. A NULL is checked as the statement is
-sent, by the domain's NOT NULL and by the checks that see one. A result's column
-of the domain has the domain's type, and reading it evaluates no check.
+sent, by the domain's NOT NULL and by the checks that see one.
+
+A result's column has the domain's type where the server's own typing gives its
+expression that type. So it does for a column of a table or a view, also one
+read through a subquery or an outer join, whose NULL is a NULL of the nullable
+place; for a cast to the domain; for an element or a field of the domain; and
+for the result of a function declared to return it, or of one that returns the
+type of its argument. An operation on the type beneath gives that type.
+COALESCE, CASE, GREATEST, LEAST, VALUES, a set operation and a column that a
+join merges keep the domain only where each input is of that same domain. A
+literal without a cast, a bare NULL and the ELSE that a CASE leaves out are
+inputs of no domain, and make the result one of the type beneath.
+
+Where generation does not know the type of an expression, the column has the
+type the server describes, which is the one beneath, and a cast to the domain in
+the query makes it one of the domain. A declared mapping, a JSON Schema and
+declared array dimensions come before the domain. Reading a column evaluates no
+check.
 
 A parameter whose type is not the domain's is checked with the row it is written
 to, or by the server alone. A statement casting the parameter to text and

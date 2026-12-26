@@ -4,8 +4,8 @@ import type { JsonSchemaAlternative, JsonSchemaLineage } from '../shared/json-sc
 import { createTypescriptJsonSchemaGraphs } from './jsonschemas.js'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
-import { interpretValueLineage } from '../../query/value-lineage.js'
 import { outputCollation, type ColumnCollation } from '../shared/column-collations.js'
+import { outputValues } from '../shared/output-types.js'
 import {
   planArrayDimensionInputs,
   assertDeclaredDimensionTargets,
@@ -646,7 +646,13 @@ const renderQuery = (
       entryDimensionsSetting(definition, target, destination, 'typescript', dimensionMappings),
     )
   })
-  const outputLineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
+  const outputs = outputValues(
+    analysis,
+    outputNames,
+    outputTypes,
+    dimensionMappings,
+    options.catalog,
+  )
   const outputCodecs = outputNames.map((name, index) => ({
     name,
     codec: collatedArray(
@@ -656,18 +662,18 @@ const renderQuery = (
           definition,
           { column: name },
           outputTypes?.[index],
-          outputLineage?.[index],
+          outputs[index],
           dimensionMappings,
         )?.dimensions,
         entryDimensionsSetting(
           definition,
           { column: name },
-          outputLineage?.[index],
+          outputs[index],
           'typescript',
           dimensionMappings,
         ),
       ),
-      outputCollation(outputLineage?.[index], options.catalog),
+      outputCollation(outputs[index], options.catalog),
     ),
   }))
   if (options.emitRuntime !== false)
@@ -692,7 +698,6 @@ const renderQuery = (
       message:
         'The query exchanges money as text, which it reads and sends only where the connection has moneyLocale "C"; elsewhere, exchange the amount as numeric, as in amount::numeric and $1::numeric::money',
     })
-  const semanticLineage = outputLineage
   const imports: TypeImport[] = []
   const validators: RenderedValidator[] = []
   let usesJsonSchemaRuntime = false
@@ -743,13 +748,7 @@ const renderQuery = (
             declared.dimensions,
           )
         : null) ??
-      resolveTypescriptValueType(
-        semanticLineage?.[index],
-        config,
-        bindings,
-        options.catalog,
-        context,
-      ) ??
+      resolveTypescriptValueType(outputs[index], config, bindings, options.catalog, context) ??
       resolveTypescriptPgType(
         outputTypes[index] ?? 'unknown',
         config,

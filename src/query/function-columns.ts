@@ -9,12 +9,15 @@ export interface DeclaredColumn {
   name: string
   /** A NOT NULL domain types the column, which function output still enforces. */
   notNull: boolean
+  /** The type declared for the column, or null where candidates declare several. */
+  type: string | null
 }
 
 export type FunctionColumnsCatalog = Pick<
   NullabilityCatalog,
   | 'resolveTable'
   | 'resolveColumnTypeOid'
+  | 'resolveColumnTypeName'
   | 'resolveCompositeType'
   | 'isNotNullDomain'
   | 'isNotNullDomainByName'
@@ -76,11 +79,11 @@ export function callShape(
   const all = catalog.resolveFunctionShapes(schema, name)
   if (all.length > 0) {
     const shapes = all.map(shapeOf)
-    if (agree(shapes)) return { kind: 'overloads', columns: shapes[0]! }
+    if (agree(shapes)) return { kind: 'overloads', columns: agreed(shapes) }
     const candidates = catalog.resolveFunctionCandidates(schema, name, argCount)
     if (candidates && candidates.length > 0) {
       const narrowed = candidates.map(shapeOf)
-      if (agree(narrowed)) return { kind: 'overloads', columns: narrowed[0]! }
+      if (agree(narrowed)) return { kind: 'overloads', columns: agreed(narrowed) }
     }
     return {
       kind: 'refused',
@@ -104,6 +107,12 @@ const agree = (shapes: readonly DeclaredColumn[][]): boolean => {
   )
 }
 
+const agreed = (shapes: readonly DeclaredColumn[][]): DeclaredColumn[] =>
+  shapes[0]!.map((column, index) => ({
+    ...column,
+    type: shapes.every((shape) => shape[index]!.type === column.type) ? column.type : null,
+  }))
+
 /** The columns a function's OUT, INOUT or TABLE parameters declare, else its return type's. */
 export function functionOutputColumns(
   catalog: FunctionColumnsCatalog,
@@ -120,7 +129,7 @@ export function functionOutputColumns(
     const only = outs[0]!
     return (
       rowTypeColumns(catalog, only.typeName) ?? [
-        { name: only.name, notNull: catalog.isNotNullDomain(only.typeOid) },
+        { name: only.name, notNull: catalog.isNotNullDomain(only.typeOid), type: only.typeName },
       ]
     )
   }
@@ -130,6 +139,7 @@ export function functionOutputColumns(
   return outs.map((arg) => ({
     name: arg.name ?? '',
     notNull: catalog.isNotNullDomain(arg.typeOid),
+    type: arg.typeName,
   }))
 }
 
@@ -145,13 +155,19 @@ export function returnTypeColumns(
     return splitTopLevel(table[1]!).flatMap((part) => {
       const definition = splitColumnDefinition(part)
       return definition
-        ? [{ name: definition.name, notNull: isNotNullDomainType(catalog, definition.type) }]
+        ? [
+            {
+              name: definition.name,
+              notNull: isNotNullDomainType(catalog, definition.type),
+              type: definition.type,
+            },
+          ]
         : []
     })
   }
   return (
     rowTypeColumns(catalog, type) ?? [
-      { name: scalarName, notNull: isNotNullDomainType(catalog, type) },
+      { name: scalarName, notNull: isNotNullDomainType(catalog, type), type },
     ]
   )
 }
@@ -173,7 +189,11 @@ export function rowTypeColumns(
   if (table) {
     return table.columns.map((column) => {
       const oid = catalog.resolveColumnTypeOid(table.schema, table.name, column)
-      return { name: column, notNull: oid != null && catalog.isNotNullDomain(oid) }
+      return {
+        name: column,
+        notNull: oid != null && catalog.isNotNullDomain(oid),
+        type: catalog.resolveColumnTypeName(table.schema, table.name, column),
+      }
     })
   }
   const composite = catalog.resolveCompositeType(schema, name)
@@ -181,6 +201,7 @@ export function rowTypeColumns(
     ? composite.fields.map((field) => ({
         name: field.name,
         notNull: catalog.isNotNullDomain(field.typeOid),
+        type: field.typeName,
       }))
     : null
 }

@@ -47,6 +47,8 @@ export type ValueOperation =
   | {
       kind: 'cast'
       target: DatabaseType
+      /** The type beneath the target, where that is a domain. */
+      base?: string
     }
   | {
       kind: 'operator'
@@ -80,6 +82,10 @@ export type ValueOperation =
     }
 
 interface LineageBase {
+  /**
+   * The type PostgreSQL's own typing gives the expression, a domain only where that is certain, or
+   * null where it is not known here.
+   */
   resolvedType: string | null
 }
 
@@ -111,6 +117,12 @@ export type ValueLineage =
       kind: 'unknown'
     })
 
+/** The type of a value, or the one beneath it where the value is a cast to a domain. */
+export const typeBeneath = (value: ValueLineage | undefined): string | null =>
+  (value?.kind === 'transform' && value.operation.kind === 'cast' ? value.operation.base : null) ??
+  value?.resolvedType ??
+  null
+
 export interface OutputValueLineage {
   name: string
   value: ValueLineage
@@ -127,7 +139,18 @@ export interface ValueLineageCatalog extends FunctionColumnsCatalog {
   resolveTable(schema: string | undefined, name: string): ResolvedTable | null
   viewAsts: ReadonlyMap<string, Node>
   resolveColumnTypeName(schema: string, table: string, column: string): string | null
-  resolveCanonicalTypeName(typeName: string): string
+  /** The type beneath every domain a type is of: itself for any other, an array of a domain included. */
+  resolveBaseTypeName(typeName: string): string
+  /**
+   * The type a call has whichever candidate PostgreSQL picks, or null where the candidates that can
+   * take the arguments differ. An argument is `unknown` where it is a literal with no type, and null
+   * where its type is not known here.
+   */
+  resolveCallTypeName(
+    schema: string | undefined,
+    name: string,
+    argTypes: readonly (string | null)[],
+  ): string | null
   /**
    * A type name printed under the search path, as the catalog snapshot prints it under an empty
    * one: a type of pg_catalog unqualified, any other qualified by its schema.
@@ -151,6 +174,8 @@ export interface ValueLineageCatalog extends FunctionColumnsCatalog {
 export const VALUE_LINEAGE_CATALOG_ONLY = [
   'resolveFunctionIdentity',
   'resolveOperatorIdentity',
+  'resolveBaseTypeName',
+  'resolveCallTypeName',
   'resolveColumnDefaultExpr',
   'snapshotTypeName',
 ] as const satisfies readonly (keyof ValueLineageCatalog)[]
@@ -230,12 +255,16 @@ const partialScope = (scope: Scope): boolean =>
 interface FuncCallNode {
   funcname?: Node[]
   args?: Node[]
+  agg_order?: Node[]
+  agg_within_group?: boolean
+  func_variadic?: boolean
 }
 
-const columnDefinitionNames = (definitions: readonly Node[]): (string | null)[] =>
-  definitions.map(
-    (definition) => (definition as { ColumnDef?: { colname?: string } }).ColumnDef?.colname ?? null,
-  )
+/** A column a function in FROM gives, with its type where that is known. */
+interface FunctionColumn {
+  name: string
+  type: string | null
+}
 
 interface RangeFunctionNode {
   functions?: Node[]
@@ -244,14 +273,14 @@ interface RangeFunctionNode {
   coldeflist?: Node[]
 }
 
-// PostgreSQL skips only unknown-typed literals when it picks a common type. An input this analysis
-// could not type may be what decides the type, so it leaves the common type unclaimed.
-const commonType = (values: readonly ValueLineage[]): string | null => {
-  const typed = values.filter((value) => value.resolvedType !== null || value.kind !== 'literal')
-  if (typed.some((value) => value.resolvedType === null)) return null
-  const types = [...new Set(typed.map((value) => value.resolvedType))]
-  return types.length === 1 ? types[0]! : null
-}
+// An integer literal past int4 is of type bigint where that holds it.
+const longInteger = (text = ''): boolean =>
+  /^-?\d+$/u.test(text) && BigInt.asIntN(64, BigInt(text)) === BigInt(text)
+
+const untypedLiteral = (value: ValueLineage): boolean =>
+  value.kind === 'literal' && value.resolvedType === null
+
+const nullLiteral: ValueLineage = { kind: 'literal', value: null, resolvedType: null }
 
 const BUILTIN_TYPE_ALIASES: Readonly<Record<string, string>> = {
   bool: 'boolean',
@@ -356,6 +385,41 @@ class ValueLineageAnalyzer {
     if (record['DeleteStmt']) return this.analyzeDelete(record['DeleteStmt'], outer)
     if (record['MergeStmt']) return this.analyzeMerge(record['MergeStmt'], outer)
     throw new UnsupportedValueLineageError(nodeTag(statement))
+  }
+
+  // PostgreSQL keeps a domain as the common type only where every input is of it. Otherwise it skips
+  // the literals with no type and compares the types beneath the domains. An input this analysis
+  // could not type may be what decides the type, so it leaves the common type unclaimed.
+  private commonType(values: readonly ValueLineage[]): string | null {
+    const typed = values.filter((value) => !untypedLiteral(value))
+    if (typed.some((value) => value.resolvedType === null)) return null
+    const [first, ...others] = typed.map((value) => value.resolvedType!)
+    if (first === undefined) return null
+    if (typed.length === values.length && others.every((type) => type === first)) return first
+    const base = this.catalog.resolveBaseTypeName(first)
+    return others.every((type) => this.catalog.resolveBaseTypeName(type) === base) ? base : null
+  }
+
+  private arrayType(elements: readonly ValueLineage[]): string | null {
+    const type = this.commonType(elements)
+    return type === null || type.endsWith('[]') ? type : `${type}[]`
+  }
+
+  private baseType(value: ValueLineage): string | null {
+    return value.resolvedType && this.catalog.resolveBaseTypeName(value.resolvedType)
+  }
+
+  // A type name of the statement as the catalog snapshot prints it.
+  private printedType(node: Record<string, unknown>): string {
+    const target = this.typeName(node)
+    const array = target.name.endsWith('[]') ? '[]' : ''
+    const own = array ? target.name.slice(0, -2) : target.name
+    if (target.schema === 'pg_catalog') return `${BUILTIN_TYPE_ALIASES[own] ?? own}${array}`
+    const name = `${quotedIdentifier(own)}${array}`
+    // A name the statement leaves unqualified is the type the search path finds.
+    return target.schema
+      ? `${quotedIdentifier(target.schema)}.${name}`
+      : this.catalog.snapshotTypeName(name)
   }
 
   private emptyScope(outer: Scope | null): Scope {
@@ -465,7 +529,7 @@ class ValueLineageAnalyzer {
       kind: 'transform',
       operation: { kind: 'choice', form: 'write-path' },
       inputs: values,
-      resolvedType: commonType(values),
+      resolvedType: this.commonType(values),
     }
   }
 
@@ -475,7 +539,7 @@ class ValueLineageAnalyzer {
       kind: 'transform',
       operation: { kind: 'choice', form: 'values' },
       inputs: values,
-      resolvedType: commonType(values),
+      resolvedType: this.commonType(values),
     }
   }
 
@@ -940,7 +1004,7 @@ class ValueLineageAnalyzer {
             kind: 'transform',
             operation: { kind: 'choice', form },
             inputs,
-            resolvedType: commonType(inputs),
+            resolvedType: this.commonType(inputs),
           },
         }
       })
@@ -1043,7 +1107,7 @@ class ValueLineageAnalyzer {
           kind: 'transform',
           operation: { kind: 'choice', form: 'union' },
           inputs,
-          resolvedType: commonType(inputs),
+          resolvedType: this.commonType(inputs),
         },
       }
     })
@@ -1126,22 +1190,20 @@ class ValueLineageAnalyzer {
         const leftColumn = left.find((column) => column.name === name)
         const rightColumn = right.find((column) => column.name === name)
         if (!leftColumn || !rightColumn) continue
-        if (join.jointype === 'JOIN_RIGHT') {
-          merged.push({ name, value: rightColumn.value })
-          continue
-        }
-        if (join.jointype !== 'JOIN_FULL') {
-          merged.push({ name, value: leftColumn.value })
-          continue
-        }
         const inputs = [leftColumn.value, rightColumn.value]
+        if (join.jointype !== 'JOIN_FULL') {
+          // The merged column has the common type of the two, whichever one's value it takes.
+          const { value } = join.jointype === 'JOIN_RIGHT' ? rightColumn : leftColumn
+          merged.push({ name, value: { ...value, resolvedType: this.commonType(inputs) } })
+          continue
+        }
         merged.push({
           name,
           value: {
             kind: 'transform',
             operation: { kind: 'choice', form: 'coalesce' },
             inputs,
-            resolvedType: commonType(inputs),
+            resolvedType: this.commonType(inputs),
           },
         })
       }
@@ -1171,52 +1233,65 @@ class ValueLineageAnalyzer {
     const inputs = calls.flatMap((call) =>
       call ? [this.analyzeExpression(call, scope).value] : [],
     )
-    const value: ValueLineage = {
+    const value = (resolvedType: string | null): ValueLineage => ({
       kind: 'transform',
       operation: { kind: 'opaque', nodeType: 'RangeFunction' },
       inputs,
-      resolvedType: null,
-    }
+      resolvedType,
+    })
     const call = calls.length === 1 ? (calls[0] as { FuncCall?: { funcname?: Node[] } }) : null
     const alias = range.alias?.aliasname ?? qualifiedName(call?.FuncCall?.funcname).name
     const declared = this.rangeFunctionColumns(range, arms, scope)
     const aliases = (range.alias?.colnames ?? []).map(stringNode)
-    const names = declared
-      ? declared.map((name, index) => aliases[index] ?? name)
-      : range.coldeflist !== undefined && !range.ordinality
-        ? columnDefinitionNames(range.coldeflist)
-        : aliases
-    const columns = names.flatMap((name) => (name ? [{ name, value }] : []))
+    const defined: { name: string | null; type: string | null }[] =
+      declared?.map(({ name, type }, index) => ({ name: aliases[index] ?? name, type })) ??
+      (range.coldeflist !== undefined && !range.ordinality
+        ? this.columnDefinitions(range.coldeflist)
+        : aliases.map((name) => ({ name, type: null })))
+    const columns = defined.flatMap(({ name, type }) =>
+      name ? [{ name, value: value(type) }] : [],
+    )
     scope.bindings.set(alias, {
       alias,
       explicitAlias: range.alias !== undefined,
       columns,
       ...(declared ||
-      (range.coldeflist !== undefined && !range.ordinality && columns.length === names.length)
+      (range.coldeflist !== undefined && !range.ordinality && columns.length === defined.length)
         ? {}
         : { partial: true }),
     })
     return columns
   }
 
-  // The column names of a function in FROM, or null when they depend on something unknown here.
+  private columnDefinitions(
+    definitions: readonly Node[],
+  ): { name: string | null; type: string | null }[] {
+    return definitions.map((definition) => {
+      const { colname, typeName } =
+        (definition as { ColumnDef?: { colname?: string; typeName?: Record<string, unknown> } })
+          .ColumnDef ?? {}
+      return { name: colname ?? null, type: typeName ? this.printedType(typeName) : null }
+    })
+  }
+
+  // The columns of a function in FROM, or null when they depend on something unknown here.
   private rangeFunctionColumns(
     range: RangeFunctionNode,
     arms: readonly (readonly Node[])[],
     scope: Scope,
-  ): string[] | null {
+  ): FunctionColumn[] | null {
     // A lone function returning a scalar takes the relation's alias as its column name. Two or more
     // in one ROWS FROM take their function names.
     const lone = arms.length === 1
-    const names: string[] = []
+    const columns: FunctionColumn[] = []
     for (const items of arms) {
       const definitions =
         (items[1] as { List?: { items?: Node[] } } | undefined)?.List?.items ??
         (lone ? range.coldeflist : undefined)
       if (definitions) {
-        const defined = columnDefinitionNames(definitions)
-        if (defined.some((name) => name === null)) return null
-        names.push(...(defined as string[]))
+        const defined = this.columnDefinitions(definitions)
+        if (defined.some(({ name }) => name === null)) return null
+        columns.push(...(defined as FunctionColumn[]))
         continue
       }
       const call = (items[0] as { FuncCall?: FuncCallNode } | undefined)?.FuncCall
@@ -1225,43 +1300,61 @@ class ValueLineageAnalyzer {
       const args = call.args ?? []
       const scalarName = lone && range.alias?.aliasname ? range.alias.aliasname : name
       const shape = callShape(this.catalog, schema, name, args.length, scalarName)
-      if (shape.kind === 'scalar') names.push(scalarName)
+      const { resolvedType } = this.analyzeExpression(items[0]!, scope).value
+      if (shape.kind === 'scalar') columns.push({ name: scalarName, type: resolvedType })
       else if (shape.kind === 'unnest') {
-        const columns = this.unnestColumns(args, scope, scalarName)
-        if (!columns) return null
-        names.push(...columns)
+        const elements = this.unnestColumns(args, scope, scalarName)
+        if (!elements) return null
+        columns.push(...elements)
       } else if (shape.kind === 'populate-record') {
-        const type = this.analyzeExpression(args[0]!, scope).value.resolvedType
+        const type = this.baseType(this.analyzeExpression(args[0]!, scope).value)
         const fields = type === null ? null : rowTypeColumns(this.catalog, type)
         if (!fields) return null
-        names.push(...fields.map((field) => field.name))
+        columns.push(...fields)
       } else if (shape.kind === 'refused') return null
       else {
         // An unnamed OUT parameter is named by PostgreSQL's own numbering, which this does not model.
         if (shape.columns.some((column) => column.name === '')) return null
-        names.push(...shape.columns.map((column) => column.name))
+        // A polymorphic type is the call's own to settle.
+        columns.push(
+          ...shape.columns.map(({ name, type }) => ({
+            name,
+            type: type?.startsWith('any') ? (shape.columns.length > 1 ? null : resolvedType) : type,
+          })),
+        )
       }
     }
-    if (range.ordinality) names.push('ordinality')
-    return names
+    if (range.ordinality) columns.push({ name: 'ordinality', type: 'bigint' })
+    return columns
   }
 
   // `unnest` gives one column per array argument, named `unnest` beside another argument and by
   // the scalar name alone, and a composite element expands to its fields. A lone tsvector gives
   // the lexeme row. Any other argument type, or one this analysis cannot type, leaves the columns
   // unknown.
-  private unnestColumns(args: readonly Node[], scope: Scope, scalarName: string): string[] | null {
-    const names: string[] = []
+  private unnestColumns(
+    args: readonly Node[],
+    scope: Scope,
+    scalarName: string,
+  ): FunctionColumn[] | null {
+    const columns: FunctionColumn[] = []
     for (const arg of args) {
-      const type = this.analyzeExpression(arg, scope).value.resolvedType
-      if (type === 'tsvector' && args.length === 1) return ['lexeme', 'positions', 'weights']
+      const type = this.baseType(this.analyzeExpression(arg, scope).value)
+      if (type === 'tsvector' && args.length === 1)
+        return [
+          { name: 'lexeme', type: 'text' },
+          { name: 'positions', type: 'smallint[]' },
+          { name: 'weights', type: 'text[]' },
+        ]
       if (type === null || !type.endsWith('[]')) return null
-      const fields = rowTypeColumns(this.catalog, type.slice(0, -2))
-      names.push(
-        ...(fields ? fields.map((field) => field.name) : [args.length > 1 ? 'unnest' : scalarName]),
+      const element = type.slice(0, -2)
+      columns.push(
+        ...(rowTypeColumns(this.catalog, this.catalog.resolveBaseTypeName(element)) ?? [
+          { name: args.length > 1 ? 'unnest' : scalarName, type: element },
+        ]),
       )
     }
-    return names
+    return columns
   }
 
   private relationColumns(relation: ResolvedTable): BoundColumn[] {
@@ -1283,10 +1376,11 @@ class ValueLineageAnalyzer {
     if (!definition) return this.relationColumns(relation)
     const outputs = this.analyzeStatement(definition, null)
     const stored = this.relationColumns(relation)
-    return relation.columns.map((name, index) => ({
-      name,
-      value: outputs[index]?.value ?? stored[index]!.value,
-    }))
+    return relation.columns.map((name, index) => {
+      const own = stored[index]!.value
+      const value = outputs[index]?.value ?? own
+      return { name, value: { ...value, resolvedType: own.resolvedType ?? value.resolvedType } }
+    })
   }
 
   private analyzeTarget(targetNode: Node, scope: Scope): OutputValueLineage[] {
@@ -1315,7 +1409,7 @@ class ValueLineageAnalyzer {
           kind: 'transform',
           operation: { kind: 'choice', form: 'values' },
           inputs,
-          resolvedType: commonType(inputs),
+          resolvedType: this.commonType(inputs),
         },
       }
     })
@@ -1342,26 +1436,14 @@ class ValueLineageAnalyzer {
     if (cast?.arg && cast.typeName) {
       const input = this.analyzeExpression(cast.arg, scope).value
       const target = this.typeName(cast.typeName)
-      const parsedTarget =
-        target.schema === 'pg_catalog' ? (BUILTIN_TYPE_ALIASES[target.name] ?? target.name) : null
-      // A name the statement leaves unqualified is the type the search path finds, named as the
-      // snapshot names it.
-      const rendered = this.catalog.resolveCanonicalTypeName(
-        parsedTarget ??
-          (target.schema
-            ? `${target.schema}.${target.name}`
-            : this.catalog.snapshotTypeName(
-                target.name.endsWith('[]')
-                  ? `${quotedIdentifier(target.name.slice(0, -2))}[]`
-                  : quotedIdentifier(target.name),
-              )),
-      )
+      const resolvedType = this.printedType(cast.typeName)
+      const base = this.catalog.resolveBaseTypeName(resolvedType)
       return {
         value: {
           kind: 'transform',
-          operation: { kind: 'cast', target },
+          operation: { kind: 'cast', target, ...(base === resolvedType ? {} : { base }) },
           inputs: [input],
-          resolvedType: rendered,
+          resolvedType,
         },
       }
     }
@@ -1381,10 +1463,11 @@ class ValueLineageAnalyzer {
         .map((item) => (item as { CaseWhen?: { result?: Node } }).CaseWhen?.result)
         .filter((item): item is Node => item !== undefined)
       if (caseExpression.defresult) results.push(caseExpression.defresult)
-      return this.choice('case', results, scope)
+      // Without ELSE the expression has a NULL with no type among its results.
+      return this.choice('case', results, scope, !caseExpression.defresult)
     }
 
-    const call = record['FuncCall'] as { funcname?: Node[]; args?: Node[] } | undefined
+    const call = record['FuncCall'] as FuncCallNode | undefined
     if (call) {
       const args = call.args ?? []
       const inputs = args.map((argument) => this.analyzeExpression(argument, scope).value)
@@ -1399,9 +1482,30 @@ class ValueLineageAnalyzer {
           kind: 'transform',
           operation: { kind: 'function', function: name, resolution },
           inputs,
-          resolvedType: resolution?.resultType ?? null,
+          resolvedType:
+            this.callType(call, name, inputs, scope) ?? this.beneathDomain(resolution?.resultType),
         },
       }
+    }
+
+    const minMax = record['MinMaxExpr'] as { args?: Node[] } | undefined
+    if (minMax) {
+      const inputs = (minMax.args ?? []).map((arg) => this.analyzeExpression(arg, scope).value)
+      return this.opaque('MinMaxExpr', inputs, this.commonType(inputs))
+    }
+
+    const collate = record['CollateClause'] as { arg?: Node } | undefined
+    if (collate?.arg) {
+      const input = this.analyzeExpression(collate.arg, scope).value
+      return this.opaque('CollateClause', [input], input.resolvedType)
+    }
+
+    const array = record['A_ArrayExpr'] as { elements?: Node[] } | undefined
+    if (array) {
+      const elements = (array.elements ?? []).map(
+        (element) => this.analyzeExpression(element, scope).value,
+      )
+      return this.opaque('A_ArrayExpr', this.opaqueInputs(record, scope), this.arrayType(elements))
     }
 
     const subLink = record['SubLink'] as { subLinkType?: string; subselect?: Node } | undefined
@@ -1410,9 +1514,11 @@ class ValueLineageAnalyzer {
       if (subLink.subLinkType === 'EXPR_SUBLINK' && outputs.length === 1) {
         return { value: outputs[0]!.value }
       }
+      const values = outputs.map((output) => output.value)
       return this.opaque(
         'SubLink',
-        outputs.map((output) => output.value),
+        values,
+        subLink.subLinkType === 'ARRAY_SUBLINK' ? this.arrayType(values) : null,
       )
     }
 
@@ -1428,6 +1534,66 @@ class ValueLineageAnalyzer {
         resolvedType: null,
       },
     }
+  }
+
+  private beneathDomain(type: string | null | undefined): string | null {
+    return type ? this.catalog.resolveBaseTypeName(type) : null
+  }
+
+  // The type of a call, where its arguments settle it. Named and VARIADIC arguments are matched to
+  // the parameters by rules of their own, so there only the number of them is told.
+  private callType(
+    call: FuncCallNode,
+    name: QualifiedName,
+    inputs: readonly ValueLineage[],
+    scope: Scope,
+  ): string | null {
+    const positional = !call.func_variadic && !call.args?.some((arg) => 'NamedArgExpr' in arg)
+    const ordered = call.agg_within_group
+      ? (call.agg_order ?? []).map((item) => {
+          const node = (item as { SortBy?: { node?: Node } }).SortBy?.node
+          return node ? this.analyzeExpression(node, scope).value : unknown()
+        })
+      : []
+    return this.catalog.resolveCallTypeName(
+      name.schema,
+      name.name,
+      [...inputs, ...ordered].map((value) =>
+        !positional ? null : untypedLiteral(value) ? 'unknown' : value.resolvedType,
+      ),
+    )
+  }
+
+  // The type of a value's part, taken by subscripts and field names in turn.
+  private partType(input: ValueLineage, parts: readonly Node[]): string | null {
+    let type = input.resolvedType
+    let subscripted = false
+    for (const [index, part] of parts.entries()) {
+      if (type === null) return null
+      const base: string = subscripted ? type : this.catalog.resolveBaseTypeName(type)
+      const field = stringNode(part)
+      if (field !== null) {
+        const fields = rowTypeColumns(this.catalog, base)
+        type = fields?.find((candidate) => candidate.name === field)?.type ?? null
+        continue
+      }
+      if (!('A_Indices' in part)) return null
+      const next = parts[index + 1]
+      if (base === 'jsonb') {
+        type = base
+        continue
+      }
+      if (!base.endsWith('[]')) return null
+      // Subscripts beside each other take one value, of the element's type, or a slice.
+      const run = parts.slice(index).findIndex((item) => !('A_Indices' in item))
+      const beside = parts.slice(index, run < 0 ? undefined : index + run)
+      const slice = beside.some(
+        (item) => (item as { A_Indices?: { is_slice?: boolean } }).A_Indices?.is_slice,
+      )
+      subscripted = next !== undefined && 'A_Indices' in next
+      type = subscripted || slice ? base : base.slice(0, -2)
+    }
+    return type
   }
 
   private operator(
@@ -1455,7 +1621,14 @@ class ValueLineageAnalyzer {
         kind: 'transform',
         operation: { kind: 'operator', operator: name, resolution },
         inputs,
-        resolvedType: resolution?.resultType ?? null,
+        // The operator is certain only where both operands have the very types it is declared with.
+        resolvedType:
+          resolution &&
+          !staticPath &&
+          resolution.leftType === (left?.value.resolvedType ?? null) &&
+          resolution.rightType === right.value.resolvedType
+            ? resolution.resultType
+            : this.beneathDomain(resolution?.resultType),
       },
     }
   }
@@ -1465,14 +1638,15 @@ class ValueLineageAnalyzer {
     scope: Scope,
   ): ExpressionResult {
     const input = this.analyzeExpression(indirection.arg, scope).value
-    if (input.resolvedType?.endsWith('[]')) {
-      const parts = indirection.indirection ?? []
+    const base = this.baseType(input)
+    const parts = indirection.indirection ?? []
+    if (base?.endsWith('[]')) {
       const indices = parts.map(
         (part) =>
           (part as { A_Indices?: { uidx?: Node; lidx?: Node; is_slice?: boolean } }).A_Indices,
       )
       if (!indices.length || indices.some((index) => !index))
-        return this.opaque('A_Indirection', [input])
+        return this.opaque('A_Indirection', [input], this.partType(input, parts))
       const slice = indices.some((index) => index?.is_slice)
       return {
         value: {
@@ -1486,13 +1660,13 @@ class ValueLineageAnalyzer {
                 .map((node) => this.analyzeExpression(node, scope).value),
             ),
           ],
-          resolvedType: slice ? input.resolvedType : input.resolvedType.slice(0, -2),
+          resolvedType: slice ? base : base.slice(0, -2),
         },
       }
     }
-    if (input.resolvedType !== 'jsonb') return this.opaque('A_Indirection', [input])
+    if (base !== 'jsonb') return this.opaque('A_Indirection', [input], this.partType(input, parts))
     const indices: ValueLineage[] = []
-    for (const item of indirection.indirection ?? []) {
+    for (const item of parts) {
       const index = (item as { A_Indices?: { uidx?: Node; lidx?: Node } }).A_Indices
       if (!index?.uidx || index.lidx) return this.opaque('A_Indirection', [input])
       indices.push(this.analyzeExpression(index.uidx, scope).value)
@@ -1507,14 +1681,19 @@ class ValueLineageAnalyzer {
     }
   }
 
-  private choice(form: 'case' | 'coalesce', nodes: Node[], scope: Scope): ExpressionResult {
+  private choice(
+    form: 'case' | 'coalesce',
+    nodes: Node[],
+    scope: Scope,
+    orNull = false,
+  ): ExpressionResult {
     const inputs = nodes.map((node) => this.analyzeExpression(node, scope).value)
     return {
       value: {
         kind: 'transform',
         operation: { kind: 'choice', form },
         inputs,
-        resolvedType: commonType(inputs),
+        resolvedType: this.commonType(orNull ? [...inputs, nullLiteral] : inputs),
       },
     }
   }
@@ -1532,7 +1711,7 @@ class ValueLineageAnalyzer {
     if (constant.ival) {
       resolvedType = 'integer'
       staticPath = { path: [constant.ival.ival ?? 0], operandType: 'integer' }
-    } else if (constant.fval) resolvedType = 'numeric'
+    } else if (constant.fval) resolvedType = longInteger(constant.fval.fval) ? 'bigint' : 'numeric'
     else if (constant.boolval) resolvedType = 'boolean'
     else if (constant.sval) {
       staticPath = { path: [constant.sval.sval ?? ''], operandType: 'text' }
@@ -1643,13 +1822,17 @@ class ValueLineageAnalyzer {
     return undefined
   }
 
-  private opaque(nodeType: string, inputs: ValueLineage[]): ExpressionResult {
+  private opaque(
+    nodeType: string,
+    inputs: ValueLineage[],
+    resolvedType: string | null = null,
+  ): ExpressionResult {
     return {
       value: {
         kind: 'transform',
         operation: { kind: 'opaque', nodeType },
         inputs,
-        resolvedType: null,
+        resolvedType,
       },
     }
   }
@@ -1719,6 +1902,7 @@ const interpretedJsonAccess = (
   path: readonly (string | number)[],
   result: 'json' | 'text',
   syntax: 'operator' | 'function' | 'subscript',
+  resolvedType: string | null,
   operator?: ResolvedOperatorIdentity,
 ): ValueLineage => {
   if (
@@ -1736,7 +1920,7 @@ const interpretedJsonAccess = (
         ...(operator ? { operator } : {}),
       },
       inputs: input.inputs,
-      resolvedType: result === 'text' ? 'text' : input.resolvedType,
+      resolvedType,
     }
   }
   return {
@@ -1749,7 +1933,7 @@ const interpretedJsonAccess = (
       ...(operator ? { operator } : {}),
     },
     inputs: [input],
-    resolvedType: result === 'text' ? 'text' : input.resolvedType,
+    resolvedType,
   }
 }
 
@@ -1793,7 +1977,14 @@ export function interpretValueLineage(value: ValueLineage): ValueLineage {
       (resolution.leftType === 'json' || resolution.leftType === 'jsonb')
     ) {
       const result = resolution.name.endsWith('>>') || resolution.name === '->>' ? 'text' : 'json'
-      return interpretedJsonAccess(inputs[0], path, result, 'operator', resolution)
+      return interpretedJsonAccess(
+        inputs[0],
+        path,
+        result,
+        'operator',
+        value.resolvedType,
+        resolution,
+      )
     }
   }
 
@@ -1803,14 +1994,14 @@ export function interpretValueLineage(value: ValueLineage): ValueLineage {
       resolution?.schema === 'pg_catalog' ? JSON_FUNCTION_RESULTS[resolution.name] : undefined
     const path = inputs.slice(1).flatMap((input) => staticLineagePath(input) ?? [])
     if (inputs[0] && result && path.length === inputs.length - 1) {
-      return interpretedJsonAccess(inputs[0], path, result, 'function')
+      return interpretedJsonAccess(inputs[0], path, result, 'function', value.resolvedType)
     }
   }
 
   if (value.operation.kind === 'subscript') {
     const path = inputs.slice(1).flatMap((input) => staticLineagePath(input) ?? [])
     if (inputs[0] && path.length === inputs.length - 1) {
-      return interpretedJsonAccess(inputs[0], path, 'json', 'subscript')
+      return interpretedJsonAccess(inputs[0], path, 'json', 'subscript', value.resolvedType)
     }
   }
 

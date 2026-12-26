@@ -10,7 +10,6 @@ import {
 import { factory, parseType, unionType } from './ast.js'
 import { typescriptTypeFromJsonSchemaLineage } from './json-schema.js'
 import {
-  resolveTypescriptColumnType,
   resolveTypescriptPgType,
   type ResolvedTypescriptType,
   type TypescriptTypeContext,
@@ -74,31 +73,10 @@ export function resolveTypescriptValueType(
     }
   }
   const column = directColumn(value)
-  if (!column)
-    return catalog && value.resolvedType
-      ? resolveTypescriptPgType(value.resolvedType, config, catalog, undefined, context)
-      : null
-  const mapping = config.sql.codegen?.typescript?.mappings.column[columnKey(column)]
-  if (!mapping) {
-    const relation = [
-      ...(catalog?.tables ?? []),
-      ...(catalog?.views ?? []),
-      ...(catalog?.materializedViews ?? []),
-    ].find((item) => item.schema === column.schema && item.name === column.relation)
-    const info = relation?.columns.find((item) => item.name === column.column)
-    return info && catalog
-      ? resolveTypescriptColumnType(
-          column.schema,
-          column.relation,
-          info,
-          catalog,
-          config,
-          bindings.schemas,
-          context,
-        )
-      : null
-  }
-  return null
+  if (column && config.sql.codegen?.typescript?.mappings.column[columnKey(column)]) return null
+  return catalog && value.resolvedType
+    ? resolveTypescriptPgType(value.resolvedType, config, catalog, undefined, context)
+    : null
 }
 
 const columnKey = (column: DatabaseColumn): string =>
