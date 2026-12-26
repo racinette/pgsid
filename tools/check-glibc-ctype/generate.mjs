@@ -1,12 +1,10 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 
-// Packs the measured character classes and case mappings of each glibc version into the evaluator's
-// tables. A number is written in base 32, its last digit from ']' on and those before it from '(' on.
-const measured = new URL('../../vendor/glibc-ctype/', import.meta.url)
-const output = new URL(
-  '../../crates/check-evaluator/src/operations/pg_catalog/ctype_tables.generated.rs',
-  import.meta.url,
-)
+// Packs the measured character classes and case mappings of each glibc release into the evaluator's
+// tables, and writes the releases' names where the settings and the connection query hold them. A
+// number is written in base 32, its last digit from ']' on and those before it from '(' on.
+const root = new URL('../../', import.meta.url)
+const measured = new URL('vendor/glibc-ctype/', root)
 const lastPoint = 0x10ffff
 
 function number(value) {
@@ -17,29 +15,12 @@ function number(value) {
 }
 const signed = (value) => number(value < 0 ? -2 * value - 1 : 2 * value)
 
-function read(name) {
-  const file = { classes: [], cases: new Map() }
-  let section
-  for (const line of readFileSync(new URL(name, measured), 'utf8').trimEnd().split('\n')) {
-    if (line === 'classes' || line === 'cases') section = line
-    else if (section === undefined) {
-      const [key, ...values] = line.split(' ')
-      file[key] = values
-    } else {
-      const [first, second, third] = line.split(' ').map((part) => parseInt(part, 16))
-      if (section === 'cases') file.cases.set(first, [second, third])
-      else file.classes.push({ first, last: second, classes: third })
-    }
-  }
-  return file
-}
-
 // The classes a server gives a character, one bit each in the order of a character profile's:
 // PostgreSQL decides ascii, blank, cntrl and xdigit itself, and a word character is an alphanumeric
 // one or an underscore.
 function profileClasses(point, classes) {
   const has = (bit) => (classes >> bit) & 1
-  const character = String.fromCharCode(point)
+  const character = String.fromCodePoint(point)
   const bits = [
     has(0),
     has(1),
@@ -58,30 +39,76 @@ function profileClasses(point, classes) {
   ]
   return bits.reduce((sum, bit, index) => sum + (bit ? 2 ** index : 0), 0)
 }
+// The classes that decide how a pattern is read: digit, alpha, space and alnum.
+const readingClasses = 1 + 2 + 8 + 16
+const alphanumeric = 16
+
+// A release: its name, and each of its tables with the locales that have it, the common one first.
+function read(file) {
+  const release = { tables: [] }
+  let section
+  for (const line of readFileSync(new URL(file, measured), 'utf8').trimEnd().split('\n')) {
+    const [key, ...values] = line.split(' ')
+    if (key === 'locales') {
+      const base = release.tables[0]
+      release.tables.push({
+        locales: values.map((name) => name.replace('.UTF-8', '')),
+        classes: base ? base.classes.slice() : new Uint16Array(lastPoint + 1),
+        cases: new Map(base?.cases),
+      })
+    } else if (key === 'classes' || key === 'cases') section = key
+    else if (release.tables.length === 0) release[key] = values
+    else {
+      const table = release.tables.at(-1)
+      const [first, second, third] = [key, ...values].map((part) => parseInt(part, 16))
+      if (section === 'cases') {
+        if (second === first && third === first) table.cases.delete(first)
+        else table.cases.set(first, [second, third])
+      } else
+        for (let point = first; point <= second; point++)
+          table.classes[point] = profileClasses(point, third)
+    }
+  }
+  for (const { cases, locales } of release.tables)
+    for (const locale of locales) if (/[ .]/.test(locale)) throw new Error(`No name: ${locale}`)
+  return { name: release.library[0], unnamed: release.unnamed, tables: release.tables }
+}
+const mapped = (table, point) => table.cases.get(point) ?? [point, point]
 
 const masks = []
+const mask = (value) => {
+  if (!masks.includes(value)) masks.push(value)
+  return number(masks.indexOf(value))
+}
+function runs(classes) {
+  const found = []
+  for (let point = 0, first = 0; point <= lastPoint; point++)
+    if (point === lastPoint || classes[point + 1] !== classes[point]) {
+      found.push({ first, last: point, classes: classes[point] })
+      first = point + 1
+    }
+  return found
+}
 // Runs of characters in the same classes: the place of the classes in the list, and one less than
 // how many characters.
-function packClasses(runs) {
-  const merged = []
-  const append = (first, last, mask) => {
-    const previous = merged.at(-1)
-    if (previous?.mask === mask) previous.last = last
-    else merged.push({ first, last, mask })
-  }
-  for (const { first, last, classes } of runs) {
-    for (let point = first; point <= Math.min(last, 0xa0); point++)
-      append(point, point, profileClasses(point, classes))
-    if (last > 0xa0) append(Math.max(first, 0xa1), last, profileClasses(0xa1, classes))
-  }
-  if (merged[0].first !== 0 || merged.at(-1).last !== lastPoint)
-    throw new Error('The measured classes do not cover every character')
-  return merged
-    .map(({ first, last, mask }) => {
-      if (!masks.includes(mask)) masks.push(mask)
-      return number(masks.indexOf(mask)) + number(last - first)
-    })
+const packClasses = (classes) =>
+  runs(classes)
+    .map((run) => mask(run.classes) + number(run.last - run.first))
     .join('')
+// The runs in which one table differs from another, each after its distance from the end of the one
+// before.
+function packClassChanges(classes, base) {
+  let text = ''
+  let end = 0
+  for (const run of runs(classes)) {
+    let { first, last } = run
+    while (first <= last && classes[first] === base[first]) first++
+    if (first > last) continue
+    while (classes[last] === base[last]) last--
+    text += number(first - end) + mask(run.classes) + number(last - first)
+    end = last + 1
+  }
+  return text
 }
 
 // Runs of characters with another case, each after its distance from the end of the one before:
@@ -89,7 +116,7 @@ function packClasses(runs) {
 // other, and an odd one is one more than twice one less than how many characters have their lower
 // and their upper case at the two distances that follow it.
 function packCases(cases) {
-  const points = [...cases.keys()]
+  const points = [...cases.keys()].sort((a, b) => a - b)
   const pair = (index) => {
     const point = points[index]
     if (points[index + 1] !== point + 1) return false
@@ -101,7 +128,7 @@ function packCases(cases) {
   let end = 0
   for (let index = 0; index < points.length;) {
     const point = points[index]
-    const distances = (at) => cases.get(points[at]).map((mapped) => mapped - points[at])
+    const distances = (at) => cases.get(points[at]).map((target) => target - points[at])
     const [lower, upper] = distances(index)
     let run = 1
     while (
@@ -122,46 +149,142 @@ function packCases(cases) {
   }
   return text
 }
+function packCaseChanges(table, base) {
+  const changes = new Map()
+  for (const point of new Set([...table.cases.keys(), ...base.cases.keys()]))
+    if (String(mapped(table, point)) !== String(mapped(base, point)))
+      changes.set(point, mapped(table, point))
+  return packCases(changes)
+}
 
-const files = readdirSync(measured)
+const version = (name) => Number(name.split('-')[0].split('.')[1])
+const releases = readdirSync(measured)
   .filter((name) => name.endsWith('.txt'))
-  .sort()
   .map(read)
+  .sort((a, b) => version(a.name) - version(b.name) || (a.name < b.name ? -1 : 1))
+const newest = releases.at(-1).tables[0]
+
+// The C rules of ASCII, which the common tables keep, and which the reading of a pattern keeps in
+// every table: the evaluator reads one by them.
+for (const { name, tables } of releases)
+  for (const table of tables)
+    for (let point = 0; point < 128; point++) {
+      const character = String.fromCharCode(point)
+      const reading =
+        (/\d/.test(character) ? 1 + alphanumeric : 0) +
+        (/[a-z]/i.test(character) ? 2 + alphanumeric : 0) +
+        ((point >= 9 && point <= 13) || point === 32 ? 8 : 0)
+      const common =
+        table !== tables[0] ||
+        (mapped(table, point)[0] === character.toLowerCase().charCodeAt(0) &&
+          mapped(table, point)[1] === character.toUpperCase().charCodeAt(0))
+      if ((table.classes[point] & readingClasses) !== reading || !common)
+        throw new Error(`${name} treats ${point} of ${table.locales[0]} otherwise than C does`)
+    }
+
 const place = (tables, table) => {
   if (!tables.includes(table)) tables.push(table)
   return tables.indexOf(table)
 }
 const classTables = []
 const caseTables = []
-const libraries = files.map((file) => {
-  const [major, minor] = file.library[0].split('.').map(Number)
-  return {
-    name: `glibc ${file.library[0]}`,
-    classes: place(classTables, packClasses(file.classes)),
-    cases: place(caseTables, packCases(file.cases)),
-    // C.UTF-8 is glibc's own from 2.35 on, and before it each distribution's.
-    alike: file.alike.filter((name) => name !== 'C.UTF-8' || major > 2 || minor >= 35),
-  }
-})
+// Each difference from a common table once: the classes, the cases, and the characters it leaves
+// open. The first is none.
+const differences = [['', '', '']]
+const difference = (...parts) => {
+  const found = differences.findIndex((other) => String(other) === String(parts))
+  return found >= 0 ? found : differences.push(parts) - 1
+}
 
-// A locale whose ASCII differs in any version is left out of every one's.
-const every = (kind) => new Set(files.flatMap((file) => file[kind]))
-const others = every('other')
-const locales = [...every('alike'), ...every('ascii')].filter((name) => !others.has(name))
-const listed = (names) =>
-  ` ${[...new Set(names.map((name) => name.replace('.UTF-8', '')))].sort().join(' ')} `
+// What every release makes of ASCII, and of what that is mapped to, is what one that is not held
+// is taken to make of it: the newest one's, but for the characters two releases differ in.
+function shared(locale) {
+  const tables = releases.flatMap((release) =>
+    release.tables.filter((table) => table.locales.includes(locale)),
+  )
+  const last = tables.at(-1)
+  const same = (read) => tables.every((table) => read(table) === read(last))
+  const classes = newest.classes.slice()
+  const cases = new Map(newest.cases)
+  let open = ''
+  for (let point = 1; point < 128; point++) {
+    const images = mapped(last, point)
+    if (
+      !same((table) => String(mapped(table, point))) ||
+      !images.every((image) => same((table) => table.classes[image] & alphanumeric))
+    )
+      // A character in another case is one that others are matched by.
+      return ['', '', String.fromCharCode(...Array.from({ length: 127 }, (_, index) => index + 1))]
+    if (!same((table) => table.classes[point])) {
+      open += String.fromCharCode(point)
+      continue
+    }
+    for (const character of [point, ...images]) {
+      classes[character] = last.classes[character]
+      cases.set(character, mapped(last, character))
+    }
+  }
+  return [packClassChanges(classes, newest.classes), packCaseChanges({ cases }, newest), open]
+}
+
+const libraries = [
+  { name: 'glibc', table: newest },
+  ...releases.map(({ name, tables }) => ({ name: `glibc ${name}`, table: tables[0] })),
+].map(({ name, table }) => ({
+  name,
+  classes: place(classTables, packClasses(table.classes)),
+  cases: place(caseTables, packCases(table.cases)),
+}))
+
+// The locales by the differences they have in each library: one more than its place, or 0 where the
+// release has no such locale.
+const names = [
+  ...new Set(releases.flatMap(({ tables }) => tables.flatMap(({ locales }) => locales))),
+].sort()
+const groups = new Map()
+const packed = new Map()
+const changes = (table, base) => {
+  if (!packed.has(table))
+    packed.set(
+      table,
+      difference(packClassChanges(table.classes, base.classes), packCaseChanges(table, base), ''),
+    )
+  return packed.get(table)
+}
+for (const locale of names) {
+  const row = [difference(...shared(locale)) + 1]
+  for (const { tables } of releases) {
+    const table = tables.find(({ locales }) => locales.includes(locale))
+    row.push(table ? changes(table, tables[0]) + 1 : 0)
+  }
+  const key = row.map(number).join('')
+  groups.set(key, [...(groups.get(key) ?? []), locale])
+}
+// The locales whose name stands for UTF-8 without saying so, in every release that has them.
+const unnamed = names.filter((locale) =>
+  releases.every(
+    (release) =>
+      release.unnamed.includes(locale) ||
+      !release.tables.some(({ locales }) => locales.includes(locale)),
+  ),
+)
 
 const constant = (name, type, values) =>
-  `const ${name}: &[${type}] = &[\n${values.map((value) => `    ${JSON.stringify(value)},\n`).join('')}];\n`
-const generated = `// Generated by tools/check-glibc-ctype/generate.mjs.
+  `const ${name}: &[${type}] = &[\n${values.map((value) => `    ${rustText(value)},\n`).join('')}];\n`
+const rustText = (value) =>
+  typeof value === 'number'
+    ? String(value)
+    : `"${value.replace(/["\\\x00-\x1f\x7f]/g, (character) =>
+        character === '"' || character === '\\'
+          ? `\\${character}`
+          : `\\x${character.charCodeAt(0).toString(16).padStart(2, '0')}`,
+      )}"`
+const listed = (values) => ` ${values.join(' ')} `
+const evaluatorTables = `// Generated by tools/check-glibc-ctype/generate.mjs.
 ${constant(
   'CTYPE_LIBRARIES',
   '&str',
   libraries.map((library) => library.name),
-)}${constant(
-  'CTYPE_LIBRARY_LACKS',
-  '&str',
-  libraries.map((library) => listed(locales.filter((name) => !library.alike.includes(name)))),
 )}${constant(
   'CTYPE_LIBRARY_CLASSES',
   'usize',
@@ -170,13 +293,104 @@ ${constant(
   'CTYPE_LIBRARY_CASES',
   'usize',
   libraries.map((library) => library.cases),
-)}${constant('CTYPE_LOCALES', '&str', [listed(locales)])}${constant('CTYPE_CLASS_MASKS', 'usize', masks)}${constant(
+)}${constant('CTYPE_LOCALES', '&str', [...groups.values()].map(listed))}${constant(
+  'CTYPE_LOCALE_TABLES',
+  '&str',
+  [...groups.keys()],
+)}${constant('CTYPE_UNNAMED_LOCALES', '&str', [listed(unnamed)])}${constant(
+  'CTYPE_CHANGED_CLASSES',
+  '&str',
+  differences.map(([classes]) => classes),
+)}${constant(
+  'CTYPE_CHANGED_CASES',
+  '&str',
+  differences.map(([, cases]) => cases),
+)}${constant(
+  'CTYPE_OPEN_CHARACTERS',
+  '&str',
+  differences.map(([, , open]) => open),
+)}${constant('CTYPE_CLASS_MASKS', 'usize', masks)}${constant(
   'CTYPE_CLASS_TABLES',
   '&str',
   classTables,
 )}${constant('CTYPE_CASE_TABLES', '&str', caseTables)}`
 
-if (process.argv.includes('--check')) {
-  if (readFileSync(output, 'utf8') !== generated)
-    throw new Error('The glibc tables are stale; run tools/check-glibc-ctype/generate.mjs')
-} else writeFileSync(output, generated)
+// Characters that tell the common tables from each other by whether they are alphanumeric: few of
+// them, none with a case, and for each release what initcap makes of an x after each of them.
+function telling() {
+  const tables = classTables.map((_, index) => {
+    const at = libraries.findIndex((library) => library.classes === index)
+    return at === 0 ? newest : releases[at - 1].tables[0]
+  })
+  const is = (table, point) => (table.classes[point] & alphanumeric ? 'x' : 'X')
+  const candidates = []
+  const seen = new Set()
+  for (let point = 128; point <= lastPoint; point++) {
+    const row = tables.map((table) => is(table, point)).join('')
+    if (seen.has(row) || !/xX|Xx/.test(row)) continue
+    if (releases.some(({ tables: [table] }) => table.cases.has(point))) continue
+    seen.add(row)
+    candidates.push({ point, row })
+  }
+  const chosen = []
+  const kinds = () => new Set(tables.map((_, at) => chosen.map(({ row }) => row[at]).join(''))).size
+  for (;;) {
+    const before = kinds()
+    let best
+    for (const candidate of candidates) {
+      chosen.push(candidate)
+      const count = kinds()
+      chosen.pop()
+      if (count > (best?.count ?? before)) best = { candidate, count }
+    }
+    if (!best) break
+    chosen.push(best.candidate)
+  }
+  const points = chosen.map(({ point }) => point).sort((a, b) => a - b)
+  const answers = releases.map(({ name, tables: [table] }) => ({
+    name,
+    answer: points.map((point) => is(table, point)).join(''),
+  }))
+  for (const { name, answer } of answers)
+    for (const other of answers)
+      if (other.name !== name && other.answer === answer && version(other.name) === version(name))
+        throw new Error(`No character tells ${name} from ${other.name}`)
+  return { points, answers }
+}
+const { points, answers } = telling()
+const query = new URL('crates/pgsid/src/connection.sql', root)
+const told = (text, tag, value) => {
+  const pattern = new RegExp(`'[^']*'(?= /\\* ${tag} \\*/)`)
+  if (!pattern.test(text)) throw new Error(`connection.sql has no ${tag}`)
+  return text.replace(pattern, `'${value}'`)
+}
+const connectionQuery = told(
+  told(readFileSync(query, 'utf8'), 'characters', points.join(' ')),
+  'releases',
+  answers.map(({ name, answer }) => `${name}=${answer}`).join(' '),
+)
+
+const heading = 'Generated by tools/check-glibc-ctype/generate.mjs. The libraries whose classes and'
+const lines = (indent) => libraries.map(({ name }) => `${indent}"${name}",\n`).join('')
+const outputs = [
+  ['crates/check-evaluator/src/operations/pg_catalog/ctype_tables.generated.rs', evaluatorTables],
+  ['crates/pgsid/src/connection.sql', connectionQuery],
+  [
+    'packages/runtime/src/character-libraries.ts',
+    `// ${heading}\n// mappings the evaluator holds, and one whose version is not known.\nexport const characterLibraries = [\n${lines('  ').replaceAll('"', "'")}] as const\n`,
+  ],
+  [
+    'go/character_libraries.go',
+    `// Code generated by tools/check-glibc-ctype/generate.mjs. DO NOT EDIT.\n\npackage pgsid\n\n// The libraries whose classes and mappings the evaluator holds, and one whose version is not known.\nfunc characterLibraries() []string {\n\treturn []string{\n${lines('\t\t')}\t}\n}\n`,
+  ],
+  [
+    'crates/pgsid/src/character_libraries.rs',
+    `// ${heading}\n// mappings the evaluator holds, and one whose version is not known.\npub(crate) const CHARACTER_LIBRARIES: &[&str] = &[\n${lines('    ')}];\n`,
+  ],
+]
+for (const [path, content] of outputs) {
+  const url = new URL(path, root)
+  if (!process.argv.includes('--check')) writeFileSync(url, content)
+  else if (readFileSync(url, 'utf8') !== content)
+    throw new Error(`${path} is stale; run tools/check-glibc-ctype/generate.mjs`)
+}

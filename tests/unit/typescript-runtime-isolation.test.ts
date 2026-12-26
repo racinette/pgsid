@@ -227,6 +227,7 @@ const groups = ['boolean', 'integers', 'floats', 'text', 'bytes', 'identifiers']
 // it and the collation, whose parts are settings known to be valid, and the error of one that is
 // missing.
 const textOwn = [
+  'character-libraries.js',
   'pg/collation.js',
   'pg/must.js',
   'settings.js',
@@ -313,7 +314,12 @@ describe("a schema's constants of its columns", () => {
 
   it('load the collations and the settings their parts are, and no module of the evaluator', () => {
     const { runtime, other } = loaded(columns())
-    expect(runtime).toEqual(['pg/collation.js', 'pg/must.js', 'settings.js'])
+    expect(runtime).toEqual([
+      'character-libraries.js',
+      'pg/collation.js',
+      'pg/must.js',
+      'settings.js',
+    ])
     expect(other).toEqual([])
   })
 

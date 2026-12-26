@@ -7,6 +7,8 @@ use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 use std::fmt;
 
+use crate::character_libraries::CHARACTER_LIBRARIES;
+
 /// Says that a value is not one a setting can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingError {
@@ -427,12 +429,6 @@ const REGEX_CHARACTER_PROFILE: SettingError = SettingError {
     setting: "RegexCharacterProfile",
     expected: "a library whose profile is held, or class ranges that cover every code point in order and case mappings in order of their characters",
 };
-
-// The libraries whose classes and mappings the evaluator holds, and one whose version is not known.
-const CHARACTER_LIBRARIES: &[&str] = &[
-    "glibc", "glibc 2.26", "glibc 2.28", "glibc 2.32", "glibc 2.33", "glibc 2.34",
-    "glibc 2.35", "glibc 2.36", "glibc 2.37", "glibc 2.38", "glibc 2.39", "glibc 2.40", "glibc 2.41", "glibc 2.42", "glibc 2.43",
-];
 
 /// The text an expression reads a long setting as, written once from the setting's own values: it
 /// adds nothing to what the setting is, so settings compare and hash without it.

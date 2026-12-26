@@ -3,6 +3,8 @@
 include!("values.rs");
 include!("evaluator-values.rs");
 
+mod character_libraries;
+
 /// Settings as the evaluator takes them, for generated code.
 #[doc(hidden)]
 pub mod setting_arguments;

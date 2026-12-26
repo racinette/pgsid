@@ -12,13 +12,13 @@ fn regex_profiled_captures(
     if rule == 1 {
         return captures_all(pattern, subject, from, options);
     };
-    if rule != 3 {
+    if rule < 3 {
         return CaptureListOutcome::Uncertain;
     };
     let compilation = compile_profile(
         pattern,
         options,
-        regex_ctype_profile(profile_ranges, profile_cases),
+        regex_ctype_profile(rule, profile_ranges, profile_cases),
     );
     if let CompileOutcome::InvalidPattern = compilation {
         return CaptureListOutcome::InvalidPattern;
@@ -42,7 +42,7 @@ fn regex_profiled_find(
     if rule == 1 {
         return find(pattern, subject, from, options);
     };
-    if rule != 3 {
+    if rule < 3 {
         return MatchOutcome::Uncertain;
     };
     find_profile(
@@ -50,7 +50,7 @@ fn regex_profiled_find(
         subject,
         from,
         options,
-        regex_ctype_profile(profile_ranges, profile_cases),
+        regex_ctype_profile(rule, profile_ranges, profile_cases),
     )
 }
 
@@ -67,7 +67,7 @@ fn regex_profiled_count(
     if rule == 1 {
         return count(pattern, subject, from, options);
     };
-    if rule != 3 {
+    if rule < 3 {
         return CountOutcome::Uncertain;
     };
     count_profile(
@@ -75,7 +75,7 @@ fn regex_profiled_count(
         subject,
         from,
         options,
-        regex_ctype_profile(profile_ranges, profile_cases),
+        regex_ctype_profile(rule, profile_ranges, profile_cases),
     )
 }
 
@@ -90,10 +90,10 @@ fn regex_profiled_compile(
     if rule == 1 {
         return compile(pattern, options);
     };
-    if rule != 3 {
+    if rule < 3 {
         return CompileOutcome::Uncertain;
     };
-    compile_profile(pattern, options, regex_ctype_profile(profile_ranges, profile_cases))
+    compile_profile(pattern, options, regex_ctype_profile(rule, profile_ranges, profile_cases))
 }
 
 fn regex_substring_profiled(

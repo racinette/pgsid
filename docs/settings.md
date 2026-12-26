@@ -56,27 +56,29 @@ setting names it.
   and regular expressions read it, as they read a column's or a `COLLATE`
   clause's own. `C` decides them all. Any other needs `regexCharacterProfile`,
   without which `C.UTF-8` alone decides a text and a pattern of ASCII, unless
-  the pattern asks for `[[:punct:]]`. Nothing is decided under the locales that
-  map `i` and `I` otherwise, which are those of Turkish, Azerbaijani, Crimean
-  Tatar in Ukraine, Kurdish in Turkey and Tatar in Latin script, nor under a
-  name glibc has no locale of, or one of an encoding other than UTF-8. An ICU or
-  a builtin character type is a gap.
+  the pattern asks for `[[:punct:]]`. Every locale glibc has a UTF-8 form of is
+  decided by its own rules: in Turkish `upper('i')` is `İ`. A regular expression
+  maps an ASCII letter as C does under the database's own locale, and as the
+  locale does under an explicit collation, which is what PostgreSQL does.
+  Nothing is decided under a name glibc has no locale of, or one of an encoding
+  other than UTF-8. An ICU or a builtin character type is a gap.
 - `regexCharacterProfile`: how the server's C library classifies and case-maps
   every code point. `glibc` with its version, such as `glibc 2.41`, gives the
-  tables pgsid has of that version: `2.26`, `2.28` and `2.32` to `2.43`, for
-  nearly every locale, and for `C.UTF-8` from `2.35` on. They are those of the
-  GNU release, so a server whose distribution changed them needs `glibc` alone
-  or a captured profile. No other version stands in for one that is missing:
-  `2.31` has different tables in different distributions. `glibc` alone is one whose version is not known,
-  which decides a text and a pattern of ASCII. Either decides an explicit
-  collation too, also in a database whose character type is `C`, which needs no
-  profile itself. A profile captured from the server gives the classes and the
-  mappings of the database's own locale: `ranges` is a list of integer triples,
-  of first code point, last code point and class mask, covering every code point
-  contiguously, and `cases` is a list of triples of code point, lower case and
-  upper case, in increasing code point order. The server reports `glibc` where
-  it is built for it, with the version where PostgreSQL gives that of a
-  collation; a version pgsid has no tables of is filled in as `glibc`.
+  tables pgsid has of that version, which are those of the GNU release: `2.26`
+  to `2.43`. `2.31-debian` is the `2.31` of Debian, which has other tables.
+  `glibc` alone is one whose version is not known, or whose tables are others. It
+  decides a text and a pattern of ASCII, by what every version pgsid has makes
+  of them in the locale, and so does a version that lacks the locale. Either
+  decides an explicit collation too, also in a database whose character type is
+  `C`, which needs no profile itself. A profile captured from the server gives
+  the classes and the mappings of the database's own locale: `ranges` is a list
+  of integer triples, of first code point, last code point and class mask,
+  covering every code point contiguously, and `cases` is a list of triples of
+  code point, lower case and upper case, in increasing code point order. A
+  server built for glibc reports `glibc`, with the version where PostgreSQL
+  gives that of a collation; a version pgsid has no tables of, or one that
+  classes a few telling characters otherwise than its tables, is filled in as
+  `glibc`.
 - `maxIdentifierBytes`: an integer from `0` to `2147483647`, the server's
   `max_identifier_length`. Truncation of names and of time zone abbreviations
   uses it. Without it, only names every server keeps alike are decided.

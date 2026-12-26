@@ -296,7 +296,7 @@ describe("the settings' types", () => {
     [
       'regexCharacterProfile',
       null,
-      'glibc 2.30',
+      'glibc 2.25',
       'musl',
       {},
       { ranges: [], cases: [] },

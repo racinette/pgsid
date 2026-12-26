@@ -266,7 +266,7 @@ mod tests {
         {
             assert_eq!(answered(server, Some(given)), Ok(Some(given.clone())));
         }
-        for server in ["glibc 2.39", "glibc 2.99"] {
+        for server in ["glibc 2.39", "glibc 2.99", "glibc 2.41 (changed)"] {
             assert_eq!(answered(server, Some(&named)), Err("glibc 2.41".to_owned()));
         }
     }

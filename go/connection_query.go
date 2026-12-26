@@ -21,20 +21,48 @@ SELECT
     WHEN 'b' THEN CASE WHEN d ->> 'locale' = 'C' THEN 'C' ELSE (d ->> 'locale') || ' (builtin)' END
     WHEN 'i' THEN (d ->> 'locale') || ' (icu)'
   END AS "defaultCtype",
-  -- The library gives its own version for each of its locales but C and its like.
+  -- glibc gives its version for each of its locales but C and its like. One version can have other
+  -- tables in another distribution, so what it makes of a few characters is asked as well.
   CASE WHEN pg_catalog.version() LIKE '% on %-linux-gnu%' THEN coalesce(
     CASE WHEN pg_catalog.has_table_privilege('pg_catalog.pg_collation', 'SELECT')
       AND pg_catalog.has_function_privilege(
         pg_catalog.to_regprocedure('pg_catalog.pg_collation_actual_version(oid)'), 'EXECUTE'
       ) THEN (
       SELECT word FROM pg_catalog.ts_stat($$
-        SELECT pg_catalog.array_to_tsvector(ARRAY[
-          'glibc ' || pg_catalog.pg_collation_actual_version(oid)
-        ])
-        FROM pg_catalog.pg_collation
-        WHERE collprovider = 'c' AND collcollate NOT LIKE 'C%'
-          AND pg_catalog.pg_collation_actual_version(oid) IS NOT NULL
-        LIMIT 1
+        SELECT pg_catalog.array_to_tsvector(ARRAY[(
+          SELECT 'glibc ' || coalesce(
+            pg_catalog.min(pg_catalog.split_part(release, '=', 1)) FILTER (
+              WHERE answer IS NULL OR pg_catalog.split_part(release, '=', 2) = answer
+            ),
+            version || CASE WHEN pg_catalog.count(*) > 0 THEN ' (changed)' ELSE '' END
+          )
+          FROM pg_catalog.unnest(pg_catalog.string_to_array('2.26=XXXXXXXX 2.27=XXXXXXXX 2.28=XxXXXXXX 2.29=XxXXXXXX 2.30=XxXXXXxX 2.31=XxXXXXxX 2.31-debian=XxXXxXxX 2.32=XxXXxXxX 2.33=XxXXxXxX 2.34=XxXXxXxX 2.35=XxxXxXxX 2.36=XxxXxXxX 2.37=XxxXxxxX 2.38=XxxXxxxX 2.39=XxxXxxxx 2.40=XxxXxxxx 2.41=xxxXxxxx 2.42=xxxXxxxx 2.43=xxxxxxxx' /* releases */, ' ')) AS release
+          WHERE pg_catalog.split_part(pg_catalog.split_part(release, '=', 1), '-', 1) = version
+        )])
+        FROM (
+          SELECT version, CASE WHEN pg_catalog.getdatabaseencoding() = 'UTF8' THEN (
+            SELECT word FROM pg_catalog.ts_stat(pg_catalog.format($answer$
+              SELECT pg_catalog.array_to_tsvector(ARRAY[pg_catalog.string_agg(
+                pg_catalog.right(pg_catalog.initcap(
+                  (pg_catalog.chr(point::integer) || 'x') COLLATE pg_catalog.%I
+                ), 1), '' ORDER BY point::integer
+              )])
+              FROM pg_catalog.unnest(pg_catalog.string_to_array('867 1376 2160 2191 2238 3076 3718 191472' /* characters */, ' ')) AS point
+            $answer$, collname))
+          ) END AS answer
+          FROM (
+            SELECT collname, pg_catalog.pg_collation_actual_version(oid) AS version
+            FROM pg_catalog.pg_collation
+            WHERE collprovider = 'c' AND collcollate NOT LIKE 'C%'
+              AND collnamespace = 'pg_catalog'::pg_catalog.regnamespace
+              AND (
+                collencoding IN (-1, pg_catalog.pg_char_to_encoding('UTF8'))
+                OR pg_catalog.getdatabaseencoding() <> 'UTF8'
+              )
+              AND pg_catalog.pg_collation_actual_version(oid) IS NOT NULL
+            LIMIT 1
+          ) AS named
+        ) AS library
       $$)
     ) END, 'glibc')
   END AS "regexCharacterProfile",

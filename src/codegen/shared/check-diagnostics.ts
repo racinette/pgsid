@@ -809,7 +809,7 @@ export function checkDatabaseHintParts(expression: EvalBoolExpression): readonly
     )
   if (collationWaits.has('ctype') || collationWaits.has('named'))
     say(
-      'A locale that is not known to treat ASCII as C does, as those of Turkish do not, leaves every character open.',
+      'A locale that the C library has no UTF-8 character type of leaves every character open.',
       collationWaits.has('named') ? null : [notOf('', 'C', 'C.UTF-8')],
     )
   if (collationWaits.has('ordering'))

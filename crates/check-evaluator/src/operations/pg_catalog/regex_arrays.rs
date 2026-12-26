@@ -24,7 +24,7 @@ fn regex_array_matches(
     if rule == 1 {
         return find_all(pattern, subject, 0, options);
     };
-    if rule != 3 {
+    if rule < 3 {
         return MatchListOutcome::Uncertain;
     };
     find_all_profile(
@@ -32,7 +32,7 @@ fn regex_array_matches(
         subject,
         0,
         options,
-        regex_ctype_profile(profile_ranges, profile_cases),
+        regex_ctype_profile(rule, profile_ranges, profile_cases),
     )
 }
 
@@ -48,7 +48,7 @@ fn regex_array_captures(
     if rule == 1 {
         return captures(pattern, subject, 0, options);
     };
-    if rule != 3 {
+    if rule < 3 {
         return CaptureOutcome::Uncertain;
     };
     captures_profile(
@@ -56,7 +56,7 @@ fn regex_array_captures(
         subject,
         0,
         options,
-        regex_ctype_profile(profile_ranges, profile_cases),
+        regex_ctype_profile(rule, profile_ranges, profile_cases),
     )
 }
 

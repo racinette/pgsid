@@ -95,9 +95,25 @@ fn text_case_value(input: TextValue, mode: i32) -> TextValue {
     text_unresolved(unresolved_flavor)
 }
 
-// Whether a text's case is mapped by the C rules under a character type known this far.
-fn text_case_plain(text: &str, ctype: i32) -> bool {
-    ctype == 1 || (ctype > 1 && ctype != 4 && ctype_ascii(text))
+// How a text's case is mapped under a character type known this far: 1 by the C rules, 2 by its
+// tables, and 0 where it is not known.
+fn text_case_rule(text: &str, ctype: i32) -> i32 {
+    if ctype < 2 {
+        return ctype;
+    };
+    if ctype == 3 || ctype == 4 {
+        return 2;
+    };
+    if ctype >= 8 && ctype_covers(text, ctype) == false {
+        return 0;
+    };
+    if ctype_ascii(text) && (ctype < 8 || ctype_ascii_cased(ctype) == false) {
+        return 1;
+    };
+    if ctype == 2 || ctype == 5 {
+        return 0;
+    };
+    2
 }
 
 // The text in lower or upper case.
@@ -105,21 +121,22 @@ fn text_case_mapped(
     input: TextValue,
     upper: bool,
     ctype: i32,
-    profile_ranges: &str,
+    _profile_ranges: &str,
     profile_cases: &str,
 ) -> TextValue {
     if let TextValue::Value(value) = input {
-        if text_case_plain(value.as_str(), ctype) {
+        let rule = text_case_rule(value.as_str(), ctype);
+        if rule == 1 {
             let mut mode: i32 = 0;
             if upper {
                 mode = 1;
             };
             return text_case_value(TextValue::Value(value), mode);
         };
-        if ctype != 3 && ctype != 4 {
+        if rule == 0 {
             return TextValue::Unknown;
         };
-        let cases = TextCaseFacts { facts: ctype_cases(profile_ranges, profile_cases) };
+        let cases = TextCaseFacts { facts: ctype_cases(ctype, profile_cases) };
         let characters: Vec<char> = value.chars().collect();
         let mut output = String::new();
         let mut index: usize = 0;
@@ -141,14 +158,15 @@ fn text_title_mapped(
     profile_cases: &str,
 ) -> TextValue {
     if let TextValue::Value(value) = input {
-        if text_case_plain(value.as_str(), ctype) {
+        let rule = text_case_rule(value.as_str(), ctype);
+        if rule == 1 {
             return text_case_value(TextValue::Value(value), 2);
         };
-        if ctype != 3 && ctype != 4 {
+        if rule == 0 {
             return TextValue::Unknown;
         };
-        let ranges = TextCaseFacts { facts: ctype_ranges(profile_ranges) };
-        let cases = TextCaseFacts { facts: ctype_cases(profile_ranges, profile_cases) };
+        let ranges = TextCaseFacts { facts: ctype_classes(ctype, profile_ranges) };
+        let cases = TextCaseFacts { facts: ctype_cases(ctype, profile_cases) };
         let characters: Vec<char> = value.chars().collect();
         let mut output = String::new();
         let mut alphanumeric = false;

@@ -42,7 +42,25 @@ describe('the settings query', () => {
       'version',
     ])
     expect(guarded.map(called)).toEqual([
-      ['array_to_tsvector', 'pg_collation', 'pg_collation_actual_version'],
+      [
+        'array_to_tsvector',
+        'chr',
+        'count',
+        'format',
+        'getdatabaseencoding',
+        'initcap',
+        'min',
+        'pg_char_to_encoding',
+        'pg_collation',
+        'pg_collation_actual_version',
+        'regnamespace',
+        'right',
+        'split_part',
+        'string_agg',
+        'string_to_array',
+        'ts_stat',
+        'unnest',
+      ],
       ['array_to_tsvector', 'pg_input_is_valid'],
       [
         'array_to_tsvector',
@@ -112,7 +130,7 @@ describe("the settings query's row", () => {
       [null, captured],
     ] as const)
       expect(answered(server, { regexCharacterProfile: profile })).toBe(profile)
-    for (const server of ['glibc 2.39', 'glibc 2.99'])
+    for (const server of ['glibc 2.39', 'glibc 2.99', 'glibc 2.41 (changed)'])
       expect(answered(server, { regexCharacterProfile: named })).toEqual([['glibc 2.41', server]])
   })
 

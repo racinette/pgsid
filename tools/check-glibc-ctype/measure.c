@@ -1,7 +1,7 @@
-// measure <source> <locale>...: the character classes and case mappings that PostgreSQL asks a glibc
-// for in the first locale, in runs, and which of the locales have the same ones.
+// measure <locale>...: the character classes and case mappings that PostgreSQL asks a glibc for, as
+// the table most of the locales share, and then each other table as its differences from that one,
+// with the locales that have it.
 #define _GNU_SOURCE
-#include <gnu/libc-version.h>
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,37 +34,45 @@ static void read_locale(Table *table, const char *name) {
   freelocale(held);
 }
 
-static int alike(const Table *a, const Table *b, unsigned from, unsigned to) {
-  for (unsigned c = from; c < to; c++)
-    if (a->classes[c] != b->classes[c] || a->lower[c] != b->lower[c] || a->upper[c] != b->upper[c])
-      return 0;
-  return 1;
+// The runs of characters in the same classes and the characters with another case; of a table with a
+// base, only where it differs from that.
+static void print_table(const Table *table, const Table *base) {
+  printf("classes\n");
+  for (unsigned c = 0, start = 0; c < POINTS; c++) {
+    int differs = !base || table->classes[c] != base->classes[c];
+    int ends = c + 1 == POINTS || table->classes[c + 1] != table->classes[c] ||
+               (base && (table->classes[c + 1] != base->classes[c + 1]) != differs);
+    if (!ends) continue;
+    if (differs) printf("%x %x %x\n", start, c, table->classes[c]);
+    start = c + 1;
+  }
+  printf("cases\n");
+  for (unsigned c = 1; c < POINTS; c++)
+    if (base ? table->lower[c] != base->lower[c] || table->upper[c] != base->upper[c]
+             : table->lower[c] != c || table->upper[c] != c)
+      printf("%x %x %x\n", c, table->lower[c], table->upper[c]);
 }
 
 int main(int argc, char **argv) {
-  static Table first, other;
-  static const char *const kinds[] = {"alike", "ascii", "other"};
-  char *found = calloc(argc, 1);
-  read_locale(&first, argv[2]);
-  for (int a = 2; a < argc; a++) {
-    read_locale(&other, argv[a]);
-    found[a] = !alike(&first, &other, 0, 128) ? 2 : !alike(&first, &other, 128, POINTS);
-  }
-  printf("library %s\nsource %s\n", gnu_get_libc_version(), argv[1]);
-  for (int kind = 0; kind < 3; kind++) {
-    printf("%s", kinds[kind]);
-    for (int a = 2; a < argc; a++)
-      if (found[a] == kind) printf(" %s", argv[a]);
-    printf("\n");
-  }
-  printf("classes\n");
-  for (unsigned c = 0, start = 0; c < POINTS; c++)
-    if (c + 1 == POINTS || first.classes[c + 1] != first.classes[c]) {
-      printf("%x %x %x\n", start, c, first.classes[c]);
-      start = c + 1;
+  Table **tables = calloc(argc, sizeof *tables), *next = malloc(sizeof *next);
+  int *of = calloc(argc, sizeof *of), *shared = calloc(argc, sizeof *shared), count = 0, common = 0;
+  for (int a = 1; a < argc; a++) {
+    read_locale(next, argv[a]);
+    int t = 0;
+    while (t < count && memcmp(tables[t], next, sizeof *next)) t++;
+    if (t == count) {
+      tables[count++] = next;
+      next = malloc(sizeof *next);
     }
-  printf("cases\n");
-  for (unsigned c = 1; c < POINTS; c++)
-    if (first.lower[c] != c || first.upper[c] != c)
-      printf("%x %x %x\n", c, first.lower[c], first.upper[c]);
+    of[a] = t;
+    if (++shared[t] > shared[common]) common = t;
+  }
+  for (int turn = 0; turn < count; turn++) {
+    int t = turn == 0 ? common : turn <= common ? turn - 1 : turn;
+    printf("locales");
+    for (int a = 1; a < argc; a++)
+      if (of[a] == t) printf(" %s", argv[a]);
+    printf("\n");
+    print_table(tables[t], turn == 0 ? 0 : tables[common]);
+  }
 }

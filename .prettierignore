@@ -18,6 +18,7 @@ crates/regex-engine/conformance/postgres-fixtures.json
 tests/fixtures/check-native-hash.json
 tests/fixtures/check-scalar-hash.json
 tests/fixtures/check-array-hash.json
+tests/fixtures/locale-ctype/
 src/codegen/go/assets/typescript-runtime-helpers.json
 
 # Espalier owns the byte-for-byte form of its generated guidance.

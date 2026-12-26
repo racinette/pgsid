@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -18,6 +18,9 @@ import { declaredSettings, goSettingValue, rustSettingValue } from '../support/s
 
 const run = promisify(execFile)
 const serverUrl = process.env['PGSID_TEST_SERVER_URL']
+// A server with the locales the captured answers are under: given one, they are captured again.
+const localeServerUrl = process.env['PGSID_TEST_LOCALE_SERVER_URL']
+const answersPath = join(import.meta.dirname, '../fixtures/locale-ctype/domains.json')
 const database = `pgsid_enc_probe_locale_domains_${process.pid}`
 const schema = `CREATE DOMAIN email AS text CHECK (VALUE ~* '^[a-z]+@');
 CREATE DOMAIN shouted AS text CHECK (upper(VALUE) = VALUE);
@@ -26,7 +29,20 @@ CREATE DOMAIN clause AS text CHECK (VALUE COLLATE "en_US" ILIKE 'é%');
 CREATE DOMAIN sorted AS text CHECK (VALUE < 'b');
 `
 const domains = ['email', 'shouted', 'named', 'clause', 'sorted'] as const
-const values = ['me@example.com', 'ME@x', 'mé@x', 'ME', 'ÉTÉ', 'été', 'a1', '\u212a@x', 'İ', '😀@']
+const values = [
+  'me@example.com',
+  'ME@x',
+  'mé@x',
+  'ME',
+  'ÉTÉ',
+  'été',
+  'a1',
+  '\u212a@x',
+  'İ',
+  '😀@',
+  'I',
+  'i',
+]
 
 const contexts = {
   versioned: {
@@ -47,7 +63,15 @@ const contexts = {
     clientEncoding: 'UTF8',
     serverEncoding: 'UTF8',
   },
+  ethiopian: {
+    defaultCtype: 'am_ET.UTF-8',
+    regexCharacterProfile: 'glibc 2.41',
+    clientEncoding: 'UTF8',
+    serverEncoding: 'UTF8',
+  },
 } as const satisfies Record<string, CheckExecutionContext>
+// The locale of the database whose answers a context's are, where the ordinary server has none.
+const elsewhere: { [context: string]: string } = { turkish: 'tr_TR', ethiopian: 'am_ET' }
 type Said = 'accepted' | 'refused' | 'undecided'
 type Report = Record<string, Record<string, Said[]>>
 
@@ -57,15 +81,14 @@ const decides = (context: string, domain: string, value: string): boolean => {
   // An explicit collation needs the library alone, and its pattern here is beyond ASCII.
   if (domain === 'clause') return context !== 'unversioned'
   // The others read the database's character type, as a VALUE does under a domain's own collation too.
-  if (context === 'turkish') return false
-  return context === 'versioned' || /^[\x00-\x7f]*$/u.test(value)
+  return context !== 'unversioned' || /^[\x00-\x7f]*$/u.test(value)
 }
 
 describe.skipIf(serverUrl === undefined)("domains under a server's locale", () => {
   let root: string
   let expected: Report
-  const url = (name: string): string => {
-    const parsed = new URL(serverUrl!)
+  const url = (server: string, name: string): string => {
+    const parsed = new URL(server)
     parsed.pathname = `/${name}`
     return parsed.href
   }
@@ -103,49 +126,69 @@ sql:
 `,
     )
     expect((await buildProject({ baseDirectory: root })).state.diagnostics).toEqual([])
-    await over(serverUrl!, (client) =>
-      client.query(
-        `CREATE DATABASE ${database} ENCODING 'UTF8' LOCALE 'en_US.utf8' TEMPLATE template0`,
-      ),
-    )
-    expected = await over(url(database), async (client) => {
-      await client.query(schema)
-      const answers = new Map<string, Said>()
-      for (const domain of domains)
-        for (const value of values)
-          answers.set(
-            `${domain} ${value}`,
-            await client.query(`SELECT $1::${domain}`, [value]).then(
-              () => 'accepted' as const,
-              (cause: { code?: string }) => {
-                if (cause.code !== '23514') throw cause
-                return 'refused' as const
-              },
-            ),
-          )
-      return Object.fromEntries(
-        Object.keys(contexts).map((context) => [
-          context,
-          Object.fromEntries(
-            domains.map((domain) => [
-              domain,
-              values.map((value) =>
-                decides(context, domain, value) ? answers.get(`${domain} ${value}`)! : 'undecided',
-              ),
-            ]),
-          ),
-        ]),
+    // What a database of the locale says of each value of each domain.
+    const answered = async (server: string, locale: string): Promise<Report[string]> => {
+      await over(server, (client) =>
+        client.query(
+          `CREATE DATABASE ${database} ENCODING 'UTF8' LOCALE '${locale}.utf8' TEMPLATE template0`,
+        ),
       )
-    })
+      try {
+        return await over(url(server, database), async (client) => {
+          await client.query(schema)
+          const said: Report[string] = {}
+          for (const domain of domains) {
+            said[domain] = []
+            for (const value of values)
+              said[domain].push(
+                await client.query(`SELECT $1::${domain}`, [value]).then(
+                  () => 'accepted' as const,
+                  (cause: { code?: string }) => {
+                    if (cause.code !== '23514') throw cause
+                    return 'refused' as const
+                  },
+                ),
+              )
+          }
+          return said
+        })
+      } finally {
+        await over(server, (client) =>
+          client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`),
+        )
+      }
+    }
+    if (localeServerUrl !== undefined) {
+      const read: { [locale: string]: Report[string] } = {}
+      for (const locale of Object.values(elsewhere))
+        read[locale] = await answered(localeServerUrl, locale)
+      await writeFile(answersPath, `${JSON.stringify(read, undefined, 1)}\n`)
+    }
+    const captured = JSON.parse(await readFile(answersPath, 'utf8')) as Report
+    const ordinary = await answered(serverUrl!, 'en_US')
+    expected = Object.fromEntries(
+      Object.keys(contexts).map((context) => [
+        context,
+        Object.fromEntries(
+          domains.map((domain) => [
+            domain,
+            values.map((value, index) =>
+              decides(context, domain, value)
+                ? (context in elsewhere ? captured[elsewhere[context]!]! : ordinary)[domain]![
+                    index
+                  ]!
+                : 'undecided',
+            ),
+          ]),
+        ),
+      ]),
+    )
     // Each outcome is seen, so that the server's own locale decides what the tables must.
     expect(new Set(Object.values(expected['versioned']!).flat())).toEqual(
       new Set(['accepted', 'refused', 'undecided']),
     )
   }, 300_000)
   afterAll(async () => {
-    await over(serverUrl!, (client) =>
-      client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`),
-    )
     if (root) await rm(root, { recursive: true, force: true })
   })
 

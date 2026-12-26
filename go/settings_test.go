@@ -247,6 +247,7 @@ func TestCharacterProfileGivenIsComparedWithTheAnswer(t *testing.T) {
 	}{
 		{"glibc 2.41", nil, &named, ""},
 		{"glibc 2.99", nil, &unversioned, ""},
+		{"glibc 2.41 (changed)", nil, &unversioned, ""},
 		{"glibc", nil, &unversioned, ""},
 		{"musl", nil, nil, ""},
 		{"glibc 2.41", []RegexCharacterProfile{named}, &named, ""},
@@ -255,6 +256,7 @@ func TestCharacterProfileGivenIsComparedWithTheAnswer(t *testing.T) {
 		{"glibc 2.41", []RegexCharacterProfile{captured}, &captured, ""},
 		{"glibc 2.39", []RegexCharacterProfile{named}, nil, "glibc 2.41"},
 		{"glibc 2.99", []RegexCharacterProfile{named}, nil, "glibc 2.41"},
+		{"glibc 2.41 (changed)", []RegexCharacterProfile{named}, nil, "glibc 2.41"},
 	} {
 		known, refused := answered(item.server, item.given...)
 		if refused != item.refused || known.Valid != (item.known != nil) || known.Valid && !reflect.DeepEqual(known.V, *item.known) {

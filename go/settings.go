@@ -691,14 +691,6 @@ type RegexCharacterProfile struct {
 	rangesText, casesText string
 }
 
-// The libraries whose classes and mappings the evaluator holds, and one whose version is not known.
-func characterLibraries() []string {
-	return []string{
-		"glibc", "glibc 2.26", "glibc 2.28", "glibc 2.32", "glibc 2.33", "glibc 2.34",
-		"glibc 2.35", "glibc 2.36", "glibc 2.37", "glibc 2.38", "glibc 2.39", "glibc 2.40", "glibc 2.41", "glibc 2.42", "glibc 2.43",
-	}
-}
-
 // ParseRegexCharacterProfile is the profile of a C library, by the library's name and version.
 func ParseRegexCharacterProfile(library string) (RegexCharacterProfile, error) {
 	if _, err := settingIndex("RegexCharacterProfile", library, characterLibraries()); err != nil {

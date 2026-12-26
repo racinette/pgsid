@@ -6,11 +6,6 @@ pub fn setting_ctype_c(ctype: i32) -> bool {
     ctype == 1
 }
 
-// Whether the character type changes the case of ASCII letters alone among ASCII text.
-pub fn setting_ctype_ascii(ctype: i32) -> bool {
-    ctype > 0
-}
-
 pub fn setting_both(first: bool, second: bool) -> bool {
     first && second
 }

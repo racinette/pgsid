@@ -860,7 +860,7 @@ process.exit()`,
     ],
     { cwd: consumer },
   )
-  expect(loaded.trim().split('\n')).toEqual(['settings.js'])
+  expect(loaded.trim().split('\n')).toEqual(['settings.js', 'character-libraries.js'])
 }, 300_000)
 
 // The characters of each class under C, as PostgreSQL's regular expressions tell them, and their

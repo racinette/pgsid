@@ -3,6 +3,8 @@
 // that reads any takes `Settings`, which holds those that are known. A connection keeps
 // those its server reported and the application gave.
 
+import { characterLibraries } from './character-libraries.js'
+
 const made = /* @__PURE__ */ Symbol('pgsid.setting')
 
 /** One setting's value. A setting's type differs from every other's by the setting's name. */
@@ -112,24 +114,6 @@ export const defaultCtype = /* @__PURE__ */ constructor(
       : undefined,
 )
 
-// The libraries whose classes and mappings the evaluator holds, and one whose version is not known.
-const characterLibraries = [
-  'glibc',
-  'glibc 2.26',
-  'glibc 2.28',
-  'glibc 2.32',
-  'glibc 2.33',
-  'glibc 2.34',
-  'glibc 2.35',
-  'glibc 2.36',
-  'glibc 2.37',
-  'glibc 2.38',
-  'glibc 2.39',
-  'glibc 2.40',
-  'glibc 2.41',
-  'glibc 2.42',
-  'glibc 2.43',
-] as const
 /** glibc, by its version where pgsid holds the character classes and case mappings of that. */
 export type CharacterLibrary = (typeof characterLibraries)[number]
 interface CharacterFacts {
