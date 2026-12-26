@@ -75,7 +75,7 @@ import {
   canRelabelAnonymousRecords,
   type AnonymousRecordField,
 } from './anonymous-records.js'
-import type { CollationName, CompositeTypeGraph } from '../catalog/types.js'
+import type { CollationName, CompositeTypeGraph, LocaleCollation } from '../catalog/types.js'
 import { alignStoredXmlConstants, restoreStoredXmlNames } from './xml-constant-sites.js'
 import { alignStoredDomainCoercions } from './stored-coercions.js'
 import {
@@ -335,7 +335,11 @@ function storedCollation(value: unknown): BoundCollation | null | undefined {
     typeof identity['deterministic'] !== 'boolean'
   )
     return undefined
-  const collation = { schema: identity['schema'], name: identity['name'] }
+  const collation = {
+    schema: identity['schema'],
+    name: identity['name'],
+    ...(typeof identity['ctype'] === 'string' ? { ctype: identity['ctype'] } : {}),
+  }
   return catalogCollation({
     collation,
     collationIsC: isCCollation(collation),
@@ -425,6 +429,8 @@ type BindingRun = {
   parseFacts: boolean
   // The deployment's routines a call may name, while parse facts are asked for.
   parseRoutines: RoutineResolver | undefined
+  // The libc collations a COLLATE clause may name.
+  localeCollations: readonly LocaleCollation[]
   // The role a SQL function body runs as where the catalog names it, as fmgr_security_definer runs
   // a SECURITY DEFINER function as its owner; null for the session's current user.
   runningUser: string | null
@@ -441,6 +447,7 @@ const bindingRun = (): BindingRun => ({
   collationAssumedBeyondStrictCalls: false,
   parseFacts: false,
   parseRoutines: undefined,
+  localeCollations: [],
   runningUser: null,
   runningSchema: null,
 })
@@ -2625,6 +2632,14 @@ const comparisonCandidate = (
     : null
 }
 
+// The character type a call asks of a collation it is under other than the database's default.
+const namedCtype = (signature: string, collation?: BoundCollation | null): { ctype?: string } =>
+  collation?.ctype !== undefined &&
+  !collation.default &&
+  (isCtypeCallable(signature) || isRegexArrayCallable(signature))
+    ? { ctype: collation.ctype }
+    : {}
+
 const callDefaultCollation = (
   signature: string,
   collation?: BoundCollation,
@@ -2634,6 +2649,7 @@ const callDefaultCollation = (
   collationAbsent?: true
   collationConflict?: true
   collationNondeterministic?: true
+  ctype?: string
 } => {
   const metadata = builtinMetadata(signature)
   // Implicit collations that disagree leave the call without one, which the server reports only
@@ -2664,7 +2680,7 @@ const callDefaultCollation = (
       isTemporalTimestampFormatting(metadata) ||
       isTemporalTemplateParsing(metadata))
     ? { collationDefault: true, ...conflict }
-    : conflict
+    : { ...conflict, ...namedCtype(signature, collation) }
 }
 
 const arrayCollations = (
@@ -2733,6 +2749,7 @@ export function bindCatalogValue(
     domains?: readonly DomainInfo[]
     rangeTypes?: readonly RangeTypeInfo[]
     compositeGraph?: CompositeTypeGraph
+    localeCollations?: readonly LocaleCollation[]
   } = {},
   // `routines` names the deployment's routines a call may resolve to, read only with parse facts;
   // `user` the role the value is computed as, where the catalog names it; `schema` what
@@ -2750,6 +2767,7 @@ export function bindCatalogValue(
       ...bindingRun(),
       parseFacts,
       parseRoutines: parseFacts ? options.routines : undefined,
+      localeCollations: catalog.localeCollations ?? [],
       runningUser: options.user ?? null,
       runningSchema: options.schema ?? null,
     },
@@ -4290,7 +4308,12 @@ function bindCatalogCheckIn(
   // three-valued logic covers forms a scalar binding does not.
   result: 'check' | 'value' = 'check',
   // `routines` names the deployment's routines a call may resolve to, read only with parse facts.
-  options: { parseFacts?: boolean; routines?: RoutineResolver } = {},
+  options: {
+    parseFacts?: boolean
+    routines?: RoutineResolver
+    // Without the option, a nested binding keeps the other's here too.
+    localeCollations?: readonly LocaleCollation[] | undefined
+  } = {},
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type?: ScalarType | null } {
   const bindTree = (
     tree: unknown = root,
@@ -4380,10 +4403,9 @@ function bindCatalogCheckIn(
       run.literalsOrdered = outerOrdering
     }
   }
-  if (options.parseFacts === undefined) return bind()
-  const outer = run.parseFacts
-  const outerRoutines = run.parseRoutines
-  run.parseFacts = options.parseFacts
+  const { parseFacts: outer, parseRoutines: outerRoutines, localeCollations } = run
+  if ('localeCollations' in options) run.localeCollations = options.localeCollations ?? []
+  if (options.parseFacts !== undefined) run.parseFacts = options.parseFacts
   if (options.routines !== undefined)
     run.parseRoutines = run.parseFacts ? options.routines : undefined
   try {
@@ -4391,6 +4413,7 @@ function bindCatalogCheckIn(
   } finally {
     run.parseFacts = outer
     run.parseRoutines = outerRoutines
+    run.localeCollations = localeCollations
   }
 }
 
@@ -7957,6 +7980,7 @@ function bindCatalogCheckTree(
             type: 'pg_catalog.bool',
             collation: collation?.kind,
             ...(collation?.default ? { collationDefault: true as const } : {}),
+            ...namedCtype(selected.signature, collation),
             ...(resolved.enum ? { enum: resolved.enum } : {}),
           },
           any: storedScalarArray['any'],
@@ -9845,6 +9869,10 @@ function bindCatalogCheckTree(
                     check.definition,
                     check.xmlConstants,
                   ),
+                  undefined,
+                  undefined,
+                  undefined,
+                  { localeCollations: check.localeCollations },
                 ).expression
               }
               checks.push({ name: check.name, expression })
@@ -11890,10 +11918,22 @@ function bindCatalogCheckTree(
             ? own
             : null
       const identity = name ? collationIdentity(name) : `explicit:${JSON.stringify(names)}`
+      const ctype = run.localeCollations.find((item) =>
+        name
+          ? item.schema === name.schema && item.name === name.name
+          : names?.length === 1 && item.sole && item.name === names[0],
+      )?.ctype
       const collation: BoundCollation =
         identity === 'default'
           ? { ...defaultCollation, explicit: true }
-          : { kind: name && isCCollation(name) ? 'C' : 'other', identity, explicit: true }
+          : {
+              // Every libc collation is deterministic.
+              kind:
+                name && isCCollation(name) ? 'C' : ctype === undefined ? 'other' : 'deterministic',
+              identity,
+              explicit: true,
+              ...(ctype === undefined ? {} : { ctype }),
+            }
       return underCollate(run, bind(collate['arg']), collation)
     }
     const operator = fields(wrapper['A_Expr'])
@@ -12150,6 +12190,7 @@ function bindCatalogCheckTree(
             type: 'pg_catalog.bool',
             collation: collation?.kind,
             ...(collation?.default ? { collationDefault: true as const } : {}),
+            ...namedCtype(resolved.signature, collation),
           },
           any: operator['kind'] === 'AEXPR_OP_ANY',
         },

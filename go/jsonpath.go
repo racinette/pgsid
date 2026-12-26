@@ -38,20 +38,16 @@ func (v JSONPath) held() *jsonpathState {
 // ParseJSONPath is the path of a text, read as jsonpath input reads it. The server keeps a normal form,
 // which String writes. What it refuses is refused with its error, a *SQLError.
 //
-// The settings' ServerEncoding must be known. A like_regex without the flag q is compiled under the
-// database's default collation, so the settings' DefaultCollation must be C for one. It panics with an
-// UnansweredError otherwise, and where another encoding than UTF8 decides a path beyond ASCII: one with a
-// backslash, and under SQL_ASCII one with such a like_regex too.
+// The settings' ServerEncoding must be known. It panics with an UnansweredError otherwise; where another
+// encoding than UTF8 decides a path beyond ASCII: one with a backslash, and under SQL_ASCII one with a
+// like_regex without the flag q; and where the database's locale decides whether a like_regex is valid: one
+// of a character beyond ASCII that may be white space in expanded syntax, or a digit after an opening brace.
 func ParseJSONPath(settings Settings, text string) (JSONPath, error) {
 	encoding, err := settledEncoding("jsonpath", settings, text)
 	if err != nil {
 		return JSONPath{}, err
 	}
-	read := func(collationC bool) checkruntime.JsonpathValue {
-		return pg_catalog.JsonpathFromEncodedText(checkruntime.MakeTextValue(text), collationC, encodingArgument(encoding))
-	}
-	known := DefaultCollationCArgument(settings)
-	switch value := read(known); value.Kind {
+	switch value := pg_catalog.JsonpathFromEncodedText(checkruntime.MakeTextValue(text), encodingArgument(encoding)); value.Kind {
 	case checkruntime.JsonpathValueValue:
 		return JSONPath{state: &jsonpathState{encoding: encoding, path: &value.Value}}, nil
 	case checkruntime.JsonpathValueError:
@@ -59,8 +55,8 @@ func ParseJSONPath(settings Settings, text string) (JSONPath, error) {
 	case checkruntime.JsonpathValueUnimplemented:
 		panic(UnansweredError{Function: "jsonpath", Reason: "The evaluator does not compile its regular expression."})
 	}
-	if !known && read(true).Kind != checkruntime.JsonpathValueUnknown {
-		panic(UnansweredError{Function: "jsonpath", Reason: "The database's default collation, which its like_regex is compiled under, is not known to be C.", Settings: []string{"defaultCollation"}})
+	if encoding == ServerEncodingUTF8 {
+		panic(UnansweredError{Function: "jsonpath", Reason: "The database's locale decides whether its like_regex is valid."})
 	}
 	panic(undecidedEncoding("jsonpath", encoding))
 }
@@ -151,7 +147,7 @@ func UnwrapJSONPath(payload checkruntime.JsonpathPayload) JSONPath {
 // that text as it converts it. The path is not read again. It is for generated code.
 func InputJSONPath(converted checkruntime.TextValue, value JSONPath) checkruntime.JsonpathValue {
 	if converted.Kind != checkruntime.TextValueValue {
-		return pg_catalog.JsonpathFromTextUtf8(converted, false)
+		return pg_catalog.JsonpathFromTextUtf8(converted)
 	}
 	return checkruntime.JsonpathValue{Kind: checkruntime.JsonpathValueValue, Value: value.parsed()}
 }

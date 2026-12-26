@@ -193,7 +193,8 @@ export function supportsBoundTextCallableCollation(
   return (
     supportsTextCallableCollation(signature, collation?.kind) ||
     (collation?.default === true &&
-      (isTextOrderingCallable(signature) || isCtypeCallable(signature)))
+      (isTextOrderingCallable(signature) || isCtypeCallable(signature))) ||
+    (collation?.ctype !== undefined && isCtypeCallable(signature))
   )
 }
 
@@ -850,6 +851,8 @@ export type BoundCollation = {
   default?: true
   explicit?: true
   nondeterministic?: true
+  // The locale of a libc collation's character type.
+  ctype?: string
 }
 
 export const defaultCollation: BoundCollation = {
@@ -904,6 +907,9 @@ export function catalogCollation(
       ? { nondeterministic: true as const }
       : {}),
     ...(of.collationIsDefault ? { default: true as const } : {}),
+    ...(typeof of.collation === 'object' && of.collation?.ctype !== undefined
+      ? { ctype: of.collation.ctype }
+      : {}),
   }
 }
 

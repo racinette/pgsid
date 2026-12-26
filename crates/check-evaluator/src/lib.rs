@@ -159,6 +159,8 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/array_sort.rs");
     include!("operations/pg_catalog/array_binary_io.rs");
     include!("operations/pg_catalog/json_core.rs");
+    include!("operations/pg_catalog/ctype_tables.generated.rs");
+    include!("operations/pg_catalog/ctype.rs");
     include!("operations/pg_catalog/jsonpath_scan.rs");
     include!("operations/pg_catalog/jsonpath_tables.generated.rs");
     include!("operations/pg_catalog/jsonpath_parse.rs");
@@ -527,6 +529,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/character_text.rs");
     include!("operations/pg_catalog/regex.rs");
     include!("operations/pg_catalog/regex_flags.rs");
+    include!("operations/pg_catalog/regex_ctype.rs");
     include!("operations/pg_catalog/regex_boolean.rs");
     include!("operations/pg_catalog/regex_count.rs");
     include!("operations/pg_catalog/regex_instr.rs");

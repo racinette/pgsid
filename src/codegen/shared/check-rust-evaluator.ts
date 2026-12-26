@@ -840,8 +840,9 @@ export const isArrayTransform = (item: ReturnType<typeof builtinMetadata>): bool
 
 export type CheckExecutionContext = {
   defaultCollation?: 'C'
-  defaultCtype?: 'C' | 'C.UTF-8'
-  regexCharacterProfile?: RegexCharacterProfileFacts
+  defaultCtype?: string
+  // The library whose character classes and case mappings the server has, or what they are.
+  regexCharacterProfile?: RegexCharacterProfileFacts | string
   serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1'
   nativeByteOrder?: 'little' | 'big'
   maxIdentifierBytes?: number
@@ -1183,9 +1184,6 @@ export function emitCheckRustEvaluator(
   }
   const settingConditions: Record<keyof KnownSettings, () => OperandLike> = {
     collationC: () => setting('default_collation_c'),
-    ctypeC: () => derived('setting_ctype_c', setting('default_ctype')),
-    regexCtype: () =>
-      derived('setting_regex_known', setting('default_ctype'), setting('regex_ranges')),
     jsonbOrder: () =>
       derived('setting_both', setting('default_collation_c'), setting('server_utf8')),
   }
@@ -1203,18 +1201,29 @@ export function emitCheckRustEvaluator(
       (fails) => knowing({ [fact]: false }, () => emit(fails)),
     )
   }
-  // Whether the ctype of the collation a call is under is one the helper accepts.
-  const ctypeOf = (
-    call: Extract<EvalExpression, { kind: 'call' }>['call'],
-    helper: 'setting_ctype_c' | 'setting_ctype_ascii',
-  ): OperandLike =>
+  // How far the character type of the collation a call is under is known.
+  const defaultCtype = (): OperandLike =>
+    derived(
+      'setting_ctype',
+      setting('default_ctype'),
+      setting('server_utf8'),
+      setting('regex_ranges'),
+    )
+  const ctypeOf = (call: SqlCall): OperandLike =>
     call.kind === 'cast'
-      ? bool(false)
+      ? int(0)
       : call.collation === 'C'
-        ? bool(true)
+        ? int(1)
         : call.collationDefault === true
-          ? derived(helper, setting('default_ctype'))
-          : bool(false)
+          ? defaultCtype()
+          : call.ctype === undefined
+            ? int(0)
+            : derived(
+                'setting_collation_ctype',
+                str(call.ctype),
+                setting('server_utf8'),
+                setting('regex_ranges'),
+              )
   // Whether what is computed cannot fail, which may turn on the settings: under some alone the
   // failures a value may have are ruled out.
   const cannotFail = (canFail: (context: ValidityContext) => boolean): OperandLike => {
@@ -1237,12 +1246,6 @@ export function emitCheckRustEvaluator(
         : []),
     ]
     return conditions.reduce((held, condition) => derived('setting_both', held, condition))
-  }
-  // A character profile's table, read where the call that takes it is reached.
-  const profileFacts = (name: 'regex_ranges' | 'regex_cases', destination: Block): string => {
-    const facts = fresh('regex_profile')
-    destination.let(facts, invoke('setting_profile_facts', setting(name)))
-    return facts
   }
   // The byte orders a hash of the platform's representation is computed in.
   const byteOrders = (): OperandLike[] => [
@@ -2223,7 +2226,7 @@ export function emitCheckRustEvaluator(
       if (!stored) requiresRegex = true
       scalar = stored
         ? invoke('jsonpath_from_stored_text', event)
-        : invoke('jsonpath_from_text', event, setting('default_collation_c'), utf8)
+        : invoke('jsonpath_from_text', event, utf8)
     } else if (family === 48) {
       if (stored) {
         const captured = renderStoredTsquery(scope, event, destination)
@@ -4723,7 +4726,6 @@ export function emitCheckRustEvaluator(
         )
       const {
         defaultOrdering: defaultTextOrdering,
-        defaultCtype: defaultTextCtype,
         profiledCtype,
         declared: declaredTextCollation,
         textArgument,
@@ -4735,7 +4737,6 @@ export function emitCheckRustEvaluator(
         !xmlCast &&
         !supportsTextCallableCollation(call.signature, textCollation) &&
         !defaultTextOrdering &&
-        !defaultTextCtype &&
         !declaredTextCollation
       )
         return unresolvedCall(call.type)
@@ -4903,7 +4904,7 @@ export function emitCheckRustEvaluator(
         return { name, type: call.type }
       }
       if (
-        (defaultTextOrdering || defaultTextCtype || declaredTextCollation) &&
+        (defaultTextOrdering || declaredTextCollation) &&
         !arrayRegex &&
         !xmlCast &&
         !supportsTextCallableCollation(call.signature, textCollation)
@@ -7084,9 +7085,6 @@ export function emitCheckRustEvaluator(
         return { name: clipped, type: call.type }
       }
       if (isIdentifierParseCallable(call.signature)) arguments_.push(setting('server_utf8'))
-      // Regex classes and case folding read the collation's ctype, which a C default ordering
-      // does not fix: a C-ordered database can classify characters by C.UTF-8 or a locale.
-      if (arrayRegex) arguments_.push(ctypeOf(call, 'setting_ctype_c'))
       if (jsonbConversion || jsonConversion || (builder && operands.length > 0)) {
         const scalarInput = (
           scope: LoweringScope,
@@ -7639,11 +7637,7 @@ export function emitCheckRustEvaluator(
           )
         }
       if (profiledCtype)
-        arguments_.push(
-          derived('setting_profile_applies', setting('default_ctype'), setting('regex_ranges')),
-          profileFacts('regex_ranges', destination),
-          profileFacts('regex_cases', destination),
-        )
+        arguments_.push(ctypeOf(call), setting('regex_ranges'), setting('regex_cases'))
       if (jsonbTextRenderingContext(implementation)) arguments_.push(setting('server_utf8'))
       if (
         implementation.schema === 'pg_catalog' &&
@@ -7656,19 +7650,14 @@ export function emitCheckRustEvaluator(
       )
         arguments_.push(setting('server_utf8'))
       if (jsonpathExecution)
-        arguments_.push(
-          setting('default_collation_c'),
-          setting('server_utf8'),
-          setting('default_ctype'),
-        )
+        arguments_.push(setting('default_collation_c'), setting('server_utf8'), defaultCtype())
       if (jsonpathExecution)
         arguments_.push(
           setting('time_zone'),
           setting('zone_abbreviations'),
           setting('time_locale_c'),
-          derived('setting_profile_supplied', setting('regex_ranges')),
-          profileFacts('regex_ranges', destination),
-          profileFacts('regex_cases', destination),
+          setting('regex_ranges'),
+          setting('regex_cases'),
         )
       if (isMoneyNumericConversion(implementation)) arguments_.push(setting('money_digits'))
       // The suffix must fit the server's identifier limit, clipped in the server's encoding.
@@ -7686,7 +7675,7 @@ export function emitCheckRustEvaluator(
           setting('time_locale_c'),
           // Translated names match after lowercasing the input by the ctype, so only a C ctype
           // agrees with C on non-ASCII input.
-          ctypeOf(call, 'setting_ctype_c'),
+          derived('setting_ctype_c', ctypeOf(call)),
           setting('server_utf8'),
           setting('zone_abbreviations'),
         )
@@ -7697,9 +7686,8 @@ export function emitCheckRustEvaluator(
           arguments_.push(setting('time_zone'))
         arguments_.push(
           setting('time_locale_c'),
-          // C time-locale names are ASCII, which C and C.UTF-8 ctypes case alike; other ctypes
-          // can case ASCII differently.
-          ctypeOf(call, 'setting_ctype_ascii'),
+          // C time-locale names are ASCII, which some character types case as C does not.
+          derived('setting_ctype_ascii', ctypeOf(call)),
         )
       }
 
@@ -8899,12 +8887,7 @@ export function emitCheckRustEvaluator(
         requiresRegex = true
         return {
           name: bindValue(
-            invoke(
-              'jsonpath_from_text',
-              ownedOperand(operand),
-              setting('default_collation_c'),
-              setting('server_utf8'),
-            ),
+            invoke('jsonpath_from_text', ownedOperand(operand), setting('server_utf8')),
           ),
           type: node.type,
         }
@@ -10201,14 +10184,7 @@ export function emitCheckRustEvaluator(
           return { name: bindValue(invoke('jsonpath_from_stored_text', text)), type: value.type }
         requiresRegex = true
         return {
-          name: bindValue(
-            invoke(
-              'jsonpath_from_text',
-              text,
-              setting('default_collation_c'),
-              setting('server_utf8'),
-            ),
-          ),
+          name: bindValue(invoke('jsonpath_from_text', text, setting('server_utf8'))),
           type: value.type,
         }
       }

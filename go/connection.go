@@ -120,8 +120,9 @@ type connectionSetting struct {
 	// take fills the setting in from the server's text where it is empty, and is false where the
 	// text is no value it can have.
 	take func(settings *Settings, server string) bool
-	// given is the text the server has where it has the setting; false where the setting is empty.
-	given func(settings *Settings) (text string, valid, ok bool)
+	// given is the text the server has where it has the setting, which is the server's own where that
+	// says nothing of the setting; false where the setting is empty.
+	given func(settings *Settings, server string) (text string, valid, ok bool)
 }
 
 func readSetting[T interface{ Valid() bool }](
@@ -140,7 +141,7 @@ func readSetting[T interface{ Valid() bool }](
 			*of(settings) = Null[T]{V: value, Valid: true}
 			return true
 		},
-		given: func(settings *Settings) (string, bool, bool) {
+		given: func(settings *Settings, _ string) (string, bool, bool) {
 			own := of(settings)
 			if !own.Valid {
 				return "", true, false
@@ -172,7 +173,7 @@ func readToggle[T ~bool](name string, of func(*Settings) *Null[T]) connectionSet
 			*of(settings) = Null[T]{V: server == "on", Valid: server == "on" || server == "off"}
 			return of(settings).Valid
 		},
-		given: func(settings *Settings) (string, bool, bool) {
+		given: func(settings *Settings, _ string) (string, bool, bool) {
 			own := of(settings)
 			if own.V {
 				return "on", true, own.Valid
@@ -212,21 +213,31 @@ func readIdentifierInput(text string) (IdentifierInput, error) {
 	return IdentifierInput{}, &SettingError{Setting: "IdentifierInput", Expected: "the reading of each form"}
 }
 
-// The server's answer names the character type whose profile is the same everywhere.
+// The server's answer is the name of the library, with its version where that is told, which one whose
+// version is not held is without. It says nothing of a captured profile.
 func readRegexProfile(text string) (RegexCharacterProfile, error) {
-	profile, _ := CollationC().RegexCharacterProfile()
-	if text != "C" {
-		return RegexCharacterProfile{}, &SettingError{Setting: "RegexCharacterProfile", Expected: `"C"`}
+	profile, err := ParseRegexCharacterProfile(text)
+	if err != nil && strings.HasPrefix(text, "glibc ") {
+		return ParseRegexCharacterProfile("glibc")
 	}
-	return profile, nil
+	return profile, err
 }
 
-func regexProfileText(value RegexCharacterProfile) string {
-	profile, _ := CollationC().RegexCharacterProfile()
-	if slices.Equal(value.ranges, profile.ranges) && slices.Equal(value.cases, profile.cases) {
-		return "C"
+func regexProfileText(value RegexCharacterProfile, server string) string {
+	if value.library == "" || value.library == "glibc" || server == "glibc" {
+		return server
 	}
-	return "another profile"
+	return value.library
+}
+
+func regexProfileSetting() connectionSetting {
+	setting := readSetting("regexCharacterProfile", func(s *Settings) *Null[RegexCharacterProfile] { return &s.RegexCharacterProfile }, readRegexProfile, RegexCharacterProfile.Library)
+	given := setting.given
+	setting.given = func(settings *Settings, server string) (string, bool, bool) {
+		_, valid, ok := given(settings, server)
+		return regexProfileText(settings.RegexCharacterProfile.V, server), valid, ok
+	}
+	return setting
 }
 
 // Each setting, in the order of the query's columns.
@@ -236,7 +247,7 @@ func connectionSettings() []connectionSetting {
 		readSetting("clientEncoding", func(s *Settings) *Null[ClientEncoding] { return &s.ClientEncoding }, ParseClientEncoding, ClientEncoding.String),
 		readSetting("defaultCollation", func(s *Settings) *Null[DefaultCollation] { return &s.DefaultCollation }, ParseDefaultCollation, DefaultCollation.String),
 		readSetting("defaultCtype", func(s *Settings) *Null[DefaultCtype] { return &s.DefaultCtype }, ParseDefaultCtype, DefaultCtype.String),
-		readSetting("regexCharacterProfile", func(s *Settings) *Null[RegexCharacterProfile] { return &s.RegexCharacterProfile }, readRegexProfile, regexProfileText),
+		regexProfileSetting(),
 		readSetting("nativeByteOrder", func(s *Settings) *Null[NativeByteOrder] { return &s.NativeByteOrder }, ParseNativeByteOrder, NativeByteOrder.String),
 		readSetting("maxIdentifierBytes", func(s *Settings) *Null[MaxIdentifierBytes] { return &s.MaxIdentifierBytes }, readInteger(NewMaxIdentifierBytes), integerText[MaxIdentifierBytes]),
 		readSetting("trigonometry", func(s *Settings) *Null[Trigonometry] { return &s.Trigonometry }, ParseTrigonometry, Trigonometry.String),
@@ -285,7 +296,11 @@ func knownSettings(row []*string, settings Settings) (Settings, []SettingGap, er
 	gaps := []SettingGap{}
 	for index, setting := range connectionSettings() {
 		server := row[index]
-		given, valid, ok := setting.given(&settings)
+		answer := ""
+		if server != nil {
+			answer = *server
+		}
+		given, valid, ok := setting.given(&settings, answer)
 		switch {
 		case !valid:
 			return Settings{}, nil, &SettingError{Setting: setting.name, Expected: "a value it can have where the settings hold it"}
@@ -293,6 +308,8 @@ func knownSettings(row []*string, settings Settings) (Settings, []SettingGap, er
 			if server != nil && given != *server {
 				refused.Contradictions = append(refused.Contradictions, SettingContradiction{setting.name, given, *server})
 			}
+		case server == nil && setting.name == "regexCharacterProfile" && settings.DefaultCtype == Null[DefaultCtype]{V: DefaultCtypeC, Valid: true}:
+			// C asks the library nothing.
 		case server == nil:
 			gaps = append(gaps, SettingGap{setting.name, "the server does not report it"})
 		case !setting.take(&settings, *server):

@@ -4,6 +4,7 @@ set -euo pipefail
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 asset_dir="$repo_dir/src/codegen/go/assets"
 node "$repo_dir/tools/check-jsonpath-grammar/generate.mjs" --check
+node "$repo_dir/tools/check-glibc-ctype/generate.mjs" --check
 bash "$repo_dir/scripts/generate-check-timezone-data.sh"
 bash "$repo_dir/scripts/generate-check-unicode-data.sh"
 target_dir=/tmp/pgsid-check-rust-transpiler-target

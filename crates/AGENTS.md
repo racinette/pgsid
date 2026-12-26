@@ -25,6 +25,11 @@ not one of them.
     │  │  ├─ operations/
     │  │  │  └─ pg_catalog/
     │  │  │     │
+    │  │  │     ├─ ctype_tables.generated.rs ❗  Character classes and case
+    │  │  │     │                                mappings of each glibc version,
+    │  │  │     │                                generated from the measured
+    │  │  │     │                                ones
+    │  │  │     │
     │  │  │     ├─ jsonpath_tables.generated.rs ❗
     │  │  │     │  JSONPath parser tables generated from the JSONPath grammar
     │  │  │     │
@@ -228,6 +233,10 @@ across all three by the kernel equivalence suite.
 The manifest lists the file under the module the crate root includes it in.
 
 ## `check-evaluator/src/operations/pg_catalog/`
+
+### `ctype_tables.generated.rs` — Character classes and case mappings of each glibc version, generated from the measured ones
+
+Regenerate this file with `tools/check-glibc-ctype/generate.mjs`; do not edit it.
 
 ### `jsonpath_tables.generated.rs` — JSONPath parser tables generated from the JSONPath grammar
 

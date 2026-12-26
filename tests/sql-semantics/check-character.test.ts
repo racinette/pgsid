@@ -9,6 +9,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, TableInfo } from '../../src/catalog/types.js'
 import { lowerTableCheck, lowerDomainCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
+  assembleWrittenCheckRust,
   prepareCheckRust,
   prepareCheckRustGroup,
   printCheckRustItems,
@@ -75,10 +76,12 @@ for (const op of comparisons) {
 const unsupported = {
   varchar_nondeterministic: "ci_v::text = 'a'",
   char_nondeterministic: "ci_c = 'a'",
-  char_default_order: "plain_c < 'z'",
-  varchar_default_order: "plain_v < 'z'",
   varchar_case_collation: "(CASE WHEN flag THEN ci_v ELSE plain_v END) = 'a'",
   char_case_collation: "(CASE WHEN flag THEN ci_c ELSE plain_c END) = 'a'",
+}
+const defaultOrders = {
+  char_default_order: "plain_c < 'z'",
+  varchar_default_order: "plain_v < 'z'",
 }
 const value = (value: string | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -273,6 +276,76 @@ describe('Rust CHECK character comparisons', () => {
     if (prepared.kind === 'supported') expect(prepared.evaluator.callables).toEqual([])
     else expect(prepared.kind).toBe('unsupported')
   })
+  it("orders by the database's default collation where the settings say it is C, and not otherwise", async () => {
+    const orders = Object.entries(defaultOrders)
+    const databases = [
+      { name: 'c', settings: { defaultCollation: 'C', serverEncoding: 'UTF8' } as const },
+      { name: 'unknown', settings: {} },
+    ]
+    const groups = databases.map((database) =>
+      prepareCheckRustGroup(
+        orders.map(([name, sql]) => ({
+          expression: lowerTableCheck(
+            table,
+            { name, type: 'check', definition: `CHECK (${sql})` },
+            [],
+            catalog.domains,
+          )!.expression,
+          identity: {
+            schema: 'public',
+            kind: 'table' as const,
+            owner: table.name,
+            constraint: `${database.name}_${name}`,
+          },
+        })),
+        database.settings,
+      ),
+    )
+    expect(groups.flatMap((group) => group.checks.map(({ kind }) => kind))).toEqual(
+      Array.from({ length: 4 }, () => 'supported'),
+    )
+    // The database compares by C, which orders capitals first and é last.
+    expect((await pg.query("SELECT 'Z' < 'a' AND 'z' < 'é' AS by_c")).rows).toEqual([
+      { by_c: true },
+    ])
+    const fixtures: { name: string; row: Row; expected: Outcome }[] = []
+    for (const sample of [null, '', 'a', 'Z', 'y ', 'z', 'z ', 'zz', 'é', '😀']) {
+      const { rows } = await pg.query<Record<string, string | boolean | null>>(
+        `SELECT *, ${orders.map(([name, sql]) => `(${sql}) AS ${name}`).join(', ')}
+           FROM (SELECT $1::char(8) AS plain_c, $1::varchar(8) AS plain_v) AS row`,
+        [sample],
+      )
+      const { plain_c, plain_v, ...answers } = rows[0]!
+      for (const database of databases)
+        for (const [name, answer] of Object.entries(answers))
+          fixtures.push({
+            name: `${database.name}_${name}`,
+            row: { plain_c: value(plain_c ?? null), plain_v: value(plain_v ?? null) },
+            expected:
+              database.name === 'unknown' && sample !== null
+                ? { kind: 'Unknown' }
+                : outcome(answer as boolean | null),
+          })
+    }
+    await mkdir(join(directory, 'orders'))
+    const evaluatorSource = groups.map((group) => group.evaluatorSource!).join('\n')
+    await runCheckParity(
+      join(directory, 'orders'),
+      'characterorders',
+      {
+        checks: groups.flatMap((group) => group.checks),
+        evaluatorSource,
+        requiresRegex: false,
+        source: assembleWrittenCheckRust({
+          source: evaluatorSource,
+          callsTimezone: false,
+          callables: [...new Set(groups.flatMap((group) => group.callables ?? []))],
+        }),
+      },
+      databases.flatMap((database) => orders.map(([name]) => `${database.name}_${name}`)),
+      fixtures,
+    )
+  }, 120_000)
   // Two declared collations conflict whatever either does, so the comparison fails on every row a
   // NULL does not decide. The server cannot select such a row, so each answer comes from an INSERT.
   it('answers a comparison between conflicting declared collations', async () => {

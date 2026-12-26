@@ -129,10 +129,6 @@ setting_enum! {
     DefaultCollation, "DefaultCollation", "`C`"; C = "C"
 }
 setting_enum! {
-    /// The database's character classification.
-    DefaultCtype, "DefaultCtype", "`C` or `C.UTF-8`"; C = "C", CUtf8 = "C.UTF-8"
-}
-setting_enum! {
     /// The database's encoding.
     ServerEncoding, "ServerEncoding", "`UTF8`, `SQL_ASCII` or `LATIN1`"; Utf8 = "UTF8", SqlAscii = "SQL_ASCII", Latin1 = "LATIN1"
 }
@@ -215,6 +211,111 @@ setting_integer! {
 setting_integer! {
     /// The depth XPath evaluation stops at, from 1 to 2147483647.
     XpathRecursionLimit, "XpathRecursionLimit", 1, 2147483647, "an integer from 1 to 2147483647"
+}
+
+const DEFAULT_CTYPE: SettingError = SettingError {
+    setting: "DefaultCtype",
+    expected: "a locale's name of 1 to 255 ASCII letters, digits and `_`, `.`, `@`, `-`",
+};
+
+/// The database's character type, by the name of its locale, such as `C` or `en_US.UTF-8`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DefaultCtype(Cow<'static, str>);
+
+impl DefaultCtype {
+    pub const C: Self = Self::declared("C");
+    pub const C_UTF8: Self = Self::declared("C.UTF-8");
+
+    // Whether a name is of the characters a locale's has.
+    const fn accepts(name: &str) -> bool {
+        let bytes = name.as_bytes();
+        let mut index = 0;
+        while index < bytes.len() {
+            if !bytes[index].is_ascii_alphanumeric() && !matches!(bytes[index], b'_' | b'.' | b'@' | b'-') {
+                return false;
+            }
+            index += 1;
+        }
+        index >= 1 && index <= 255
+    }
+
+    // Where a name's codeset starts and ends, if it is UTF-8 however spelled.
+    const fn codeset(name: &str) -> Option<(usize, usize)> {
+        let bytes = name.as_bytes();
+        let mut start = 0;
+        while start < bytes.len() {
+            if bytes[start] == b'@' {
+                return None;
+            }
+            if bytes[start] == b'.' {
+                let hyphen = start + 4 < bytes.len() && bytes[start + 4] == b'-';
+                let digit = if hyphen { start + 5 } else { start + 4 };
+                if digit < bytes.len()
+                    && bytes[start + 1].eq_ignore_ascii_case(&b'u')
+                    && bytes[start + 2].eq_ignore_ascii_case(&b't')
+                    && bytes[start + 3].eq_ignore_ascii_case(&b'f')
+                    && bytes[digit] == b'8'
+                    && (digit + 1 == bytes.len() || bytes[digit + 1] == b'@')
+                {
+                    return Some((start, digit + 1));
+                }
+            }
+            start += 1;
+        }
+        None
+    }
+
+    /// Refuses a name no locale has. `POSIX` is held as `C`, and the encoding UTF-8 as `.UTF-8`
+    /// whichever way it is spelled.
+    pub fn new(name: impl Into<Cow<'static, str>>) -> Result<Self, SettingError> {
+        let name = name.into();
+        if !Self::accepts(&name) {
+            return Err(DEFAULT_CTYPE);
+        }
+        if name == "POSIX" {
+            return Ok(Self::C);
+        }
+        match Self::codeset(&name) {
+            Some((start, end)) if &name[start..end] != ".UTF-8" => {
+                Ok(Self(Cow::Owned(format!("{}.UTF-8{}", &name[..start], &name[end..]))))
+            }
+            _ => Ok(Self(name)),
+        }
+    }
+
+    /// The setting of a name in the spelling the setting holds, for a constant: any other panics,
+    /// which in a constant fails the build.
+    pub const fn declared(name: &'static str) -> Self {
+        let bytes = name.as_bytes();
+        let held = match Self::codeset(name) {
+            Some((start, end)) => {
+                end - start == 6 && bytes[start + 1] == b'U' && bytes[start + 2] == b'T' && bytes[start + 3] == b'F'
+            }
+            None => !matches!(bytes, b"POSIX"),
+        };
+        if !Self::accepts(name) || !held {
+            panic!("pgsid: DefaultCtype must be a locale's name, such as C or en_US.UTF-8");
+        }
+        Self(Cow::Borrowed(name))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::str::FromStr for DefaultCtype {
+    type Err = SettingError;
+
+    fn from_str(text: &str) -> Result<Self, SettingError> {
+        Self::new(text.to_owned())
+    }
+}
+
+impl fmt::Display for DefaultCtype {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
 }
 
 const TIME_ZONE: SettingError = SettingError {
@@ -324,8 +425,14 @@ impl IdentifierInput {
 
 const REGEX_CHARACTER_PROFILE: SettingError = SettingError {
     setting: "RegexCharacterProfile",
-    expected: "class ranges that cover every code point in order, and case mappings in order of their characters",
+    expected: "a library whose profile is held, or class ranges that cover every code point in order and case mappings in order of their characters",
 };
+
+// The libraries whose classes and mappings the evaluator holds, and one whose version is not known.
+const CHARACTER_LIBRARIES: &[&str] = &[
+    "glibc", "glibc 2.26", "glibc 2.28", "glibc 2.32", "glibc 2.33", "glibc 2.34",
+    "glibc 2.35", "glibc 2.36", "glibc 2.37", "glibc 2.38", "glibc 2.39", "glibc 2.40", "glibc 2.41", "glibc 2.42", "glibc 2.43",
+];
 
 /// The text an expression reads a long setting as, written once from the setting's own values: it
 /// adds nothing to what the setting is, so settings compare and hash without it.
@@ -361,9 +468,10 @@ fn decimal_text(values: &[u32]) -> String {
     text
 }
 
-/// The character classes and case mappings of the database's locale, as code points: for each
-/// run of characters its first, its last and the classes it is in, the runs covering every code
-/// point in order; and for each character with another case, the character, its lower case and
+/// The character classes and case mappings of the server's locales: the C library they are those of,
+/// such as `glibc 2.41`, or `glibc` where its version is not known or not held, or the classes and
+/// mappings of the database's own locale themselves, as code points. Those are, for each run of characters, its first, its last and the classes it is in, the runs covering every
+/// code point in order; and for each character with another case, the character, its lower case and
 /// its upper case, in the characters' order.
 #[derive(Debug, Clone)]
 pub struct RegexCharacterProfile(Held);
@@ -373,6 +481,7 @@ pub struct RegexCharacterProfile(Held);
 enum Held {
     Declared(Profile),
     Given(Arc<Profile>),
+    Library(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -385,7 +494,7 @@ struct Profile {
 
 impl PartialEq for RegexCharacterProfile {
     fn eq(&self, other: &Self) -> bool {
-        self.profile() == other.profile()
+        self.library() == other.library() && self.profile() == other.profile()
     }
 }
 
@@ -393,15 +502,52 @@ impl Eq for RegexCharacterProfile {}
 
 impl std::hash::Hash for RegexCharacterProfile {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.library().hash(state);
         self.profile().hash(state);
     }
 }
 
 impl RegexCharacterProfile {
-    fn profile(&self) -> &Profile {
+    // The parts it is given by, unless it is a library's.
+    fn profile(&self) -> Option<&Profile> {
         match &self.0 {
-            Held::Declared(profile) => profile,
-            Held::Given(profile) => profile,
+            Held::Declared(profile) => Some(profile),
+            Held::Given(profile) => Some(profile),
+            Held::Library(_) => None,
+        }
+    }
+
+    /// The setting of the profile of a C library, by the library's name and version, for a constant:
+    /// any library whose profile is not held panics, which in a constant fails the build.
+    pub const fn declared_library(library: &str) -> Self {
+        match Self::held_library(library) {
+            Some(library) => Self(Held::Library(library)),
+            None => panic!("pgsid: RegexCharacterProfile holds no profile of the library"),
+        }
+    }
+
+    const fn held_library(library: &str) -> Option<&'static str> {
+        let sought = library.as_bytes();
+        let mut index = 0;
+        while index < CHARACTER_LIBRARIES.len() {
+            let held = CHARACTER_LIBRARIES[index].as_bytes();
+            let mut matched = 0;
+            while matched < held.len() && matched < sought.len() && held[matched] == sought[matched] {
+                matched += 1;
+            }
+            if matched == held.len() && matched == sought.len() {
+                return Some(CHARACTER_LIBRARIES[index]);
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// The C library the profile is that of, unless it is given by its parts.
+    pub fn library(&self) -> Option<&'static str> {
+        match self.0 {
+            Held::Library(library) => Some(library),
+            _ => None,
         }
     }
 
@@ -472,21 +618,35 @@ impl RegexCharacterProfile {
     /// The ranges as an expression reads them.
     #[doc(hidden)]
     pub fn ranges_text(&self) -> &str {
-        self.profile().ranges_text.0.get_or_init(|| decimal_text(self.ranges()))
+        match &self.0 {
+            Held::Library(library) => library,
+            _ => self.profile().map_or("", |parts| parts.ranges_text.0.get_or_init(|| decimal_text(&parts.ranges))),
+        }
     }
 
     /// The case mappings as an expression reads them.
     #[doc(hidden)]
     pub fn cases_text(&self) -> &str {
-        self.profile().cases_text.0.get_or_init(|| decimal_text(self.cases()))
+        self.profile().map_or("", |parts| parts.cases_text.0.get_or_init(|| decimal_text(&parts.cases)))
     }
 
+    /// The class ranges, of which a library's profile has none.
     pub fn ranges(&self) -> &[u32] {
-        &self.profile().ranges
+        self.profile().map_or(&[], |parts| &parts.ranges)
     }
 
+    /// The case mappings, of which a library's profile has none.
     pub fn cases(&self) -> &[u32] {
-        &self.profile().cases
+        self.profile().map_or(&[], |parts| &parts.cases)
+    }
+}
+
+/// The profile of a C library, by the library's name and version.
+impl std::str::FromStr for RegexCharacterProfile {
+    type Err = SettingError;
+
+    fn from_str(library: &str) -> Result<Self, SettingError> {
+        Self::held_library(library).map(|library| Self(Held::Library(library))).ok_or(REGEX_CHARACTER_PROFILE)
     }
 }
 

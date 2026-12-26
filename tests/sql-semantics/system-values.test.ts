@@ -514,9 +514,10 @@ describe('the constructors', () => {
     const { serverEncoding, identifierInput, ...unknown } = connection.settings
     expect(() => made.parseChar(unknown, 'a')).toThrow('serverEncoding')
     expect(() => made.jsonpath(unknown, '$."é"')).toThrow('serverEncoding')
-    const path = '$.a ? (@ like_regex "^a")'
-    const { defaultCollation: _, ...encoded } = { ...unknown, serverEncoding: serverEncoding! }
-    expect(() => made.jsonpath(encoded, path)).toThrow('defaultCollation')
+    // A regular expression is made without a collation, but where a character type reads it.
+    const encoded = { serverEncoding: serverEncoding! }
+    expect(must(made.jsonpath(encoded, '$ like_regex "^a"')).toString()).toBe('($ like_regex "^a")')
+    expect(() => made.jsonpath(encoded, '$ like_regex "(?x)a|\u2003*"')).toThrow('locale decides')
     expect(() => made.parseOidvector(unknown, '0b1 2')).toThrow('identifierInput')
     expect(() => made.parseTid(unknown, '(-2147483649,1)')).toThrow('identifierInput')
     expect(() => made.parseTid({ ...unknown, identifierInput: identifierInput! }, '(,1)')).toThrow()

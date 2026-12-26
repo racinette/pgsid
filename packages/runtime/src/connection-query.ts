@@ -12,15 +12,27 @@ SELECT
   CASE d ->> 'provider'
     WHEN 'c' THEN CASE
       WHEN d ->> 'ctype' IN ('C', 'POSIX') THEN 'C'
-      WHEN d ->> 'ctype' IN ('C.UTF-8', 'C.utf8') THEN 'C.UTF-8'
-      ELSE d ->> 'ctype'
+      ELSE pg_catalog.regexp_replace(d ->> 'ctype', '\\.utf-?8(@|$)', '.UTF-8\\1', 'i')
     END
     WHEN 'b' THEN CASE WHEN d ->> 'locale' = 'C' THEN 'C' ELSE (d ->> 'locale') || ' (builtin)' END
     WHEN 'i' THEN (d ->> 'locale') || ' (icu)'
   END AS "defaultCtype",
-  CASE
-    WHEN d ->> 'provider' = 'c' AND d ->> 'ctype' IN ('C', 'POSIX') THEN 'C'
-    WHEN d ->> 'provider' = 'b' AND d ->> 'locale' = 'C' THEN 'C'
+  -- The library gives its own version for each of its locales but C and its like.
+  CASE WHEN pg_catalog.version() LIKE '% on %-linux-gnu%' THEN coalesce(
+    CASE WHEN pg_catalog.has_table_privilege('pg_catalog.pg_collation', 'SELECT')
+      AND pg_catalog.has_function_privilege(
+        pg_catalog.to_regprocedure('pg_catalog.pg_collation_actual_version(oid)'), 'EXECUTE'
+      ) THEN (
+      SELECT word FROM pg_catalog.ts_stat($$
+        SELECT pg_catalog.array_to_tsvector(ARRAY[
+          'glibc ' || pg_catalog.pg_collation_actual_version(oid)
+        ])
+        FROM pg_catalog.pg_collation
+        WHERE collprovider = 'c' AND collcollate NOT LIKE 'C%'
+          AND pg_catalog.pg_collation_actual_version(oid) IS NOT NULL
+        LIMIT 1
+      $$)
+    ) END, 'glibc')
   END AS "regexCharacterProfile",
   CASE pg_catalog.hashtext('abcdefgh') WHEN -1960928205 THEN 'little' END AS "nativeByteOrder",
   pg_catalog.current_setting('max_identifier_length', true) AS "maxIdentifierBytes",

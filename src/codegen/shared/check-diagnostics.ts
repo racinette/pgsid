@@ -250,7 +250,6 @@ function containsRuntimeCall(
 // What the calls in the expression under a collation the evaluator does not apply wait on.
 function textCollationWaits(
   value: unknown,
-  context: CheckExecutionContext,
   found = new Set<TextCollationWait>(),
 ): Set<TextCollationWait> {
   if (!value || typeof value !== 'object') return found
@@ -261,10 +260,10 @@ function textCollationWaits(
     typeof call.signature === 'string' &&
     builtinCallable(call.signature) !== null
   ) {
-    const wait = textCollationWait(call as Parameters<typeof textCollationWait>[0], context)
+    const wait = textCollationWait(call as Parameters<typeof textCollationWait>[0])
     if (wait !== null) found.add(wait)
   }
-  for (const item of Object.values(value)) textCollationWaits(item, context, found)
+  for (const item of Object.values(value)) textCollationWaits(item, found)
   return found
 }
 const needsMemcmpLibrary = (value: unknown): boolean => containsRuntimeCall(value, memcmpMagnitude)
@@ -633,55 +632,21 @@ export function checkUnknownMessage(
   )
 }
 
-/** A setting's argument having a value: each list holds where every one of its tests does. */
-export type SettingTest = { readonly name: SettingName; readonly value: SettingArgument }
+/**
+ * A setting's argument having a value, or not having it where the test says `not`: each list holds
+ * where every one of its tests does.
+ */
+export type SettingTest = {
+  readonly name: SettingName
+  readonly value: SettingArgument
+  readonly not?: true
+}
 export type SettingCondition = readonly (readonly SettingTest[])[]
 export type CheckHintPart = { readonly text: string; readonly when: SettingCondition | null }
 
 // Where the settings do not give any one of these arguments.
 const unknown = (...names: SettingName[]): SettingCondition =>
   names.map((name) => [{ name, value: settingArguments([name])[0]! }])
-
-// What text calls wait on, each with the settings it waits under; null under any.
-function textCollationHints(
-  expression: EvalBoolExpression,
-): ReadonlyMap<TextCollationWait, SettingCondition | null> {
-  const profile = { ranges: [], cases: [] }
-  const states: readonly [CheckExecutionContext, SettingTest[]][] = [
-    [{}, [{ name: 'default_ctype', value: 0 }]],
-    [{ defaultCtype: 'C' }, [{ name: 'default_ctype', value: 1 }]],
-    [
-      { defaultCtype: 'C.UTF-8' },
-      [
-        { name: 'default_ctype', value: 2 },
-        { name: 'regex_ranges', value: '' },
-      ],
-    ],
-    [{ defaultCtype: 'C.UTF-8', regexCharacterProfile: profile }, []],
-  ]
-  const found = states.map(([context]) => textCollationWaits(expression, context))
-  const hints = new Map<TextCollationWait, SettingCondition | null>()
-  for (const wait of new Set(found.flatMap((waits) => [...waits]))) {
-    const under = found.map((waits) => waits.has(wait))
-    if (wait === 'ordering')
-      hints.set(
-        wait,
-        textCollationWaits(expression, { defaultCollation: 'C' }).has(wait)
-          ? null
-          : unknown('default_collation_c'),
-      )
-    else if (under.every(Boolean)) hints.set(wait, null)
-    // A wait under a profile is there without one too.
-    else
-      hints.set(
-        wait,
-        states.flatMap(([, tests], index) =>
-          !under[index] || tests.length === 0 ? [] : [under[3] ? tests.slice(0, 1) : tests],
-        ),
-      )
-  }
-  return hints
-}
 
 /** The sentences left to say under the settings given. */
 export function checkDatabaseHints(
@@ -693,7 +658,10 @@ export function checkDatabaseHints(
       ({ when }) =>
         when === null ||
         when.some((tests) =>
-          tests.every(({ name, value }) => settingArguments([name], context)[0] === value),
+          tests.every(
+            ({ name, value, not }) =>
+              (settingArguments([name], context)[0] === value) !== (not === true),
+          ),
         ),
     )
     .map(({ text }) => text)
@@ -825,31 +793,34 @@ export function checkDatabaseHintParts(expression: EvalBoolExpression): readonly
       'JSONB ordering requires defaultCollation: C and serverEncoding: UTF8.',
       unknown('default_collation_c', 'server_utf8'),
     )
-  const collationWaits = textCollationHints(expression)
-  const wait = (name: TextCollationWait, text: string): void => {
-    const when = collationWaits.get(name)
-    if (when !== undefined) say(text, when)
-  }
-  wait(
-    'ctype',
-    "Case mapping, case-insensitive matching and regular expressions under the database's default collation depend on its character type, which defaultCtype declares.",
-  )
-  wait(
-    'profile',
-    "Regular expressions under a C.UTF-8 character type classify characters past ASCII as the server's C library does, which regexCharacterProfile declares.",
-  )
-  wait(
-    'library',
-    "Case mapping and character classes past ASCII under a C.UTF-8 character type come from the server's C library.",
-  )
-  wait(
-    'ordering',
-    "Text ordering under the database's default collation depends on that collation, which only defaultCollation: C declares.",
-  )
-  wait(
-    'declared',
-    'Text functions under an explicit collation depend on its provider and locale in the deployment catalog.',
-  )
+  const collationWaits = textCollationWaits(expression)
+  const notOf = (...ctypes: string[]): SettingTest[] =>
+    ctypes.map((value) => ({ name: 'default_ctype', value, not: true }))
+  const profileAbsent: SettingTest = { name: 'regex_ranges', value: '' }
+  if (collationWaits.has('ctype'))
+    say(
+      "Case mapping, case-insensitive matching and regular expressions under the database's default collation depend on its character type, which defaultCtype declares.",
+      unknown('default_ctype'),
+    )
+  if (collationWaits.has('ctype') || collationWaits.has('named'))
+    say(
+      "Under a character type other than C, characters are classified and mapped as the server's C library does, which regexCharacterProfile declares, and past ASCII as its version does.",
+      [[...(collationWaits.has('named') ? [] : notOf('', 'C')), profileAbsent]],
+    )
+  if (collationWaits.has('ctype') || collationWaits.has('named'))
+    say(
+      'A locale that is not known to treat ASCII as C does, as those of Turkish do not, leaves every character open.',
+      collationWaits.has('named') ? null : [notOf('', 'C', 'C.UTF-8')],
+    )
+  if (collationWaits.has('ordering'))
+    say(
+      "Text ordering under the database's default collation depends on that collation, which only defaultCollation: C declares.",
+      unknown('default_collation_c'),
+    )
+  if (collationWaits.has('declared'))
+    say(
+      'Text functions under an explicit collation depend on its provider and locale in the deployment catalog.',
+    )
   if (needsFloatOutput(expression))
     say(
       'Float and geometric text output can require an explicit extraFloatDigits setting.',

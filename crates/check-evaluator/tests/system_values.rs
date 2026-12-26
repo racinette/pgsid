@@ -113,7 +113,7 @@ fn vectors_are_the_array_their_text_reads_as() {
 
 // What a server of each encoding makes of a path: its text, its error, or nothing where it is undecided.
 fn path(input: &str, encoding: i32) -> Option<Result<String, String>> {
-    match jsonpath_from_encoded_text(make_text_value(input), true, encoding) {
+    match jsonpath_from_encoded_text(make_text_value(input), encoding) {
         JsonpathValue::Error(error) => Some(Err(message(error))),
         JsonpathValue::Unknown => None,
         value => Some(Ok(text(jsonpath_to_text(value)))),

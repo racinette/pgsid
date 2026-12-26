@@ -3,9 +3,9 @@ fn regex_boolean(
     pattern: TextValue,
     flags: TextValue,
     negate: bool,
-    profile_supplied: bool,
-    profile_ranges: Vec<usize>,
-    profile_cases: Vec<usize>,
+    ctype: i32,
+    profile_ranges: &str,
+    profile_cases: &str,
 ) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = subject { unresolved_flavor = 1; };
@@ -46,12 +46,21 @@ fn regex_boolean(
                         "regexp_like() does not support the \"global\" option",
                     ));
                 }
+                let rule = regex_ctype_rule(
+                    pattern_value.as_str(),
+                    subject_value.as_str(),
+                    configuration.options,
+                    ctype,
+                );
+                if rule == 0 {
+                    return bool_unresolved(resolution_context(unresolved_flavor));
+                }
                 let result = regex_profiled_find(
                     pattern_value.as_str(),
                     subject_value.as_str(),
                     0,
                     configuration.options,
-                    profile_supplied,
+                    rule,
                     profile_ranges,
                     profile_cases,
                 );
@@ -68,154 +77,144 @@ fn regex_boolean(
     bool_unresolved(unresolved_flavor)
 }
 
-// Each function below has a second entry point that classifies characters by the declared
-// character profile of a libc ctype other than C; the first runs under C rules.
+// Each function below has a second entry point that takes how far the collation's character type is
+// known, with the character profile; the first runs under the C rules.
 
 pub fn sql__pg_catalog__bpcharicregexeq__9nfg(subject: TextValue, pattern: TextValue) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__bpcharicregexeq__9nfg(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__bpcharicregexeq__9nfg(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         make_text_value("i"),
         false,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
 }
 
 pub fn sql__pg_catalog__bpcharicregexne__7eml(subject: TextValue, pattern: TextValue) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__bpcharicregexne__7eml(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__bpcharicregexne__7eml(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         make_text_value("i"),
         true,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
 }
 
 pub fn sql__pg_catalog__bpcharregexeq__47kg(subject: TextValue, pattern: TextValue) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__bpcharregexeq__47kg(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__bpcharregexeq__47kg(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         make_text_value(""),
         false,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
 }
 
 pub fn sql__pg_catalog__bpcharregexne__w9ql(subject: TextValue, pattern: TextValue) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__bpcharregexne__w9ql(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__bpcharregexne__w9ql(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         make_text_value(""),
         true,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
 }
 
 pub fn sql__pg_catalog__regexp_like__k08m(subject: TextValue, pattern: TextValue) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_like__k08m(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__regexp_like__k08m(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         make_text_value(""),
         false,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -226,15 +225,13 @@ pub fn sql__pg_catalog__regexp_like__e0p7(
     pattern: TextValue,
     flags: TextValue,
 ) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_like__e0p7(
         subject,
         pattern,
         flags,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
@@ -242,136 +239,128 @@ pub fn regex_profiled__pg_catalog__regexp_like__e0p7(
     subject: TextValue,
     pattern: TextValue,
     flags: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         flags,
         false,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
 }
 
 pub fn sql__pg_catalog__texticregexeq__adni(subject: TextValue, pattern: TextValue) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__texticregexeq__adni(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__texticregexeq__adni(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         make_text_value("i"),
         false,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
 }
 
 pub fn sql__pg_catalog__texticregexne__qddm(subject: TextValue, pattern: TextValue) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__texticregexne__qddm(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__texticregexne__qddm(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         make_text_value("i"),
         true,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
 }
 
 pub fn sql__pg_catalog__textregexeq__u1ia(subject: TextValue, pattern: TextValue) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__textregexeq__u1ia(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__textregexeq__u1ia(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         make_text_value(""),
         false,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
 }
 
 pub fn sql__pg_catalog__textregexne__aatj(subject: TextValue, pattern: TextValue) -> BoolValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__textregexne__aatj(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__textregexne__aatj(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> BoolValue {
     regex_boolean(
         subject,
         pattern,
         make_text_value(""),
         true,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )

@@ -29,7 +29,7 @@ export function eventLabel(settings: pgsidSettings.Settings, params: EventLabelP
     const read2 = _pgsidExpression.expressionText("EventLabel", _checkRust.evaluateValueBindExpressionsValuesEventlabel1H4gmf(received2), undefined, () => _pgsidSettingArguments.absentSettings(settings, ["serverEncoding", "clientEncoding"]));
     if (!read2.ok)
         return { ok: false, error: declaredFailure(read2.error) };
-    const text = _pgsidExpression.expressionText("EventLabel", _checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2, settingDefaultCtype, settingRegexRanges, settingRegexCases), undefined, () => _pgsidSettingArguments.absentSettings(settings, ["serverEncoding", "clientEncoding", "defaultCtype", "regexCharacterProfile"]));
+    const text = _pgsidExpression.expressionText("EventLabel", _checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2, settingServerUtf8, settingDefaultCtype, settingRegexRanges, settingRegexCases), undefined, () => _pgsidSettingArguments.absentSettings(settings, ["serverEncoding", "clientEncoding", "defaultCtype", "regexCharacterProfile"]));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
     const result = _pgsidExpression.expressionValue<EventLabelValue>(text.value, value => _pgsidCodecs.decodeText(value), "nullable");

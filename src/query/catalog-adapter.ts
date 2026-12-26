@@ -1139,6 +1139,7 @@ export async function buildNullabilityCatalog(
     domains: snapshot.domains,
     rangeTypes: snapshot.rangeTypes,
     ...(snapshot.compositeTypeGraph ? { compositeGraph: snapshot.compositeTypeGraph } : {}),
+    ...(snapshot.localeCollations ? { localeCollations: snapshot.localeCollations } : {}),
   }
   const valueBindingCatalog = () => valueCatalog
   const { selectsBuiltinRoutine } = createRoutineSelection(snapshot, searchPath)

@@ -6,9 +6,9 @@ fn regex_position_value(
     end_option: Int4Value,
     flags: TextValue,
     subexpression: Int4Value,
-    profile_supplied: bool,
-    profile_ranges: Vec<usize>,
-    profile_cases: Vec<usize>,
+    ctype: i32,
+    profile_ranges: &str,
+    profile_cases: &str,
 ) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = subject { unresolved_flavor = 1; };
@@ -115,12 +115,21 @@ fn regex_position_value(
                                 let from: usize = usize::try_from(starting_value - 1).unwrap_or(0);
                                 let mut subexpression_index: usize =
                                     usize::try_from(subexpression_value).unwrap_or(0);
+                                let rule = regex_ctype_rule(
+                                    pattern_value.as_str(),
+                                    subject_value.as_str(),
+                                    configuration.options,
+                                    ctype,
+                                );
+                                if rule == 0 {
+                                    return int4_unresolved(resolution_context(unresolved_flavor));
+                                }
                                 let result = regex_profiled_captures(
                                     pattern_value.as_str(),
                                     subject_value.as_str(),
                                     from,
                                     configuration.options,
-                                    profile_supplied,
+                                    rule,
                                     profile_ranges,
                                     profile_cases,
                                 );
@@ -172,27 +181,25 @@ fn regex_position_value(
     int4_unresolved(unresolved_flavor)
 }
 
-// Each function below has a second entry point that classifies characters by the declared
-// character profile of a libc ctype other than C; the first runs under C rules.
+// Each function below has a second entry point that takes how far the collation's character type is
+// known, with the character profile; the first runs under the C rules.
 
 pub fn sql__pg_catalog__regexp_instr__xoyv(subject: TextValue, pattern: TextValue) -> Int4Value {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_instr__xoyv(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__regexp_instr__xoyv(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> Int4Value {
     regex_position_value(
         subject,
@@ -202,7 +209,7 @@ pub fn regex_profiled__pg_catalog__regexp_instr__xoyv(
         make_int4_value(0),
         make_text_value(""),
         make_int4_value(0),
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -213,15 +220,13 @@ pub fn sql__pg_catalog__regexp_instr__41nk(
     pattern: TextValue,
     starting: Int4Value,
 ) -> Int4Value {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_instr__41nk(
         subject,
         pattern,
         starting,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
@@ -229,9 +234,9 @@ pub fn regex_profiled__pg_catalog__regexp_instr__41nk(
     subject: TextValue,
     pattern: TextValue,
     starting: Int4Value,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> Int4Value {
     regex_position_value(
         subject,
@@ -241,7 +246,7 @@ pub fn regex_profiled__pg_catalog__regexp_instr__41nk(
         make_int4_value(0),
         make_text_value(""),
         make_int4_value(0),
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -253,16 +258,14 @@ pub fn sql__pg_catalog__regexp_instr__kr2u(
     starting: Int4Value,
     occurrence: Int4Value,
 ) -> Int4Value {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_instr__kr2u(
         subject,
         pattern,
         starting,
         occurrence,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
@@ -271,9 +274,9 @@ pub fn regex_profiled__pg_catalog__regexp_instr__kr2u(
     pattern: TextValue,
     starting: Int4Value,
     occurrence: Int4Value,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> Int4Value {
     regex_position_value(
         subject,
@@ -283,7 +286,7 @@ pub fn regex_profiled__pg_catalog__regexp_instr__kr2u(
         make_int4_value(0),
         make_text_value(""),
         make_int4_value(0),
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -296,17 +299,15 @@ pub fn sql__pg_catalog__regexp_instr__deia(
     occurrence: Int4Value,
     end_option: Int4Value,
 ) -> Int4Value {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_instr__deia(
         subject,
         pattern,
         starting,
         occurrence,
         end_option,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
@@ -316,9 +317,9 @@ pub fn regex_profiled__pg_catalog__regexp_instr__deia(
     starting: Int4Value,
     occurrence: Int4Value,
     end_option: Int4Value,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> Int4Value {
     regex_position_value(
         subject,
@@ -328,7 +329,7 @@ pub fn regex_profiled__pg_catalog__regexp_instr__deia(
         end_option,
         make_text_value(""),
         make_int4_value(0),
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -342,8 +343,6 @@ pub fn sql__pg_catalog__regexp_instr__fyhq(
     end_option: Int4Value,
     flags: TextValue,
 ) -> Int4Value {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_instr__fyhq(
         subject,
         pattern,
@@ -351,9 +350,9 @@ pub fn sql__pg_catalog__regexp_instr__fyhq(
         occurrence,
         end_option,
         flags,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
@@ -364,9 +363,9 @@ pub fn regex_profiled__pg_catalog__regexp_instr__fyhq(
     occurrence: Int4Value,
     end_option: Int4Value,
     flags: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> Int4Value {
     regex_position_value(
         subject,
@@ -376,7 +375,7 @@ pub fn regex_profiled__pg_catalog__regexp_instr__fyhq(
         end_option,
         flags,
         make_int4_value(0),
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -391,8 +390,6 @@ pub fn sql__pg_catalog__regexp_instr__n0r5(
     flags: TextValue,
     subexpression: Int4Value,
 ) -> Int4Value {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_instr__n0r5(
         subject,
         pattern,
@@ -401,9 +398,9 @@ pub fn sql__pg_catalog__regexp_instr__n0r5(
         end_option,
         flags,
         subexpression,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
@@ -415,9 +412,9 @@ pub fn regex_profiled__pg_catalog__regexp_instr__n0r5(
     end_option: Int4Value,
     flags: TextValue,
     subexpression: Int4Value,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> Int4Value {
     regex_position_value(
         subject,
@@ -427,7 +424,7 @@ pub fn regex_profiled__pg_catalog__regexp_instr__n0r5(
         end_option,
         flags,
         subexpression,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )

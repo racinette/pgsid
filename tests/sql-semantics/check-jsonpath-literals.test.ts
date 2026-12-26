@@ -18,7 +18,7 @@ import { valueRepresentation } from '../../scripts/check-measurements/probes.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import { expressions, invalid, deferred, validationCases } from './jsonpath-grammar-cases.js'
 
-it('validates UTF8 JSONPath literals in order with exact numbers and explicit regex collation', async () => {
+it('validates UTF8 JSONPath literals in order with exact numbers and no collation', async () => {
   const pg = await PGlite.create()
   const directory = await mkdtemp(join(tmpdir(), 'pgsid-jsonpath-literals-'))
   const value = (input: string): Input => ({ kind: 'Value', value: input })
@@ -35,7 +35,7 @@ it('validates UTF8 JSONPath literals in order with exact numbers and explicit re
     const inputs = [
       { name: 'input', type: 'pg_catalog.text', rustName: 'input', rustType: 'TextValue' },
     ]
-    const names = ['utf8_c', 'utf8_unknown_c', 'numeric']
+    const names = ['utf8', 'numeric']
     const entries = names.map((constraint) =>
       checkRustEntryName({
         schema: 'public',
@@ -46,12 +46,9 @@ it('validates UTF8 JSONPath literals in order with exact numbers and explicit re
     )
     const evaluatorSource = `
 pub fn ${entries[0]}(input: TextValue) -> CheckOutcome {
- let result = jsonpath_validate_utf8(input, true); check_from_bool(result)
+ let result = jsonpath_validate_utf8(input); check_from_bool(result)
 }
-pub fn ${entries[1]}(input: TextValue) -> CheckOutcome {
- let result = jsonpath_validate_utf8(input, false); check_from_bool(result)
-}
-pub fn ${entries[2]}(input: TextValue, expected: TextValue) -> CheckOutcome {
+pub fn ${entries[1]}(input: TextValue, expected: TextValue) -> CheckOutcome {
  let result = jsonpath_numeric_probe(input, expected); check_from_bool(result)
 }
 `
@@ -80,7 +77,7 @@ pub fn jsonpath_numeric_probe(input: TextValue, expected: TextValue) -> BoolValu
         kind: 'supported',
         entryName,
         inputs:
-          index === 2
+          index === 1
             ? [
                 ...inputs,
                 {
@@ -180,7 +177,7 @@ pub fn jsonpath_numeric_probe(input: TextValue, expected: TextValue) -> BoolValu
           (result) => ({ kind: result.rows[0]!.accepted ? 'True' : 'False' }) as Outcome,
           (failure: { code: string }) => error(failure.code),
         )
-      fixtures.push({ name: 'utf8_c', row: { input: value(input) }, expected })
+      fixtures.push({ name: 'utf8', row: { input: value(input) }, expected })
       oracle.push({ input, expected })
     }
     const normalized = [
@@ -233,14 +230,12 @@ pub fn jsonpath_numeric_probe(input: TextValue, expected: TextValue) -> BoolValu
       })
       oracle.push({ numeric: input, normalized: expected })
     }
-    for (const name of ['utf8_c', 'utf8_unknown_c']) {
-      for (const [input, expected] of [
-        [{ kind: 'Null' }, { kind: 'Null' }],
-        [{ kind: 'Unknown' }, { kind: 'Unknown' }],
-        [error('22012'), error('22012')],
-      ] as [Input, Outcome][])
-        fixtures.push({ name, row: { input }, expected })
-    }
+    for (const [input, expected] of [
+      [{ kind: 'Null' }, { kind: 'Null' }],
+      [{ kind: 'Unknown' }, { kind: 'Unknown' }],
+      [error('22012'), error('22012')],
+    ] as [Input, Outcome][])
+      fixtures.push({ name: 'utf8', row: { input }, expected })
     const limited = '$ like_regex "' + '(?='.repeat(65) + 'a' + ')'.repeat(65) + '"'
     const admitted = await pg.query<{ accepted: boolean }>(
       'SELECT octet_length($1::jsonpath::text)>0 accepted',
@@ -249,7 +244,7 @@ pub fn jsonpath_numeric_probe(input: TextValue, expected: TextValue) -> BoolValu
     expect(admitted.rows[0]!.accepted).toBe(true)
     // The regex compiler's assertion-depth limit is the evaluator's own.
     fixtures.push({
-      name: 'utf8_c',
+      name: 'utf8',
       row: { input: value(limited) },
       expected: { kind: 'Unimplemented' },
     })
@@ -260,19 +255,14 @@ pub fn jsonpath_numeric_probe(input: TextValue, expected: TextValue) -> BoolValu
       requirement: 'Existing regex compiler assertion-depth limit',
     })
     for (const [input, expected] of [
-      ['$', { kind: 'True' }],
-      ['1', { kind: 'True' }],
-      ['$ like_regex "a"', { kind: 'Unknown' }],
-      ['$ like_regex "["', { kind: 'Unknown' }],
-      ['$ like_regex "[" flag "q"', { kind: 'True' }],
-      ['$ like_regex "[" flag "qsmxi"', { kind: 'True' }],
-      ['$ like_regex "a" flag "x"', error('0A000')],
-      ['1e131072 + $ like_regex "["', error('22003')],
-      ['$ like_regex "[" && 1e131072==1', { kind: 'Unknown' }],
-      ['$ like_regex "[" flag "z"', error('42601')],
-      ['? "$"', error('42601')],
+      // Whether expanded syntax skips the character, and whether the one after a brace is a digit,
+      // is the character type's to say.
+      ['$ like_regex "(?x)a|\u2003*"', { kind: 'Unknown' }],
+      ['$ like_regex "a{\u0663}"', { kind: 'Unknown' }],
+      ['$ like_regex "(?x)a|\u2003*" flag "q"', { kind: 'True' }],
+      ['1e131072 + $ like_regex "a{\u0663}"', error('22003')],
     ] as [string, Outcome][])
-      fixtures.push({ name: 'utf8_unknown_c', row: { input: value(input) }, expected })
+      fixtures.push({ name: 'utf8', row: { input: value(input) }, expected })
     await runCheckParity(directory, 'jsonpathliteralparity', group, names, fixtures)
     await mkdir('artifacts/jsonpath-literals', { recursive: true })
     await writeFile(

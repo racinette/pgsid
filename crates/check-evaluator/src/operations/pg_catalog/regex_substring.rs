@@ -1,24 +1,21 @@
 pub fn sql__pg_catalog__substring__qwhf(subject: TextValue, pattern: TextValue) -> TextValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__substring__qwhf(
         subject,
         pattern,
-        false,
-        profile_ranges,
-        profile_cases,
+        1,
+        "",
+        "",
     )
 }
 
-// The same function with the regular-expression character classes the server's ctype gives
-// characters past ASCII, as a captured profile states them. A SQL entry point takes only values
-// that cannot be mutated, so the profile's tables reach the runtime through this one.
+// The same function, taking how far the collation's character type is known, with the character
+// profile.
 pub fn regex_profiled__pg_catalog__substring__qwhf(
     subject: TextValue,
     pattern: TextValue,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> TextValue {
     regex_substring_profiled(
         subject,
@@ -27,7 +24,7 @@ pub fn regex_profiled__pg_catalog__substring__qwhf(
         make_int4_value(1),
         make_text_value(""),
         make_int4_value(1),
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -37,6 +34,17 @@ pub fn sql__pg_catalog__substring__knrk(
     subject: TextValue,
     pattern: TextValue,
     escape: TextValue,
+) -> TextValue {
+    regex_profiled__pg_catalog__substring__knrk(subject, pattern, escape, 1, "", "")
+}
+
+pub fn regex_profiled__pg_catalog__substring__knrk(
+    subject: TextValue,
+    pattern: TextValue,
+    escape: TextValue,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = subject { unresolved_flavor = 1; };
@@ -78,5 +86,11 @@ pub fn sql__pg_catalog__substring__knrk(
     let mut condition_flavor_51_4: i32 = unresolved_flavor; if let TextValue::Unknown = subject { if condition_flavor_51_4 < 1 { condition_flavor_51_4 = 1; }; }; if let TextValue::Unimplemented = subject { condition_flavor_51_4 = 2; }; if (subject == TextValue::Unknown || subject == TextValue::Unimplemented) || subject == TextValue::NonNull {
         return text_unresolved(condition_flavor_51_4);
     }
-    sql__pg_catalog__substring__qwhf(subject, translated)
+    regex_profiled__pg_catalog__substring__qwhf(
+        subject,
+        translated,
+        regex_ctype,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }

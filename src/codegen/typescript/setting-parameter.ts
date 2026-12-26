@@ -83,12 +83,14 @@ export const typescriptSettingReaders = (
     condition
       .map((tests) =>
         tests
-          .map(({ name, value }): ts.Expression =>
+          .map(({ name, value, not }): ts.Expression =>
             typeof value === 'boolean'
-              ? value
+              ? value !== (not === true)
                 ? argument(name)
                 : factory.createLogicalNot(argument(name))
-              : factory.createStrictEquality(argument(name), literalOf(value)),
+              : not
+                ? factory.createStrictInequality(argument(name), literalOf(value))
+                : factory.createStrictEquality(argument(name), literalOf(value)),
           )
           .reduce((left, right) => factory.createLogicalAnd(left, right)),
       )

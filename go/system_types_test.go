@@ -226,10 +226,14 @@ func TestJSONPath(t *testing.T) {
 	systemRefusal(t, err, "syntax error at end of jsonpath input (SQLSTATE 42601)")
 	latin := encoded(pgsid.ServerEncodingLATIN1)
 	expect(t, pgsid.MustParseJSONPath(latin, `$."é"`).String(), `$."é"`)
-	for text, setting := range map[string]string{`$.a ? (@ like_regex "^a")`: "defaultCollation", `$."é\u4e00"`: "serverEncoding"} {
-		if message := panicked(func() { pgsid.MustParseJSONPath(latin, text) }); !strings.Contains(message, setting) {
-			t.Error(message)
-		}
+	expect(t, pgsid.MustParseJSONPath(latin, `$.a ? (@ like_regex "^a")`).String(), `$."a"?(@ like_regex "^a")`)
+	if message := panicked(func() { pgsid.MustParseJSONPath(latin, `$."é\u4e00"`) }); !strings.Contains(message, "serverEncoding") {
+		t.Error(message)
+	}
+	// Whether a character is a space that expanded syntax skips is the locale's to say.
+	spaced := "$.a ? (@ like_regex \"(?x)a|\u2003*\")"
+	if message := panicked(func() { made(spaced) }); !strings.Contains(message, "locale decides") {
+		t.Error(message)
 	}
 	returned(t, pgtype.JSONPathOID, made(`$.a ? (@ like_regex "^a")`))
 	for _, value := range []any{made("$"), []pgsid.JSONPath{made("$")}} {

@@ -30,6 +30,7 @@ vendor/*
 !vendor/README.MD
 !vendor/postgresql-timezone/
 !vendor/postgresql-unicode/
+!vendor/glibc-ctype/
 
 # The runtime packages' generated sources: the evaluator translated into the Go module and into
 # the TypeScript package, with the notices that package ships. `pnpm runtime-packages:build`

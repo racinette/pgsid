@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { connectionSettingsQuery } from '../../packages/runtime/src/connection-query.js'
 import { connect, connectionSettings } from '../../packages/runtime/src/connection.js'
+import { must } from '../../packages/runtime/src/pg/must.js'
+import {
+  defaultCtype,
+  regexCharacterProfile,
+  type Settings,
+} from '../../packages/runtime/src/settings.js'
 import { settingFields } from '../../src/codegen/shared/settings.js'
 
 const columns = [...connectionSettingsQuery.matchAll(/ AS "(\w+)"/gu)].map(([, name]) => name!)
@@ -28,6 +34,7 @@ describe('the settings query', () => {
       'jsonb',
       'money',
       'numeric',
+      'regexp_replace',
       'scale',
       'text',
       'to_regprocedure',
@@ -35,6 +42,7 @@ describe('the settings query', () => {
       'version',
     ])
     expect(guarded.map(called)).toEqual([
+      ['array_to_tsvector', 'pg_collation', 'pg_collation_actual_version'],
       ['array_to_tsvector', 'pg_input_is_valid'],
       [
         'array_to_tsvector',
@@ -49,7 +57,7 @@ describe('the settings query', () => {
 
   it('names no column of pg_database but its name, reading the others from its JSON', () => {
     const columns = [outer, ...guarded].map((sql) => code(sql).match(/\bdat[a-z]+\b/gu) ?? [])
-    expect(columns).toEqual([[], [], ['datname']])
+    expect(columns).toEqual([[], [], [], ['datname']])
   })
 })
 
@@ -58,12 +66,14 @@ describe("the settings query's row", () => {
     for (const text of ['', 'of another version', '1.5', '99999999999', 'z'.repeat(256)]) {
       const read = connectionSettings([...names.map(() => text), text], {})
       if (!read.ok) throw read.error
-      // Any name may be a time zone's.
+      // Any name may be a time zone's, and one without a space a locale's.
       const zone = text !== '' && text.length < 256
+      const locale = zone && !text.includes(' ')
       expect(read.value.settings.timeZone?.value).toBe(zone ? text : undefined)
+      expect(read.value.settings.defaultCtype?.value).toBe(locale ? text : undefined)
       expect(read.value.gaps).toEqual(
         names
-          .filter((name) => !(zone && name === 'timeZone'))
+          .filter((name) => !(zone && name === 'timeZone') && !(locale && name === 'defaultCtype'))
           .map((setting) => ({
             setting,
             reason: `the server has "${text}", which pgsid does not implement`,
@@ -71,6 +81,52 @@ describe("the settings query's row", () => {
       )
       expect(read.value.serverVersion).toBeUndefined()
     }
+  })
+
+  it('compares a character profile given with what the answer says of it', () => {
+    const answered = (server: string | null, given: Settings) => {
+      const read = connectionSettings(
+        names.map((name) => (name === 'regexCharacterProfile' ? server : null)),
+        given,
+      )
+      return read.ok
+        ? read.value.settings.regexCharacterProfile
+        : read.error.contradictions.map((item) => [item.given, item.server])
+    }
+    const named = must(regexCharacterProfile('glibc 2.41'))
+    const unversioned = must(regexCharacterProfile('glibc'))
+    const captured = must(regexCharacterProfile({ ranges: [0, 0x10ffff, 0], cases: [] }))
+    expect(answered('glibc 2.41', {})).toEqual(named)
+    // A version whose classes are not held says that the library is glibc, and no more.
+    expect(answered('glibc 2.99', {})).toEqual(unversioned)
+    expect(answered('glibc', {})).toEqual(unversioned)
+    expect(answered('musl', {})).toBeUndefined()
+    // A library without its version contradicts none with it, and none contradicts a captured
+    // profile.
+    for (const [server, profile] of [
+      ['glibc 2.41', named],
+      ['glibc', named],
+      [null, named],
+      ['glibc 2.41', unversioned],
+      ['glibc 2.41', captured],
+      [null, captured],
+    ] as const)
+      expect(answered(server, { regexCharacterProfile: profile })).toBe(profile)
+    for (const server of ['glibc 2.39', 'glibc 2.99'])
+      expect(answered(server, { regexCharacterProfile: named })).toEqual([['glibc 2.41', server]])
+  })
+
+  it('has no gap for a library that is not told where the character type is C', () => {
+    const gaps = (ctype: string, given: Settings) => {
+      const read = connectionSettings(
+        names.map((name) => (name === 'defaultCtype' ? ctype : null)),
+        given,
+      )
+      if (!read.ok) throw read.error
+      return read.value.gaps.some(({ setting }) => setting === 'regexCharacterProfile')
+    }
+    expect([gaps('C', {}), gaps('en_US.UTF-8', {})]).toEqual([false, true])
+    expect(gaps('C', { defaultCtype: must(defaultCtype('C')) })).toBe(false)
   })
 
   it('gives the version, whatever it is and whether or not the settings are strict', async () => {

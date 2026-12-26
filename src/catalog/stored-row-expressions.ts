@@ -29,6 +29,7 @@ export interface StoredExpressionCollation {
   schema: string
   name: string
   deterministic: boolean
+  ctype?: string
 }
 
 export interface StoredRowFunction {

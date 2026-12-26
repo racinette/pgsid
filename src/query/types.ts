@@ -21,6 +21,7 @@ import type {
   BuiltinFunctionSignature,
   BuiltinOperatorSignature,
   CompositeTypeGraph,
+  LocaleCollation,
   DomainInfo,
   EnumInfo,
   FunctionInfo,
@@ -264,6 +265,7 @@ export interface SubtreeEvaluationCatalog {
     domains: readonly DomainInfo[]
     rangeTypes: readonly RangeTypeInfo[]
     compositeGraph?: CompositeTypeGraph
+    localeCollations?: readonly LocaleCollation[]
   }
   /**
    * Does PostgreSQL's routine selection pick the same pg_catalog routine for

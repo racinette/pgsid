@@ -13,6 +13,13 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+func profile(value pgsid.RegexCharacterProfile) any {
+	if library := value.Library(); library != "" {
+		return library
+	}
+	return len(value.Ranges())
+}
+
 func text[T fmt.Stringer](value pgsid.Null[T]) any {
 	if !value.Valid {
 		return nil
@@ -31,7 +38,7 @@ func settings(s pgsid.Settings) map[string]any {
 		"clientEncoding":        text(s.ClientEncoding),
 		"defaultCollation":      text(s.DefaultCollation),
 		"defaultCtype":          text(s.DefaultCtype),
-		"regexCharacterProfile": plain(s.RegexCharacterProfile, len(s.RegexCharacterProfile.V.Ranges())),
+		"regexCharacterProfile": plain(s.RegexCharacterProfile, profile(s.RegexCharacterProfile.V)),
 		"nativeByteOrder":       text(s.NativeByteOrder),
 		"maxIdentifierBytes":    plain(s.MaxIdentifierBytes, s.MaxIdentifierBytes.V),
 		"trigonometry":          text(s.Trigonometry),

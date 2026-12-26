@@ -184,7 +184,7 @@ function print(set: Record<string, { readonly name: string; readonly value: unkn
     const value = setting.value;
     if (name === "dateStyle") { const parts = value as settings.DateStyle["value"]; return [name, parts.format + " " + parts.order]; }
     if (name === "identifierInput") { const parts = value as settings.IdentifierInput["value"]; return [name, parts.binaryPrefix + " " + parts.bareHexPrefix + " " + parts.longBits]; }
-    if (name === "regexCharacterProfile") { const parts = value as settings.RegexCharacterProfile["value"]; return [name, parts.ranges.length + " " + parts.cases.length + " " + parts.ranges.at(-2)]; }
+    if (name === "regexCharacterProfile") { const parts = value as Exclude<settings.RegexCharacterProfile["value"], string>; return [name, parts.ranges.length + " " + parts.cases.length + " " + parts.ranges.at(-2)]; }
     if (name === "xpathPowerOfTenBits") { const words = value as readonly bigint[]; return [name, words.length + " " + shown(words[0]) + " " + shown(words.at(-1))]; }
     return [name, value];
   }));
@@ -880,7 +880,10 @@ it("gives C the character profile PostgreSQL's regular expressions read", async 
          FROM (SELECT generate_series(1, 12287) UNION ALL SELECT generate_series(65536, 1114111, 997)) AS asked (n)`,
     )
     expect(rows.length).toBeGreaterThan(13_000)
-    const { ranges, cases } = collationC.regexCharacterProfile!.value
+    const { ranges, cases } = collationC.regexCharacterProfile!.value as {
+      ranges: readonly number[]
+      cases: readonly number[]
+    }
     const mask = (point: number): number => {
       let index = 0
       while (ranges[index + 1]! < point) index += 3

@@ -1,20 +1,21 @@
-fn jsonpath_regex_literal(pattern: &str, flags: i32, c_collation: bool) -> BoolValue {
-    let unresolved_flavor: i32 = 0;
-    let quoted = flags >= 16;
-    if quoted == false && c_collation == false {
-        return bool_unresolved(resolution_context(unresolved_flavor));
+// A pattern is valid or not whatever the character type is, but for the characters its syntax asks the
+// character type for.
+fn jsonpath_regex_literal(pattern: &str, flags: i32) -> BoolValue {
+    let options = jsonpath_regex_options(flags);
+    if regex_ctype_syntax(pattern, options) {
+        return bool_unresolved(resolution_context(0));
     };
-    let result = compile(pattern, jsonpath_regex_options(flags));
+    let result = compile(pattern, options);
     if let CompileOutcome::InvalidPattern = result {
         return BoolValue::Error(make_sql_error(SQLSTATE_INVALID_REGEX));
     };
     if let CompileOutcome::Compiled(_) = result {
         return BoolValue::Value(true);
     };
-    bool_unresolved(unresolved_flavor)
+    bool_unresolved(0)
 }
 
-pub fn jsonpath_from_text(input: TextValue, c_collation: bool, utf8: bool) -> JsonpathValue {
+pub fn jsonpath_from_text(input: TextValue, utf8: bool) -> JsonpathValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -65,7 +66,7 @@ pub fn jsonpath_from_text(input: TextValue, c_collation: bool, utf8: bool) -> Js
                     return jsonpath_unresolved(condition_flavor_63_16);
                 };
             } else {
-                let result = jsonpath_regex_literal(literal.as_str(), node.flags, c_collation);
+                let result = jsonpath_regex_literal(literal.as_str(), node.flags);
                 if let BoolValue::Error(error) = result {
                     return JsonpathValue::Error(error);
                 };
@@ -80,16 +81,16 @@ pub fn jsonpath_from_text(input: TextValue, c_collation: bool, utf8: bool) -> Js
     jsonpath_unresolved(unresolved_flavor)
 }
 
-pub fn jsonpath_from_text_utf8(input: TextValue, c_collation: bool) -> JsonpathValue {
-    jsonpath_from_text(input, c_collation, true)
+pub fn jsonpath_from_text_utf8(input: TextValue) -> JsonpathValue {
+    jsonpath_from_text(input, true)
 }
 
-pub fn jsonpath_validate_utf8(input: TextValue, c_collation: bool) -> BoolValue {
+pub fn jsonpath_validate_utf8(input: TextValue) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = input { unresolved_flavor = 2; };
-    let result = jsonpath_from_text_utf8(input, c_collation);
+    let result = jsonpath_from_text_utf8(input);
     if let JsonpathValue::Error(error) = result {
         return BoolValue::Error(error);
     };
@@ -134,7 +135,6 @@ fn jsonpath_regex_options(flags: i32) -> RegexOptions {
 // client's encoding. It parses the path as jsonpath_in does, so it is kept where that is.
 pub fn sql__pg_catalog__jsonpath_recv__kcwy(
     input: ByteaValue,
-    c_collation: bool,
     client_utf8: bool,
     server_utf8: bool,
 ) -> JsonpathValue {
@@ -166,7 +166,7 @@ pub fn sql__pg_catalog__jsonpath_recv__kcwy(
             index += 1;
         }
         let text = text_receive_context(ByteaValue::Value(rest), client_utf8, server_utf8);
-        return jsonpath_from_text(text, c_collation, server_utf8);
+        return jsonpath_from_text(text, server_utf8);
     };
     jsonpath_unresolved(flavor)
 }
@@ -174,16 +174,16 @@ pub fn sql__pg_catalog__jsonpath_recv__kcwy(
 // A jsonpath's text as a server of the encoding reads one a client sends in UTF8. LATIN1 orders and
 // classifies the characters it has as UTF8 does. SQL_ASCII reads the bytes of a character beyond ASCII
 // one by one, which only a regular expression tells apart. Each has escapes it refuses.
-pub fn jsonpath_from_encoded_text(input: TextValue, c_collation: bool, encoding: i32) -> JsonpathValue {
-    if encoding == TEXT_ENCODING_UTF8 { return jsonpath_from_text(input, c_collation, true); };
-    let ascii = jsonpath_from_text(input.clone(), c_collation, false);
+pub fn jsonpath_from_encoded_text(input: TextValue, encoding: i32) -> JsonpathValue {
+    if encoding == TEXT_ENCODING_UTF8 { return jsonpath_from_text(input, true); };
+    let ascii = jsonpath_from_text(input.clone(), false);
     if encoding == TEXT_ENCODING_UNKNOWN { return ascii; };
     let mut undecided = false;
     if let JsonpathValue::Unknown = ascii { undecided = true; };
     if undecided {
         if let TextValue::Value(text) = input {
             if jsonpath_text_encoded_alike(text.as_str(), encoding) {
-                return jsonpath_from_text(make_text_value(text.as_str()), c_collation, true);
+                return jsonpath_from_text(make_text_value(text.as_str()), true);
             };
         };
     };

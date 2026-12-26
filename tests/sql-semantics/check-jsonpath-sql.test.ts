@@ -269,7 +269,7 @@ it('binds raw and stored JSONPath values, casts, state composition and versioned
       ['$', { kind: 'True' }],
       ['"雪"', { kind: 'Unknown' }],
       [String.raw`"\u96ea"`, { kind: 'Unknown' }],
-      ['$ like_regex "a"', { kind: 'Unknown' }],
+      ['$ like_regex "a"', { kind: 'True' }],
       ['$ like_regex "a" flag "q"', { kind: 'True' }],
     ] as [string, Outcome][]) {
       const output = (

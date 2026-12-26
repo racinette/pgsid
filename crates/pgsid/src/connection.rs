@@ -89,14 +89,15 @@ pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, Co
     let (mut gaps, mut contradictions) = (Vec::new(), Vec::new());
     let mut columns = row.iter().map(Option::as_deref);
     // Each setting, in the order of the query's columns: its name, how the server's text is read,
-    // and the text the server has where it has the setting.
+    // and the text the server has where it has the setting, which is the server's own where that says
+    // nothing of the setting.
     macro_rules! take {
         ($($key:ident $name:literal $read:expr, $text:expr;)+) => {
             $({
                 let server = columns.next().flatten();
                 match (&settings.$key, server) {
                     (Some(own), Some(server)) => {
-                        let given: String = $text(own);
+                        let given: String = $text(own, server);
                         if given != server {
                             contradictions.push(SettingContradiction { setting: $name, given, server: server.to_owned() });
                         }
@@ -111,6 +112,8 @@ pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, Co
                             });
                         }
                     }
+                    // C asks the library nothing.
+                    (None, None) if $name == "regexCharacterProfile" && settings.default_ctype == Some(DefaultCtype::C) => {}
                     (None, None) => {
                         gaps.push(SettingGap { setting: $name, reason: "the server does not report it".to_owned() });
                     }
@@ -119,48 +122,49 @@ pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, Co
         };
     }
     take! {
-        server_encoding "serverEncoding" parsed, ServerEncoding::to_string;
-        client_encoding "clientEncoding" parsed, ClientEncoding::to_string;
-        default_collation "defaultCollation" parsed, DefaultCollation::to_string;
-        default_ctype "defaultCtype" parsed, DefaultCtype::to_string;
-        // The server's answer names the character type whose profile is the same everywhere.
+        server_encoding "serverEncoding" parsed, own_text;
+        client_encoding "clientEncoding" parsed, own_text;
+        default_collation "defaultCollation" parsed, own_text;
+        default_ctype "defaultCtype" parsed, own_text;
+        // The server's answer is the name of the library, with its version where that is told, which
+        // one whose version is not held is without. It says nothing of a captured profile.
         regex_character_profile "regexCharacterProfile"
-            |text: &str| if text == "C" { Collation::C.regex_character_profile } else { None },
-            |own: &RegexCharacterProfile| {
-                if Some(own) == Collation::C.regex_character_profile.as_ref() { "C" } else { "another profile" }.to_owned()
+            |text: &str| parsed(text).or_else(|| if text.starts_with("glibc ") { parsed("glibc") } else { None }),
+            |own: &RegexCharacterProfile, server: &str| {
+                own.library().filter(|library| *library != "glibc" && server != "glibc").unwrap_or(server).to_owned()
             };
-        native_byte_order "nativeByteOrder" parsed, NativeByteOrder::to_string;
-        max_identifier_bytes "maxIdentifierBytes" |text| integer(text, MaxIdentifierBytes::new), |own: &MaxIdentifierBytes| own.get().to_string();
-        trigonometry "trigonometry" parsed, Trigonometry::to_string;
-        math_library "mathLibrary" parsed, MathLibrary::to_string;
-        identifier_input "identifierInput" identifier_input, |own: &IdentifierInput| {
+        native_byte_order "nativeByteOrder" parsed, own_text;
+        max_identifier_bytes "maxIdentifierBytes" |text| integer(text, MaxIdentifierBytes::new), |own: &MaxIdentifierBytes, _: &str| own.get().to_string();
+        trigonometry "trigonometry" parsed, own_text;
+        math_library "mathLibrary" parsed, own_text;
+        identifier_input "identifierInput" identifier_input, |own: &IdentifierInput, _: &str| {
             format!(
                 "binaryPrefix {}, bareHexPrefix {}, longBits {}",
                 toggled(own.binary_prefix), toggled(own.bare_hex_prefix), own.long_bits.get(),
             )
         };
-        array_nulls "arrayNulls" |text| toggle(text).map(ArrayNulls::new), |own: &ArrayNulls| toggled(own.get());
-        quote_all_identifiers "quoteAllIdentifiers" |text| toggle(text).map(QuoteAllIdentifiers::new), |own: &QuoteAllIdentifiers| toggled(own.get());
-        bytea_output "byteaOutput" parsed, ByteaOutput::to_string;
-        time_zone_abbreviations "timeZoneAbbreviations" parsed, TimeZoneAbbreviations::to_string;
-        time_zone "timeZone" |text: &str| TimeZone::new(text.to_owned()).ok(), TimeZone::to_string;
-        interval_style "intervalStyle" parsed, IntervalStyle::to_string;
+        array_nulls "arrayNulls" |text| toggle(text).map(ArrayNulls::new), |own: &ArrayNulls, _: &str| toggled(own.get());
+        quote_all_identifiers "quoteAllIdentifiers" |text| toggle(text).map(QuoteAllIdentifiers::new), |own: &QuoteAllIdentifiers, _: &str| toggled(own.get());
+        bytea_output "byteaOutput" parsed, own_text;
+        time_zone_abbreviations "timeZoneAbbreviations" parsed, own_text;
+        time_zone "timeZone" |text: &str| TimeZone::new(text.to_owned()).ok(), own_text;
+        interval_style "intervalStyle" parsed, own_text;
         date_style "dateStyle"
             |text: &str| {
                 let (format, order) = text.split_once(", ")?;
                 Some(DateStyle::new(parsed(format)?, parsed(order)?))
             },
-            |own: &DateStyle| format!("{}, {}", own.format, own.order);
-        xml_option "xmlOption" parsed, XmlOption::to_string;
-        xml_binary "xmlBinary" parsed, XmlBinary::to_string;
-        time_locale "timeLocale" parsed, TimeLocale::to_string;
-        money_locale "moneyLocale" parsed, MoneyLocale::to_string;
-        numeric_locale "numericLocale" parsed, NumericLocale::to_string;
-        money_fraction_digits "moneyFractionDigits" |text| integer(text, MoneyFractionDigits::new), |own: &MoneyFractionDigits| own.get().to_string();
-        extra_float_digits "extraFloatDigits" |text| integer(text, ExtraFloatDigits::new), |own: &ExtraFloatDigits| own.get().to_string();
-        xpath_recursion_limit "xpathRecursionLimit" |text| integer(text, XpathRecursionLimit::new), |own: &XpathRecursionLimit| own.get().to_string();
+            |own: &DateStyle, _: &str| format!("{}, {}", own.format, own.order);
+        xml_option "xmlOption" parsed, own_text;
+        xml_binary "xmlBinary" parsed, own_text;
+        time_locale "timeLocale" parsed, own_text;
+        money_locale "moneyLocale" parsed, own_text;
+        numeric_locale "numericLocale" parsed, own_text;
+        money_fraction_digits "moneyFractionDigits" |text| integer(text, MoneyFractionDigits::new), |own: &MoneyFractionDigits, _: &str| own.get().to_string();
+        extra_float_digits "extraFloatDigits" |text| integer(text, ExtraFloatDigits::new), |own: &ExtraFloatDigits, _: &str| own.get().to_string();
+        xpath_recursion_limit "xpathRecursionLimit" |text| integer(text, XpathRecursionLimit::new), |own: &XpathRecursionLimit, _: &str| own.get().to_string();
         // The server's answer has none.
-        xpath_power_of_ten_bits "xpathPowerOfTenBits" |_: &str| None, |_: &XpathPowerOfTenBits| "given".to_owned();
+        xpath_power_of_ten_bits "xpathPowerOfTenBits" |_: &str| None, |_: &XpathPowerOfTenBits, _: &str| "given".to_owned();
     }
     let server_version = columns.next().flatten().and_then(|text| text.parse().ok());
     if !contradictions.is_empty() || (settings.strict && !gaps.is_empty()) {
@@ -168,6 +172,10 @@ pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, Co
         return Err(ConnectError::Settings { contradictions, gaps });
     }
     Ok(Known { settings, gaps, server_version })
+}
+
+fn own_text<T: ToString>(own: &T, _: &str) -> String {
+    own.to_string()
 }
 
 fn parsed<T: std::str::FromStr>(text: &str) -> Option<T> {
@@ -213,7 +221,10 @@ mod tests {
             // Any name may be a time zone's.
             let zone = !text.is_empty() && text.len() < 256;
             assert_eq!(known.settings.time_zone.as_ref().map(TimeZone::as_str), zone.then_some(text));
-            assert_eq!(known.gaps.len(), COLUMNS - 1 - usize::from(zone), "{:?}", known.gaps);
+            // And one without a space may be a locale's.
+            let locale = zone && !text.contains(' ');
+            assert_eq!(known.settings.default_ctype.as_ref().map(DefaultCtype::as_str), locale.then_some(text));
+            assert_eq!(known.gaps.len(), COLUMNS - 1 - usize::from(zone) - usize::from(locale), "{:?}", known.gaps);
             let reason = format!("the server has \"{text}\", which pgsid does not implement");
             assert!(known.gaps.iter().all(|gap| gap.reason == reason));
             assert_eq!(known.server_version, None);
@@ -230,5 +241,43 @@ mod tests {
             panic!("strict settings with gaps hold");
         };
         assert_eq!(gaps.len(), COLUMNS - 1);
+    }
+
+    #[test]
+    fn a_character_profile_given_is_compared_with_what_the_answer_says_of_it() {
+        let answered = |server: &str, given: Option<&RegexCharacterProfile>| {
+            let mut row = vec![None; COLUMNS];
+            row[4] = Some(server.to_owned());
+            match known(&row, Settings { regex_character_profile: given.cloned(), ..Settings::default() }) {
+                Ok(known) => Ok(known.settings.regex_character_profile),
+                Err(ConnectError::Settings { contradictions, .. }) => Err(contradictions[0].given.clone()),
+                Err(error) => panic!("{error}"),
+            }
+        };
+        let named = RegexCharacterProfile::declared_library("glibc 2.41");
+        let unversioned = RegexCharacterProfile::declared_library("glibc");
+        let captured = RegexCharacterProfile::declared(&[0, 0x10FFFF, 0], &[]);
+        assert_eq!(answered("glibc 2.41", None), Ok(Some(named.clone())));
+        assert_eq!(answered("glibc 2.99", None), Ok(Some(unversioned.clone())));
+        assert_eq!(answered("glibc", None), Ok(Some(unversioned.clone())));
+        assert_eq!(answered("musl", None), Ok(None));
+        for (server, given) in
+            [("glibc 2.41", &named), ("glibc", &named), ("glibc 2.41", &unversioned), ("glibc 2.41", &captured)]
+        {
+            assert_eq!(answered(server, Some(given)), Ok(Some(given.clone())));
+        }
+        for server in ["glibc 2.39", "glibc 2.99"] {
+            assert_eq!(answered(server, Some(&named)), Err("glibc 2.41".to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_library_not_told_is_no_gap_under_c() {
+        for (ctype, gap) in [("C", false), ("en_US.UTF-8", true)] {
+            let mut row = vec![None; COLUMNS];
+            row[3] = Some(ctype.to_owned());
+            let known = known(&row, Settings::default()).unwrap();
+            assert_eq!(known.gaps.iter().any(|gap| gap.setting == "regexCharacterProfile"), gap);
+        }
     }
 }

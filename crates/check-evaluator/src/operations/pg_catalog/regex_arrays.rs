@@ -12,45 +12,51 @@ fn regex_array_field(source: &RegexArraySource, start: usize, end: usize) -> Arr
     array_element_from_text(TextValue::Value(text))
 }
 
-// Every match of a pattern, under C ctype rules or under the declared character profile.
+// Every match of a pattern, under the C rules or under a character profile.
 fn regex_array_matches(
     pattern: &str,
     subject: &str,
     options: RegexOptions,
-    profile_supplied: bool,
-    profile_ranges: Vec<usize>,
-    profile_cases: Vec<usize>,
+    rule: i32,
+    profile_ranges: &str,
+    profile_cases: &str,
 ) -> MatchListOutcome {
-    if profile_supplied == false {
+    if rule == 1 {
         return find_all(pattern, subject, 0, options);
+    };
+    if rule != 3 {
+        return MatchListOutcome::Uncertain;
     };
     find_all_profile(
         pattern,
         subject,
         0,
         options,
-        make_regex_character_profile(profile_ranges, profile_cases),
+        regex_ctype_profile(profile_ranges, profile_cases),
     )
 }
 
-// The groups of a pattern's first match, under C ctype rules or under the declared profile.
+// The groups of a pattern's first match, under the C rules or under a character profile.
 fn regex_array_captures(
     pattern: &str,
     subject: &str,
     options: RegexOptions,
-    profile_supplied: bool,
-    profile_ranges: Vec<usize>,
-    profile_cases: Vec<usize>,
+    rule: i32,
+    profile_ranges: &str,
+    profile_cases: &str,
 ) -> CaptureOutcome {
-    if profile_supplied == false {
+    if rule == 1 {
         return captures(pattern, subject, 0, options);
+    };
+    if rule != 3 {
+        return CaptureOutcome::Uncertain;
     };
     captures_profile(
         pattern,
         subject,
         0,
         options,
-        make_regex_character_profile(profile_ranges, profile_cases),
+        regex_ctype_profile(profile_ranges, profile_cases),
     )
 }
 
@@ -59,10 +65,9 @@ fn regex_array_value(
     pattern: TextValue,
     flags: TextValue,
     split: bool,
-    c_collation: bool,
-    profile_supplied: bool,
-    profile_ranges: Vec<usize>,
-    profile_cases: Vec<usize>,
+    ctype: i32,
+    profile_ranges: &str,
+    profile_cases: &str,
 ) -> ArrayValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = subject { unresolved_flavor = 1; };
@@ -105,7 +110,13 @@ fn regex_array_value(
                         "regexp_match() does not support the \"global\" option",
                     ));
                 };
-                if c_collation == false && profile_supplied == false {
+                let rule = regex_ctype_rule(
+                    expression.as_str(),
+                    source.as_str(),
+                    configuration.options,
+                    ctype,
+                );
+                if rule == 0 {
                     return array_unresolved(resolution_context(unresolved_flavor));
                 };
                 let characters = RegexArraySource {
@@ -118,7 +129,7 @@ fn regex_array_value(
                         expression.as_str(),
                         source.as_str(),
                         configuration.options,
-                        profile_supplied,
+                        rule,
                         profile_ranges,
                         profile_cases,
                     );
@@ -153,7 +164,7 @@ fn regex_array_value(
                         expression.as_str(),
                         source.as_str(),
                         configuration.options,
-                        profile_supplied,
+                        rule,
                         profile_ranges,
                         profile_cases,
                     );
@@ -187,40 +198,43 @@ fn regex_array_value(
     array_unresolved(unresolved_flavor)
 }
 
-// Each function below has a second entry point that classifies characters by the declared
-// character profile of a libc ctype other than C, which it then takes in place of the C ctype.
+// The C character type where the collation is C, and otherwise one that is not known.
+fn regex_array_ctype(c_collation: bool) -> i32 {
+    if c_collation {
+        return 1;
+    };
+    0
+}
+
+// Each function below has a second entry point that takes how far the collation's character type is
+// known, with the character profile; the first knows it for the C collation alone.
 pub fn sql__pg_catalog__regexp_match__v82p(
     subject: TextValue,
     pattern: TextValue,
     c_collation: bool,
 ) -> ArrayValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_match__v82p(
         subject,
         pattern,
-        c_collation,
-        false,
-        profile_ranges,
-        profile_cases,
+        regex_array_ctype(c_collation),
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__regexp_match__v82p(
     subject: TextValue,
     pattern: TextValue,
-    c_collation: bool,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> ArrayValue {
     regex_array_value(
         subject,
         pattern,
         make_text_value(""),
         false,
-        c_collation,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -232,16 +246,13 @@ pub fn sql__pg_catalog__regexp_match__816h(
     flags: TextValue,
     c_collation: bool,
 ) -> ArrayValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_match__816h(
         subject,
         pattern,
         flags,
-        c_collation,
-        false,
-        profile_ranges,
-        profile_cases,
+        regex_array_ctype(c_collation),
+        "",
+        "",
     )
 }
 
@@ -249,18 +260,16 @@ pub fn regex_profiled__pg_catalog__regexp_match__816h(
     subject: TextValue,
     pattern: TextValue,
     flags: TextValue,
-    c_collation: bool,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> ArrayValue {
     regex_array_value(
         subject,
         pattern,
         flags,
         false,
-        c_collation,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -271,33 +280,28 @@ pub fn sql__pg_catalog__regexp_split_to_array__b4o9(
     pattern: TextValue,
     c_collation: bool,
 ) -> ArrayValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_split_to_array__b4o9(
         subject,
         pattern,
-        c_collation,
-        false,
-        profile_ranges,
-        profile_cases,
+        regex_array_ctype(c_collation),
+        "",
+        "",
     )
 }
 
 pub fn regex_profiled__pg_catalog__regexp_split_to_array__b4o9(
     subject: TextValue,
     pattern: TextValue,
-    c_collation: bool,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> ArrayValue {
     regex_array_value(
         subject,
         pattern,
         make_text_value(""),
         true,
-        c_collation,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )
@@ -309,16 +313,13 @@ pub fn sql__pg_catalog__regexp_split_to_array__pmgu(
     flags: TextValue,
     c_collation: bool,
 ) -> ArrayValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
     regex_profiled__pg_catalog__regexp_split_to_array__pmgu(
         subject,
         pattern,
         flags,
-        c_collation,
-        false,
-        profile_ranges,
-        profile_cases,
+        regex_array_ctype(c_collation),
+        "",
+        "",
     )
 }
 
@@ -326,18 +327,16 @@ pub fn regex_profiled__pg_catalog__regexp_split_to_array__pmgu(
     subject: TextValue,
     pattern: TextValue,
     flags: TextValue,
-    c_collation: bool,
-    regex_profile_supplied: bool,
-    regex_profile_ranges: Vec<usize>,
-    regex_profile_cases: Vec<usize>,
+    regex_ctype: i32,
+    regex_profile_ranges: &str,
+    regex_profile_cases: &str,
 ) -> ArrayValue {
     regex_array_value(
         subject,
         pattern,
         flags,
         true,
-        c_collation,
-        regex_profile_supplied,
+        regex_ctype,
         regex_profile_ranges,
         regex_profile_cases,
     )

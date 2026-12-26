@@ -22,7 +22,6 @@ const utf8 = one('UTF8', 'Utf8')
 /** Each setting that is one of a few values, with those values. */
 export const settingMembers: Readonly<Partial<Record<Name, SettingMembers>>> = {
   defaultCollation: c,
-  defaultCtype: { ...c, 'C.UTF-8': one('CUTF8', 'CUtf8') },
   serverEncoding: {
     UTF8: utf8,
     SQL_ASCII: one('SQLASCII', 'SqlAscii'),
@@ -106,7 +105,8 @@ export const goSettingValue = (field: SettingField, value: unknown): string => {
     return `${type}{BinaryPrefix: ${binaryPrefix}, BareHexPrefix: ${bareHexPrefix}, LongBits: ${longBits}}`
   }
   if (field.name === 'regexCharacterProfile') {
-    const { ranges, cases } = value as Profile
+    if (typeof value === 'string') return `pgsid.MustParse${field.go}(${JSON.stringify(value)})`
+    const { ranges, cases } = value as Exclude<Profile, string>
     return `pgsid.MustNew${field.go}([]int32{${ranges.join(', ')}}, []int32{${cases.join(', ')}})`
   }
   if (field.name === 'xpathPowerOfTenBits')
@@ -128,7 +128,8 @@ export const rustSettingValue = (field: SettingField, value: unknown): string =>
     return `${type}::new(${binaryPrefix}, ${bareHexPrefix}, ::pgsid::LongBits::Bits${longBits})`
   }
   if (field.name === 'regexCharacterProfile') {
-    const { ranges, cases } = value as Profile
+    if (typeof value === 'string') return `${type}::declared_library(${JSON.stringify(value)})`
+    const { ranges, cases } = value as Exclude<Profile, string>
     return `${type}::declared(&[${ranges.join(', ')}], &[${cases.join(', ')}])`
   }
   if (field.name === 'xpathPowerOfTenBits') return `${type}::declared(&[${words(value)}])`

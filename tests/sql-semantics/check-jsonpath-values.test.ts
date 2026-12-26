@@ -62,7 +62,7 @@ pub fn jsonpath_value_probe(input: TextValue, expected: TextValue, mode: i32) ->
  } else if mode == 1 {
   parsed = jsonpath_from_coerced_source_utf8(input);
  } else {
-  parsed = jsonpath_from_text_utf8(input, mode != 2);
+  parsed = jsonpath_from_text_utf8(input);
  };
  parsed = jsonpath_from_coerced_value(parsed);
  if mode == 4 { return jsonpath_is_null(parsed); };
@@ -189,7 +189,14 @@ pub fn jsonpath_value_probe(input: TextValue, expected: TextValue, mode: i32) ->
         )
       }
     }
-    for (const input of ['$', 'strict $', '1.2300', '"雪"', '$ like_regex "[" flag "q"']) {
+    for (const input of [
+      '$',
+      'strict $',
+      '1.2300',
+      '"雪"',
+      '$ like_regex "[" flag "q"',
+      '$ like_regex "a"',
+    ]) {
       const canonical = (
         await pg.query<{ output: string }>('SELECT $1::jsonpath::text output', [input])
       ).rows[0]!.output
@@ -199,11 +206,6 @@ pub fn jsonpath_value_probe(input: TextValue, expected: TextValue, mode: i32) ->
         expected: { kind: 'True' },
       })
     }
-    fixtures.push({
-      name: 'context',
-      row: { input: value('$ like_regex "a"'), expected: value('') },
-      expected: { kind: 'Unknown' },
-    })
     const deepPattern = '(?='.repeat(65) + 'a' + ')'.repeat(65)
     const deepInput = '$ like_regex ' + JSON.stringify(deepPattern)
     const deepCanonical = (

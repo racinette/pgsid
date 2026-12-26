@@ -2,54 +2,13 @@
 // functions that read it take it, and has a value that says it is not known: 0 for a choice, a
 // negative number for a count, an empty text, or false where only one value is modelled.
 
-// The numbers of a regular expression character profile's table, written in decimal with a comma
-// between two of them.
-pub fn setting_profile_facts(text: &str) -> Vec<usize> {
-    let mut facts: Vec<usize> = Vec::new();
-    let characters: Vec<char> = text.chars().collect();
-    let mut index: usize = 0;
-    let mut value: usize = 0;
-    while index < characters.len() {
-        let character = characters[index];
-        if character == ',' {
-            facts.push(value);
-            value = 0;
-        } else {
-            let twice = value + value;
-            let digit = (character as u32) - ('0' as u32);
-            value = twice + twice + twice + twice + twice + digit as usize;
-        };
-        index += 1;
-    }
-    if characters.len() > 0 {
-        facts.push(value);
-    };
-    facts
-}
-
-// Whether a character profile is given.
-pub fn setting_profile_supplied(ranges: &str) -> bool {
-    ranges != ""
-}
-
-// A character profile describes the C.UTF-8 ctype, code 2, and is read under no other.
-pub fn setting_profile_applies(ctype: i32, ranges: &str) -> bool {
-    ctype == 2 && ranges != ""
-}
-
 pub fn setting_ctype_c(ctype: i32) -> bool {
     ctype == 1
 }
 
-// Both the C ctype and C.UTF-8 change the case of ASCII letters alone among ASCII text.
+// Whether the character type changes the case of ASCII letters alone among ASCII text.
 pub fn setting_ctype_ascii(ctype: i32) -> bool {
-    ctype == 1 || ctype == 2
-}
-
-// Whether a regular expression's classes and case folding are known: those of the C ctype, or
-// those a character profile describes.
-pub fn setting_regex_known(ctype: i32, ranges: &str) -> bool {
-    ctype == 1 || (ctype == 2 && ranges != "")
+    ctype > 0
 }
 
 pub fn setting_both(first: bool, second: bool) -> bool {

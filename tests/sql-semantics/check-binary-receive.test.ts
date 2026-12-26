@@ -246,7 +246,7 @@ conversions['xml'] = {
 conversions['jsonpath'] = {
   type: 'jsonpath',
   send: 'jsonpath_send',
-  rust: 'jsonpath_send_context(sql__pg_catalog__jsonpath_recv__kcwy(input, false, true, true), true)',
+  rust: 'jsonpath_send_context(sql__pg_catalog__jsonpath_recv__kcwy(input, true, true), true)',
 }
 conversions['int4range'] = {
   type: 'int4range',

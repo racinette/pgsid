@@ -20,12 +20,8 @@ pub fn default_collation_c(settings: &Settings) -> bool {
     settings.default_collation == Some(DefaultCollation::C)
 }
 
-pub fn default_ctype(settings: &Settings) -> i32 {
-    match settings.default_ctype {
-        None => 0,
-        Some(DefaultCtype::C) => 1,
-        Some(DefaultCtype::CUtf8) => 2,
-    }
+pub fn default_ctype(settings: &Settings) -> &str {
+    settings.default_ctype.as_ref().map_or("", DefaultCtype::as_str)
 }
 
 pub fn regex_ranges(settings: &Settings) -> &str {

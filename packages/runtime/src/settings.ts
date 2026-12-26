@@ -96,23 +96,64 @@ const lastCodePoint = 0x10ffff
 export type DefaultCollation = Setting<'defaultCollation', 'C'>
 export const defaultCollation = /* @__PURE__ */ oneOf('defaultCollation', ['C'])
 
-export type DefaultCtype = Setting<'defaultCtype', 'C' | 'C.UTF-8'>
-export const defaultCtype = /* @__PURE__ */ oneOf('defaultCtype', ['C', 'C.UTF-8'])
+/**
+ * The database's character type, by the name of its locale, such as `C` or `en_US.UTF-8`. `POSIX`
+ * is held as `C`, and the encoding UTF-8 as `.UTF-8` whichever way it is spelled.
+ */
+export type DefaultCtype = Setting<'defaultCtype', string>
+export const defaultCtype = /* @__PURE__ */ constructor(
+  'defaultCtype',
+  "a locale's name of 1 to 255 ASCII letters, digits and _ . @ -",
+  (value: string) =>
+    typeof value === 'string' && /^[\w.@-]{1,255}$/.test(value)
+      ? value === 'POSIX'
+        ? 'C'
+        : value.replace(/\.utf-?8(?=@|$)/i, '.UTF-8')
+      : undefined,
+)
+
+// The libraries whose classes and mappings the evaluator holds, and one whose version is not known.
+const characterLibraries = [
+  'glibc',
+  'glibc 2.26',
+  'glibc 2.28',
+  'glibc 2.32',
+  'glibc 2.33',
+  'glibc 2.34',
+  'glibc 2.35',
+  'glibc 2.36',
+  'glibc 2.37',
+  'glibc 2.38',
+  'glibc 2.39',
+  'glibc 2.40',
+  'glibc 2.41',
+  'glibc 2.42',
+  'glibc 2.43',
+] as const
+/** glibc, by its version where pgsid holds the character classes and case mappings of that. */
+export type CharacterLibrary = (typeof characterLibraries)[number]
+interface CharacterFacts {
+  readonly ranges: readonly number[]
+  readonly cases: readonly number[]
+}
 
 /**
- * The character classes and case mappings of the database's locale, as code points: for each run
- * of characters its first, its last and the classes it is in, the runs covering every code point
- * in order; and for each character with another case, the character, its lower case and its upper
- * case, in the characters' order.
+ * The character classes and case mappings of the server's locales: the C library they are those of,
+ * such as `glibc 2.41`, or `glibc` where its version is not known or not held, or the classes and
+ * mappings of the database's own locale themselves, as code points. Those are, for
+ * each run of characters, its first, its last and the classes it is in, the runs covering every
+ * code point in order; and for each character with another case, the character, its lower case and
+ * its upper case, in the characters' order.
  */
 export type RegexCharacterProfile = Setting<
   'regexCharacterProfile',
-  { readonly ranges: readonly number[]; readonly cases: readonly number[] }
+  CharacterLibrary | CharacterFacts
 >
 export const regexCharacterProfile = /* @__PURE__ */ constructor(
   'regexCharacterProfile',
-  'class ranges that cover every code point in order, and case mappings in order of their characters',
-  (value: { readonly ranges: readonly number[]; readonly cases: readonly number[] }) => {
+  `${/* @__PURE__ */ listed(characterLibraries)}, or class ranges that cover every code point in order and case mappings in order of their characters`,
+  (value: string | CharacterFacts): CharacterLibrary | CharacterFacts | undefined => {
+    if (typeof value === 'string') return among(characterLibraries, value)
     if (!value || !Array.isArray(value.ranges) || !Array.isArray(value.cases)) return undefined
     const ranges: readonly number[] = value.ranges
     const cases: readonly number[] = value.cases

@@ -1,5 +1,5 @@
 import { connectionSettingsQuery } from './connection-query.js'
-import { collationC, type Collation } from './pg/collation.js'
+import type { Collation } from './pg/collation.js'
 import {
   queryResult,
   type DriverError,
@@ -119,8 +119,9 @@ type Reader<Name extends SettingName> = {
   // The setting of the text the server's answer has for it, or nothing where it is no value the
   // setting can have.
   readonly read: (text: string) => SettingOf<Name> | undefined
-  // The text the server's answer has where the server has the setting.
-  readonly text: (setting: SettingOf<Name>) => string
+  // The text the server's answer has where the server has the setting, which is the answer given
+  // where that says nothing of the setting.
+  readonly text: (setting: SettingOf<Name>, server: string) => string
 }
 
 const reader = <Value>(
@@ -147,13 +148,15 @@ const readers: { readonly [Name in SettingName]: Reader<Name> } = {
   clientEncoding: reader(settings.clientEncoding),
   defaultCollation: reader(settings.defaultCollation),
   defaultCtype: reader(settings.defaultCtype),
-  // The server's answer names the character type whose profile is the same everywhere.
+  // The server's answer is the name of the library, with its version where that is told, which one
+  // whose version is not held is without. It says nothing of a captured profile.
   regexCharacterProfile: {
-    read: (text) => (text === 'C' ? collationC.regexCharacterProfile! : undefined),
-    text: (setting) =>
-      JSON.stringify(setting.value) === JSON.stringify(collationC.regexCharacterProfile!.value)
-        ? 'C'
-        : 'another profile',
+    read: (text) => {
+      const { read } = reader(settings.regexCharacterProfile)
+      return read(text) ?? (text.startsWith('glibc ') ? read('glibc') : undefined)
+    },
+    text: ({ value }, server) =>
+      typeof value !== 'string' || value === 'glibc' || server === 'glibc' ? server : value,
   },
   nativeByteOrder: reader(settings.nativeByteOrder),
   maxIdentifierBytes: integer(settings.maxIdentifierBytes),
@@ -211,13 +214,16 @@ export function connectionSettings(
     if (own !== undefined) {
       if (own?.name !== setting)
         throw new TypeError(`pgsid: the settings' ${setting} must be that setting's value`)
-      if (server !== null && text(own) !== server)
-        contradictions.push({ setting, given: text(own), server })
+      const stated = server === null ? null : text(own, server)
+      if (stated !== null && stated !== server)
+        contradictions.push({ setting, given: stated, server: server! })
       known[setting] = own
       return
     }
     const filled = server === null ? undefined : read(server)
     if (filled !== undefined) known[setting] = filled
+    // C asks the library nothing.
+    else if (setting === 'regexCharacterProfile' && known.defaultCtype?.value === 'C') return
     else
       gaps.push({
         setting,

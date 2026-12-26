@@ -249,9 +249,9 @@ pub fn jsonpath_regex_probe(document:TextValue,path:TextValue,variables:TextValu
       await add(document, path, variables, ['c'], [])
     const allProfiles = profiles.map((profile) => profile.name)
     for (const [subject, pattern, flags, deferred] of [
-      ['abc', 'a', '', ['unknown_collation']],
+      ['abc', 'a', '', []],
       ['ABC', 'abc', 'i', ['unknown_collation', 'c_unknown_ctype']],
-      ['é', '.', '', ['unknown_collation', 'c_unknown_encoding']],
+      ['é', '.', '', ['c_unknown_encoding']],
       [
         'é',
         '[[:alpha:]]',

@@ -64,20 +64,23 @@ const holds = (condition: SettingCondition): RustExpression =>
     condition.map((tests) =>
       joined(
         '&&',
-        tests.map(({ name, value }): RustExpression =>
-          typeof value === 'boolean'
-            ? value
-              ? rustSettingRead(name)
-              : { kind: 'unary', operator: '!', operand: rustSettingRead(name) }
-            : typeof value === 'string' && value === ''
-              ? rust.method(rustSettingRead(name), 'is_empty')
-              : {
-                  kind: 'binary',
-                  operator: '==',
-                  left: rustSettingRead(name),
-                  right: literalOf(value),
-                },
-        ),
+        tests.map(({ name, value, not }): RustExpression => {
+          const read = rustSettingRead(name)
+          const negated = (operand: RustExpression): RustExpression => ({
+            kind: 'unary',
+            operator: '!',
+            operand,
+          })
+          if (typeof value === 'boolean') return value === (not === true) ? negated(read) : read
+          if (value === '')
+            return not ? negated(rust.method(read, 'is_empty')) : rust.method(read, 'is_empty')
+          return {
+            kind: 'binary',
+            operator: not ? '!=' : '==',
+            left: read,
+            right: literalOf(value),
+          }
+        }),
       ),
     ),
   )

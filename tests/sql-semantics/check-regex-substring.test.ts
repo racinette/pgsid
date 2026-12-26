@@ -90,6 +90,7 @@ describe('Rust CHECK regular-expression substring overloads', () => {
       const context = {
         defaultCollation: 'C',
         defaultCtype: 'C.UTF-8',
+        serverEncoding: 'UTF8',
         regexCharacterProfile: await captureRegexCharacterProfile(pg),
       } as const
       const checks = Object.entries(expressions).flatMap(([name, sql]) =>

@@ -47,7 +47,7 @@ impl Collation {
         let mut own = self.clone();
         if own.is_default {
             own.order = own.order.or(settings.default_collation);
-            own.character_type = own.character_type.or(settings.default_ctype);
+            own.character_type = own.character_type.or_else(|| settings.default_ctype.clone());
             own.regex_character_profile =
                 own.regex_character_profile.or_else(|| settings.regex_character_profile.clone());
         }

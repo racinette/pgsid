@@ -23,8 +23,8 @@ func ClientUTF8Argument(settings Settings) bool {
 func DefaultCollationCArgument(settings Settings) bool {
 	return knownSetting(settings.DefaultCollation) == DefaultCollationC
 }
-func DefaultCtypeArgument(settings Settings) int {
-	return int(knownSetting(settings.DefaultCtype))
+func DefaultCtypeArgument(settings Settings) string {
+	return string(knownSetting(settings.DefaultCtype))
 }
 func RegexRangesArgument(settings Settings) string {
 	return knownSetting(settings.RegexCharacterProfile).rangesText
@@ -177,7 +177,7 @@ func AbsentSettings(settings Settings, names ...string) []string {
 			setting.name == "moneyFractionDigits" && knownSetting(settings.MoneyLocale).Valid() {
 			continue
 		}
-		if _, valid, given := setting.given(&settings); !given || !valid {
+		if _, valid, given := setting.given(&settings, ""); !given || !valid {
 			absent = append(absent, setting.name)
 		}
 	}

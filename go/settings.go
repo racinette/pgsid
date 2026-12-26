@@ -85,26 +85,53 @@ func MustParseDefaultCollation(text string) DefaultCollation {
 	return mustSetting(ParseDefaultCollation(text))
 }
 
-// DefaultCtype is the database's character classification: "C" or "C.UTF-8". The zero value is none of them.
-type DefaultCtype uint8
+// DefaultCtype is the database's character type, by the name of its locale, such as "C" or
+// "en_US.UTF-8".
+type DefaultCtype string
 
 const (
-	DefaultCtypeC DefaultCtype = iota + 1
-	DefaultCtypeCUTF8
+	DefaultCtypeC     DefaultCtype = "C"
+	DefaultCtypeCUTF8 DefaultCtype = "C.UTF-8"
 )
 
-func defaultCtypeTexts() []string { return []string{"C", "C.UTF-8"} }
+// String is the locale's name.
+func (value DefaultCtype) String() string { return string(value) }
 
-// String is the value's text.
-func (value DefaultCtype) String() string { return settingText(uint8(value), defaultCtypeTexts()) }
+// Valid reports whether the value is a name ParseDefaultCtype gives.
+func (value DefaultCtype) Valid() bool {
+	own, err := ParseDefaultCtype(string(value))
+	return err == nil && own == value
+}
 
-// Valid reports whether the value is one of the type's constants.
-func (value DefaultCtype) Valid() bool { return value >= 1 && int(value) <= len(defaultCtypeTexts()) }
-
-// ParseDefaultCtype reads the value from its text.
+// ParseDefaultCtype reads the value from its text: a locale's name of 1 to 255 ASCII letters, digits
+// and _ . @ -. "POSIX" is read as "C", and the encoding UTF-8 as ".UTF-8" whichever way it is spelled.
 func ParseDefaultCtype(text string) (DefaultCtype, error) {
-	index, err := settingIndex("DefaultCtype", text, defaultCtypeTexts())
-	return DefaultCtype(index), err
+	accepted := len(text) >= 1 && len(text) <= 255
+	for index := 0; index < len(text); index++ {
+		char := text[index]
+		accepted = accepted && (char >= '0' && char <= '9' || char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z' || strings.IndexByte("_.@-", char) >= 0)
+	}
+	if !accepted {
+		return "", &SettingError{Setting: "DefaultCtype", Expected: "a locale's name of 1 to 255 ASCII letters, digits and _ . @ -"}
+	}
+	if text == "POSIX" {
+		return DefaultCtypeC, nil
+	}
+	name, modifier, modified := strings.Cut(text, "@")
+	if modified {
+		modifier = "@" + modifier
+	}
+	if locale, codeset, ok := cutLast(name, "."); ok && (strings.EqualFold(codeset, "UTF-8") || strings.EqualFold(codeset, "UTF8")) {
+		name = locale + ".UTF-8"
+	}
+	return DefaultCtype(name + modifier), nil
+}
+
+func cutLast(text, separator string) (before, after string, found bool) {
+	if index := strings.LastIndex(text, separator); index >= 0 {
+		return text[:index], text[index+len(separator):], true
+	}
+	return text, "", false
 }
 
 // MustParseDefaultCtype is ParseDefaultCtype for a text known to be a value, and panics on any other.
@@ -651,14 +678,39 @@ type IdentifierInput struct {
 // Valid reports whether the long is of a width it can have.
 func (value IdentifierInput) Valid() bool { return value.LongBits == 64 || value.LongBits == 32 }
 
-// RegexCharacterProfile is the character classes and case mappings of the database's locale, as
-// code points: for each run of characters its first, its last and the classes it is in, the runs
-// covering every code point in order; and for each character with another case, the character,
+// RegexCharacterProfile is the character classes and case mappings of the server's locales: the C
+// library they are those of, such as "glibc 2.41", or "glibc" where its version is not known or not
+// held, or the classes and mappings of the database's own locale themselves, as code points. Those
+// are, for each run of characters, its first, its last and the classes it is in, the
+// runs covering every code point in order; and for each character with another case, the character,
 // its lower case and its upper case, in the characters' order. The zero value is no profile.
 type RegexCharacterProfile struct {
+	library       string
 	ranges, cases []int32
 	// Each part as an expression reads it.
 	rangesText, casesText string
+}
+
+// The libraries whose classes and mappings the evaluator holds, and one whose version is not known.
+func characterLibraries() []string {
+	return []string{
+		"glibc", "glibc 2.26", "glibc 2.28", "glibc 2.32", "glibc 2.33", "glibc 2.34",
+		"glibc 2.35", "glibc 2.36", "glibc 2.37", "glibc 2.38", "glibc 2.39", "glibc 2.40", "glibc 2.41", "glibc 2.42", "glibc 2.43",
+	}
+}
+
+// ParseRegexCharacterProfile is the profile of a C library, by the library's name and version.
+func ParseRegexCharacterProfile(library string) (RegexCharacterProfile, error) {
+	if _, err := settingIndex("RegexCharacterProfile", library, characterLibraries()); err != nil {
+		return RegexCharacterProfile{}, err
+	}
+	return RegexCharacterProfile{library: library, rangesText: library}, nil
+}
+
+// MustParseRegexCharacterProfile is ParseRegexCharacterProfile for a library known to be one of
+// those, and panics on any other.
+func MustParseRegexCharacterProfile(library string) RegexCharacterProfile {
+	return mustSetting(ParseRegexCharacterProfile(library))
 }
 
 // NewRegexCharacterProfile refuses ranges that do not cover every code point in order, and case
@@ -707,13 +759,16 @@ func MustNewRegexCharacterProfile(ranges, cases []int32) RegexCharacterProfile {
 	return mustSetting(NewRegexCharacterProfile(ranges, cases))
 }
 
-// Valid reports whether the value was made by the type's constructor.
-func (value RegexCharacterProfile) Valid() bool { return len(value.ranges) > 0 }
+// Valid reports whether the value was made by one of the type's constructors.
+func (value RegexCharacterProfile) Valid() bool { return value.rangesText != "" }
 
-// Ranges is a copy of the class ranges.
+// Library is the C library the profile is that of, or empty where the profile is given by its parts.
+func (value RegexCharacterProfile) Library() string { return value.library }
+
+// Ranges is a copy of the class ranges, of which a library's profile has none.
 func (value RegexCharacterProfile) Ranges() []int32 { return slices.Clone(value.ranges) }
 
-// Cases is a copy of the case mappings.
+// Cases is a copy of the case mappings, of which a library's profile has none.
 func (value RegexCharacterProfile) Cases() []int32 { return slices.Clone(value.cases) }
 
 // XPathPowerOfTenBits is the binary64 words of the decimal powers XPath's number reading

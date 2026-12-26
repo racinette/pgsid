@@ -42,6 +42,15 @@ export type EntityId = string
 export interface CollationName {
   schema: string
   name: string
+  /** The locale of a libc collation's character type; absent under `C` and other providers. */
+  ctype?: string
+}
+
+/** A libc collation whose character type is not `C`. */
+export interface LocaleCollation extends CollationName {
+  ctype: string
+  /** Whether no other collation has the name, whatever its schema. */
+  sole: boolean
 }
 
 export interface ColumnInfo {
@@ -237,6 +246,8 @@ export interface ConstraintInfo {
   rowCoercionContext?: StoredRowCoercionContext
   arrayConstructorContext?: StoredArrayConstructorContext
   moneyLiterals?: MoneyLiteralInfo[]
+  /** Of a CHECK, the libc collations its text may name. */
+  localeCollations?: readonly LocaleCollation[]
   name: string
   type: ConstraintType
   /** Column names the constraint applies to (from `conkey` attnums, resolved). */
@@ -812,6 +823,7 @@ export interface DomainInfo {
     tsvectorConstants?: StoredTsvectorConstantContext
     xmlConstants?: StoredXmlConstantContext
     moneyLiterals?: MoneyLiteralInfo[]
+    localeCollations?: readonly LocaleCollation[]
     coercionContext?: StoredDomainCoercionContext
     rowCoercionContext?: StoredRowCoercionContext
     arrayConstructorContext?: StoredArrayConstructorContext
@@ -1110,6 +1122,8 @@ export interface CatalogSnapshot {
   domains: DomainInfo[]
   compositeTypes: CompositeTypeInfo[]
   compositeTypeGraph?: CompositeTypeGraph
+  /** The libc collations an expression may name. */
+  localeCollations?: readonly LocaleCollation[]
   rangeTypes: RangeTypeInfo[]
   sequences: SequenceInfo[]
   extensions: ExtensionInfo[]

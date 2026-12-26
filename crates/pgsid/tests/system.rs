@@ -193,7 +193,9 @@ fn a_path() {
     assert_eq!(made("$.a ? (@ like_regex \"(\")").unwrap_err().code(), "2201B");
     let latin = encoded(ServerEncoding::Latin1);
     assert_eq!(Jsonpath::parse(&latin, "$.\"é\"").unwrap().to_string(), "$.\"é\"");
-    assert!(panicked(|| Jsonpath::parse(&latin, "$.a ? (@ like_regex \"^a\")")).contains("defaultCollation"));
+    assert!(Jsonpath::parse(&latin, "$.a ? (@ like_regex \"^a\")").is_ok());
+    // Whether a character is a space that expanded syntax skips is the locale's to say.
+    assert!(panicked(|| made("$.a ? (@ like_regex \"(?x)a|\u{2003}*\")")).contains("locale decides"));
     assert!(panicked(|| Jsonpath::parse(&latin, "$.\"é\\u4e00\"")).contains("serverEncoding"));
     assert!(panicked(|| Jsonpath::parse(&Settings::default(), "$")).contains("serverEncoding"));
     // The version byte goes before the text wherever a value is sent, and the text of a read value is kept.

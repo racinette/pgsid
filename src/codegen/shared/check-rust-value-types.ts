@@ -118,12 +118,10 @@ export type TextInput = {
 }
 const utf8: TextInputArgument = { setting: 'server_utf8' }
 
-// A jsonpath parameter's input also reads the default collation, since it compiles the path's
-// regular expressions.
 export const checkRustJsonpathTextInput = (): TextInput => ({
   module: 'operations',
   callable: 'jsonpath_from_text',
-  args: [{ setting: 'default_collation_c' }, utf8],
+  args: [utf8],
 })
 
 export function checkRustTextInput(type: string): TextInput | null {

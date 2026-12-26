@@ -72,8 +72,8 @@ pub fn order(function: &str, collation: &Collation) -> DefaultCollation {
 
 /// The character type a function reads, or where it is absent, a panic naming it.
 #[track_caller]
-pub fn character_type(function: &str, collation: &Collation) -> DefaultCtype {
-    match collation.character_type {
+pub fn character_type<'a>(function: &str, collation: &'a Collation) -> &'a DefaultCtype {
+    match &collation.character_type {
         Some(character_type) => character_type,
         None => missing(function, collation, "character type", "defaultCtype"),
     }

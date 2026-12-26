@@ -1,3 +1,5 @@
+// Whether a pattern matches alike under every character type: a case-sensitive one without classes,
+// escapes, options or a brace whose reading asks for the digit after it.
 fn jsonpath_regex_locale_neutral(pattern: &str, flags: i32) -> bool {
     if flags % 2 == 1 {
         return false;
@@ -15,31 +17,11 @@ fn jsonpath_regex_locale_neutral(pattern: &str, flags: i32) -> bool {
         {
             return false;
         };
-        index += 1;
-    }
-    true
-}
-
-fn jsonpath_regex_ascii_pattern(pattern: &str, quoted: bool) -> bool {
-    let characters: Vec<char> = pattern.chars().collect();
-    let mut index: usize = 0;
-    while index < characters.len() {
-        let character = characters[index];
-        if character as i32 > 127 {
+        if characters[index] == '{'
+            && index + 1 < characters.len()
+            && characters[index + 1] as i32 > 127
+        {
             return false;
-        };
-        if quoted == false && character == '\\' && index + 1 < characters.len() {
-            let escaped = characters[index + 1];
-            if escaped == 'u' || escaped == 'U' || escaped == 'x' || escaped == '0' {
-                return false;
-            };
-            if numeric_wire_decimal_digit(escaped) >= 0
-                && index + 2 < characters.len()
-                && numeric_wire_decimal_digit(characters[index + 2]) >= 0
-            {
-                return false;
-            };
-            index += 1;
         };
         index += 1;
     }
@@ -60,12 +42,6 @@ fn jsonpath_regex_predicate(
     if node.kind != 4 {
         return BoolValue::Null;
     };
-    let insensitive = step.flags % 2 == 1;
-    let quoted = step.flags >= 16;
-    // Matching under a collation other than C waits on the collation provider.
-    if context.c_collation == false && (quoted == false || insensitive) {
-        return bool_unresolved(resolution_context(unresolved_flavor));
-    };
     if let TextValue::Value(subject) = input {
         let mut pattern = String::new();
         let mut position = step.text_start;
@@ -73,57 +49,40 @@ fn jsonpath_regex_predicate(
             pattern.push(context.path_characters[position]);
             position += 1;
         }
-        let text: Vec<char> = subject.chars().collect();
-        let mut ascii_subject = true;
-        position = 0;
-        while position < text.len() {
-            if text[position] as i32 > 127 {
-                ascii_subject = false;
-            };
-            position += 1;
-        }
-        let ascii_pattern = jsonpath_regex_ascii_pattern(pattern.as_str(), quoted);
-        if context.utf8 == false && (ascii_subject == false || ascii_pattern == false) {
+        let options = jsonpath_regex_options(step.flags);
+        if context.utf8 == false
+            && (ctype_ascii(subject.as_str()) == false
+                || regex_ascii_pattern(pattern.as_str(), options.syntax == Syntax::Literal)
+                    == false)
+        {
             return bool_unresolved(resolution_context(unresolved_flavor));
         };
-        let sensitive = jsonpath_regex_locale_neutral(pattern.as_str(), step.flags) == false;
-        let use_profile = sensitive && context.ctype != 1 && context.regex_profile_supplied;
-        if sensitive && use_profile == false {
-            if context.ctype != 1 && (context.ctype == 2 && ascii_subject && ascii_pattern) == false
-            {
-                return bool_unresolved(resolution_context(unresolved_flavor));
-            };
+        // A captured profile is the database's own, whatever its character type is called.
+        let mut ctype = context.ctype;
+        if ctype == 0 && ctype_captured(context.regex_ranges.as_str()) {
+            ctype = 4;
         };
-        let mut result = MatchOutcome::Uncertain;
-        if use_profile {
-            let mut ranges: Vec<usize> = Vec::new();
-            let mut cases: Vec<usize> = Vec::new();
-            let mut index: usize = 0;
-            while index < context.regex_profile_ranges.len() {
-                ranges.push(context.regex_profile_ranges[index]);
-                index += 1;
-            }
-            index = 0;
-            while index < context.regex_profile_cases.len() {
-                cases.push(context.regex_profile_cases[index]);
-                index += 1;
-            }
-            let profile = make_regex_character_profile(ranges, cases);
-            result = find_profile(
+        let mut rule: i32 = 1;
+        if jsonpath_regex_locale_neutral(pattern.as_str(), step.flags) == false {
+            rule = regex_ctype_rule(
                 pattern.as_str(),
                 subject.as_str(),
-                0,
-                jsonpath_regex_options(step.flags),
-                profile,
-            );
-        } else {
-            result = find(
-                pattern.as_str(),
-                subject.as_str(),
-                0,
-                jsonpath_regex_options(step.flags),
+                options,
+                ctype,
             );
         };
+        if rule == 0 {
+            return bool_unresolved(resolution_context(unresolved_flavor));
+        };
+        let result = regex_profiled_find(
+            pattern.as_str(),
+            subject.as_str(),
+            0,
+            options,
+            rule,
+            context.regex_ranges.as_str(),
+            context.regex_cases.as_str(),
+        );
         if result == MatchOutcome::InvalidPattern {
             return BoolValue::Error(make_sql_error(SQLSTATE_INVALID_REGEX));
         };

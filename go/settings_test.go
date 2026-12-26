@@ -187,11 +187,13 @@ func TestSettingsQueryRow(t *testing.T) {
 		}
 		var want []SettingGap
 		for _, setting := range settings {
-			// Any name may be a time zone's.
-			if setting.name != "timeZone" || text == "" || len(text) > 255 {
+			// Any name may be a time zone's, and one without a space a locale's.
+			named := text != "" && len(text) < 256
+			if !(named && setting.name == "timeZone") && !(named && !strings.Contains(text, " ") && setting.name == "defaultCtype") {
 				want = append(want, SettingGap{setting.name, `the server has "` + text + `", which pgsid does not implement`})
 			}
 		}
+		known.DefaultCtype = Null[DefaultCtype]{}
 		if known.TimeZone = (Null[TimeZone]{}); !reflect.DeepEqual(gaps, want) || !reflect.DeepEqual(known, Settings{}) {
 			t.Error(text, gaps, known)
 		}
@@ -212,6 +214,72 @@ func TestSettingsQueryRow(t *testing.T) {
 	var refused *ConnectionSettingsError
 	if !errors.As(err, &refused) || len(refused.Gaps) != len(settings) {
 		t.Error(err)
+	}
+}
+
+func TestCharacterProfileGivenIsComparedWithTheAnswer(t *testing.T) {
+	settings := connectionSettings()
+	answered := func(server string, given ...RegexCharacterProfile) (Null[RegexCharacterProfile], string) {
+		row := make([]*string, len(settings)+1)
+		for index, setting := range settings {
+			if setting.name == "regexCharacterProfile" {
+				row[index] = &server
+			}
+		}
+		var asked Settings
+		for _, profile := range given {
+			asked.RegexCharacterProfile = Null[RegexCharacterProfile]{V: profile, Valid: true}
+		}
+		known, _, err := knownSettings(row, asked)
+		var refused *ConnectionSettingsError
+		if errors.As(err, &refused) {
+			return Null[RegexCharacterProfile]{}, refused.Contradictions[0].Given
+		}
+		return known.RegexCharacterProfile, ""
+	}
+	named, unversioned := MustParseRegexCharacterProfile("glibc 2.41"), MustParseRegexCharacterProfile("glibc")
+	captured := MustNewRegexCharacterProfile([]int32{0, 0x10FFFF, 0}, nil)
+	for _, item := range []struct {
+		server  string
+		given   []RegexCharacterProfile
+		known   *RegexCharacterProfile
+		refused string
+	}{
+		{"glibc 2.41", nil, &named, ""},
+		{"glibc 2.99", nil, &unversioned, ""},
+		{"glibc", nil, &unversioned, ""},
+		{"musl", nil, nil, ""},
+		{"glibc 2.41", []RegexCharacterProfile{named}, &named, ""},
+		{"glibc", []RegexCharacterProfile{named}, &named, ""},
+		{"glibc 2.41", []RegexCharacterProfile{unversioned}, &unversioned, ""},
+		{"glibc 2.41", []RegexCharacterProfile{captured}, &captured, ""},
+		{"glibc 2.39", []RegexCharacterProfile{named}, nil, "glibc 2.41"},
+		{"glibc 2.99", []RegexCharacterProfile{named}, nil, "glibc 2.41"},
+	} {
+		known, refused := answered(item.server, item.given...)
+		if refused != item.refused || known.Valid != (item.known != nil) || known.Valid && !reflect.DeepEqual(known.V, *item.known) {
+			t.Error(item.server, item.given, known, refused)
+		}
+	}
+}
+
+func TestALibraryNotToldIsNoGapUnderC(t *testing.T) {
+	settings := connectionSettings()
+	for ctype, want := range map[string]bool{"C": false, "en_US.UTF-8": true} {
+		row := make([]*string, len(settings)+1)
+		for index, setting := range settings {
+			if setting.name == "defaultCtype" {
+				row[index] = &ctype
+			}
+		}
+		_, gaps, err := knownSettings(row, Settings{})
+		got := false
+		for _, gap := range gaps {
+			got = got || gap.Setting == "regexCharacterProfile"
+		}
+		if err != nil || got != want {
+			t.Error(ctype, gaps, err)
+		}
 	}
 }
 

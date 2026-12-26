@@ -187,7 +187,7 @@ const single = (): { path: string; content: string }[] => [
   },
   {
     path: join(repository, 'packages/runtime/src/connection-query.ts'),
-    content: `export const connectionSettingsQuery = \`${connectionQuery()}\`\n`,
+    content: `export const connectionSettingsQuery = \`${connectionQuery().replaceAll('\\', '\\\\')}\`\n`,
   },
   {
     path: join(repository, 'src/codegen/go/assets', typescriptRuntimeHelpersAsset),

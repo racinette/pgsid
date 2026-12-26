@@ -175,7 +175,8 @@ it('decides default-collation casing and regex only under a declared C ctype in 
             'explicit' in p ||
             'ctypeFree' in p ||
             'escapeFails' in p ||
-            context.defaultCtype === 'C'
+            context.defaultCtype === 'C' ||
+            ascii
           add(
             name,
             a === null ? nil : value(a),

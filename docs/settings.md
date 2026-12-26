@@ -51,23 +51,55 @@ setting names it.
   no collation of its own has. Text comparison and ordering under it are
   computed as C, as they are under a column's own `C` or `POSIX` without this
   setting; JSONB ordering also needs `serverEncoding` to be `UTF8`.
-- `defaultCtype`: `C` or `C.UTF-8`, the database's default character
-  classification, used by case mapping, case-insensitive matching and regular
-  expressions. `C.UTF-8` decides characters beyond ASCII only with
-  `regexCharacterProfile`.
+- `defaultCtype`: the database's default character type, by the name of its
+  locale, such as `C` or `en_US.UTF-8`. Case mapping, case-insensitive matching
+  and regular expressions read it, as they read a column's or a `COLLATE`
+  clause's own. `C` decides them all. Any other needs `regexCharacterProfile`,
+  without which `C.UTF-8` alone decides a text and a pattern of ASCII, unless
+  the pattern asks for `[[:punct:]]`. Nothing is decided under the locales that
+  map `i` and `I` otherwise, which are those of Turkish, Azerbaijani, Crimean
+  Tatar in Ukraine, Kurdish in Turkey and Tatar in Latin script, nor under a
+  name glibc has no locale of, or one of an encoding other than UTF-8. An ICU or
+  a builtin character type is a gap.
 - `regexCharacterProfile`: how the server's C library classifies and case-maps
-  every code point under a `C.UTF-8` ctype, captured from the server. It has an
-  effect only with that ctype. `ranges` is a list of integer triples, of first
-  code point, last code point and class mask, covering every code point
-  contiguously. `cases` is a list of triples of code point, lower case and
-  upper case, in increasing code point order. The server reports it only for
-  `C`.
+  every code point. `glibc` with its version, such as `glibc 2.41`, gives the
+  tables pgsid has of that version: `2.26`, `2.28` and `2.32` to `2.43`, for
+  nearly every locale, and for `C.UTF-8` from `2.35` on. They are those of the
+  GNU release, so a server whose distribution changed them needs `glibc` alone
+  or a captured profile. No other version stands in for one that is missing:
+  `2.31` has different tables in different distributions. `glibc` alone is one whose version is not known,
+  which decides a text and a pattern of ASCII. Either decides an explicit
+  collation too, also in a database whose character type is `C`, which needs no
+  profile itself. A profile captured from the server gives the classes and the
+  mappings of the database's own locale: `ranges` is a list of integer triples,
+  of first code point, last code point and class mask, covering every code point
+  contiguously, and `cases` is a list of triples of code point, lower case and
+  upper case, in increasing code point order. The server reports `glibc` where
+  it is built for it, with the version where PostgreSQL gives that of a
+  collation; a version pgsid has no tables of is filled in as `glibc`.
 - `maxIdentifierBytes`: an integer from `0` to `2147483647`, the server's
   `max_identifier_length`. Truncation of names and of time zone abbreviations
   uses it. Without it, only names every server keeps alike are decided.
 - `quoteAllIdentifiers`: a boolean, the session's `quote_all_identifiers`, used
   by identifier quoting such as `quote_ident` and by the domain names in
   generated error messages.
+
+```ts
+await connect(db, {
+  defaultCtype: must(defaultCtype('en_US.UTF-8')),
+  regexCharacterProfile: must(regexCharacterProfile('glibc 2.41')),
+})
+```
+
+Go reads the same names with `ParseDefaultCtype` and `ParseRegexCharacterProfile`,
+and Rust with `DefaultCtype::new` and `RegexCharacterProfile::from_str`.
+
+The settings of a character type decide no order: a comparison or a sort of text
+under a locale other than `C` stays undecided. A regular expression whose own
+reading turns on the character type stays undecided under any but `C`: one in
+expanded syntax that has a character beyond ASCII, or one with such a character
+after `{`. The path of a `jsonpath` needs no setting but `serverEncoding`, and
+is undecided where its `like_regex` is one of these.
 
 ## Input and output styles
 

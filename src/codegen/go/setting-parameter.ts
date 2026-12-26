@@ -81,12 +81,17 @@ const holds = (condition: SettingCondition): GoExpression =>
   condition
     .map((tests) =>
       tests
-        .map(({ name, value }) =>
+        .map(({ name, value, not }): GoExpression =>
           typeof value === 'boolean'
-            ? value
+            ? value !== (not === true)
               ? goSettingArgument(name)
               : go.not(goSettingArgument(name))
-            : go.equal(goSettingArgument(name), literalOf(value)),
+            : {
+                kind: 'binary',
+                operator: not ? '!=' : '==',
+                left: goSettingArgument(name),
+                right: literalOf(value),
+              },
         )
         .reduce((left, right) => go.and(left, right)),
     )

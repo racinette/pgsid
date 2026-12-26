@@ -542,6 +542,7 @@ type CheckConstraint = Pick<
   | 'type'
   | 'definition'
   | 'moneyLiterals'
+  | 'localeCollations'
   | 'coercionContext'
   | 'rowCoercionContext'
   | 'arrayConstructorContext'
@@ -1166,7 +1167,11 @@ function bindTableCheck(
       constructors,
       captured,
       'check',
-      { parseFacts, ...(parseFacts && routines ? { routines } : {}) },
+      {
+        parseFacts,
+        localeCollations: constraint.localeCollations,
+        ...(parseFacts && routines ? { routines } : {}),
+      },
     )
   // The row comparisons the stored form expands, bound from it, with parse facts where the
   // binding records them.
@@ -1256,7 +1261,11 @@ function bindTableCheck(
         storedConstructors,
         undefined,
         result,
-        { parseFacts, ...(parseFacts && routines ? { routines } : {}) },
+        {
+          parseFacts,
+          localeCollations: constraint.localeCollations,
+          ...(parseFacts && routines ? { routines } : {}),
+        },
       )
     const facts = constraint.planningFacts
     if (facts?.expands) return null

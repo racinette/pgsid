@@ -10,7 +10,6 @@ use postgres_types::{to_sql_checked, FromSql, IsNull, ToSql, Type};
 
 use super::evaluator::{checkruntime as runtime, pg_catalog as operations};
 use super::server_encoding::{carry, of_settings, undecided, utf8, CarriesSettings};
-use super::setting_arguments::default_collation_c;
 use super::temporal::accepts_base;
 use super::wrap::encoding_argument;
 use super::{unanswered, ServerEncoding, Settings, SqlError};
@@ -37,33 +36,22 @@ impl Jsonpath {
     /// The path of a text, read as `jsonpath` input reads it. The server keeps a normal form, which
     /// `Display` writes. What it refuses is refused with its error.
     ///
-    /// The settings' `server_encoding` must be known. A `like_regex` without the flag `q` is compiled
-    /// under the database's default collation, so the settings' `default_collation` must be `C` for one.
-    /// Panics otherwise, and where another encoding than `UTF8` decides a path beyond ASCII: one with a
-    /// backslash, and under `SQL_ASCII` one with such a `like_regex` too.
+    /// The settings' `server_encoding` must be known. Panics otherwise; where another encoding than `UTF8`
+    /// decides a path beyond ASCII: one with a backslash, and under `SQL_ASCII` one with a `like_regex`
+    /// without the flag `q`; and where the database's locale decides whether a `like_regex` is valid: one of
+    /// a character beyond ASCII that may be white space in expanded syntax, or a digit after `{`.
     #[track_caller]
     pub fn parse(settings: &Settings, text: &str) -> Result<Self, SqlError> {
         let encoding = of_settings("jsonpath", settings, text)?;
-        let read = |collation_c| {
-            operations::jsonpath_from_encoded_text(
-                runtime::make_text_value(text),
-                collation_c,
-                encoding_argument(Some(encoding)),
-            )
-        };
-        let known = default_collation_c(settings);
-        match read(known) {
+        match operations::jsonpath_from_encoded_text(runtime::make_text_value(text), encoding_argument(Some(encoding))) {
             runtime::JsonpathValue::Value(path) => Ok(Self { encoding: Some(encoding), ..Self::of_payload(path) }),
             runtime::JsonpathValue::Error(error) => Err(super::check::refusal(error)),
             runtime::JsonpathValue::Unimplemented => {
                 unanswered("jsonpath", "The evaluator does not compile its regular expression.", &[], None)
             }
-            _ if !known && !matches!(read(true), runtime::JsonpathValue::Unknown) => unanswered(
-                "jsonpath",
-                "The database's default collation, which its like_regex is compiled under, is not known to be C.",
-                &["defaultCollation"],
-                None,
-            ),
+            _ if utf8(Some(encoding)) => {
+                unanswered("jsonpath", "The database's locale decides whether its like_regex is valid.", &[], None)
+            }
             _ => undecided("jsonpath", Some(encoding)),
         }
     }

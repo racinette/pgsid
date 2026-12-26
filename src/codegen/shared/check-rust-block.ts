@@ -346,15 +346,14 @@ const copyReturningFunctions = new Set([
   'row_sorted_tie',
   'setting_byte_order_first',
   'setting_byte_order_second',
+  'setting_collation_ctype',
+  'setting_ctype',
   'setting_ctype_ascii',
   'setting_ctype_c',
   'setting_date_style',
   'setting_both',
   'setting_fields_whole',
-  'setting_profile_applies',
-  'setting_profile_supplied',
   'setting_range_comparison',
-  'setting_regex_known',
   'xpath_diagnostic_requirement',
 ])
 

@@ -938,7 +938,6 @@ function receiveFunction(
       parameter === 'xml_option'
     )
       arguments_.push(setting(parameter))
-    else if (parameter === 'c_collation') arguments_.push(setting('default_collation_c'))
     // Whether the caller checks the function read every byte, which range_recv does not.
     else if (parameter === 'whole') arguments_.push(rust.bool(whole))
     // An enum's labels in their sort order, separated by NULs, as the evaluator's enum values

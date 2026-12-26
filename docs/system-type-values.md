@@ -24,8 +24,9 @@ a block number past its range becomes. A part of one without a digit is never
 answered, since C libraries differ. An object identifier in a vector is read as
 one alone is. A single-byte char beyond ASCII is the first byte of the server's
 encoding. A path needs that encoding for the length of its text and the case of
-its letters, and one with a regular expression needs the default collation to be
-C.
+its letters. One is never answered where its regular expression has a character
+beyond ASCII that the character type gives a meaning: any in expanded syntax,
+and one after an opening brace.
 
 ## Comparing
 

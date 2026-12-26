@@ -10,7 +10,11 @@ import { readConstantStorageTypes } from '../postgres/constant-storage-types.js'
 import { readCatalogRangeTypes } from '../postgres/range-types.js'
 import { xmlStorageContainerTypes } from './xml-container-constants.js'
 import { readCatalogCompositeTypes } from '../postgres/composite-types.js'
-import { catalogIdentifierSql, cCollationsSql } from '../postgres/catalog-identities.js'
+import {
+  catalogIdentifierSql,
+  cCollationsSql,
+  collationCtypeSql,
+} from '../postgres/catalog-identities.js'
 import {
   captureDomainCoercionContext,
   captureRowCoercionContext,
@@ -46,6 +50,7 @@ import type {
   BuiltinCast,
   CatalogSnapshot,
   CollationName,
+  LocaleCollation,
   ColumnInfo,
   CompositeTypeInfo,
   CompositeTypeAttrInfo,
@@ -701,6 +706,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     partitionBoundRows,
     partitionKeyRows,
     userTypeResolution,
+    localeCollations,
   ] = await Promise.all([
     readConstantStorageTypes(pg),
     queryTables(pg),
@@ -773,6 +779,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     queryPartitionBounds(pg),
     queryPartitionKeys(pg),
     queryUserTypeResolution(pg),
+    queryLocaleCollations(pg),
   ])
 
   const rangeTypes = await readCatalogRangeTypes(
@@ -963,12 +970,22 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
   const rowCollations = new Map(
     rowCollationIds.length
       ? (
-          await pg.query<{ oid: number; schema: string; name: string; deterministic: boolean }>(
-            `SELECT c.oid,n.nspname AS schema,c.collname AS name,c.collisdeterministic AS deterministic
+          await pg.query<{
+            oid: number
+            schema: string
+            name: string
+            deterministic: boolean
+            ctype: string | null
+          }>(
+            `SELECT c.oid,n.nspname AS schema,c.collname AS name,c.collisdeterministic AS deterministic,
+       ${collationCtypeSql('c')} AS ctype
      FROM pg_collation c JOIN pg_namespace n ON n.oid=c.collnamespace WHERE c.oid=ANY($1::oid[])`,
             [rowCollationIds],
           )
-        ).rows.map(({ oid, ...identity }) => [oid, identity] as const)
+        ).rows.map(
+          ({ oid, ctype, ...identity }) =>
+            [oid, { ...identity, ...(ctype === null ? {} : { ctype }) }] as const,
+        )
       : [],
   )
   const rowArrayElements = new Map(
@@ -1537,6 +1554,16 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
 
   await captureMoneyLiterals(pg, tables, domains, rangeTypes)
 
+  for (const check of [
+    ...tables.flatMap((table) => table.constraints.filter((c) => c.type === 'check')),
+    ...domains.flatMap((domain) => domain.checks),
+  ]) {
+    const named = localeCollations.filter(({ name }) =>
+      check.definition.includes(name.replaceAll('"', '""')),
+    )
+    if (/\bCOLLATE\b/u.test(check.definition) && named.length) check.localeCollations = named
+  }
+
   // --- Composite types (user-defined CREATE TYPE AS (...), not table row types). ---
   const attrsByRel = new Map<number, CompositeTypeAttrInfo[]>()
   for (const a of compositeAttrRows) {
@@ -1627,6 +1654,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     domains,
     compositeTypes,
     compositeTypeGraph,
+    ...(localeCollations.length ? { localeCollations } : {}),
     rangeTypes,
     sequences,
     extensions,
@@ -1836,12 +1864,28 @@ async function queryPartitionExpressionTypes(
   return types
 }
 
+// The collations of another encoding than the database's cannot be named in it.
+async function queryLocaleCollations(pg: PGlite): Promise<LocaleCollation[]> {
+  const usable = (row: string): string =>
+    `${row}.collencoding IN (-1, (SELECT encoding FROM pg_database WHERE datname = current_database()))`
+  return (
+    await pg.query<LocaleCollation>(
+      `SELECT n.nspname AS schema, c.collname AS name, ${collationCtypeSql('c')} AS ctype,
+              NOT EXISTS (SELECT 1 FROM pg_collation o
+                WHERE o.collname = c.collname AND o.oid <> c.oid AND ${usable('o')}) AS sole
+         FROM pg_collation c JOIN pg_namespace n ON n.oid = c.collnamespace
+        WHERE ${collationCtypeSql('c')} IS NOT NULL AND ${usable('c')}
+        ORDER BY n.nspname COLLATE "C", c.collname COLLATE "C"`,
+    )
+  ).rows
+}
+
 // What a row of pg_collation says of a collation, each NULL where the outer join found no row.
 const collationColumns = (row: string, prefix = ''): string =>
   `${row}.collisdeterministic AS ${prefix}collation_deterministic,
-            CASE WHEN ${row}.oid IS NOT NULL THEN json_build_object('schema',
+            CASE WHEN ${row}.oid IS NOT NULL THEN json_strip_nulls(json_build_object('schema',
               (SELECT ns.nspname FROM pg_namespace ns WHERE ns.oid = ${row}.collnamespace),
-              'name', ${row}.collname) END AS ${prefix}collation,
+              'name', ${row}.collname, 'ctype', ${collationCtypeSql(row)})) END AS ${prefix}collation,
             ${row}.oid = 'pg_catalog."default"'::regcollation AS ${prefix}collation_is_default,
             ${row}.oid IN (${cCollationsSql}) AS ${prefix}collation_is_c`
 

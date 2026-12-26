@@ -163,7 +163,7 @@ describe("the settings' types", () => {
             dateStyleMembers[part],
           ])
     }
-    expect(enumerations).toHaveLength(17)
+    expect(enumerations).toHaveLength(16)
     for (const [name, goType, rustType, members] of enumerations) {
       const values = Object.keys(members)
       // Go: the constants of the type, in the values' order, and the texts they are written by.
@@ -257,12 +257,14 @@ describe("the settings' types", () => {
     expect(() => new made.Setting(Symbol('other') as never, 'arrayNulls', true)).toThrow(TypeError)
     const held = must(made.arrayNulls(true))
     expect(Object.isFrozen(held)).toBe(true)
-    expect(Object.isFrozen(must(made.regexCharacterProfile(profile)).value.ranges)).toBe(true)
+    expect(must(made.regexCharacterProfile(profile)).value).toSatisfy(
+      (held: typeof profile) => Object.isFrozen(held.ranges) && Object.isFrozen(held.cases),
+    )
   })
 
   it.each([
     ['defaultCollation', 'default', 'en_US'],
-    ['defaultCtype', 'en_US.UTF-8'],
+    ['defaultCtype', '', 'en_US.UTF-8 (icu)', 'a b', 'é', 'z'.repeat(256), 1, null],
     ['serverEncoding', 'WIN1252'],
     ['nativeByteOrder', 'native', 'LE'],
     ['trigonometry', 'native', 'glibc'],
@@ -294,6 +296,8 @@ describe("the settings' types", () => {
     [
       'regexCharacterProfile',
       null,
+      'glibc 2.30',
+      'musl',
       {},
       { ranges: [], cases: [] },
       { ranges: [0], cases: [] },
@@ -317,6 +321,16 @@ describe("the settings' types", () => {
     ['extraFloatDigits', -15, -1, 0, 1, 3],
     ['xpathRecursionLimit', 1, 5000, 2147483647],
     ['timeZone', 'UTC', 'America/New_York', '<+02>-02'],
+    [
+      'defaultCtype',
+      'C',
+      'C.UTF-8',
+      'en_US.UTF-8',
+      'de_DE.UTF-8@euro',
+      'en_US.ISO-8859-1',
+      'en_US',
+    ],
+    ['regexCharacterProfile', 'glibc', 'glibc 2.28', 'glibc 2.41'],
     ['arrayNulls', true, false],
     ['quoteAllIdentifiers', true, false],
   ] as const)('accept as %s each value it can be', (name, ...values) => {
@@ -324,6 +338,17 @@ describe("the settings' types", () => {
       value: unknown,
     ) => runtimeSettings.SettingResult<{ value: unknown }>
     for (const value of values) expect(must(make(value)).value).toBe(value)
+  })
+
+  it.each([
+    ['POSIX', 'C'],
+    ['C.utf8', 'C.UTF-8'],
+    ['en_US.utf8', 'en_US.UTF-8'],
+    ['en_US.UTF8', 'en_US.UTF-8'],
+    ['tt_RU.utf-8@iqtelif', 'tt_RU.UTF-8@iqtelif'],
+    ['en_US.utf88', 'en_US.utf88'],
+  ])('hold the locale %s as %s', (name, held) => {
+    expect(must(runtimeSettings.defaultCtype(name)).value).toBe(held)
   })
 })
 
@@ -385,6 +410,7 @@ describe('generated code', () => {
       ...(Object.fromEntries(
         Object.entries(settingMembers).map(([name, members]) => [name, Object.keys(members)[0]]),
       ) as DeclaredSettings),
+      defaultCtype: 'en_US.UTF-8',
       dateStyle: { format: 'ISO', order: 'MDY' },
       identifierInput: { binaryPrefix: true, bareHexPrefix: false, longBits: 64 },
       regexCharacterProfile: { ranges: [0, 0x10ffff, 0], cases: [] },

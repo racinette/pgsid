@@ -10,7 +10,10 @@ fn settings(s: &Settings) -> Value {
         "clientEncoding": text(&s.client_encoding),
         "defaultCollation": text(&s.default_collation),
         "defaultCtype": text(&s.default_ctype),
-        "regexCharacterProfile": s.regex_character_profile.as_ref().map(|value| value.ranges().len()),
+        "regexCharacterProfile": s.regex_character_profile.as_ref().map(|value| match value.library() {
+            Some(library) => json!(library),
+            None => json!(value.ranges().len()),
+        }),
         "nativeByteOrder": text(&s.native_byte_order),
         "maxIdentifierBytes": s.max_identifier_bytes.map(|value| value.get()),
         "trigonometry": text(&s.trigonometry),

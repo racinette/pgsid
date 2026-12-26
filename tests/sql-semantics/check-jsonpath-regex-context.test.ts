@@ -176,11 +176,9 @@ it('uses supplied character facts through public JSONPath settings without repla
       path: string
       locale?: boolean
       unicode?: boolean
-      quoted?: boolean
       ascii?: boolean
       raw?: boolean
       hard?: boolean
-      collation?: boolean
     }
     const predicate = (
       subject: string,
@@ -196,9 +194,7 @@ it('uses supplied character facts through public JSONPath settings without repla
         pattern.includes('[') ||
         pattern.includes('\\') ||
         pattern.includes('(?'),
-      collation: true,
       unicode: [...(subject + pattern)].some((c) => c.codePointAt(0)! > 127),
-      quoted: flags.includes('q') && !flags.includes('i'),
       ...extra,
     })
     const cases: Case[] = [
@@ -227,27 +223,24 @@ it('uses supplied character facts through public JSONPath settings without repla
         document: '{"a":"é"}',
         path: '$.keyvalue().value like_regex "[[:alpha:]]"',
         locale: true,
-        collation: true,
         unicode: true,
       },
       {
         document: '["é","中","😊"]',
         path: '$[*]?(@ like_regex "[[:alpha:]]")',
         locale: true,
-        collation: true,
         unicode: true,
       },
       { document: 'null', path: '$ like_regex "[[:alpha:]]"' },
       { document: '1', path: '$ like_regex "[[:alpha:]]"' },
       { document: '"é"', path: '(1==1)||($ like_regex "[[:alpha:]]")' },
       { document: '"é"', path: '(1==2)&&($ like_regex "[[:alpha:]]")' },
-      { document: '"é"', path: '$ like_regex "["', raw: true, hard: true, collation: true },
+      { document: '"é"', path: '$ like_regex "["', raw: true, hard: true },
       {
         document: '"é"',
         path: '$ like_regex "[[:nope:]]"',
         raw: true,
         hard: true,
-        collation: true,
       },
     ]
     const fixtures: { name: string; row: Row; expected: Outcome }[] = [],
@@ -272,14 +265,13 @@ it('uses supplied character facts through public JSONPath settings without repla
               expected = failure((e as { code: string }).code)
             }
             const missing =
-              (!item.quoted && item.collation && !p.collation) ||
-              (!item.hard &&
-                ((item.unicode && !p.encoding) ||
-                  (item.locale &&
-                    p.ctype !== 1 &&
-                    p.name !== 'bad_profile' &&
-                    !p.facts &&
-                    !(p.ctype === 2 && item.ascii))))
+              !item.hard &&
+              ((item.unicode && !p.encoding) ||
+                (item.locale &&
+                  p.ctype !== 1 &&
+                  p.name !== 'bad_profile' &&
+                  !p.facts &&
+                  !(p.ctype === 2 && item.ascii)))
             // A malformed character profile is no database fact, so matching under it stays
             // unimplemented.
             const malformed =

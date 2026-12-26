@@ -92,7 +92,10 @@ const names = [
 const shown = (known: Settings): Record<string, unknown> =>
   Object.fromEntries(
     names.map((name) => {
-      if (name === 'regexCharacterProfile') return [name, known[name]?.value.ranges.length ?? null]
+      if (name === 'regexCharacterProfile') {
+        const profile = known[name]?.value
+        return [name, typeof profile === 'object' ? profile.ranges.length : (profile ?? null)]
+      }
       if (name === 'xpathPowerOfTenBits') return [name, known[name]?.value.length ?? null]
       if (name === 'dateStyle') {
         const style = known[name]?.value
@@ -327,8 +330,9 @@ describe('connecting to a server that cannot tell a setting', () => {
         return [
           known.defaultCollation?.value,
           known.defaultCtype?.value,
-          known.regexCharacterProfile && 'profile',
-          ...gaps.filter(({ setting }) => /^default/u.test(setting)).map(({ reason }) => reason),
+          ...gaps
+            .filter(({ setting }) => /^(?:default|regex)/u.test(setting))
+            .map(({ reason }) => reason),
         ]
       }
       const libc = { datcollate: 'POSIX', datctype: 'C' }
@@ -344,20 +348,21 @@ describe('connecting to a server that cannot tell a setting', () => {
         'a provider of its own': await read({ ...libc, datlocprovider: 'x', datlocale: 'C' }),
         'no column': await read({}),
       }).toEqual({
-        14: ['C', 'C', 'profile'],
-        '14, another locale': ['C', undefined, undefined, unimplemented('en_US.utf8')],
-        '15 and 16, ICU': [undefined, undefined, undefined, german, german],
-        '15 and 16, libc': ['C', 'C', 'profile'],
-        '17, ICU': [undefined, undefined, undefined, german, german],
+        // Only C has no gap where the library is not told.
+        14: ['C', 'C'],
+        '14, another locale': ['C', 'en_US.UTF-8', unread],
+        '15 and 16, ICU': [undefined, undefined, german, german, unread],
+        '15 and 16, libc': ['C', 'C'],
+        '17, ICU': [undefined, undefined, german, german, unread],
         '17, builtin': [
           undefined,
           undefined,
-          undefined,
           unimplemented('C.UTF-8 (builtin)'),
           unimplemented('C.UTF-8 (builtin)'),
+          unread,
         ],
-        'a provider of its own': [undefined, undefined, undefined, unread, unread],
-        'no column': [undefined, undefined, undefined, unread, unread],
+        'a provider of its own': [undefined, undefined, unread, unread, unread],
+        'no column': [undefined, undefined, unread, unread, unread],
       })
     } finally {
       await db.close()
@@ -418,8 +423,8 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
       serverEncoding: 'UTF8',
       clientEncoding: 'UTF8',
       defaultCollation: null,
-      defaultCtype: null,
-      regexCharacterProfile: null,
+      defaultCtype: 'en_US.UTF-8',
+      regexCharacterProfile: 'glibc 2.41',
       nativeByteOrder: 'little',
       maxIdentifierBytes: 63,
       trigonometry: null,
@@ -444,8 +449,6 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
     }
     const gaps: Gap[] = [
       ['defaultCollation', unimplemented('en_US.utf8')],
-      ['defaultCtype', unimplemented('en_US.utf8')],
-      ['regexCharacterProfile', unread],
       ['trigonometry', unread],
       ['mathLibrary', unread],
       ['timeLocale', unimplemented('en_US.utf8')],
@@ -507,9 +510,9 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
         extraFloatDigits: -3,
       },
       gaps: [
-        ...gaps.slice(0, 5),
+        ...gaps.slice(0, 3),
         ['timeZoneAbbreviations', unimplemented('India')],
-        ...gaps.slice(8),
+        ...gaps.slice(6),
       ],
       collation: ['default', true, false],
       version,
@@ -519,7 +522,7 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
         serverEncoding: 'LATIN1',
         defaultCollation: 'C',
         defaultCtype: 'C',
-        regexCharacterProfile: 57,
+        regexCharacterProfile: 'glibc 2.41',
       },
       collation: ['default', true, true],
     })

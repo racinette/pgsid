@@ -64,10 +64,12 @@ const toggle = (setting: 'arrayNulls' | 'quoteAllIdentifiers'): SettingParameter
     settings[setting] === undefined ? undefined : settings[setting] ? 1 : 0,
   )
 
-// A profile that describes no characters is given as one that says so.
+// A profile that names a library is given as its name, and one that describes no characters as one
+// that says so.
 const profile = (part: 'ranges' | 'cases') => (settings: CheckExecutionContext) => {
   const facts = settings.regexCharacterProfile
   if (facts === undefined) return undefined
+  if (typeof facts === 'string') return part === 'ranges' ? facts : ''
   if (!validRegexCharacterProfile(facts)) return part === 'ranges' ? '0' : ''
   return facts[part].join(',')
 }
@@ -85,7 +87,7 @@ const parameters = {
   server_known: flag('serverEncoding', (settings) => settings.serverEncoding !== undefined),
   client_utf8: flag('clientEncoding', (settings) => settings.clientEncoding === 'UTF8'),
   default_collation_c: flag('defaultCollation', (settings) => settings.defaultCollation === 'C'),
-  default_ctype: choice('defaultCtype', ['C', 'C.UTF-8']),
+  default_ctype: text('defaultCtype', (settings) => settings.defaultCtype),
   regex_ranges: text('regexCharacterProfile', profile('ranges')),
   regex_cases: text('regexCharacterProfile', profile('cases')),
   native_byte_order: choice('nativeByteOrder', ['little', 'big']),

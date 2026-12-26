@@ -19,11 +19,12 @@ const written = <Key extends object>(write: (setting: Key) => string) => {
     return text
   }
 }
-const rangesText = written((setting: NonNullable<Settings['regexCharacterProfile']>) =>
-  setting.value.ranges.join(','),
+// A profile that names a library is given as the name.
+const rangesText = written(({ value }: NonNullable<Settings['regexCharacterProfile']>) =>
+  typeof value === 'string' ? value : value.ranges.join(','),
 )
-const casesText = written((setting: NonNullable<Settings['regexCharacterProfile']>) =>
-  setting.value.cases.join(','),
+const casesText = written(({ value }: NonNullable<Settings['regexCharacterProfile']>) =>
+  typeof value === 'string' ? '' : value.cases.join(','),
 )
 const powersText = written((setting: NonNullable<Settings['xpathPowerOfTenBits']>) =>
   setting.value.map((word) => word.toString(16).padStart(16, '0')).join(''),
@@ -41,8 +42,8 @@ export function clientUtf8Argument(settings: Settings): boolean {
 export function defaultCollationCArgument(settings: Settings): boolean {
   return settings.defaultCollation?.value === 'C'
 }
-export function defaultCtypeArgument(settings: Settings): number {
-  return place(['C', 'C.UTF-8'], settings.defaultCtype?.value)
+export function defaultCtypeArgument(settings: Settings): string {
+  return settings.defaultCtype?.value ?? ''
 }
 export function regexRangesArgument(settings: Settings): string {
   return rangesText(settings.regexCharacterProfile)
