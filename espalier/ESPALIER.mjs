@@ -72,6 +72,9 @@ Rust, or the suites judge the old source.
 \`pnpm typecheck\`, \`pnpm lint\`, \`pnpm format:check\` and the suites of what you changed. The document of
 \`tests/\` says how to choose them; the whole run takes hours.
 
+\`pnpm espalier:lint --base main\` also lists what a person has to approve: a new \`espalier-debt\` comment
+or a changed rule that is locked. Say so when you hand the change back; do not approve it yourself.
+
 ## Working rules
 
 Prose rules govern what goes into \`docs/\` and code comments. Formatting and

@@ -1,9 +1,9 @@
-import { checkRustAsset } from '../../../src/codegen/shared/check-rust-assets.js'
+import { checkRustAsset } from '../../../src/codegen/shared/check-rust-assets.js' // espalier-debt: import_against_direction (a check for the suites lies in the compiler's part of the transpiler; it belongs with the tools)
 // Espalier rules and their helpers are runtime JavaScript modules, not TypeScript sources.
 // @ts-expect-error -- this in-repository .mjs module intentionally has no declaration file
-import { createParser } from '../dialects/addons.mjs'
+import { createParser } from '../dialects/addons.mjs' // espalier-debt: import_against_direction (only the suites use this check; it belongs beside the dialects)
 // @ts-expect-error -- this in-repository .mjs module intentionally has no declaration file
-import { evaluatorDialectIssues } from '../dialects/evaluator-dialect.mjs'
+import { evaluatorDialectIssues } from '../dialects/evaluator-dialect.mjs' // espalier-debt: import_against_direction (only the suites use this check; it belongs beside the dialects)
 
 type Issue = { message: string; line?: number; column?: number }
 const parserFor = createParser as (wasm: Buffer) => unknown

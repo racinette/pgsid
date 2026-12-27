@@ -1,4 +1,4 @@
-import { loweringChoices } from '../codegen/shared/check-settings.js'
+import { loweringChoices } from '../codegen/shared/check-settings.js' // espalier-debt: import_against_direction (engines are kept by the settings lowering depends on, which only lowering knows)
 import { typeNamed } from '../catalog/type-lookup.js'
 import {
   isExpandedRowComparison,
@@ -35,16 +35,16 @@ import {
 import { restoreStoredTsvectorConstants } from './tsvector-constant-sites.js'
 import { alignStoredXmlConstants, restoreStoredXmlNames } from './xml-constant-sites.js'
 import { alignStoredArrayConstructors } from './array-constructor-sites.js'
-import { createEvaluatorEngine, type EvaluatorEngine } from '../query/constant-engine.js'
-import { computedResult, planBound } from '../query/expression-evaluation.js'
+import { createEvaluatorEngine, type EvaluatorEngine } from '../query/constant-engine.js' // espalier-debt: import_against_direction (the server folds a CHECK when it plans it, and the folding engine lies with query analysis)
+import { computedResult, planBound } from '../query/expression-evaluation.js' // espalier-debt: import_against_direction (planning a CHECK computes its constants with the folding of query analysis)
 import {
   plannerSupportHandling,
   type PlanningCatalog,
   type PlanningError,
 } from './expression-simplification.js'
 import { snapshotRoutineResolver } from './sql-function-bodies.js'
-import { evaluatedExpression, type PlannedExpression } from '../query/planned-expression.js'
-import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
+import { evaluatedExpression, type PlannedExpression } from '../query/planned-expression.js' // espalier-debt: import_against_direction (the planned form of a CHECK is declared with the folding of query analysis)
+import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js' // espalier-debt: import_against_direction (the context of an evaluation is declared where Rust is written; it belongs with the settings)
 import { partitionRoute, type RouteNode } from './partition-routing.js'
 import {
   planningParts,

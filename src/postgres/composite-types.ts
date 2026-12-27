@@ -4,7 +4,7 @@ import {
   collationOrderSql,
 } from './catalog-identities.js'
 import type { PGlite } from '@electric-sql/pglite'
-import type { CompositeTypeDefinition, CompositeTypeGraph } from '../catalog/types.js'
+import type { CompositeTypeDefinition, CompositeTypeGraph } from '../catalog/types.js' // espalier-debt: import_against_direction (this reader fills the snapshot's own types; the types or the reader has to move)
 import { readTypeComparisons } from './builtins/type-comparisons.js'
 
 const typeIdentity = (

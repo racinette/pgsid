@@ -13,17 +13,17 @@ read this first and add to it rather than restarting.**
 
 ## Where the deparser is and is not on the path
 
-It is NOT on the static corpus's execution path. `tests/unit/query/fixtures/*.sql`
+It is NOT on the static corpus's execution path. `tests/unit/query/fixtures/*.sql` <!-- espalier-debt: names_source (names files of the corpus where it means the corpus as such) -->
 are text; `nullability-soundness.test.ts` and `fixture-args.ts` hand that text
 to PGlite verbatim and reference no deparser. A deparser defect cannot make a
 static fixture wrong.
 
-It IS on the generated corpus's path (`docs/query-generator.md`), which
+It IS on the generated corpus's path (`docs/query-generator.md`), which <!-- espalier-debt: names_document (the generated corpus can be described here without its document) -->
 constructs ASTs, deparses them, and re-parses the text so the engine and
 PostgreSQL analyse one identical string. Everything below is a construct the
 generator must not request, or must request only behind an expected-node check.
 
-`tests/unit/query/deparser-roundtrip.test.ts` measures the whole fixture
+`tests/unit/query/deparser-roundtrip.test.ts` measures the whole fixture <!-- espalier-debt: names_source (the measurement belongs to the suite; the text has to say what is measured) -->
 corpus against the deparser and pins the outcome per fixture. The corpus is
 the most construct-diverse SQL in the project, which is what makes it a useful
 probe; the failure mode it hunts is the SILENT one, where text parses cleanly
@@ -93,7 +93,7 @@ SELECT count(*) AS n FROM jsonb_path_query_tz('[1,2,3]'::jsonb, '$[*]')  ->  3
 **Rendering the probe is not the gate.** That call is STABLE, so the closure
 gate refuses it and should: a stable function's analysis-time cardinality is
 not a promise about its cardinality at execution time, and the padding turns
-that count into a notNull claim. See `docs/deferred-tasks.md`. Recording it
+that count into a notNull claim. See `docs/deferred-tasks.md`. Recording it <!-- espalier-debt: names_document (the document named is gone; what is still open has to be said here or dropped) -->
 here only because "it deparses" was briefly mistaken for "it is available".
 
 ## 2. Window frame OFFSET bounds are re-emitted wrong, mostly silently

@@ -1,7 +1,7 @@
 import type { Node } from 'libpg-query'
 import { parseSql } from '../ast.js'
 import type { DomainInfo } from '../catalog/types.js'
-import type { DescribedShape, DescribedType } from '../contract-gate.js'
+import type { DescribedShape, DescribedType } from '../contract-gate.js' // espalier-debt: import_against_direction (the shape PostgreSQL describes is declared in the gate; the declaration could lie below)
 import { builtinCallable, builtinCast, builtinTypeIO } from '../postgres/builtins/inventory.js'
 import { typeCollation, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'

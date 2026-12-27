@@ -73,6 +73,9 @@ Rust, or the suites judge the old source.
 `pnpm typecheck`, `pnpm lint`, `pnpm format:check` and the suites of what you changed. The document of
 `tests/` says how to choose them; the whole run takes hours.
 
+`pnpm espalier:lint --base main` also lists what a person has to approve: a new `espalier-debt` comment
+or a changed rule that is locked. Say so when you hand the change back; do not approve it yourself.
+
 ## Working rules
 
 Prose rules govern what goes into `docs/` and code comments. Formatting and
@@ -324,8 +327,7 @@ this rule.
 
 `generated` lists every tracked file a program writes among governed ones, with the program. A new one
 takes an entry here, a line in the root document's table, and a first line that says it is generated
-and by what. `unmarked` names the files that lack that line today; an entry is reported once its file
-has one.
+and by what. The program writes that line: one added by hand is lost with the next run.
 
 ### module-directions — the direction of imports between the parts of the repository
 
@@ -337,8 +339,9 @@ follow this rule.
 `layers` lists the parts from the lowest up. A module imports its own part and those before it,
 whether it takes a value or a type. Parts beside each other in one entry do not import each other.
 
-`against` names each import that goes the other way. It is a list of debts: an entry that no longer
-matches an import is reported too, so remove it with the import. Do not add one for new code.
+An `espalier-debt` comment at the end of an import records one that goes the other way, and what
+would pay it. Remove the comment with the import. Do not add one for new code: adding needs a
+person's approval, which CI asks for.
 
 ### value-families — every family of values has its three languages and their tests
 

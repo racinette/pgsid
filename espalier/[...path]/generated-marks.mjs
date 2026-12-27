@@ -2,8 +2,7 @@ export const description = 'files a program writes, their producers and their ma
 export const guidance = `
 \`generated\` lists every tracked file a program writes among governed ones, with the program. A new one
 takes an entry here, a line in the root document's table, and a first line that says it is generated
-and by what. \`unmarked\` names the files that lack that line today; an entry is reported once its file
-has one.
+and by what. The program writes that line: one added by hand is lost with the next run.
 `
 export const aggregate = true
 export const targets = ['**/*.{ts,go,rs,sql,json}']
@@ -44,13 +43,6 @@ const generated = [
   { files: 'go/connection_query.go', by: 'scripts/build-runtime-packages.ts' },
   { files: 'packages/runtime/src/connection-query.ts', by: 'scripts/build-runtime-packages.ts' },
 ]
-const unmarked = [
-  /^src\/postgres\/builtins\/.*\.generated\.ts$/,
-  `${observations}numeric-observations.generated.ts`,
-  `${observations}scalar-observations.generated.ts`,
-  'go/connection_query.go',
-  'packages/runtime/src/connection-query.ts',
-]
 // Files whose text holds a mark that is not their own.
 const quoting = ['src/codegen/generated-header.ts']
 
@@ -80,7 +72,7 @@ export async function lint({ matches, read, emit }) {
         message:
           'the name says the file is generated: name its producer in the generated-marks rule',
       })
-    else if (entry && !unmarked.some((pattern) => matchesPath(pattern, path)))
+    else if (entry)
       emit({
         code: 'missing_generated_mark',
         path,
@@ -99,7 +91,4 @@ export async function lint({ matches, read, emit }) {
     )
       emit({ code: 'missing_producer', path: by, message: `${by} does not name ${files}` })
   }
-  for (const pattern of unmarked)
-    if (paths.some((path) => matchesPath(pattern, path) && marked.has(path)))
-      emit({ code: 'stale_mark_exception', message: `${pattern} has files with a mark now` })
 }

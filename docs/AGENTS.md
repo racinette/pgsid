@@ -35,7 +35,8 @@ Before changing a rule, read which rules need approval in [`../espalier/AGENTS.M
 Each file with exactly `.md` as its extension under `docs/` must follow this
 rule.
 
-`outside` names what each document breaks today. An entry that no longer holds is reported.
+An `espalier-debt` comment on a line records what the line breaks today. Remove it with the breach. Do
+not add one for a new document: adding needs a person's approval, which CI asks for.
 
 ## Other repository paths
 

@@ -87,8 +87,8 @@ import {
   NON_NULL_OVER_NONEMPTY_AGGREGATES,
   NEVER_NULL_WINDOW_SIGNATURES,
   STRICT_TOTAL_WINDOW_SIGNATURES,
-} from '../query/nullability-walk.js'
-import { TOTAL_OPERATORS, STRICT_OPERATORS, TOTAL_OPERATOR_SIGNATURES } from '../query/operators.js'
+} from '../query/nullability-walk.js' // espalier-debt: import_against_direction (the snapshot captures the functions these tables make claims about; the tables could lie below the walk)
+import { TOTAL_OPERATORS, STRICT_OPERATORS, TOTAL_OPERATOR_SIGNATURES } from '../query/operators.js' // espalier-debt: import_against_direction (the snapshot captures the operators these tables make claims about; the tables could lie below the walk)
 
 // ---------------------------------------------------------------------------
 // The names the engine's curated tables make claims about — the scope of the

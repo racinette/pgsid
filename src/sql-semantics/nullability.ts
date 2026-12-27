@@ -4,12 +4,12 @@ import {
   STRICT_TOTAL_BUILTINS,
   STRICT_TOTAL_BUILTIN_SIGNATURES,
   SWEPT_TOTAL_SIGNATURES,
-} from '../query/builtin-totality-tables.js'
+} from '../query/builtin-totality-tables.js' // espalier-debt: import_against_direction (which functions never give NULL is a fact of the server; the tables could lie below)
 import {
   NON_TOTAL_OPERATOR_SIGNATURES,
   TOTAL_OPERATORS,
   TOTAL_OPERATOR_SIGNATURES,
-} from '../query/operators.js'
+} from '../query/operators.js' // espalier-debt: import_against_direction (which operators never give NULL is a fact of the server; the tables could lie below)
 
 export interface NullabilityClassification {
   strict: boolean

@@ -15,7 +15,7 @@ import { anonymousRecordProfile } from './anonymous-records.js'
 import { compositeProfile } from './composite-profiles.js'
 import { rangeTypeInput, rangeTypeOutput } from './range-profiles.js'
 import { deploymentTypeName } from './expression-simplification.js'
-import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
+import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js' // espalier-debt: import_against_direction (a routine's SET clause gives the context of an evaluation, declared where Rust is written)
 
 type IrNode = EvalExpression | EvalBoolExpression
 type Raw = Record<string, unknown>

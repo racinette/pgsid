@@ -2,7 +2,7 @@ import { settingParameter, type SettingName } from './check-settings.js'
 import { parseRust } from '../../../tools/check-transpiler/typescript/rust-wasm.js'
 import type { DescribedType } from '../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../postgres/builtins/inventory.js'
-import { printItem } from '../rust/ast.js'
+import { printItem } from '../rust/ast.js' // espalier-debt: import_against_direction (generated evaluators are printed as Rust for every target, by the Rust target's printer)
 import { checkEvaluatorBodies, checkEvaluatorRuntime } from './check-evaluator-assets.js'
 import { checkRustAsset } from './check-rust-assets.js'
 import type { CheckRustParts } from './check-rust-source.js'

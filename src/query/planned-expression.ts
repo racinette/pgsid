@@ -31,7 +31,7 @@ import {
 import { builtinCast, builtinTypeIO } from '../postgres/builtins/inventory.js'
 import { canRelabelAnonymousRecords } from '../sql-semantics/anonymous-records.js'
 import { textOutputs } from '../sql-semantics/sql-function-bodies.js'
-import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js'
+import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js' // espalier-debt: import_against_direction (planning asks whether a call can fail; that is a fact of the routine, not of generated code)
 
 // What the server runs for a bound expression once its planner has simplified it, as a bound
 // expression; that planning fails with an error; or what the server runs cannot be told here, for

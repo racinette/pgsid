@@ -6,8 +6,9 @@ export const guidance = `
 \`layers\` lists the parts from the lowest up. A module imports its own part and those before it,
 whether it takes a value or a type. Parts beside each other in one entry do not import each other.
 
-\`against\` names each import that goes the other way. It is a list of debts: an entry that no longer
-matches an import is reported too, so remove it with the import. Do not add one for new code.
+An \`espalier-debt\` comment at the end of an import records one that goes the other way, and what
+would pay it. Remove the comment with the import. Do not add one for new code: adding needs a
+person's approval, which CI asks for.
 `
 export const aggregate = true
 export const targets = [
@@ -70,73 +71,6 @@ const layers = [
   [{ name: 'suites', holds: /^tests\/(unit|sql-semantics|probe)\// }],
 ]
 
-const against = {
-  'src/catalog/literal-fields.ts': ['src/codegen/shared/check-rust-assets.ts'],
-  'src/catalog/snapshot.ts': ['src/query/nullability-walk.ts', 'src/query/operators.ts'],
-  'src/codegen/go/evaluator.ts': ['src/codegen/typescript/sql/check-rust-parts.ts'],
-  'src/codegen/go/sql/catalog-checks.ts': ['src/codegen/typescript/sql/check-rust-parts.ts'],
-  'src/codegen/shared/check-rust-block.ts': ['src/codegen/rust/ast.ts'],
-  'src/codegen/shared/check-rust-evaluator.ts': ['src/codegen/rust/ast.ts'],
-  'src/codegen/shared/check-rust-source.ts': ['src/codegen/rust/ast.ts'],
-  'src/codegen/shared/check-settings.ts': ['src/codegen/rust/ast.ts'],
-  'src/codegen/shared/expression-outcomes.ts': ['src/codegen/rust/ast.ts'],
-  'src/codegen/typescript/sql/check-rust-parts.ts': ['src/codegen/rust/ast.ts'],
-  'src/config/schema.ts': ['src/codegen/go/names.ts'],
-  'src/postgres/builtins/catalog.ts': ['src/catalog/types.ts'],
-  'src/postgres/builtins/taxonomy.ts': ['src/catalog/qualified-name.ts'],
-  'src/postgres/composite-types.ts': ['src/catalog/types.ts'],
-  'src/postgres/constant-storage-types.ts': ['src/catalog/container-constant-storage.ts'],
-  'src/postgres/range-types.ts': [
-    'src/catalog/tsquery-container-constants.ts',
-    'src/catalog/tsquery-constant-storage.ts',
-    'src/catalog/array-constant-storage.ts',
-    'src/catalog/composite-dependencies.ts',
-    'src/catalog/coercion-context.ts',
-    'src/catalog/container-constant-storage.ts',
-    'src/catalog/tsvector-container-constants.ts',
-    'src/catalog/types.ts',
-  ],
-  'src/query/constant-engine.ts': [
-    'src/codegen/shared/check-settings.ts',
-    'src/codegen/shared/check-rust-validity.ts',
-  ],
-  'src/query/expression-evaluation.ts': [
-    'src/codegen/shared/check-settings.ts',
-    'src/codegen/shared/check-atom-support.ts',
-    'src/codegen/shared/check-evaluator-assets.ts',
-    'src/codegen/shared/check-rust-assets.ts',
-    'src/codegen/shared/check-rust-validity.ts',
-    'src/codegen/shared/check-rust-names.ts',
-    'src/codegen/shared/check-rust-source.ts',
-    'src/codegen/shared/check-rust-evaluator.ts',
-    'src/codegen/shared/check-rust-transpile.ts',
-  ],
-  'src/query/planned-expression.ts': ['src/codegen/shared/check-rust-validity.ts'],
-  'src/query/expression-functions.ts': ['src/contract-gate.ts'],
-  'src/sql-semantics/catalog-check-binder.ts': ['src/query/column-names.ts'],
-  'src/sql-semantics/catalog-checks.ts': [
-    'src/query/constant-engine.ts',
-    'src/query/expression-evaluation.ts',
-    'src/query/planned-expression.ts',
-    'src/codegen/shared/check-settings.ts',
-    'src/codegen/shared/check-rust-evaluator.ts',
-  ],
-  'src/sql-semantics/nullability.ts': [
-    'src/query/builtin-totality-tables.ts',
-    'src/query/operators.ts',
-  ],
-  'src/sql-semantics/sql-function-bodies.ts': ['src/codegen/shared/check-rust-evaluator.ts'],
-  'tools/check-combinations/nodes.ts': ['tests/unit/query/pg-regress/split.ts'],
-  'tools/check-transpiler/typescript/evaluator-dialect.ts': [
-    'src/codegen/shared/check-rust-assets.ts',
-    'tools/check-transpiler/dialects/addons.mjs',
-    'tools/check-transpiler/dialects/evaluator-dialect.mjs',
-  ],
-  'tools/check-transpiler/typescript/transpile-file.ts': [
-    'src/codegen/shared/check-rust-transpile.ts',
-  ],
-}
-
 const place = (path) => {
   for (const [level, parts] of layers.entries()) {
     const part = parts.find(({ holds }) => holds.test(path))
@@ -151,11 +85,6 @@ const allowed = (from, to) =>
     from.name !== 'the runtime package')
 
 export async function lint({ matches, read, emit }) {
-  const listed = new Map(
-    Object.entries(against).flatMap(([from, targets]) =>
-      targets.map((to) => [`${from} -> ${to}`, { from, to, met: false }]),
-    ),
-  )
   for (const { path } of matches) {
     const from = place(path)
     if (!from) {
@@ -167,29 +96,17 @@ export async function lint({ matches, read, emit }) {
       continue
     }
     const source = await read(path)
-    const seen = new Set()
     for (const { fileName, pos } of ts.preProcessFile(source, true, true).importedFiles) {
       if (!fileName.startsWith('.')) continue
       const to = posix.normalize(posix.join(posix.dirname(path), fileName)).replace(/\.js$/, '.ts')
       const target = place(to)
-      if (!target || seen.has(to) || allowed(from, target)) continue
-      seen.add(to)
-      const known = listed.get(`${path} -> ${to}`)
-      if (known) known.met = true
-      else
-        emit({
-          code: 'import_against_direction',
-          path,
-          line: source.slice(0, pos).split('\n').length,
-          message: `${from.name} imports ${to}, of ${target.name}, which is above or beside it`,
-        })
+      if (!target || allowed(from, target)) continue
+      emit({
+        code: 'import_against_direction',
+        path,
+        line: source.slice(0, pos).split('\n').length,
+        message: `${from.name} imports ${to}, of ${target.name}, which is above or beside it`,
+      })
     }
   }
-  for (const [edge, { from, met }] of listed)
-    if (!met)
-      emit({
-        code: 'stale_direction_exception',
-        ...(matches.some(({ path }) => path === from) && { path: from }),
-        message: `the module-directions rule still excuses ${edge}, which is no longer imported`,
-      })
 }

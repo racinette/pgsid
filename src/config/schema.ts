@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 import { z } from 'zod'
-import { isPortableGoSchemaDirectory } from '../codegen/go/names.js'
+import { isPortableGoSchemaDirectory } from '../codegen/go/names.js' // espalier-debt: import_against_direction (the config refuses a directory name Go output cannot use; the test of the name needs nothing of the target)
 
 export type JsonValue =
   null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }

@@ -43,9 +43,9 @@ A module imports from its own layer and the layers listed before it, for types a
 12. \`language-server/\`
 13. the entry points
 
-The \`module-directions\` rule holds this list, and beside it each import that goes the other way
-today. Such an import is not a precedent. A new one fails the check: move the shared part down a
-layer instead of adding to the exceptions.
+The \`module-directions\` rule holds this list. An import that goes the other way today carries an
+\`espalier-debt\` comment that says what would pay it. Such an import is not a precedent. A new one
+fails the check: move the shared part down a layer instead of adding a comment.
 
 A new directory takes a place in the list, in the rule, and an \`ESPALIER.mjs\`.
 

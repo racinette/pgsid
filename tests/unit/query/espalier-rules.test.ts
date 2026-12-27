@@ -74,7 +74,8 @@ describe('Espalier query-fixture rule', () => {
       paths,
     })
 
-    expect(issues.filter((issue) => issue.severity !== 'info')).toEqual([])
+    // A constraint over the whole repository reports its recorded debt here too.
+    expect(issues.filter((issue) => issue.severity !== 'info' && !issue.debt)).toEqual([])
   })
 
   it('accepts every governed world declaration', async () => {

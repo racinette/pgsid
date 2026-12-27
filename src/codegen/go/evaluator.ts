@@ -13,7 +13,7 @@ import {
   type GoEvaluatorTranslation,
 } from '../shared/check-rust-transpile.js'
 import { fileNotices } from '../shared/source-notices.js'
-import { combineCheckRustParts } from '../typescript/sql/check-rust-parts.js'
+import { combineCheckRustParts } from '../typescript/sql/check-rust-parts.js' // espalier-debt: import_against_direction (joining the checks' Rust knows nothing of TypeScript; it belongs in the shared part)
 import { printGoFile } from './ast.js'
 import { goRuntimeModule } from './runtime-source.js'
 

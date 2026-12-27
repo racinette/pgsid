@@ -15,7 +15,7 @@ import {
   rustBareExpressionNames,
   type RustFunction,
   type RustItem,
-} from '../rust/ast.js'
+} from '../rust/ast.js' // espalier-debt: import_against_direction (every target's checks are printed as Rust first, by the Rust target's printer)
 
 export type CheckRustSource = {
   schemaVersion: 1

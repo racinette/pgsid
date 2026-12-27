@@ -117,7 +117,7 @@ import {
   builtinTypeComparison,
 } from '../postgres/builtins/inventory.js'
 import { builtinDefaultArguments } from '../postgres/builtins/default-arguments.js'
-import { figureColumnName } from '../query/column-names.js'
+import { figureColumnName } from '../query/column-names.js' // espalier-debt: import_against_direction (naming the columns of a row follows the parser, like the rest of binding, and needs nothing of the analysis)
 import type { BuiltinCallable } from '../postgres/builtins/taxonomy.js'
 import type {
   Aggregation,

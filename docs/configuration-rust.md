@@ -19,7 +19,7 @@ also uses `tokio-postgres`, `postgres-types` (with the `derive` feature),
 
 Rust query functions run through the values module's `Client`, which wraps a
 tokio-postgres client or transaction with the types it looks up (see
-[Rust queries](rust-queries.md#the-client)). They check the rows a statement
+[Rust queries](rust-queries.md#the-client)). They check the rows a statement <!-- espalier-debt: names_document (what the client looks up has to be said here in a few words) -->
 writes before sending it, as the schema module's CHECK validators do, and leave
 a statement certain to fail unsent.
 

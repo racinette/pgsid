@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PGlite } from '@electric-sql/pglite'
 import { parseSync } from 'libpg-query'
-import { splitPsql } from '../../tests/unit/query/pg-regress/split.js'
+import { splitPsql } from '../../tests/unit/query/pg-regress/split.js' // espalier-debt: import_against_direction (the regression scripts need the same splitter; it could be one of the tools)
 import { refusedExpressions } from './constructs.js'
 
 // The positions an expression starts at: a target, a condition and a CHECK.
