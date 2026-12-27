@@ -1,4 +1,5 @@
 import { SqlError, type Node } from 'libpg-query'
+import { plpgsqlConclusions } from '../plpgsql/index.js'
 import type { CatalogSnapshot } from '../catalog/types.js'
 import type {
   BuiltinFunctionSignature,
@@ -63,17 +64,31 @@ import {
 // pre-built map to avoid re-parsing.
 // ---------------------------------------------------------------------------
 
+type SnapshotCatalog = NullabilityCatalog &
+  DepCatalog &
+  OverloadCatalog &
+  SubtreeEvaluationCatalog &
+  ValueLineageCatalog &
+  CheckCaseCatalog
+
 export async function buildNullabilityCatalog(
   snapshot: CatalogSnapshot,
   options?: { searchPath?: readonly string[] },
-): Promise<
-  NullabilityCatalog &
-    DepCatalog &
-    OverloadCatalog &
-    SubtreeEvaluationCatalog &
-    ValueLineageCatalog &
-    CheckCaseCatalog
-> {
+): Promise<SnapshotCatalog> {
+  const catalog = await catalogUnderPath(snapshot, options)
+  const resolvePlpgsqlConclusions = await plpgsqlConclusions(
+    snapshot,
+    options?.searchPath ?? ['public'],
+    (read, path) => catalogUnderPath(read, { searchPath: path }),
+  )
+  return { ...catalog, resolvePlpgsqlConclusions }
+}
+
+/** The catalog without what PL/pgSQL bodies conclude, which are themselves read under one. */
+async function catalogUnderPath(
+  snapshot: CatalogSnapshot,
+  options?: { searchPath?: readonly string[] },
+): Promise<SnapshotCatalog> {
   // The search path an UNQUALIFIED name resolves under — the contract the
   // interface has documented all along, now actually true (adversarial-2
   // finding 5: the adapter hardcoded "public", so under a real search path
@@ -2406,6 +2421,7 @@ export async function buildNullabilityCatalog(
     resolveDomainBaseTypeName,
     fnBodyAsts,
     fnBodyPreludeAsts,
+    resolvePlpgsqlConclusions: () => null,
     viewAsts,
   }
 }

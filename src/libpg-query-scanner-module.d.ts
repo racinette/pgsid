@@ -7,6 +7,7 @@ declare module 'libpg-query-scanner/wasm/libpg-query.js' {
     _malloc(length: number): number
     _free(pointer: number): void
     _wasm_scan(input: number): number
+    _wasm_parse_plpgsql(input: number): number
     _wasm_free_string(pointer: number): void
   }
   const createScannerModule: () => Promise<ScannerModule>

@@ -557,8 +557,8 @@ export const FEATURES: Record<string, Feature> = {
   },
   'language-plpgsql-body': {
     category: 'handled',
-    reads: 'resolveFunctionMetadata',
-    why: 'the control: an unanalysable body means priority 1 (a NOT NULL domain return) is the only thing that can still speak',
+    reads: 'resolvePlpgsqlConclusions',
+    why: 'resolvePlpgsqlConclusions — what every way through the body returns, read as the catalog is built; a body that is not followed leaves only the declared type to speak',
     detect: (s) => s.functions.some((f) => f.language === 'plpgsql'),
   },
   'user-operator-strict': {

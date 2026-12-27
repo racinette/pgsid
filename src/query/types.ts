@@ -28,6 +28,7 @@ import type {
   FunctionInfo,
   RangeTypeInfo,
 } from '../catalog/types.js'
+import type { FunctionConclusions } from '../plpgsql/conclusions.js'
 import type { Node } from 'libpg-query'
 
 /**
@@ -961,6 +962,12 @@ export interface NullabilityCatalog {
    * the last statement from the sql_body before storing it here.
    */
   fnBodyAsts: Map<string, Node>
+
+  /**
+   * What the body of a `LANGUAGE plpgsql` function lets one say of the rows it returns, or null for
+   * a body that is not followed and for any other function.
+   */
+  resolvePlpgsqlConclusions(meta: FunctionInfo): FunctionConclusions | null
 
   /**
    * The statements BEFORE the last one in a multi-statement `LANGUAGE sql`

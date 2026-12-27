@@ -12,6 +12,7 @@ import {
   type MigrationFile,
   type ParsedStatement,
 } from './ast.js'
+import { withTemporaryRelations } from './plpgsql/temporary-relations.js'
 import {
   type SqlDiagnostic,
   type PlpgsqlCheckRow,
@@ -937,8 +938,10 @@ export class SchemaBuilder {
     // Run plpgsql_check on the temp function.
     let checkRows: PlpgsqlCheckRow[]
     try {
-      const res = await ctx.pg.query<PlpgsqlCheckRow>(
-        `SELECT * FROM public.plpgsql_check_function_tb('${tempName}()');`,
+      const res = await withTemporaryRelations(ctx.pg, { oid: null, body: bodyText }, () =>
+        ctx.pg.query<PlpgsqlCheckRow>(
+          `SELECT * FROM public.plpgsql_check_function_tb('${tempName}()');`,
+        ),
       )
       checkRows = res.rows
     } catch {
@@ -1093,7 +1096,9 @@ export class SchemaBuilder {
     for (const { query, triggerOid } of checkCalls) {
       let checkRows: PlpgsqlCheckRow[]
       try {
-        const res = await pg.query<PlpgsqlCheckRow>(query)
+        const res = await withTemporaryRelations(pg, { oid, body: prov.bodyText }, () =>
+          pg.query<PlpgsqlCheckRow>(query),
+        )
         checkRows = res.rows
       } catch (err) {
         // plpgsql_check itself failed for this function/binding.

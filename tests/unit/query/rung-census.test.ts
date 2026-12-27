@@ -381,6 +381,7 @@ const FLOOR: Record<string, Outcome> = {
   'no derivation reaches `col IS NOT NULL`': 'false',
   'no derivation reaches the origin column': 'false',
   'no schema on the analysis search path exists → CURRENT_SCHEMA is NULL': 'false',
+  'no way through the body returns NULL': 'true',
   'non-empty group, non-null sort input and direct args → notNull': 'true',
   "operand of '⟨*⟩' is nullable → nullable": 'false',
   "operator '⟨*⟩' keeps a non-total or unvouched candidate for these operand types → nullable":

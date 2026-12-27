@@ -45,7 +45,9 @@ import {
   groundEnforcedChecks,
   groundedCheckClaims,
 } from './check-grounder.js'
+import type { ValueLineageCatalog } from './value-lineage.js'
 import { outputCheckCases, type OutputCheckCases } from './check-cases.js'
+import { columnsNotNull, presenceGroupsOf } from '../plpgsql/conclusions.js'
 import type {
   CheckCaseCatalog,
   ColumnOrigin,
@@ -499,6 +501,34 @@ export function inferPresenceGroups(
   if (traced) engine.runTraced(stmt)
   else engine.run(stmt)
   return engine.presenceGroups()
+}
+
+// From the narrowest to the widest.
+const NUMERIC_TYPES = ['smallint', 'integer', 'bigint', 'numeric', 'real', 'double precision']
+
+/** What one run of a statement of a function body gives. */
+export interface EmbeddedStatement {
+  outputs: OutputNullability[]
+  /**
+   * Each output's type where one is known; empty where a star stands in the target list, or the
+   * outputs are a RETURNING list's.
+   */
+  types: (string | null)[]
+  presenceGroups: OutputPresenceGroup[]
+  /** Whether a SELECT or VALUES gives at least one row whatever the tables hold. */
+  returnsRow: boolean
+}
+
+/**
+ * A statement run inside a function body, whose variables are the columns of a relation outside
+ * it: the one FROM item of `variables`, which the catalog holds.
+ */
+export function inferEmbeddedStatement(
+  stmt: Node,
+  variables: Node,
+  catalog: NullabilityCatalog,
+): EmbeddedStatement {
+  return new NullabilityEngine(catalog).runEmbedded(stmt, variables)
 }
 
 /**
@@ -1441,6 +1471,9 @@ class NullabilityEngine {
 
   private readonly materializedViews: MaterializedViewNullabilityPolicy | undefined
 
+  /** Whether the statement is one of a function body, whose expressions the walk types itself. */
+  private embedded = false
+
   constructor(
     catalog: NullabilityCatalog,
     tracing = false,
@@ -2170,14 +2203,17 @@ class NullabilityEngine {
         (e.kind !== 'subquery' &&
           e.kind !== 'cte' &&
           e.kind !== 'view' &&
-          e.kind !== 'materialized-view') ||
-        !e.ast
+          e.kind !== 'materialized-view' &&
+          e.kind !== 'function') ||
+        (e.kind === 'function' ? this.functionEntryGroups(e).length === 0 : !e.ast)
       )
         continue
       const innerResults =
-        e.kind === 'view' || e.kind === 'materialized-view'
-          ? this.analyzeStatement(e.ast, scope, depth + 1)
-          : this.innerRelationColumns(e, scope, depth)
+        e.kind === 'function'
+          ? this.resolveTableFunctionColumns(e, scope, depth)
+          : e.kind === 'view' || e.kind === 'materialized-view'
+            ? this.analyzeStatement(e.ast!, scope, depth + 1)
+            : this.innerRelationColumns(e, scope, depth)
       // Star-expanded producers carry their position; a name lookup would
       // first-match the wrong column when the entry exports duplicates.
       const j = p.ordinal ?? this.innerIndexOf(e, p.column, innerResults)
@@ -2195,7 +2231,9 @@ class NullabilityEngine {
       groups.map((g) => `${g.columns.join(',')}|${g.discriminants.join(',')}`),
     )
     for (const [e, map] of byEntry) {
-      for (const g of this.groupsOfStatement(e.ast!)) {
+      const inner =
+        e.kind === 'function' ? this.functionEntryGroups(e) : this.groupsOfStatement(e.ast!)
+      for (const g of inner) {
         const cols: number[] = []
         const discs: number[] = []
         for (const j of g.columns) for (const i of map.get(j) ?? []) cols.push(i)
@@ -2298,6 +2336,20 @@ class NullabilityEngine {
     // found by the generated corpus's two-arm bar, 67 groups strong,
     // before any consumer saw one.
     return combined.filter((g) => g.columns.every((i) => !results[i]?.notNull))
+  }
+
+  /**
+   * The columns a PL/pgSQL function returns NULL together, where it is the FROM item's only
+   * function and its call names one function.
+   */
+  private functionEntryGroups(entry: RelationEntry): readonly OutputPresenceGroup[] {
+    const functions = entry.rangeFunction?.functions ?? []
+    const call = (functions[0] as { List?: { items?: Node[] } } | undefined)?.List?.items?.[0]
+    const fc = (call as { FuncCall?: FuncCall } | undefined)?.FuncCall
+    if (functions.length !== 1 || !fc) return []
+    const meta = this.catalog.resolveFunctionMetadata(this.funcSchema(fc), this.funcName(fc))
+    const body = meta && this.catalog.resolvePlpgsqlConclusions(meta)
+    return body ? presenceGroupsOf(body) : []
   }
 
   /**
@@ -5938,7 +5990,17 @@ class NullabilityEngine {
           // included (measured), so the return TYPE can never speak here —
           // only the body, which refuses whenever it cannot match the shape
           // column for column.
-          return meta.returnsSet ? this.refineColumnsFromBody(declared, meta, depth) : declared
+          //
+          // A PL/pgSQL body's reading has the NULL composite among what the
+          // body returns, so it speaks for a scalar call too.
+          return meta.returnsSet || meta.language === 'plpgsql'
+            ? this.refineColumnsFromBody(
+                declared,
+                meta,
+                depth,
+                meta.language === 'plpgsql' ? this.bodyArguments(fc, meta, scope) : null,
+              )
+            : declared
         }
       }
       // `(ROW(a, b)).*` — the arity is countable at parse time and
@@ -6536,7 +6598,7 @@ class NullabilityEngine {
                 declared,
                 recMeta,
                 0,
-                this.literalArgumentResults(fc, recMeta),
+                this.bodyArguments(fc, recMeta, scope),
               )
             : declared,
         )
@@ -6725,7 +6787,7 @@ class NullabilityEngine {
               declared,
               shape.meta,
               0,
-              this.literalArgumentResults(fc, shape.meta),
+              this.bodyArguments(fc, shape.meta, scope),
             )
           : declared,
       )
@@ -7465,9 +7527,34 @@ class NullabilityEngine {
    *  record into every return keeps the readings and what the audit sees
    *  the same thing by construction. */
   private operandTypeSet(expr: Node, scope: Scope | null, depth: number): string[] | null {
-    const set = this.operandTypeSetOf(expr, scope, depth)
+    const set =
+      this.operandTypeSetOf(expr, scope, depth) ??
+      (this.embedded ? this.resultTypeSet(expr, scope, depth) : null)
     if (this.typeSetAuditSink) this.typeSetAuditSink.push({ expr, set })
     return set
+  }
+
+  // The type of a test, and of a call by what pg_proc declares for its arguments' types. A
+  // statement of a function body is not prepared by itself, so nothing else types them there.
+  private resultTypeSet(expr: Node, scope: Scope | null, depth: number): string[] | null {
+    const node = expr as Record<string, unknown>
+    const tests = ['BoolExpr', 'NullTest', 'BooleanTest']
+    if (tests.some((kind) => kind in node)) return ['boolean']
+    const subLink = node['SubLink'] as { subLinkType?: string } | undefined
+    if (['EXISTS_SUBLINK', 'ANY_SUBLINK', 'ALL_SUBLINK'].includes(subLink?.subLinkType ?? ''))
+      return ['boolean']
+    const kind = (node['A_Expr'] as { kind?: string } | undefined)?.kind
+    if (kind === 'AEXPR_DISTINCT' || kind === 'AEXPR_NOT_DISTINCT') return ['boolean']
+    const call = node['FuncCall'] as FuncCall | undefined
+    const catalog = this.catalog as Partial<ValueLineageCatalog>
+    if (!call || !catalog.resolveCallTypeName) return null
+    const types = (call.args ?? []).map((arg) => {
+      const set = this.operandTypeSet(arg, scope, depth + 1)
+      // A modifier is no part of what a call is resolved by.
+      return set?.length === 1 ? set[0]!.replace(/\(\d+(,-?\d+)?\)/u, '') : null
+    })
+    const type = catalog.resolveCallTypeName(this.funcSchema(call), this.funcName(call), types)
+    return type === null ? null : [type]
   }
 
   private operandTypeSetOf(expr: Node, scope: Scope | null, depth: number): string[] | null {
@@ -13098,6 +13185,18 @@ class NullabilityEngine {
       }
     }
 
+    // Priority 5b: LANGUAGE plpgsql, from what its body is seen to return. A set-returning call can
+    // give no row at all, which a scalar position reads as NULL, and a row type's value is not one
+    // of its columns.
+    if (meta && !meta.returnsSet && !this.functionReturnIsRowType(meta)) {
+      const body = this.catalog.resolvePlpgsqlConclusions(meta)
+      if (body?.columns.length === 1 && columnsNotNull(body, orderedArgs)[0]) {
+        trace.addFact('priority', '5b (LANGUAGE plpgsql body)')
+        trace.conclude(true, 'no way through the body returns NULL')
+        return true
+      }
+    }
+
     // Priority 6 & 7: Non-strict scalar / LANGUAGE plpgsql / unknown.
     trace.addFact('priority', meta ? '6 (non-strict/plpgsql)' : '7 (unknown function)')
     trace.conclude(false, 'conservative nullable')
@@ -13953,6 +14052,10 @@ class NullabilityEngine {
     depth: number,
     argNotNull: boolean[] | null = null,
   ): { columns: boolean[]; rowFields: boolean[] | null } | null {
+    if (meta.language === 'plpgsql') {
+      const body = this.catalog.resolvePlpgsqlConclusions(meta)
+      return body && { columns: columnsNotNull(body, argNotNull ?? []), rowFields: null }
+    }
     if (meta.language !== 'sql' || meta.isAggregate) return null
     this.checkDepth(depth)
 
@@ -14134,6 +14237,14 @@ class NullabilityEngine {
     return out
   }
 
+  // Which arguments of the call are not NULL, as the body's reading numbers them: a PL/pgSQL body's
+  // by their positions among all the function's arguments, a SQL body's among its inputs.
+  private bodyArguments(fc: FuncCall, meta: FunctionInfo, scope: Scope | null): boolean[] | null {
+    return meta.language === 'plpgsql'
+      ? this.callArgumentResults(meta, fc, scope, 0)
+      : this.literalArgumentResults(fc, meta)
+  }
+
   private refineColumnsFromBody(
     declared: { name: string; notNull: boolean }[],
     meta: FunctionInfo,
@@ -14265,6 +14376,52 @@ class NullabilityEngine {
   // Single-row guarantee
   // -------------------------------------------------------------------------
 
+  runEmbedded(stmt: Node, variables: Node): EmbeddedStatement {
+    this.embedded = true
+    const outer = (variables as { SelectStmt: SelectStmt }).SelectStmt
+    const scope = this.buildScope(outer, null, 0)
+    const outputs = this.analyzeStatement(stmt, scope, 1)
+    const select = (stmt as { SelectStmt?: SelectStmt }).SelectStmt
+    const targets = select ? (this.leftmostBranch(select)?.targetList ?? []) : []
+    const starred = targets.some((target) => {
+      const value = this.unwrapResTarget(target).val
+      return !value || this.isStarColumn(value) || 'A_Indirection' in value
+    })
+    return {
+      outputs,
+      types:
+        select && targets.length === outputs.length && !starred
+          ? outputs.map((_, index) => {
+              const types = this.selectColumnTypeSet(select, index, scope, 1) ?? []
+              // Of several numeric types an expression has the widest.
+              const widest = Math.max(...types.map((type) => NUMERIC_TYPES.indexOf(type)))
+              return types.length === 1
+                ? types[0]!
+                : types.length > 1 && types.every((type) => NUMERIC_TYPES.includes(type))
+                  ? NUMERIC_TYPES[widest]!
+                  : null
+            })
+          : [],
+      presenceGroups: this.groupsOfStatement(stmt),
+      returnsRow: !!select && this.givesRow(select),
+    }
+  }
+
+  // At least one row, as `guaranteesSingleRow` has it for a SELECT; a VALUES list has a row for
+  // each it is written with.
+  private givesRow(select: SelectStmt): boolean {
+    if (select.limitCount || select.limitOffset) return false
+    if (select.op === 'SETOP_UNION')
+      return [select.larg, select.rarg].some((arm) => !!arm && this.givesRow(arm))
+    if (select.valuesLists?.length) return true
+    return this.guaranteesSingleRow(select)
+  }
+
+  // A set-returning call among the outputs can give no row at all.
+  private targetsReturnSets(select: SelectStmt): boolean {
+    return (select.targetList ?? []).some((target) => this.setReturningCallsIn(target).length > 0)
+  }
+
   /**
    * Whether `select` provably produces exactly one row.
    *
@@ -14296,6 +14453,7 @@ class NullabilityEngine {
     if (select.havingClause) return false
 
     const noFrom = !select.fromClause || select.fromClause.length === 0
+    if (this.embedded && this.targetsReturnSets(select)) return false
     // A FROM-less SELECT is one row only when nothing can filter it out.
     if (noFrom) return !select.whereClause
 

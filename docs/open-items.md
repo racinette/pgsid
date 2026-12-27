@@ -66,52 +66,23 @@ sorts differently could diverge.
 is to gate text-ORDER facts on a declared host default; distinctness needs
 only that the host default is deterministic, which is the overwhelming case.
 
-### Declaring relations that exist only when the application runs
+### Declaring relations a session creates before it calls
 
-A function body may create its own temporary table and then use it. That is
-valid code, and the checker correctly reports the relation as missing,
-because it genuinely is not in the schema. What should change is whether the
-user has DECLARED it runtime-created — not the diagnostic.
+A temporary table that a function body creates, or a function it calls, is
+known to the check of that body. One that the application's session creates
+first, and a function only reads, is not: the checker reports it as missing.
+The same holds for a function that reads what its caller created, which is
+checked by itself.
 
-Every documented alternative was measured out first. A pragma inside the
-function body is unusable: it is not a call the tool makes, it is part of the
-user's migration text, which also runs against a production database with no
-checking extension installed — creation succeeds there and the call fails, so
-recommending it would ship a bug to fix a false positive. It cannot be
-supplied from outside the body either. The per-function opt-out setting in
-the upstream documentation does not exist in this runtime. A suppression
-annotation was considered and rejected, because a pre-created relation
-DECLARES rather than silences: the body stays fully checked, and a real typo
-in the same function is still caught.
+**The shape.** A configuration key naming a file of ordinary DDL, run inside
+the validation transaction after temporary objects are discarded. A relation
+declared so is checked against rather than ignored: a wrong column name is
+still an error.
 
-**The shape.** A configuration key naming a file of ordinary DDL, under the
-key that already means "the instance the engine stands up". No new syntax
-anywhere, which was the whole objection to an annotation.
-
-**Placement is fixed by measurement, not taste:** inside the validation
-transaction, after temporary objects are discarded. Earlier and the discard
-wipes it; inside the transaction so the rollback cleans it and nothing
-reaches the snapshot. The plumbing question is that the schema builder takes
-no configuration today.
-
-**Accepted cost, measured:** a declared relation is visible to every function
-checked in that run, so it masks a genuine missing-relation error in an
-unrelated function using the same name. Narrower than a general ignore —
-opt-in per relation, not per diagnostic. The escalation, if it bites: make a
-declared relation visible only while checking a function whose body textually
-creates it, a substring match with no parser.
-
-**Decided against: hinting at this key from the diagnostic.** A missing
-relation is usually exactly what it says — the table is absent, the function
-was written ahead of it, or the name is a typo. Attaching the escape hatch to
-every instance advertises it as the first move on a genuinely broken
-function. Documented instead, and found by someone who already knows they
-have a runtime-created relation.
-
-**Also dropped: a "before migrations" sibling** for extensions, roles and
-schemas a migration assumes but does not create. Proposed from symmetry, and
-no measured case needs it; naming a pair is where the confusion about which
-file to use would live.
+**Cost.** It is visible to every function checked in that run, so it hides a
+relation that is truly missing in an unrelated function that uses the name.
+The diagnostic does not mention the key, because a missing relation is most
+often a table nobody created or a typo.
 
 **Trigger.** The consumer's config slice, which is when a configuration key
 can exist at all.

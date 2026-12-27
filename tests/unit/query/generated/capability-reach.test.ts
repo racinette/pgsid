@@ -141,6 +141,9 @@ const FLOOR: string[] = [
   // === and ==== projections resolve their text operands and dispatch as
   // `user-exact` through this member, which also took over the builtin
   // totality question from the bare-name allowlist
+  // a call that no earlier rule decides: the question is asked of every user
+  // function and answered for a plpgsql one
+  'resolvePlpgsqlConclusions',
   'resolveOperatorTotality',
   // the catalog-dispatch projection's WHERE predicate deliberately compares
   // two scalar sublinks: both operand type sets are unreadable, so typed

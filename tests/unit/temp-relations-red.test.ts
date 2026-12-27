@@ -13,12 +13,9 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 //
 // It began as a red suite and holds no `it.fails` any more, which is the
 // record of how it ended: two targets were BUILT (§1, §3 — the session-end
-// discard), and two were RETIRED after the design settled (§4 — the error
-// they asked to remove turned out to be the intended default, with an
-// opt-in declaration as the escape). Everything here now describes
-// behaviour that is either correct or deliberately accepted; the one
-// unbuilt piece is the `engine.runtime` plumbing in deferred-tasks §1e,
-// whose mechanism §7b already measures.
+// discard), and two in §4, where a relation is declared to the checker from
+// the body that creates it, by the mechanism §7b measures. Everything here
+// describes behaviour that is either correct or deliberately accepted.
 //
 // The organising distinction — the one that took a while to see:
 //
@@ -48,12 +45,9 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 //   observes state, not text.
 //
 //   A FUNCTION BODY creates it at CALL time, which never happens during a
-//   migration. plpgsql_check cannot see it and reports the relation
-//   missing, which §4 now records as the intended default rather than a
-//   defect: the relation really is absent from the schema, and the
-//   commonest cause of that message is a table nobody created. The escape
-//   is an opt-in declaration (§7, deferred-tasks §1e), not a change to the
-//   diagnostic.
+//   migration. plpgsql_check cannot see it, so the relation is created
+//   from the body's own statement while that function is checked, and for
+//   no other. A relation nobody creates is still reported.
 //
 // Section 6 is the substrate both axes rest on and was measured last, after
 // the sections above had already been written from a weaker reading of it:
@@ -272,18 +266,8 @@ describe("3. a permanent function over a temp table's type", () => {
 // ===========================================================================
 
 describe('4. the function creates its own temp table', () => {
-  // These were `it.fails` targets asserting `diags: []` — "valid code must
-  // not error" — until the escape hatch was designed on 2026-08-25. The
-  // design says the opposite and these now record it: the error is CORRECT
-  // by default, because the relation genuinely is not in the schema and the
-  // commonest cause of that message is a table nobody created. What changes
-  // is not the diagnostic but whether the user has DECLARED the relation as
-  // runtime-created (deferred-tasks §1e, `engine.runtime`); §7b measures the
-  // mechanism, and that declaration is opt-in and deliberately unhinted.
-  it('the column-list form errors, and that is the intended default', async () => {
-    // Measured: stager() returns 1 — the function is valid, and this
-    // diagnostic is still the right thing to say to someone who has not
-    // told the tool that tmp_stage appears at runtime.
+  it('the column-list form is silent', async () => {
+    // Measured: stager() returns 1 — the function is valid.
     const r = await apply(`
       CREATE FUNCTION public.stager() RETURNS bigint LANGUAGE plpgsql AS $$
       BEGIN
@@ -292,15 +276,13 @@ describe('4. the function creates its own temp table', () => {
         RETURN (SELECT count(*) FROM tmp_stage);
       END $$;
     `)
-    expect(r.diags).toEqual(['error: relation "tmp_stage" does not exist'])
+    expect(r.diags).toEqual([])
+    expect(r.tables).toEqual([])
   })
 
   it('the CTAS form too', async () => {
-    // Worth its own case for the escape hatch's sake rather than the
-    // diagnostic's: `CREATE TEMP TABLE x AS SELECT …` has no column list, so
-    // a pragma could not be written without hand-transcribing inferred
-    // types — while an `engine.runtime` declaration is the same DDL the
-    // body already contains.
+    // It has no column list: its columns are those PostgreSQL finds by
+    // planning the query.
     const r = await apply(`
       CREATE TABLE src (id int NOT NULL, val text);
       CREATE FUNCTION public.ctas() RETURNS bigint LANGUAGE plpgsql AS $$
@@ -309,17 +291,26 @@ describe('4. the function creates its own temp table', () => {
         RETURN (SELECT count(*) FROM t_ctas WHERE val IS NOT NULL);
       END $$;
     `)
-    expect(r.diags).toEqual(['error: relation "t_ctas" does not exist'])
+    expect(r.diags).toEqual([])
   })
 
-  it('BOUNDARY: the dynamic form stays unresolvable, recorded as it is', async () => {
-    // Not a target. The DDL is a string inside a body that has not run, so
-    // no catalog knows about it and no snapshot scope can. Pinned so that
-    // if it ever changes, it changes loudly.
+  it('the dynamic form too, where its text is one literal', async () => {
     const r = await apply(`
       CREATE FUNCTION public.dyn() RETURNS bigint LANGUAGE plpgsql AS $$
       BEGIN
         EXECUTE 'CREATE TEMP TABLE t_dyn (i int)';
+        RETURN (SELECT count(*) FROM t_dyn);
+      END $$;
+    `)
+    expect(r.diags).toEqual([])
+  })
+
+  it('BOUNDARY: a text put together stays unresolvable, recorded as it is', async () => {
+    // What the statement creates is known only when it runs.
+    const r = await apply(`
+      CREATE FUNCTION public.dyn() RETURNS bigint LANGUAGE plpgsql AS $$
+      BEGIN
+        EXECUTE format('CREATE TEMP TABLE %I (i int)', 't_dyn');
         RETURN (SELECT count(*) FROM t_dyn);
       END $$;
     `)
@@ -511,7 +502,7 @@ describe('6b. DISCARD TEMP is the session-end simulation validate() can afford',
 // 7. WHY the escape hatch is a pre-created relation and not a pragma.
 //
 //    plpgsql_check documents four ways to let a function that builds its own
-//    temp table pass its checks (§4's open case). Choosing between them took
+//    temp table pass its checks. Choosing between them took
 //    a discussion, and every step of it was a measurement; without these the
 //    decision reads as taste. It is not — three of the four are unavailable
 //    to us, and the fourth costs something specific.
@@ -521,19 +512,9 @@ describe('6b. DISCARD TEMP is the session-end simulation validate() can afford',
 //    text, which also runs against a production database that does not have
 //    plpgsql_check installed. Advising it would ship a broken function.
 //
-//    WHERE THE ESCAPE ENDS UP: an `engine.runtime` config key naming a SQL
-//    file of ordinary DDL, run inside `validate`'s transaction after the
-//    session-end discard. No new syntax, and
-//    nothing in the user's migration.
-//
-//    AND WHY NO HINT POINTS AT IT. `relation "x" does not exist` is usually
-//    exactly what it says — the table is missing, or the function was
-//    written ahead of it, or the name is a typo. Attaching "declare it in
-//    engine.runtime" to every instance would advertise the escape hatch as
-//    the first move on a genuinely broken function, which is the failure
-//    mode this design exists to avoid. 7b's masking case is the same
-//    argument from the other end: the escape is deliberately narrow, so it
-//    should be reached deliberately. Documented, not hinted.
+//    So the relation is created from the body's own statement, inside
+//    `validate`'s transaction after the session-end discard. No new syntax,
+//    and nothing in the user's migration.
 // ===========================================================================
 
 /** A database WITHOUT plpgsql_check — i.e. the user's production. */
@@ -686,18 +667,13 @@ describe('7b. a pre-created relation is the escape we CAN use', () => {
     expect(after).toEqual(['error: relation "tmp_stage" does not exist'])
   })
 
-  it('the cost we accept: a declared relation MASKS an unrelated genuine error', async () => {
-    // The one thing the pragma's per-function scope bought that this does
-    // not. `mistake()` names tmp_stage by accident — it meant a permanent
+  it('a relation left in place MASKS an unrelated genuine error', async () => {
+    // `mistake()` names tmp_stage by accident — it meant a permanent
     // table nobody created — and the declaration silences it along with the
     // function that deserved silencing.
     //
-    // Accepted because it is opt-in per RELATION NAME rather than per
-    // diagnostic, which is far narrower than a general ignore mechanism.
-    // The escalation, if it ever bites: make a declared relation visible
-    // only while checking a function whose body textually contains
-    // `CREATE TEMP TABLE <name>` — that would keep `intended()` passing and
-    // `mistake()` failing, with a substring match and no parser.
+    // This is why a body's relations are there only while that body is
+    // checked, or one that calls it.
     const [mistakeBefore, intendedAfter, mistakeAfter] = await withExtension(async (pg) => {
       await pg.exec(`
         CREATE FUNCTION intended() RETURNS bigint LANGUAGE plpgsql AS $$
@@ -714,6 +690,6 @@ describe('7b. a pre-created relation is the escape we CAN use', () => {
     })
     expect(mistakeBefore).toEqual(['error: relation "tmp_stage" does not exist'])
     expect(intendedAfter).toEqual([])
-    expect(mistakeAfter).toEqual([]) // masked — the accepted cost
+    expect(mistakeAfter).toEqual([]) // masked
   })
 })
