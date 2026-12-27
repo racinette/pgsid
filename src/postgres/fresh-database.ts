@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { gunzipSync } from 'node:zlib'
-import { PGlite, type PGliteOptions } from '@electric-sql/pglite'
+import { PGlite, type Extensions, type PGliteOptions } from '@electric-sql/pglite'
 import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
 
 // What a fresh database depends on besides the PostgreSQL build: whether the PL/pgSQL checker is
@@ -20,8 +20,13 @@ export interface FreshDatabaseOrigin {
 
 export const freshDatabaseKinds: readonly FreshDatabaseKind[] = ['plain', 'plpgsql-check']
 
-export function freshDatabaseOptions(kind: FreshDatabaseKind): PGliteOptions {
-  return kind === 'plpgsql-check' ? { extensions: { plpgsql_check } } : {}
+export function freshDatabaseOptions(
+  kind: FreshDatabaseKind,
+  extensions: Extensions = {},
+): PGliteOptions {
+  return {
+    extensions: { ...extensions, ...(kind === 'plpgsql-check' ? { plpgsql_check } : {}) },
+  }
 }
 
 // Every part of the origin known before the database starts; the PostgreSQL version string is
@@ -37,10 +42,15 @@ export const freshDatabaseOriginFile = 'datadir.json'
 export const freshDatabaseVersionQuery = 'SELECT version() AS version'
 
 // A fresh database, started from the prebuilt data directory where one matches and created by
-// initdb otherwise, with the extension its kind loads created.
-export async function createFreshDatabase(kind: FreshDatabaseKind): Promise<PGlite> {
+// initdb otherwise, with the extension its kind loads created. The other extensions are loaded, for
+// the project's migrations to create.
+export async function createFreshDatabase(
+  kind: FreshDatabaseKind,
+  extensions: Extensions = {},
+): Promise<PGlite> {
   const pg =
-    (await startPrebuiltDatabase(kind)) ?? (await PGlite.create(freshDatabaseOptions(kind)))
+    (await startPrebuiltDatabase(kind, extensions)) ??
+    (await PGlite.create(freshDatabaseOptions(kind, extensions)))
   try {
     await prepareFreshDatabase(pg, kind)
     return pg
@@ -56,7 +66,10 @@ export async function prepareFreshDatabase(pg: PGlite, kind: FreshDatabaseKind):
 
 // The database the prebuilt data directory starts with the options of a kind, or undefined where
 // there is none or it was made from anything else than what is running.
-export async function startPrebuiltDatabase(kind: FreshDatabaseKind): Promise<PGlite | undefined> {
+export async function startPrebuiltDatabase(
+  kind: FreshDatabaseKind,
+  extensions: Extensions = {},
+): Promise<PGlite | undefined> {
   const origin = readPrebuiltOrigin()
   if (!origin) return undefined
   const { postgres, ...key } = origin
@@ -64,7 +77,7 @@ export async function startPrebuiltDatabase(kind: FreshDatabaseKind): Promise<PG
   const archive = freshDatabaseAssetUrl(freshDatabaseArchive)
   if (!archive) return undefined
   const pg = await PGlite.create({
-    ...freshDatabaseOptions(kind),
+    ...freshDatabaseOptions(kind, extensions),
     loadDataDir: new Blob([gunzipSync(readFileSync(archive))]),
   })
   const running = (await pg.query<{ version: string }>(freshDatabaseVersionQuery)).rows[0]!.version

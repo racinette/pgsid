@@ -74,6 +74,7 @@ import { normalizeGoImports } from './imports.js'
 import { goRuntimeModule } from './runtime-source.js'
 import { goCheckReadingImportPath } from './nulls.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
+import { queryExternalTypes, type externalTypeCode } from '../shared/external-types.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import {
   addGoNullImport,
@@ -81,6 +82,7 @@ import {
   nullableGoType,
   resolveGoPgType,
   resolveGoValueType,
+  goExternalTypeReports,
   type ResolvedGoType,
 } from './type-mapping.js'
 
@@ -97,7 +99,8 @@ export interface GoQueryArtifacts {
       | 'parameter-type-shape'
       | 'json-schema-input-unsupported'
       | 'check-before-trigger'
-    severity: 'error' | 'warning'
+      | typeof externalTypeCode
+    severity: 'error' | 'warning' | 'info'
     queryId: string
     message: string
   }[]
@@ -248,6 +251,7 @@ const renderQuery = (
   checkCases: CheckCaseCatalog | undefined,
 ): void => {
   const queryName = goName(analysis.query.name)
+  diagnostics.push(...goExternalTypeReports(queryExternalTypes(analysis, checkCatalog), config))
   declarations.push(go.const(`${queryName}SQL`, go.string(analysis.query.definition.sql)))
 
   const parameterTypes = positionalTypes(

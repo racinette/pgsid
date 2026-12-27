@@ -11,6 +11,7 @@ import {
   domainPlanningMayFail,
   type RenderedDomainChecks,
 } from '../shared/domain-constructors.js'
+import { declaredExternalTypes, externalType, parsesHere } from '../shared/external-types.js'
 import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
 import {
   builtinTypeName,
@@ -45,7 +46,8 @@ import {
 
 // A schema's module of element types: a constant of each of its enums, domains, composites and ranges,
 // which a program makes an array of that type with, the constants, the parser and the order of each of its
-// enums, the constructor of each of its domains, or the constants and the reader of one that is a list of values, and the alias, the constructor, the parser and the operations of each of its composite types, range
+// enums, the constructor of each of its domains, or the constants and the reader of one that is a list of values, the alias of
+// each type pgsid knows nothing of, and the alias, the constructor, the parser and the operations of each of its composite types, range
 // types and multirange types. The row types of its
 // relations have a module of their own, as a relation's rows have a type of the same name.
 
@@ -198,6 +200,10 @@ export function elementTypeNames(
         })
         continue
       }
+      if (type.kind === 'external') {
+        names.set(item, { constant, alias })
+        continue
+      }
       if (type.kind === 'enum') {
         names.set(item, {
           constant,
@@ -255,6 +261,7 @@ const compareText = (left: string, right: string): number =>
 
 type Declared =
   | { readonly kind: 'enum'; readonly labels: readonly string[] }
+  | { readonly kind: 'external'; readonly delimiter: string }
   | {
       readonly kind: 'domain'
       readonly base: string
@@ -285,6 +292,11 @@ export function declaredElementTypes(catalog: CatalogSnapshot): readonly Declare
       schema,
       name,
       type: { kind: 'enum', labels: values } as const,
+    })),
+    ...declaredExternalTypes(catalog).map(({ schema, name, delimiter }) => ({
+      schema,
+      name,
+      type: { kind: 'external', delimiter } as const,
     })),
     ...catalog.domains.map((domain) => ({
       schema: domain.schema,
@@ -418,11 +430,13 @@ export function renderTypescriptElementTypes(
         ...abilities(type),
         value: imported(builtinConstant(name), `${typescriptValuesModule}/element-types/${module}`),
       }
-    return {
-      operators: 'none',
-      value: factory.createCallExpression(maker('externalType'), undefined, [string(bare)]),
-    }
+    return { operators: 'none', value: externalMaker(bare, externalType(bare, catalog)?.delimiter) }
   }
+  const externalMaker = (name: string, delimiter = ','): ts.Expression =>
+    factory.createCallExpression(maker('externalType'), undefined, [
+      string(name),
+      ...(delimiter === ',' ? [] : [string(delimiter)]),
+    ])
   // The type of a value the server reads under a type modifier, which for an array's is its elements'.
   const modified = (type: string, typeMod: number): ts.Expression => {
     if (typeMod < 0) return use(type).value
@@ -433,7 +447,7 @@ export function renderTypescriptElementTypes(
         [modified(type.slice(0, -2), typeMod)],
       )
     const name = builtinTypeName(type)
-    // A type of an extension is read by the server alone, its modifier with it.
+    // A type pgsid knows nothing of is read by the server alone, its modifier with it.
     if (find(unmodified(type)) || (!typeModifiers.has(name) && name !== 'name'))
       return use(type).value
     return factory.createCallExpression(maker('modifiedType'), undefined, [
@@ -586,6 +600,8 @@ export function renderTypescriptElementTypes(
   const made = (item: DeclaredElementType, printed: string): ts.Expression => {
     const { type } = item
     switch (type.kind) {
+      case 'external':
+        return externalMaker(printed, type.delimiter)
       case 'enum':
         return factory.createCallExpression(
           enumMaker('enumType'),
@@ -759,7 +775,9 @@ export function renderTypescriptElementTypes(
             exported(own.empty!, factory.createTypeReferenceNode(own.alias!), call('EmptyRange')),
           ]
         : [exported(own.make!, undefined, call('MultirangeConstructor'))]),
-      exported(own.parse!, undefined, call(`${word}Parser${parsing}`)),
+      ...(parsesHere(subtype, catalog)
+        ? [exported(own.parse!, undefined, call(`${word}Parser${parsing}`))]
+        : []),
     ]
   }
   // A composite type's alias, constant, constructor, parser and operations.
@@ -808,11 +826,15 @@ export function renderTypescriptElementTypes(
               : 'compositeConstructor',
         ),
       ),
-      exported(
-        own.parse!,
-        undefined,
-        call(parsed ? 'compositeParserWithSettings' : 'compositeParser'),
-      ),
+      ...(parsesHere(printed, catalog)
+        ? [
+            exported(
+              own.parse!,
+              undefined,
+              call(parsed ? 'compositeParserWithSettings' : 'compositeParser'),
+            ),
+          ]
+        : []),
       ...(operators === 'none'
         ? []
         : [
@@ -1010,8 +1032,26 @@ export function renderTypescriptElementTypes(
       exported(own.compare!, undefined, call('enumCompare')),
     ]
   }
+  // The alias and the constant of a type pgsid knows nothing of.
+  const externalDeclarations = (item: DeclaredElementType, printed: string): ts.Statement[] => {
+    const own = names.get(item)!
+    return [
+      factory.createTypeAliasDeclaration(
+        [exportModifier],
+        own.alias!,
+        undefined,
+        pgType('External', [factory.createLiteralTypeNode(string(printed))]),
+      ),
+      exported(
+        own.constant,
+        pgType('ElementType', [factory.createTypeReferenceNode(own.alias!)]),
+        made(item, printed),
+      ),
+    ]
+  }
   const declarations = own.flatMap((item) => {
     const printed = printedTypeName(item)
+    if (item.type.kind === 'external') return externalDeclarations(item, printed)
     if (item.type.kind === 'enum') return enumDeclarations(item, item.type.labels, printed)
     if (item.type.kind === 'composite')
       return compositeDeclarations(item, item.type.composite, printed)

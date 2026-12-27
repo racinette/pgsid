@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { GoValuePackageError, resolveGoPgType } from '../../src/codegen/go/type-mapping.js'
+import { builtinExternalTypes } from '../../src/codegen/shared/external-types.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -27,8 +28,10 @@ const goValuePackageTypes = async (): Promise<string[]> => {
     const { rows } = await db.query<{ name: string }>(
       `SELECT format_type(oid, NULL) AS name FROM pg_type
        WHERE typnamespace = 'pg_catalog'::regnamespace AND typtype IN ('b', 'r', 'm')
-         AND typisdefined AND NOT (typelem <> 0 AND typsubscript = 'array_subscript_handler'::regproc)
+         AND typisdefined AND typname <> ALL ($1) AND NOT (typelem <> 0 AND typsubscript = 'array_subscript_handler'::regproc)
        ORDER BY 1`,
+      // No text is a value of these, and most have no type of arrays.
+      [builtinExternalTypes.map(({ name }) => name)],
     )
     const config = parseConfigString(
       'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',

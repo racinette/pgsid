@@ -60,7 +60,11 @@ it('generates a query sending an aclitem parameter as its text', async () => {
 }, 120_000)
 
 it.each([
-  ['a column', `SELECT @a::text::aclitem AS a;`, 'Column "a" of Refused holds an aclitem'],
+  [
+    'a column',
+    `SELECT @a::text::aclitem AS a;`,
+    'Column "a" of Refused holds a value of type aclitem',
+  ],
   ['a column inside an array', `SELECT ARRAY[@a::text::aclitem] AS a;`, 'Column "a"'],
   [
     'a column inside a record',

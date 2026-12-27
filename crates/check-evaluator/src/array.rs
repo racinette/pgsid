@@ -2042,6 +2042,10 @@ pub fn prepare_array_text(input: TextValue, box_delimiter: bool, nulls: i32) -> 
     if box_delimiter {
         delimiter = ';';
     };
+    prepare_delimited_array_text(input, delimiter, nulls)
+}
+
+pub fn prepare_delimited_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayTextPayload {
     let plan = parse_array_text(input, delimiter, nulls);
     if let ArrayTextPlan::Value(payload) = plan {
         return payload;

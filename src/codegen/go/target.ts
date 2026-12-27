@@ -47,6 +47,7 @@ import {
 } from './jsonschemas.js'
 import {
   createGoTypeContext,
+  goExternalTypeReports,
   goValueTypes,
   type GoTypeContext,
   type GoValueTypes,
@@ -62,6 +63,7 @@ import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import { storedCases } from '../shared/literal-sets.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
+import { usedExternalTypes } from '../shared/external-types.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 export interface CreateGoCodegenTargetOptions {
@@ -704,10 +706,13 @@ export function createGoCodegenTarget(
                 ...artifact,
                 kind: 'schema',
               })),
-              diagnostics: rendered.diagnostics.map((diagnostic) => ({
-                ...diagnostic,
-                queryId: '<schema>',
-              })),
+              diagnostics: [
+                ...rendered.diagnostics.map((diagnostic) => ({
+                  ...diagnostic,
+                  queryId: '<schema>',
+                })),
+                ...goExternalTypeReports(usedExternalTypes(input.catalog), config),
+              ],
             }
           },
         }

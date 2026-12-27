@@ -59,7 +59,7 @@ func TestEnumsOfAConnection(t *testing.T) {
 	m.TryWrapScanPlanFuncs = append([]pgtype.TryWrapScanPlanFunc{scanNull}, m.TryWrapScanPlanFuncs...)
 	kind := &pgtype.Type{Name: "mood", OID: 90020, Codec: pgtype.TextCodec{}}
 	m.RegisterType(kind)
-	m.RegisterType(&pgtype.Type{Name: "_mood", OID: 90021, Codec: pgsid.ArrayCodec(m, kind, kind.OID)})
+	m.RegisterType(&pgtype.Type{Name: "_mood", OID: 90021, Codec: pgsid.ArrayCodec(m, kind, kind.OID, ",")})
 	const later = `"glad" is not among the labels public.mood had when this code was generated, which must be generated again`
 	for _, format := range []int16{pgtype.TextFormatCode, pgtype.BinaryFormatCode} {
 		sent, err := m.Encode(kind.OID, format, happy, nil)

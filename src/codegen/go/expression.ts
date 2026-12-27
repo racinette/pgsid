@@ -224,7 +224,11 @@ func expressionDomain(m *pgtype.Map, name string, oid, base uint32) {
 }
 // An array type, with the type beneath every domain its elements are of.
 func expressionArray(m *pgtype.Map, name string, oid, element, base uint32) {
-	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: pgsid.ArrayCodec(m, expressionType(m, element), base)})
+	delimiter := ","
+	if base == pgtype.BoxOID {
+		delimiter = ";"
+	}
+	m.RegisterType(&pgtype.Type{Name: name, OID: oid, Codec: pgsid.ArrayCodec(m, expressionType(m, element), base, delimiter)})
 }
 func expressionComposite(m *pgtype.Map, name string, oid uint32, names []string, types []uint32, schema, typeName string) {
 	fields := make([]pgtype.CompositeCodecField, len(names))

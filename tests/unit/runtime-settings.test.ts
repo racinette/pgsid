@@ -656,6 +656,7 @@ describe("the packages' state", () => {
       'circle.ts': ['made'],
       'date.ts': ['payloadOf', 'made'],
       'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'],
+      'external.ts': ['made'],
       'inet.ts': ['payloadOf', 'made'],
       'interval.ts': ['payloadOf', 'made'],
       'json.ts': ['heldJson', 'heldJsonb', 'makeJson', 'makeJsonb'],

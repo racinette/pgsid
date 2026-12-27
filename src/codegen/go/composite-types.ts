@@ -75,6 +75,8 @@ export interface GoCompositeType {
   readonly refuses: boolean
   readonly settings: boolean
   readonly parsedUnderSettings: boolean
+  /** Whether the text of each field is one that is read here. */
+  readonly parses: boolean
   readonly operators: TypeOperators
 }
 
@@ -205,16 +207,21 @@ export function goCompositeDeclarations(
             `${names.of('new')} is the value of its fields.`,
           ),
         ]),
-    ...refusing(
-      names.of('parse'),
-      names.of('mustParse'),
-      [...(type.parsedUnderSettings ? [settings] : []), { names: ['text'], type: id('string') }],
-      go.call(go.index(runtime('ParseComposite'), own), [
-        under(type.parsedUnderSettings),
-        id('text'),
-      ]),
-      `reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader.${type.parsedUnderSettings ? ' It panics where the settings lack one the reading turns on.' : ''}`,
-    ),
+    ...(type.parses
+      ? refusing(
+          names.of('parse'),
+          names.of('mustParse'),
+          [
+            ...(type.parsedUnderSettings ? [settings] : []),
+            { names: ['text'], type: id('string') },
+          ],
+          go.call(go.index(runtime('ParseComposite'), own), [
+            under(type.parsedUnderSettings),
+            id('text'),
+          ]),
+          `reads PostgreSQL's record syntax, (a,), as the server reads a parameter, each field by its type's own reader.${type.parsedUnderSettings ? ' It panics where the settings lack one the reading turns on.' : ''}`,
+        )
+      : []),
     ...fields.map(({ name, type: held }, index) =>
       go.function(
         goName(name),

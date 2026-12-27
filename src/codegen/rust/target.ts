@@ -12,7 +12,8 @@ import { renderRustQueryModule, rustDimensionUnions, rustParameterReads } from '
 import { GeneratedRustNameCollisionError } from './names.js'
 import { renderRustSchemaArtifacts } from './schema.js'
 import { UnsupportedRustTypeError } from './type-mapping.js'
-import { uncheckedDomainMessage } from '../shared/domain-constructors.js'
+import { externalTypeReports, usedExternalTypes } from '../shared/external-types.js'
+import { uncheckedDomainMessages } from '../shared/domain-constructors.js'
 import { uncheckedRangeMessage, uncheckedRangeTypes } from '../shared/range-support.js'
 
 export interface CreateRustCodegenTargetOptions {
@@ -130,7 +131,7 @@ export function createRustCodegenTarget(
       ? {
           renderSchema(input): CodegenRenderResult {
             try {
-              const { artifacts, untranslated } = renderRustSchemaArtifacts(
+              const { artifacts, domains } = renderRustSchemaArtifacts(
                 input.catalog,
                 schemaOutDir,
                 config,
@@ -158,17 +159,20 @@ export function createRustCodegenTarget(
                     queryId: '<schema>',
                     message: uncheckedRangeMessage(range),
                   })),
-                  ...untranslated.map(({ domain, check }) => ({
-                    code: 'unchecked-domain',
-                    severity: 'info' as const,
-                    queryId: '<schema>',
-                    message: uncheckedDomainMessage(
+                  ...domains.flatMap(({ domain, untranslated }) =>
+                    uncheckedDomainMessages(
                       domain,
                       input.catalog,
-                      check,
+                      untranslated,
                       domainSet(domain, input.catalog) !== null,
-                    ),
-                  })),
+                    ).map((message) => ({
+                      code: 'unchecked-domain',
+                      severity: 'info' as const,
+                      queryId: '<schema>',
+                      message,
+                    })),
+                  ),
+                  ...externalTypeReports(usedExternalTypes(input.catalog)),
                 ],
               }
             } catch (cause) {

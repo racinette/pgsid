@@ -1,6 +1,7 @@
 import type { CatalogSnapshot, DomainInfo, EnumInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import { domainSet, type LiteralSet, type SetColumn } from '../shared/literal-sets.js'
+import { declaredExternalTypes } from '../shared/external-types.js'
 import { goCompositeOperations, type GoCompositeNames } from './composite-types.js'
 import {
   goColumnSetNames,
@@ -62,6 +63,7 @@ export function goSchemaNames(
     }))
   const named = [
     ...sourced('enum', catalog.enums),
+    ...sourced('type', declaredExternalTypes(catalog)),
     ...sourced('domain', catalog.domains),
     ...sourced('composite', catalog.compositeTypes),
     ...ranges.flatMap(({ range, multirange, type }) => [

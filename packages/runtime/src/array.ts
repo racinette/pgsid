@@ -44,7 +44,8 @@ type Subscripts<D extends DimensionCount> = D extends 1
 export interface ArrayElementCodec {
   /** The element type's SQL name. */
   readonly type: string
-  readonly delimiter: ',' | ';'
+  /** What separates two elements in the text of an array of the type. */
+  readonly delimiter: string
   /** Whether a setting of the session changes how the server writes or reads the text of an element. */
   readonly session: boolean
   /** An element of the text the server wrote for it. */

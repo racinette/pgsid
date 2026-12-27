@@ -19,6 +19,7 @@ import {
   type RustExpression,
   type RustType,
 } from './ast.js'
+import { externalType, parsesHere } from '../shared/external-types.js'
 import { domainSet, type LiteralSet } from '../shared/literal-sets.js'
 import { rustFieldName, rustTypeName } from './names.js'
 
@@ -224,11 +225,14 @@ export function rustDomainTraits(
       ...(operators === 'none' ? [] : ['PartialEq', 'Eq', 'Hash']),
       ...(operators === 'order' || operators === 'text' ? ['PartialOrd', 'Ord'] : []),
     ],
-    forwarded: [
-      ...(builtin === 'bytea' ? [] : ['Display']),
-      'Serialize',
-      ...(operators === 'text' ? ['Text'] : []),
-    ],
+    // What holds a value of an external type has no text.
+    forwarded: !parsesHere(baseTypeName, catalog)
+      ? []
+      : [
+          ...(builtin === 'bytea' ? [] : ['Display']),
+          'Serialize',
+          ...(operators === 'text' ? ['Text'] : []),
+        ],
   }
 }
 
@@ -440,6 +444,13 @@ export function resolveRustType(
     }
   const type = builtin[alias]
   if (type) return type
+  const external = externalType(pgType, catalog)
+  if (external) {
+    const found = external.builtin
+      ? rustValues(context, rustTypeName(external.name))
+      : rustDeclaredType(external.schema, external.name, context)
+    return found.kind === 'path' ? { ...found, unequal: true } : found
+  }
   throw new UnsupportedRustTypeError(`Rust has no mapping for PostgreSQL type ${pgType}`)
 }
 

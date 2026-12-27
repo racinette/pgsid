@@ -34,8 +34,9 @@ written anew. Text no server sends fails where it is first read.
 An array is made of the constant of its element type and a list, nested as deep
 as the array is to have dimensions. Every built-in type has a constant, and each
 schema's generated module has one for each of the project's enums, domains,
-composites and ranges. A type of an extension is named by its SQL name, and its
-elements are the texts the server reads.
+composites and ranges. A type generation knows nothing of, such as an extension's,
+has one too, whose elements are values the server sent, and such an array is not
+read from text.
 
 The element type checks each element as the type's own constructor does: a
 number out of range is refused with the SQLSTATE and message the server gives,

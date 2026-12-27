@@ -24,7 +24,7 @@ type Encoder = (item: unknown, name: string) => string | null | { readonly refus
 
 /** How an array's elements are read, where it is not as the text of a type no setting changes. */
 export interface ArrayReading {
-  readonly delimiter?: ',' | ';'
+  readonly delimiter?: string
   /** Whether a setting of the session changes how the server writes or reads the text of an element. */
   readonly session?: boolean
   /** Whether an element's text may be in a style that is not read here, so that all are read at once. */

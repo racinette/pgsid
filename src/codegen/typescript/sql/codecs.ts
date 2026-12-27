@@ -7,6 +7,7 @@ import type { DescribedType } from '../../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
 import { catalogComposite } from '../../shared/catalog-composites.js'
 import type { ColumnCollation } from '../../shared/column-collations.js'
+import { externalType } from '../../shared/external-types.js'
 import { printedTypeName, rangeSupport } from '../../shared/range-support.js'
 import { splitQualifiedName } from '../../../catalog/qualified-name.js'
 
@@ -15,6 +16,7 @@ import { splitQualifiedName } from '../../../catalog/qualified-name.js'
 export type TypescriptCodec =
   | { kind: 'scalar'; name: TypescriptScalarCodec }
   | TypescriptEnumCodec
+  | TypescriptExternalCodec
   | {
       kind: 'array'
       element: TypescriptCodec
@@ -37,6 +39,12 @@ export interface TypescriptEnumCodec {
   // The type's SQL name, and its labels in its order.
   type: string
   labels: readonly string[]
+}
+
+/** The codec of a type pgsid knows nothing of beside its name. */
+export interface TypescriptExternalCodec {
+  kind: 'external'
+  type: string
 }
 
 export interface TypescriptCompositeCodec {
@@ -453,9 +461,13 @@ export function typescriptDomainBase(type: string, catalog: CatalogSnapshot | un
 
 const textTypes = new Set(['text', 'varchar', 'character varying', 'bpchar', 'character', 'name'])
 
-const arrayLeaf = (type: string, catalog: CatalogSnapshot | undefined): string => {
-  const base = typescriptDomainBase(type, catalog)
-  return base.endsWith('[]') ? arrayLeaf(base.slice(0, -2), catalog) : typescriptBuiltinName(base)
+// A domain, and an array type, has the delimiter of the type it is made of.
+const arrayDelimiter = (element: string, catalog: CatalogSnapshot | undefined): string => {
+  const base = typescriptDomainBase(element, catalog)
+  if (base.endsWith('[]')) return arrayDelimiter(base.slice(0, -2), catalog)
+  return typescriptBuiltinName(base) === 'box'
+    ? ';'
+    : (externalType(base, catalog)?.delimiter ?? ',')
 }
 
 // The wire value follows the type the server reports, which for a domain is its base type.
@@ -472,8 +484,7 @@ export function typescriptCodec(
       element: typescriptCodec(element, catalog, seen),
       type: typescriptBuiltinName(element),
       text: textTypes.has(base),
-      // A domain, and an array type, has the delimiter of the type it is made of.
-      delimiter: arrayLeaf(element, catalog) === 'box' ? ';' : ',',
+      delimiter: arrayDelimiter(element, catalog),
       dimensions: [1],
       setting: 'the default of one array dimension',
     }
@@ -521,6 +532,8 @@ export function typescriptCodec(
       }),
     }
   }
+  const external = externalType(type, catalog)
+  if (external) return { kind: 'external', type: printedTypeName(external) }
   return { kind: 'scalar', name: typescriptScalarCodec(type) }
 }
 
@@ -553,6 +566,7 @@ export const typescriptRangeClass = ({
 
 export function typescriptCodecType(codec: TypescriptCodec): string {
   if (codec.kind === 'scalar') return typescriptScalarTypes[codec.name]
+  if (codec.kind === 'external') return `_PgsidPg.External<${JSON.stringify(codec.type)}>`
   if (codec.kind === 'composite' || codec.kind === 'enum')
     throw new Error(`The type of ${codec.type} is named by its module`)
   const element = typescriptCodecType(codec.element)

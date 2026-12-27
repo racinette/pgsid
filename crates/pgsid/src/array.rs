@@ -13,7 +13,8 @@ use postgres_types::{to_sql_checked, FromSql, IsNull, Kind, ToSql, Type};
 use super::check::refusal;
 use super::composite::FieldType;
 use super::element::{
-    kind_of, Compared, Element, EqualElement, OrderedElement, ParsedElement, PlainElement, TextElement, TextKind,
+    kind_of, Compared, Element, EqualElement, OrderedElement, ParsedElement, PlainElement, PrintedElement,
+    TextElement, TextKind,
 };
 use super::evaluator::checkruntime::{self as runtime, ArrayElement, ArrayValue, BoolValue, Int4Value, TextValue};
 use super::held::{carried_part, checked_text, CarriedText, Form, Received};
@@ -485,11 +486,11 @@ pub(crate) fn quoted(text: &str) -> String {
     out
 }
 
-/// The array syntax the server prints, over each element's own text, which no setting of a session
-/// changes.
-impl<T: Element> fmt::Display for Held<T> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.text(|value| {
+impl<T: Element> Held<T> {
+    /// The array syntax the server prints, over each element's own text, which no setting of a session
+    /// changes.
+    pub fn printed(&self) -> String {
+        self.text(|value| {
             let text = value.element_text();
             let special = |character: char| {
                 character == T::DELIMITER
@@ -500,7 +501,7 @@ impl<T: Element> fmt::Display for Held<T> {
             } else {
                 text
             }
-        }))
+        })
     }
 }
 
@@ -889,18 +890,18 @@ impl<T: OrderedElement, const D: usize> Ord for PgArray<T, D> {
 
 /// PostgreSQL's array syntax over each element's own text: `{1,NULL,3}`, or `[0:1]={1,2}` where a lower
 /// bound is not 1. No setting of a session changes it.
-impl<T: Element, const D: usize> fmt::Display for PgArray<T, D> {
+impl<T: PrintedElement, const D: usize> fmt::Display for PgArray<T, D> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.held.fmt(formatter)
+        formatter.write_str(&self.held.printed())
     }
 }
 impl<T: Element, const D: usize> fmt::Debug for PgArray<T, D> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "PgArray({self})")
+        write!(formatter, "PgArray({})", self.held.printed())
     }
 }
 /// The text, as a string.
-impl<T: Element, const D: usize> serde::Serialize for PgArray<T, D> {
+impl<T: PrintedElement, const D: usize> serde::Serialize for PgArray<T, D> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
@@ -980,7 +981,7 @@ impl<T: Element, const D: usize> Element for PgArray<T, D> {
     const DELIMITER: char = T::DELIMITER;
     const CARRIES: bool = true;
     fn element_text(&self) -> String {
-        self.to_string()
+        self.held.printed()
     }
     fn is_identical_element(&self, other: &Self) -> bool {
         self.is_identical(other)
@@ -1021,6 +1022,7 @@ impl<T: Element, const D: usize> Element for PgArray<T, D> {
     }
 }
 impl<T: Element, const D: usize> PlainElement for PgArray<T, D> {}
+impl<T: PrintedElement, const D: usize> PrintedElement for PgArray<T, D> {}
 impl<T: EqualElement, const D: usize> EqualElement for PgArray<T, D> {
     fn equals_element(&self, other: &Self, under: Option<Compared<'_>>) -> bool {
         self.held.equals(&other.held, under)
@@ -1115,18 +1117,18 @@ macro_rules! array_union {
                 ::core::cmp::Ord::cmp($crate::array::AnyArray::held(self), $crate::array::AnyArray::held(other))
             }
         }
-        impl<T: $crate::Element> ::core::fmt::Display for $name<T> {
+        impl<T: $crate::PrintedElement> ::core::fmt::Display for $name<T> {
             fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                ::core::fmt::Display::fmt($crate::array::AnyArray::held(self), formatter)
+                formatter.write_str(&$crate::array::AnyArray::held(self).printed())
             }
         }
         impl<T: $crate::Element> ::core::fmt::Debug for $name<T> {
             fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                formatter.write_fmt(::core::format_args!("PgArray({self})"))
+                formatter.write_fmt(::core::format_args!("PgArray({})", $crate::array::AnyArray::held(self).printed()))
             }
         }
         /// The text, as a string.
-        impl<T: $crate::Element> $crate::array::serde::Serialize for $name<T> {
+        impl<T: $crate::PrintedElement> $crate::array::serde::Serialize for $name<T> {
             fn serialize<S: $crate::array::serde::Serializer>(
                 &self,
                 serializer: S,

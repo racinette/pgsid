@@ -27,6 +27,7 @@ import { typescriptEvaluationsModule, typescriptRuntimePackage } from './runtime
 import { generatorVersion } from '../shared/generator-version.js'
 import { typescriptJsonSchemaLocations } from './json-schema-validator-graph.js'
 import { UnsupportedJsonSchemaError } from './json-schema-validator.js'
+import { externalTypeReports, usedExternalTypes } from '../shared/external-types.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import {
   createTypescriptJsonSchemaGraphs,
@@ -521,10 +522,13 @@ export function createTypescriptCodegenTarget(
             )
             return {
               artifacts: rendered.artifacts.map((artifact) => ({ ...artifact, kind: 'schema' })),
-              diagnostics: rendered.diagnostics.map((diagnostic) => ({
-                ...diagnostic,
-                queryId: '<schema>',
-              })),
+              diagnostics: [
+                ...rendered.diagnostics.map((diagnostic) => ({
+                  ...diagnostic,
+                  queryId: '<schema>',
+                })),
+                ...externalTypeReports(usedExternalTypes(input.catalog)),
+              ],
               shared: rendered.evaluatorUse
                 ? [
                     {

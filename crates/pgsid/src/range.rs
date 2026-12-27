@@ -15,7 +15,7 @@ use postgres_types::{to_sql_checked, FromSql, IsNull, Kind, ToSql, Type};
 use super::array::{quoted, BoxError};
 use super::check::refusal;
 use super::element::{
-    name_cut, part, Compared, Element, EqualElement, OrderedElement, ParsedElement, PlainElement, TextKind,
+    name_cut, part, Compared, Element, EqualElement, OrderedElement, ParsedElement, PlainElement, PrintedElement, TextKind,
 };
 use super::evaluator::{checkruntime as runtime, pg_catalog as operations};
 use super::held::{carried_part, checked_text, CarriedText, Form, Received};
@@ -735,18 +735,18 @@ macro_rules! containers {
         }
         /// PostgreSQL's range syntax over each bound's own text: `[1,5)`, `(,5]` or `empty`. No setting of a
         /// session changes it.
-        impl<B: Element, M> fmt::Display for $range<B, M> {
+        impl<B: PrintedElement, M> fmt::Display for $range<B, M> {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str(&self.held.text(|value| part(value.element_text(), &['[', ']'])))
+                formatter.write_str(&self.element_text())
             }
         }
         impl<B: Element, M> fmt::Debug for $range<B, M> {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(formatter, concat!(stringify!($range), "({})"), self)
+                write!(formatter, concat!(stringify!($range), "({})"), self.element_text())
             }
         }
         /// The text, as a string.
-        impl<B: Element, M> serde::Serialize for $range<B, M> {
+        impl<B: PrintedElement, M> serde::Serialize for $range<B, M> {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 serializer.collect_str(self)
             }
@@ -778,10 +778,11 @@ macro_rules! containers {
             to_sql_checked!();
         }
         impl<B: Element, M> PlainElement for $range<B, M> {}
+        impl<B: PrintedElement, M> PrintedElement for $range<B, M> {}
         impl<B: Element, M> Element for $range<B, M> {
             const CARRIES: bool = true;
             fn element_text(&self) -> String {
-                self.to_string()
+                self.held.text(|value| part(value.element_text(), &['[', ']']))
             }
             fn is_identical_element(&self, other: &Self) -> bool {
                 self.is_identical(other)
@@ -855,19 +856,18 @@ macro_rules! containers {
             }
         }
         /// PostgreSQL's multirange syntax, `{[1,3),[5,7)}`, which no setting of a session changes.
-        impl<B: Element, M> fmt::Display for $multirange<B, M> {
+        impl<B: PrintedElement, M> fmt::Display for $multirange<B, M> {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                let ranges: Vec<String> = self.ranges().iter().map(ToString::to_string).collect();
-                write!(formatter, "{{{}}}", ranges.join(","))
+                formatter.write_str(&self.element_text())
             }
         }
         impl<B: Element, M> fmt::Debug for $multirange<B, M> {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(formatter, concat!(stringify!($multirange), "({})"), self)
+                write!(formatter, concat!(stringify!($multirange), "({})"), self.element_text())
             }
         }
         /// The text, as a string.
-        impl<B: Element, M> serde::Serialize for $multirange<B, M> {
+        impl<B: PrintedElement, M> serde::Serialize for $multirange<B, M> {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 serializer.collect_str(self)
             }
@@ -907,10 +907,12 @@ macro_rules! containers {
             to_sql_checked!();
         }
         impl<B: Element, M> PlainElement for $multirange<B, M> {}
+        impl<B: PrintedElement, M> PrintedElement for $multirange<B, M> {}
         impl<B: Element, M> Element for $multirange<B, M> {
             const CARRIES: bool = true;
             fn element_text(&self) -> String {
-                self.to_string()
+                let ranges: Vec<String> = self.ranges().iter().map(Element::element_text).collect();
+                format!("{{{}}}", ranges.join(","))
             }
             fn is_identical_element(&self, other: &Self) -> bool {
                 self.is_identical(other)

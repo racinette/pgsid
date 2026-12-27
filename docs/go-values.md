@@ -128,7 +128,8 @@ its epoch are each a struct of their own around the unsigned number, in an
 unexported field: one cannot be passed for another though they share a width,
 `<` does not compile on them, and `==` compares the numbers. Each is made from
 any number of its width and gives the number back, prints the decimal digits
-the server prints, and writes a JSON number.
+the server prints, and writes a JSON number. A type generation knows nothing of,
+such as an extension's, is a struct of its own too, never a string.
 
 ## UUIDs
 

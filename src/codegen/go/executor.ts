@@ -13,6 +13,7 @@ import { withGeneratedHeader } from '../generated-header.js'
 import { goRowGroupLocal } from './row-groups.js'
 import { goName } from './names.js'
 import { goComposites } from './type-mapping.js'
+import { declaredExternalTypes } from '../shared/external-types.js'
 import { goMessageName } from './setting-parameter.js'
 import {
   domainMessageName,
@@ -81,6 +82,7 @@ export function goRegisteredTypeNames(catalog?: CatalogSnapshot): string[] {
         ? [
             ...catalog.domains,
             ...catalog.enums,
+            ...declaredExternalTypes(catalog),
             ...goComposites(catalog),
             ...catalog.rangeTypes.flatMap((range) => [
               range,

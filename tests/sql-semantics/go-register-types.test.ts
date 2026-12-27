@@ -68,10 +68,10 @@ func TestRegisterTypes(t *testing.T) {
 			t.Errorf("%s is not registered", name)
 		}
 	}
-	// The rows of relations are types too, but for those of a column whose type pgx does not know.
-	for name, wants := range map[string]bool{"ledgers": true, "_ledgers": true, "trees_after": true, "ledgers_of_trees": false, "_ledgers_of_trees": false} {
-		if _, ok := conn.TypeMap().TypeForName("public." + name); ok != wants {
-			t.Errorf("%s is registered: %v", name, ok)
+	// The rows of relations are types too, those of a column whose type pgx does not know among them.
+	for _, name := range []string{"ledgers", "_ledgers", "trees_after", "ledgers_of_trees", "_ledgers_of_trees"} {
+		if _, ok := conn.TypeMap().TypeForName("public." + name); !ok {
+			t.Errorf("%s is not registered", name)
 		}
 	}
 	span := public.MustNewAmountRange(pgsid.Inclusive(num("1.5")), pgsid.Exclusive(num("3.5")))
@@ -143,7 +143,10 @@ afterAll(async () => {
 
 it('registers a range over a domain, its multirange and a composite holding it, and round-trips them in Go', async () => {
   const built = await buildProject({ baseDirectory: root })
-  expect(built.state.diagnostics).toEqual([])
+  // A table has a column of a type pgsid knows nothing of.
+  expect(built.state.diagnostics.map(({ diagnostic }) => diagnostic.code)).toEqual([
+    'external-type',
+  ])
   // The order is pgx's, not the names': the composite and the multirange sort before the range.
   expect(
     await readFile(join(root, 'generated/go/queries/pgsid/pgx/register.go'), 'utf8'),

@@ -85,7 +85,8 @@ pub trait Element: Sized {
     /// Whether an element carries a part of the settings of its server.
     #[doc(hidden)]
     const CARRIES: bool = false;
-    /// The canonical text of an element, which no setting of a session changes.
+    /// The canonical text of an element, which no setting of a session changes, and the bytes of one that has
+    /// none.
     #[doc(hidden)]
     fn element_text(&self) -> String;
     #[doc(hidden)]
@@ -142,6 +143,13 @@ pub trait Element: Sized {
         false
     }
 }
+/// An element type whose values have a text here, so that what holds them is printed and serialized: each but
+/// one that pgsid knows nothing of.
+///
+/// ```compile_fail
+/// fn printed(trees: pgsid::PgArray<pgsid::PgNodeTree, 1>) -> String { trees.to_string() }
+/// ```
+pub trait PrintedElement: Element {}
 /// An element type whose arrays are made without settings: each but text.
 pub trait PlainElement: Element {}
 /// An element type of text, whose arrays carry its elements' encoding and collation.
@@ -166,7 +174,7 @@ pub trait OrderedElement: EqualElement {
     fn compare_element(&self, other: &Self, under: Option<Compared<'_>>) -> Ordering;
 }
 /// An element type whose text is read here as the server reads it.
-pub trait ParsedElement: Element {
+pub trait ParsedElement: PrintedElement {
     #[doc(hidden)]
     fn parse_element(settings: &Settings, text: &str) -> Result<Self, SqlError>;
     /// Reads text as the base type of `domain`, whose constraints have those of any domain beneath it.
@@ -212,6 +220,7 @@ fn written(value: runtime::TextValue) -> String {
 macro_rules! elements {
     ($($type:ty { $($item:item)* })*) => {
         $(impl PlainElement for $type {}
+        impl PrintedElement for $type {}
         impl Element for $type {
             $($item)*
         })*
@@ -369,6 +378,7 @@ elements! {
 macro_rules! documents {
     ($($type:ident)*) => {
         $(impl<T> PlainElement for $type<T> {}
+        impl<T> PrintedElement for $type<T> {}
         impl<T> Element for $type<T> {
             const CARRIES: bool = true;
             fn element_text(&self) -> String {
@@ -385,6 +395,7 @@ macro_rules! documents {
 }
 documents! { Json Jsonb }
 
+impl PrintedElement for String {}
 impl Element for String {
     fn element_text(&self) -> String {
         self.clone()
@@ -735,6 +746,7 @@ impl<D: Declared> Element for D {
     }
 }
 impl<D: Declared<Base: PlainElement>> PlainElement for D {}
+impl<D: Declared<Base: PrintedElement>> PrintedElement for D {}
 impl<D: Declared<Base: TextElement>> TextElement for D {
     fn declared_text() -> Option<(TextKind, Collation)> {
         D::text()

@@ -8,7 +8,9 @@ the crate mounting the tree depends on at the generator's own version;
 generation refuses a crate that does not, and the tree compiles against no
 other version. Every reference between the generated modules is relative, so
 the tree works under any path. Values move through tokio-postgres in the
-binary format, which the driver always reads results in.
+binary format, which the driver always reads results in. A type generation knows
+nothing of, such as an extension's, has a type of its own in its schema's module,
+never a string.
 
 ## Nullability
 

@@ -239,7 +239,7 @@ func TestDomainsOfAConnection(t *testing.T) {
 	exchanged(t, m, pgtype.JSONBOID, made[page](t, pgsid.MustParseJSONB[any](arraySettings(), `{"a": 1}`)), sameText)
 	exchanged(t, m, enum.OID, made[good](t, happy), plainly)
 	exchanged(t, m, pgtype.VarcharArrayOID, made[codes](t, textsC("abc")), sameText)
-	m.RegisterType(&pgtype.Type{Name: "_email", OID: 90031, Codec: pgsid.ArrayCodec(m, &pgtype.Type{Name: "email", OID: 90030, Codec: pgtype.TextCodec{}}, pgtype.TextOID)})
+	m.RegisterType(&pgtype.Type{Name: "_email", OID: 90031, Codec: pgsid.ArrayCodec(m, &pgtype.Type{Name: "email", OID: 90030, Codec: pgtype.TextCodec{}}, pgtype.TextOID, ",")})
 	array := pgsid.MustNewArray1WithSettings(arraySettings(), nulls[email](made[email](t, "a@b"), nil))
 	for _, format := range []int16{pgtype.TextFormatCode, pgtype.BinaryFormatCode} {
 		sent := answered[[]byte](t)(m.Encode(90031, format, array, nil))

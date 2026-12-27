@@ -142,6 +142,7 @@ macro_rules! enum_type {
             }
         }
         impl $crate::PlainElement for $type {}
+        impl $crate::PrintedElement for $type {}
         impl $crate::Element for $type {
             fn element_text(&self) -> ::std::string::String {
                 self.key().to_owned()

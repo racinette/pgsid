@@ -482,7 +482,8 @@ pub fn send<C: Composite>(value: &C, ty: &Type, out: &mut BytesMut) -> Result<Is
 /// What a struct of a composite type's fields is beside a constructor and its accessors, for generated code:
 /// `composite_type!(Address, "app", "address", held, ordered, settled, [(street, FieldType::new("street"))])`,
 /// where `held` is the struct's part that is no field. Its operators are `ordered`, `equal` or `none`, and
-/// its text is read under no setting where it is `settled`, or `settings`.
+/// its text is read under no setting where it is `settled`, or `settings`; it has none where it is `opaque`, since
+/// a field's type has none.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! composite_type {
@@ -508,27 +509,9 @@ macro_rules! composite_type {
                 ::std::vec![$(&mut self.$field),*]
             }
         }
-        impl $crate::composite::ParsedComposite for $type {
-            fn parsed_values(&mut self) -> ::std::vec::Vec<&mut dyn $crate::composite::ParsedValue> {
-                ::std::vec![$(&mut self.$field),*]
-            }
-        }
-        /// PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session
-        /// changes it.
-        impl ::core::fmt::Display for $type {
-            fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                formatter.write_str(&$crate::composite::text(self))
-            }
-        }
         impl ::core::fmt::Debug for $type {
             fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                formatter.write_fmt(::core::format_args!(::core::concat!(::core::stringify!($type), "{}"), self))
-            }
-        }
-        /// The text, as a string.
-        impl $crate::array::serde::Serialize for $type {
-            fn serialize<S: $crate::array::serde::Serializer>(&self, serializer: S) -> ::core::result::Result<S::Ok, S::Error> {
-                serializer.collect_str(self)
+                formatter.write_fmt(::core::format_args!(::core::concat!(::core::stringify!($type), "{}"), $crate::composite::text(self)))
             }
         }
         impl $crate::CarriesSettings for $type {
@@ -586,16 +569,39 @@ macro_rules! composite_type {
                 $crate::composite::may_refuse::<Self>()
             }
         }
+        $crate::composite_type! { @$reading $type [$($field),*] }
+        $crate::composite_type! { @$operators $type [$($field),*] }
+    };
+    (@opaque $type:ident [$($field:ident),*]) => {};
+    (@written $type:ident [$($field:ident),*]) => {
+        impl $crate::composite::ParsedComposite for $type {
+            fn parsed_values(&mut self) -> ::std::vec::Vec<&mut dyn $crate::composite::ParsedValue> {
+                ::std::vec![$(&mut self.$field),*]
+            }
+        }
+        /// PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session
+        /// changes it.
+        impl ::core::fmt::Display for $type {
+            fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                formatter.write_str(&$crate::composite::text(self))
+            }
+        }
+        /// The text, as a string.
+        impl $crate::array::serde::Serialize for $type {
+            fn serialize<S: $crate::array::serde::Serializer>(&self, serializer: S) -> ::core::result::Result<S::Ok, S::Error> {
+                serializer.collect_str(self)
+            }
+        }
+        impl $crate::PrintedElement for $type {}
         impl $crate::ParsedElement for $type {
             #[track_caller]
             fn parse_element(settings: &$crate::Settings, text: &str) -> ::core::result::Result<Self, $crate::SqlError> {
                 $crate::composite::parsed(settings, text)
             }
         }
-        $crate::composite_type! { @$reading $type }
-        $crate::composite_type! { @$operators $type [$($field),*] }
     };
-    (@settings $type:ident) => {
+    (@settings $type:ident [$($field:ident),*]) => {
+        $crate::composite_type! { @written $type [$($field),*] }
         impl $type {
             /// Reads PostgreSQL's record syntax, `(a,)`, as the server reads a parameter, each field by its
             /// type's own reader: a date in ISO 8601 alone. What the server refuses is refused with its
@@ -606,7 +612,8 @@ macro_rules! composite_type {
             }
         }
     };
-    (@settled $type:ident) => {
+    (@settled $type:ident [$($field:ident),*]) => {
+        $crate::composite_type! { @written $type [$($field),*] }
         impl $type {
             /// Reads PostgreSQL's record syntax, `(1,)`, as the server reads a parameter, each field by its
             /// type's own reader: a date in ISO 8601 alone. What the server refuses is refused with its

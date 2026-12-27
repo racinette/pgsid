@@ -21,6 +21,7 @@ import {
   type LabelsType,
 } from './enum-types.js'
 import { domainLiterals, domainSet } from '../shared/literal-sets.js'
+import { externalType } from '../shared/external-types.js'
 import { printedTypeName, rangeSupport } from '../shared/range-support.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import type { TypescriptNativeKind } from './paths.js'
@@ -145,6 +146,19 @@ export function resolveTypescriptPgType(
               typeName(composite.name),
             )
           : typescriptCompositeType(composite, config, catalog!, context),
+        imports: [],
+      },
+      array,
+      dimensions ?? 1,
+    )
+  const external = domain || enumeration ? null : externalType(unmodified, catalog)
+  if (external && !external.builtin && context?.nativeModuleSpecifier)
+    return arrayReference(
+      {
+        type: importedTypescriptType(
+          context.nativeModuleSpecifier(external.schema, 'external'),
+          typeName(external.name),
+        ),
         imports: [],
       },
       array,

@@ -257,6 +257,7 @@ export function printedTypeReference(
 export interface DeploymentTypes {
   readonly domains?: readonly { readonly schema: string; readonly name: string }[]
   readonly enums?: readonly { readonly schema: string; readonly name: string }[]
+  readonly externalTypes?: readonly { readonly schema: string; readonly name: string }[]
   readonly compositeTypes?: readonly { readonly schema: string; readonly name: string }[]
   readonly rangeTypes?: readonly {
     readonly schema: string
@@ -275,6 +276,7 @@ const deploymentTypeEntries = (
 ): readonly { readonly schema: string; readonly name: string }[] => [
   ...(catalog.domains ?? []),
   ...(catalog.enums ?? []),
+  ...(catalog.externalTypes ?? []),
   ...(catalog.compositeTypes ?? []),
   ...(catalog.rangeTypes ?? []),
   ...(catalog.rangeTypes ?? []).map((range) => ({

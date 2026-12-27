@@ -43,6 +43,18 @@ CREATE TYPE spare_pair AS (one integer, two integer);
 CREATE TYPE span AS RANGE (subtype = integer);
 CREATE TYPE grades AS RANGE (subtype = grade);
 CREATE TYPE spare_range AS RANGE (subtype = numeric);
+CREATE TYPE mark;
+CREATE FUNCTION mark_in(cstring) RETURNS mark LANGUAGE internal IMMUTABLE STRICT AS 'textin';
+CREATE FUNCTION mark_out(mark) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'textout';
+CREATE FUNCTION mark_recv(internal) RETURNS mark LANGUAGE internal IMMUTABLE STRICT AS 'textrecv';
+CREATE FUNCTION mark_send(mark) RETURNS bytea LANGUAGE internal IMMUTABLE STRICT AS 'textsend';
+CREATE TYPE mark (INPUT = mark_in, OUTPUT = mark_out, RECEIVE = mark_recv, SEND = mark_send, LIKE = text);
+CREATE TYPE spare_mark;
+CREATE FUNCTION spare_mark_in(cstring) RETURNS spare_mark LANGUAGE internal IMMUTABLE STRICT AS 'textin';
+CREATE FUNCTION spare_mark_out(spare_mark) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'textout';
+CREATE FUNCTION spare_mark_recv(internal) RETURNS spare_mark LANGUAGE internal IMMUTABLE STRICT AS 'textrecv';
+CREATE FUNCTION spare_mark_send(spare_mark) RETURNS bytea LANGUAGE internal IMMUTABLE STRICT AS 'textsend';
+CREATE TYPE spare_mark (INPUT = spare_mark_in, OUTPUT = spare_mark_out, RECEIVE = spare_mark_recv, SEND = spare_mark_send, LIKE = text);
 CREATE SEQUENCE serials START 5;
 CREATE SEQUENCE spare_serials;
 CREATE FUNCTION in_stock(size integer) RETURNS boolean LANGUAGE sql IMMUTABLE RETURN size > 10;
@@ -317,6 +329,17 @@ ALTER SEQUENCE serials INCREMENT 2;
 DROP SEQUENCE spare_serials;`,
   ),
   migration('extensions', 'DROP EXTENSION plpgsql;'),
+  migration(
+    'base types',
+    `CREATE TYPE token;
+CREATE FUNCTION token_in(cstring) RETURNS token LANGUAGE internal IMMUTABLE STRICT AS 'textin';
+CREATE FUNCTION token_out(token) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'textout';
+CREATE FUNCTION token_recv(internal) RETURNS token LANGUAGE internal IMMUTABLE STRICT AS 'textrecv';
+CREATE FUNCTION token_send(token) RETURNS bytea LANGUAGE internal IMMUTABLE STRICT AS 'textsend';
+CREATE TYPE token (INPUT = token_in, OUTPUT = token_out, RECEIVE = token_recv, SEND = token_send, LIKE = text);
+ALTER TYPE mark SET (SEND = NONE);
+DROP TYPE spare_mark CASCADE;`,
+  ),
   migration(
     'schemas',
     `CREATE SCHEMA more;

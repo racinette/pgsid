@@ -41,6 +41,11 @@ import {
   assertArrayDimensions,
   resolveArrayDimensions,
 } from '../shared/array-dimensions.js'
+import {
+  declaredExternalTypes,
+  externalTypeReports,
+  type ExternalType,
+} from '../shared/external-types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
 import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
 import { goBuiltinRange } from './range-types.js'
@@ -104,24 +109,29 @@ export const goColumnSet = (
     (item) => item.schema === schema && item.table === relation && item.column === column,
   )
 
-// The catalog's enums, composites with their names, and range types where the project's package declares
-// them, and the ones a render has named, which that package must declare; a multirange type is of its range
+// The catalog's enums, external types, composites with their names, and range types where the project's package
+// declares them, and the ones a render has named, which that package must declare; a multirange type is of its range
 // type.
 export interface GoValueTypes {
   enums: readonly EnumInfo[]
+  externals: readonly GoExternalType[]
   composites: ReadonlyMap<CatalogComposite, GoCompositeNames>
   ranges: readonly RangeTypeInfo[]
   named: Set<GoValueType>
 }
-export type GoValueType = EnumInfo | CatalogComposite | RangeTypeInfo
+export type GoValueType = EnumInfo | GoExternalType | CatalogComposite | RangeTypeInfo
+/** A type that nothing is known of, as a package declares it. */
+export type GoExternalType = ExternalType
 
 /** The catalog's types where the project's package declares them, none of them named yet. */
 export const goValueTypes = (catalog: CatalogSnapshot): GoValueTypes => {
   const ranges = goProjectRanges(catalog)
+  const externals = declaredExternalTypes(catalog)
   return {
     enums: catalog.enums,
+    externals,
     composites: goCompositeNames(goComposites(catalog), [
-      ...catalog.enums.map(({ name }) => goName(name)),
+      ...[...catalog.enums, ...externals].map(({ name }) => goName(name)),
       ...ranges.flatMap((range) => [goName(range.name), goName(range.multirangeName)]),
     ]),
     ranges,
@@ -160,6 +170,7 @@ export const goSchemaCompositeNames = (
         ...goCompositeNames(composites.filter(within), [
           ...[
             ...catalog.enums,
+            ...declaredExternalTypes(catalog),
             ...catalog.domains,
             ...catalog.tables,
             ...catalog.views,
@@ -275,6 +286,14 @@ const pgsidTypes: Readonly<Record<string, string>> = {
   xml: 'XML',
   xid: 'XID',
   xid8: 'XID8',
+  // The server's own types that nothing is known of.
+  gtsvector: 'Gtsvector',
+  pg_brin_bloom_summary: 'PgBrinBloomSummary',
+  pg_brin_minmax_multi_summary: 'PgBrinMinmaxMultiSummary',
+  pg_dependencies: 'PgDependencies',
+  pg_mcv_list: 'PgMcvList',
+  pg_ndistinct: 'PgNdistinct',
+  pg_node_tree: 'PgNodeTree',
 }
 
 const aliases: Readonly<Record<string, string>> = {
@@ -398,6 +417,10 @@ export const goTextType = (pgType: string, config: Config): string | null => {
 export const goTypeIsMapped = (pgType: string, config: Config): boolean =>
   goMappingOf(pgType, config).mapping !== undefined
 
+/** The reports on the types that nothing is known of, but for those the config maps to a type of its choice. */
+export const goExternalTypeReports = (types: readonly ExternalType[], config: Config) =>
+  externalTypeReports(types.filter((type) => !goTypeIsMapped(printedTypeName(type), config)))
+
 /** Whether a value of a type is, or holds in a composite or an array, one of a Go type the config maps. */
 export const goHoldsMapped = (
   pgType: string,
@@ -435,13 +458,18 @@ export function resolveGoPgType(
   }
   const named = (item: { schema: string; name: string }) =>
     item.schema === schema && item.name === unqualified
+  // An extension may be put in pg_catalog, whose types are printed without a schema.
+  const namedExternal = (item: { schema: string; name: string }) =>
+    item.schema === (schema ?? 'pg_catalog') && item.name === unqualified
   const domain = findDomain(named, context?.baseDomains ?? catalog?.domains ?? [], typeOid)
   const valueType =
     catalog || !context?.valueTypes
       ? undefined
       : (findEnum(named, context.valueTypes.enums, typeOid) ??
+        context.valueTypes.externals.find(namedExternal) ??
         [...context.valueTypes.composites.keys()].find(named))
   const enumeration = catalog ? findEnum(named, catalog.enums) : undefined
+  const external = catalog && declaredExternalTypes(catalog).find(namedExternal)
   const composite = catalogComposite(schema, unqualified, catalog)
   const range = rangeSubtype(
     schema,
@@ -480,6 +508,8 @@ export function resolveGoPgType(
     }
   } else if (enumeration) {
     resolved = { ...namedType(enumeration.name, enumeration.schema, context), enumeration: true }
+  } else if (external) {
+    resolved = namedType(external.name, external.schema, context)
   } else if (composite) {
     const names = goSchemaCompositeNames(catalog!, config).get(composite)
     // A sequence's row type is the only one with no names.
@@ -567,7 +597,9 @@ export const goRangeNames = (
     if (domain && goDomainIsMapped(domain, config, catalog)) return schemaOf(domain.baseTypeName)
     if (
       domain ||
-      catalog.enums.some((item) => item.schema === schema && item.name === unqualified) ||
+      [...catalog.enums, ...declaredExternalTypes(catalog)].some(
+        (item) => item.schema === schema && item.name === unqualified,
+      ) ||
       catalogComposite(schema, unqualified, catalog)
     )
       return schema!
@@ -1002,6 +1034,7 @@ export const createGoTypeContext = (
         ? [
             ...catalog.domains,
             ...catalog.enums,
+            ...declaredExternalTypes(catalog),
             ...catalog.compositeTypes,
             ...goProjectRanges(catalog).map((range) => goRangeNames(range, config, catalog)),
             ...catalog.tables,

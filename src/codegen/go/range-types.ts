@@ -16,6 +16,8 @@ export interface GoRangeType {
   readonly text: { readonly type: string; readonly collation: GoExpression } | null
   /** Whether a setting may change how the text of a bound is read. */
   readonly parsedUnderSettings: boolean
+  /** Whether the text of a bound is one that is read here. */
+  readonly parses: boolean
   /** The runtime's function of the value after a bound's, where it has one. */
   readonly next?: string
 }
@@ -163,7 +165,9 @@ export function goRangeDeclarations(
             `New${name} is the ${type.sqlName} of its bounds as they are given. The type is unchecked: ${unchecked}.${needs && `${needs}.`}`,
           ),
         ]),
-    ...parsed(`Parse${name}`, name, 'Parse*Range', 'range syntax, [1,5), (,5] or empty,'),
+    ...(type.parses
+      ? parsed(`Parse${name}`, name, 'Parse*Range', 'range syntax, [1,5), (,5] or empty,')
+      : []),
     go.alias(
       multirange,
       go.indexList(runtime(`${kind}Multirange`), [bound, marker]),
@@ -181,12 +185,14 @@ export function goRangeDeclarations(
         ? `New${multirange} is the ${type.sqlMultirange} of ranges in any order: sorted, without the empty ones, and with each that overlaps or touches another joined to it.`
         : `New${multirange} is the ${type.sqlMultirange} of ranges as they are given.`,
     ),
-    ...parsed(
-      `Parse${multirange}`,
-      multirange,
-      'Parse*Multirange',
-      'multirange syntax, {[1,3),[5,7)},',
-    ),
+    ...(type.parses
+      ? parsed(
+          `Parse${multirange}`,
+          multirange,
+          'Parse*Multirange',
+          'multirange syntax, {[1,3),[5,7)},',
+        )
+      : []),
   ]
 }
 
@@ -223,6 +229,7 @@ export const goBuiltinRangeDeclarations = (): GoDeclaration[] =>
           unchecked: null,
           text: null,
           parsedUnderSettings: false,
+          parses: true,
           ...(next ? { next } : {}),
         },
         id,

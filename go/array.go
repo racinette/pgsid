@@ -260,7 +260,7 @@ func parseArray[T any](declared int, settings Settings, kind textKind, text stri
 		panic(UnansweredError{Function: "array_in", Reason: "The text of an element of the type " + element.name + " is not read here."})
 	}
 	nulls := ArrayNullsArgument(settings)
-	plan := checkruntime.PrepareArrayText(WrapText(text), element.semicolons, nulls)
+	plan := checkruntime.PrepareDelimitedArrayText(WrapText(text), rune(element.separator()), nulls)
 	undecided := func() {
 		waits := []string(nil)
 		if nulls < 0 {
@@ -425,10 +425,10 @@ func (p arrayParts[T]) written(to []byte, separator byte, item func(to []byte, v
 }
 
 func (e elementType) separator() byte {
-	if e.semicolons {
-		return ';'
+	if e.delimiter == 0 {
+		return ','
 	}
-	return ','
+	return e.delimiter
 }
 
 func quotedItem(to []byte, text string) []byte {

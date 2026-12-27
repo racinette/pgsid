@@ -30,6 +30,7 @@ export * from './xml.js'
 export * from './system.js'
 export * from './oid-aliases.js'
 export * from './aclitem.js'
+export { External } from '../external.js'
 export * from './collation.js'
 export * from './array.js'
 export {

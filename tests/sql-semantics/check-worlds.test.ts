@@ -1048,9 +1048,12 @@ describe('world CHECK INSERT parity', () => {
       expect(
         rendered.diagnostics.filter(
           (item) =>
-            !['check-before-trigger', 'unchecked-range-type', 'unchecked-domain'].includes(
-              item.code,
-            ),
+            ![
+              'check-before-trigger',
+              'external-type',
+              'unchecked-range-type',
+              'unchecked-domain',
+            ].includes(item.code),
         ),
       ).toEqual([])
       return { target, rendered }

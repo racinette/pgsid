@@ -71,8 +71,8 @@ type elementType struct {
 	// Whether the server may send a value the type does not hold, as it does the label an enum was given since
 	// its code was generated, so that one is read with the row that holds it, whose reading it fails.
 	partial bool
-	// Whether an array separates its elements by semicolons.
-	semicolons bool
+	// What separates the elements in the text of an array, where it is not a comma.
+	delimiter byte
 	// The canonical text of a value, which no setting changes.
 	text      func(value any) string
 	identical func(left, right any) bool
@@ -491,7 +491,7 @@ func elementOf[T any]() elementType {
 		return unequal("lseg", alone(ParseLseg))
 	case Box:
 		element := unequal("box", alone(ParseBox))
-		element.semicolons = true
+		element.delimiter = ';'
 		return element
 	case Path:
 		return unequal("path", alone(ParsePath))

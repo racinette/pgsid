@@ -543,7 +543,7 @@ func TestWhatAReadArrayCarries(t *testing.T) {
 		base    uint32
 	}{{&pgtype.Type{Name: "padded", OID: 90000, Codec: bpchar.Codec}, pgtype.BPCharOID}, {&pgtype.Type{Name: "amount", OID: 90002, Codec: numeric.Codec}, pgtype.NumericOID}} {
 		m.RegisterType(item.element)
-		m.RegisterType(&pgtype.Type{Name: "_" + item.element.Name, OID: item.element.OID + 1, Codec: pgsid.ArrayCodec(m, item.element, item.base)})
+		m.RegisterType(&pgtype.Type{Name: "_" + item.element.Name, OID: item.element.OID + 1, Codec: pgsid.ArrayCodec(m, item.element, item.base, ",")})
 	}
 	padded := func(text string) (array pgsid.Array1[string]) {
 		read(pgsid.ArrayTarget(&array, pgsid.ArrayColumn{Collation: pgsid.CollationC()}), 90001, sentArray(90000, [][2]int32{{1, 1}}, []byte(text)))
@@ -647,7 +647,7 @@ func TestArraysReadByManyGoroutines(t *testing.T) {
 	texts, _ := m.TypeForOID(pgtype.TextArrayOID)
 	pair.Codec = pgsid.CompositeCodec(m, "public", "labelled", []pgtype.CompositeCodecField{{Name: "name", Type: text}, {Name: "tags", Type: texts}})
 	m.RegisterType(pair)
-	m.RegisterType(&pgtype.Type{Name: "_labelled", OID: 90011, Codec: pgsid.ArrayCodec(m, pair, pair.OID)})
+	m.RegisterType(&pgtype.Type{Name: "_labelled", OID: 90011, Codec: pgsid.ArrayCodec(m, pair, pair.OID, ",")})
 	m.TryWrapScanPlanFuncs = append([]pgtype.TryWrapScanPlanFunc{scanNull}, m.TryWrapScanPlanFuncs...)
 	tags := sentArray(pgtype.TextOID, [][2]int32{{1, 1}}, []byte("x"))
 	row := append(word(2), word(pgtype.TextOID)...)
@@ -657,7 +657,7 @@ func TestArraysReadByManyGoroutines(t *testing.T) {
 	// A codec that keeps what it reads.
 	moods := &pgtype.Type{Name: "mood", OID: 90020, Codec: &pgtype.EnumCodec{}}
 	m.RegisterType(moods)
-	m.RegisterType(&pgtype.Type{Name: "_mood", OID: 90021, Codec: pgsid.ArrayCodec(m, moods, moods.OID)})
+	m.RegisterType(&pgtype.Type{Name: "_mood", OID: 90021, Codec: pgsid.ArrayCodec(m, moods, moods.OID, ",")})
 	var all sync.WaitGroup
 	// The first reads of all of them are at once.
 	begin := make(chan struct{})

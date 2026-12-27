@@ -81,14 +81,19 @@ type arrayCodec struct {
 	pgtype.Codec
 	element *pgtype.Type
 	// The type beneath every domain the elements are of, 0 where it is not known.
-	base     uint32
-	exchange *containerExchange
+	base uint32
+	// What separates the elements in the text of an array.
+	delimiter byte
+	exchange  *containerExchange
 }
 
-// ArrayCodec is the codec of an array type for a type map, given the type of its elements and the OID of
-// the type beneath every domain that is, 0 where it is not known. It is for generated code.
-func ArrayCodec(m *pgtype.Map, element *pgtype.Type, base uint32) pgtype.Codec {
-	return newArrayCodec(containersOf(m), element, base)
+// ArrayCodec is the codec of an array type for a type map, given the type of its elements, the OID of the
+// type beneath every domain that is, 0 where it is not known, and what separates the elements in the text of
+// an array. It is for generated code.
+func ArrayCodec(m *pgtype.Map, element *pgtype.Type, base uint32, delimiter string) pgtype.Codec {
+	codec := newArrayCodec(containersOf(m), element, base)
+	codec.delimiter = delimiter[0]
+	return codec
 }
 
 // containersOf is what a type map's codecs of containers share, once it has them.
@@ -104,9 +109,9 @@ func containersOf(m *pgtype.Map) *containerExchange {
 func newArrayCodec(exchange *containerExchange, element *pgtype.Type, base uint32) *arrayCodec {
 	plain := &pgtype.ArrayCodec{ElementType: element}
 	if base == pgtype.BoxOID {
-		return &arrayCodec{boxArrayCodec{plain}, element, base, exchange}
+		return &arrayCodec{boxArrayCodec{plain}, element, base, ';', exchange}
 	}
-	return &arrayCodec{plain, element, base, exchange}
+	return &arrayCodec{plain, element, base, ',', exchange}
 }
 
 // containerExchangeOf is what a type map's codecs of containers share, nil where it has none.
@@ -193,7 +198,7 @@ type arrayPlan struct {
 func (p arrayPlan) Encode(value any, to []byte) ([]byte, error) {
 	encoder := &arrayEncoder{
 		elementEncoder: encoderOf(p.m, p.codec.element, p.format, "an element of an array"),
-		base:           p.codec.base,
+		delimiter:      p.codec.delimiter,
 		nulls:          p.codec.exchange.nulls.Load(),
 	}
 	return value.(anyArray).appendArray(encoder, to)
@@ -208,13 +213,14 @@ func (p arrayPlan) Scan(raw []byte, target any) error {
 		return err
 	}
 	return target.(arrayTarget).receiveArray(&receivedArray{
-		raw:      bytes.Clone(raw),
-		format:   p.format,
-		count:    count,
-		element:  p.codec.element,
-		base:     p.codec.base,
-		exchange: p.codec.exchange,
-		carried:  givenSettings(&p.codec.exchange.given),
+		raw:       bytes.Clone(raw),
+		format:    p.format,
+		count:     count,
+		element:   p.codec.element,
+		base:      p.codec.base,
+		delimiter: p.codec.delimiter,
+		exchange:  p.codec.exchange,
+		carried:   givenSettings(&p.codec.exchange.given),
 	}, p.m)
 }
 
@@ -303,11 +309,12 @@ type receivedArray struct {
 	raw    []byte
 	format int16
 	// The number of dimensions, 0 where it is empty.
-	count    int
-	element  *pgtype.Type
-	base     uint32
-	exchange *containerExchange
-	carried  carriedSettings
+	count     int
+	element   *pgtype.Type
+	base      uint32
+	delimiter byte
+	exchange  *containerExchange
+	carried   carriedSettings
 }
 
 // arrayTarget is where an array the server sent is read into, nil for NULL. The type map is the caller's
@@ -442,7 +449,7 @@ func readArray[T any](received *receivedArray, m *pgtype.Map) (arrayParts[T], er
 
 func readArrayText[T any](received *receivedArray, read func(raw []byte) (Null[T], error)) (arrayParts[T], error) {
 	var parts arrayParts[T]
-	plan := checkruntime.PrepareArrayText(checkruntime.MakeTextValue(string(received.raw)), received.base == pgtype.BoxOID, 1)
+	plan := checkruntime.PrepareDelimitedArrayText(checkruntime.MakeTextValue(string(received.raw)), rune(received.delimiter), 1)
 	for index := 0; checkruntime.ArrayTextHasEvent(&plan, checkruntime.MakeInt4Value(index)); index++ {
 		var value Null[T]
 		switch item := checkruntime.ArrayTextEventAt(&plan, checkruntime.MakeInt4Value(index)); item.Kind {
@@ -519,10 +526,10 @@ func readArrayBytes[T any](raw []byte, read func(raw []byte) (Null[T], error)) (
 }
 
 // arrayEncoder writes one array in a format. The type of its elements is not known where the simple
-// protocol sends it.
+// protocol sends it, nor is what separates them, which is then what their Go type has.
 type arrayEncoder struct {
 	elementEncoder
-	base uint32
+	delimiter byte
 	// Whether the server reads NULL in the text as a NULL element.
 	nulls bool
 }
@@ -541,8 +548,8 @@ func (a array[T]) appendArray(encoder *arrayEncoder, to []byte) ([]byte, error) 
 	element := elementOf[T]()
 	text := encoder.format == pgtype.TextFormatCode
 	separator := element.separator()
-	if encoder.base != 0 {
-		separator = elementType{semicolons: encoder.base == pgtype.BoxOID}.separator()
+	if encoder.delimiter != 0 {
+		separator = encoder.delimiter
 	}
 	if sent := held.received; sent != nil && sent.format == encoder.format && (encoder.oid == 0 || sent.element.OID == encoder.oid) && !(text && sent.inSession(element)) {
 		if text {

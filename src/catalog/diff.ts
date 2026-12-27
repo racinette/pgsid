@@ -365,6 +365,11 @@ export function comparableStates(snapshot: CatalogSnapshot): Map<EntityId, unkno
     out.set(`${d.schema}.${d.name}`, domainState(d))
   }
 
+  // Base types of the deployment.
+  for (const { oid: _oid, ...type } of snapshot.externalTypes ?? []) {
+    out.set(`${type.schema}.${type.name}`, type)
+  }
+
   // Composite types (attributes compared).
   for (const t of snapshot.compositeTypes) {
     out.set(`${t.schema}.${t.name}`, compositeTypeState(t))
@@ -466,6 +471,7 @@ export function emptyCatalogSnapshot(): CatalogSnapshot {
     operators: [],
     enums: [],
     domains: [],
+    externalTypes: [],
     compositeTypes: [],
     rangeTypes: [],
     sequences: [],

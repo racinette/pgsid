@@ -32,6 +32,9 @@ import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 const pg = (await import(
   typescriptRuntimeModule('pg/index')
 )) as typeof import('../../packages/runtime/src/pg/index.js')
+const { decodeExternal } = (await import(
+  typescriptRuntimeModule('external-codec')
+)) as typeof import('../../packages/runtime/src/external-codec.js')
 const { fromPg } = (await import(
   typescriptRuntimeModule('queryable')
 )) as typeof import('../../packages/runtime/src/queryable.js')
@@ -203,7 +206,9 @@ sql:
       'varchar[]': pg.arrayType(pg.varcharType),
       'app.level': schemas['app']!['levelType'],
       'app.pair': schemas['app']!['pairType'],
-      'app.ext': { parse: (text: string) => ({ ok: true, value: text }) },
+      'app.ext': {
+        parse: (text: string) => ({ ok: true, value: decodeExternal(text, 'app.ext') }),
+      },
     }
     return types[name] as never
   }
@@ -584,8 +589,9 @@ sql:
       expect([name, own(name).strict!.length]).toEqual([name, count])
     expect(reported).toEqual([
       'Domain app.asked has no constructor, since its check "a_ck" is left to the server: only the database or the session decides it. A query can make its value by a cast, such as $1::text::app.asked',
-      'Domain app.external_checked has no constructor, since its check "external_checked_check" is left to the server: the evaluator does not support what it calls or reads. A query can make its value by a cast, such as $1::app.ext::app.external_checked',
+      'Domain app.external_checked has no constructor, since its check "external_checked_check" is left to the server: the evaluator does not support what it calls or reads. A query can make its value by a cast, such as $1::text::app.ext::app.external_checked',
       'Domain app.only_asked has no constructor, since its check "only_asked_check" is left to the server: only the database or the session decides it. A query can make its value by a cast, such as $1::text::app.only_asked',
+      'Type app.ext is one pgsid knows nothing of: its values are read from the server and sent back as they are, and none is made in the program. A query makes one of a text by a cast, such as $1::text::app.ext',
     ])
   })
 

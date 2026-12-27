@@ -44,7 +44,7 @@ import {
   rowTypesName,
 } from './element-types.js'
 import {
-  uncheckedDomainMessage,
+  uncheckedDomainMessages,
   unlistedDomainChecks,
   type RenderedDomainChecks,
 } from '../shared/domain-constructors.js'
@@ -336,17 +336,13 @@ export function renderTypescriptSchemaArtifacts(
       const checksModule = checksModuleOf(schema)
       const checks = checksOf(schema)
       for (const domain of domains)
-        for (const check of domainChecks(domain).untranslated)
-          diagnostics.push({
-            code: 'unchecked-domain',
-            severity: 'info',
-            message: uncheckedDomainMessage(
-              domain,
-              catalog,
-              check,
-              domainSet(domain, catalog) !== null,
-            ),
-          })
+        for (const message of uncheckedDomainMessages(
+          domain,
+          catalog,
+          domainChecks(domain).untranslated,
+          domainSet(domain, catalog) !== null,
+        ))
+          diagnostics.push({ code: 'unchecked-domain', severity: 'info', message })
       if (checks.checks) checkModules.push({ path: checksModule, content: checks.checks })
       if (checks.rustParts) checkParts.push(checks.rustParts)
       const zodFile = config.sql.codegen?.typescript?.schema?.zod

@@ -26,6 +26,14 @@ from index statements so the file can run inside a transaction. Nothing else
 is removed. The removals are recorded so that an error position in the
 stripped text maps back to an offset in the file the author wrote.
 
+An extension a migration creates must be one the embedded database is shipped
+with, which are the server's own contributed modules: those a migration names are
+loaded before the first statement runs. Any other, such as a third party's
+vector or geography types, fails the statement that creates it, and the diagnostic
+says that the analysis has not got it. The analysis needs the extension itself, not
+only its name: without its functions and operators no query over its types can be
+prepared.
+
 Statements execute one at a time, and the outcome of a failure depends on what
 failed. A statement error poisons the transaction and halts immediately. A
 function BODY error does not halt at all — the function is created, the

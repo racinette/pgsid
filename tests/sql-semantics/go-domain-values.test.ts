@@ -49,7 +49,7 @@ const bottoms: Readonly<Record<string, string>> = {
   varchar: 'asText',
   bpchar: 'asText',
   name: 'asText',
-  'app.ext': 'asText',
+  'app.ext': 's.asExt',
   numeric: 'asNumeric',
   int4: 'asInteger[int32]',
   int8: 'asInteger[int64]',
@@ -77,6 +77,7 @@ const valueTypes: Readonly<Record<string, string>> = {
   'varchar[]': 'pgsid.Array1[string]',
   'app.level': 'app.Level',
   'app.pair': 'app.Pair',
+  'app.ext': 'app.Ext',
 }
 // Every built-in type that has values, each beneath a domain of its own.
 const builtins =
@@ -301,6 +302,14 @@ func asLevel(_ pgsid.Settings, text string) app.Level                { return mu
 func asArray[T any](settings pgsid.Settings, text string) pgsid.Array1[T] { return must(pgsid.ParseArray1[T](settings, text)) }
 func asInteger[T int32 | int64](_ pgsid.Settings, text string) T {
 	return T(must(strconv.ParseInt(text, 10, 64)))
+}
+
+// The server alone makes a value of a type nothing is known of.
+func (s *session) asExt(_ pgsid.Settings, text string) (value app.Ext) {
+	if err := s.conn.QueryRow(s.ctx, "SELECT $1::text::app.ext", text).Scan(&value); err != nil {
+		s.t.Fatal(err)
+	}
+	return value
 }
 
 type session struct {
@@ -984,7 +993,7 @@ sql:
       'app.count',
       'app.weight',
       'app.ref',
-      ...directDomains.slice(3),
+      ...directDomains.slice(3).filter((name) => name !== 'app.external'),
     ])
     expect(
       having((form) => form !== undefined && form.refuses && !form.settings && !form.listed),
@@ -999,6 +1008,8 @@ sql:
       'app.milli',
       'app.planned_count',
       'app.ratio',
+      // Its base's zero value is none.
+      'app.external',
     ])
     const left = (name: string, check: string, why: string, over: string) => ({
       code: 'unchecked-domain',
@@ -1010,8 +1021,12 @@ sql:
     const unread = 'the evaluator does not support what it calls or reads'
     expect(reported).toEqual([
       left('asked', 'a_ck', asked, 'text'),
-      left('external_checked', 'external_checked_check', unread, 'app.ext'),
+      left('external_checked', 'external_checked_check', unread, 'text::app.ext'),
       left('only_asked', 'only_asked_check', asked, 'text'),
+      expect.objectContaining({
+        code: 'external-type',
+        message: expect.stringMatching(/^Type app\.ext .*\$1::text::app\.ext$/u),
+      }),
     ])
   })
 

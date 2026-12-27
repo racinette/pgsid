@@ -9,6 +9,12 @@ import {
   planArrayDimensionInputs,
   resolveArrayDimensions,
 } from '../shared/array-dimensions.js'
+import {
+  externalType,
+  externalTypeReports,
+  queryExternalTypes,
+  type externalTypeCode,
+} from '../shared/external-types.js'
 import { domainNull } from '../shared/domain-constructors.js'
 import {
   domainSet,
@@ -86,7 +92,8 @@ export interface RustQueryDiagnostic {
     | 'invalid-type-mapping'
     | 'output-type-shape'
     | 'parameter-type-shape'
-  severity: 'error'
+    | typeof externalTypeCode
+  severity: 'error' | 'info'
   queryId: string
   message: string
 }
@@ -164,7 +171,8 @@ export function renderRustQueryModule(
       })
     }
   }
-  if (diagnostics.length) return { content: null, diagnostics }
+  if (diagnostics.some(({ severity }) => severity === 'error'))
+    return { content: null, diagnostics }
   // A crate calls some of its queries, so the rest are not reported as unused.
   return {
     content: printRustFile(items, [{ path: 'allow', arguments: ['dead_code'] }]),
@@ -179,25 +187,51 @@ const declaredMultirange = (analysis: QueryAnalysisItem, roots: readonly number[
     (type) => type.kind === 'multirange' && !type.name.startsWith('pg_catalog.'),
   )
 
-// aclitem has no binary input or output. tokio-postgres reads every column in binary, and sends a
-// value inside an array, a record or a domain in binary, where the generated aclitem value writes
-// its text; the server fails every such query (42883), so it is refused here.
-const binaryAclitems = (analysis: QueryAnalysisItem): void => {
-  const holdsAclitem = (oid: number) =>
-    reachedTypes(analysis.description?.types ?? [], [oid]).some(
-      (type) => type.name === 'pg_catalog.aclitem',
-    )
-  const types = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
-  for (const [index, oid] of (analysis.description?.columnTypeOids ?? []).entries())
-    if (holdsAclitem(oid))
+// The name of a type without its schema where that is the server's own.
+const spelledType = (name: string): string => name.replace(/^pg_catalog\./u, '')
+
+// A column as an expression names it, where its label is a name.
+const castColumn = (label: string | undefined): string =>
+  label === undefined || label === '?column?'
+    ? 'value'
+    : /^[a-z_][a-z0-9_]*$/u.test(label)
+      ? label
+      : `"${label.replaceAll('"', '""')}"`
+
+// The type a described one is built from, itself included, that the server has no binary form of; null for none.
+const withoutBinary = (
+  analysis: QueryAnalysisItem,
+  catalog: CatalogSnapshot,
+  oid: number,
+): string | null => {
+  const found = reachedTypes(analysis.description?.types ?? [], [oid]).find(
+    ({ name }) =>
+      name === 'pg_catalog.aclitem' || externalType(name, catalog)?.binaryOutput === false,
+  )
+  return found ? spelledType(found.name) : null
+}
+
+// tokio-postgres reads every column in binary, and sends in binary what holds a value of a type without such a form;
+// the server fails each such query (42883), so it is refused here. An aclitem alone is sent as its text, and no
+// other such type has a value in Rust, whose values the server alone makes.
+const refuseWithoutBinary = (analysis: QueryAnalysisItem, catalog: CatalogSnapshot): void => {
+  const { columnTypeOids = [], parameterTypeOids = [], columns, types } = analysis.description ?? {}
+  for (const [index, oid] of columnTypeOids.entries()) {
+    const type = withoutBinary(analysis, catalog, oid)
+    const name = columns?.[index]
+    if (type)
       throw new InvalidTypeMappingError(
-        `Column ${JSON.stringify(analysis.description?.columns?.[index] ?? `${index + 1}`)} of ${analysis.query.name} holds an aclitem, which the server has no binary output for, and tokio-postgres reads every column in binary`,
+        `Column ${JSON.stringify(name ?? `${index + 1}`)} of ${analysis.query.name} holds a value of type ${type}, which the server has no binary output for, and tokio-postgres reads every column in binary. Read its text, as in ${castColumn(name)}::text`,
       )
-  for (const [index, oid] of (analysis.description?.parameterTypeOids ?? []).entries())
-    if (types.get(oid)?.name !== 'pg_catalog.aclitem' && holdsAclitem(oid))
+  }
+  for (const [index, oid] of parameterTypeOids.entries()) {
+    const type = withoutBinary(analysis, catalog, oid)
+    const own = types?.find((item) => item.oid === oid)?.name
+    if (type && own !== 'pg_catalog.aclitem')
       throw new InvalidTypeMappingError(
-        `Parameter $${index + 1} of ${analysis.query.name} holds an aclitem inside an array, a record or a domain, which tokio-postgres sends in binary, and the server has no binary input for aclitem`,
+        `Parameter $${index + 1} of ${analysis.query.name} holds a value of type ${type}, which tokio-postgres sends in binary, and the server has no binary input for it. Send a text, as in $${index + 1}::text::${spelledType(own ?? type)}`,
       )
+  }
 }
 
 /** A type a query parameter has, as the server describes it. */
@@ -240,7 +274,8 @@ function queryItems(
   const mappings = config.sql.codegen?.rust?.mappings.column ?? {}
   const name = rustTypeName(analysis.query.name)
   const items: RustItem[] = []
-  binaryAclitems(analysis)
+  refuseWithoutBinary(analysis, catalog)
+  diagnostics.push(...externalTypeReports(queryExternalTypes(analysis, catalog)))
   const claim = (type: string) => {
     if (taken.has(type))
       throw new GeneratedRustNameCollisionError(

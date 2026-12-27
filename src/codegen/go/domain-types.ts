@@ -104,6 +104,8 @@ export type GoDomainBottom =
   | { readonly kind: 'range'; readonly checked: boolean }
   /** A string or an integer. */
   | { readonly kind: 'plain' }
+  /** A type that nothing is known of. */
+  | { readonly kind: 'external' }
   | { readonly kind: 'other' }
 
 type Method = 'Equal' | 'Compare' | 'Key' | 'IsIdentical' | 'MarshalText'
@@ -178,6 +180,8 @@ const domainMethods = (bottom: GoDomainBottom): readonly Method[] => {
       return [...ordered, 'MarshalText']
     case 'range':
       return bottom.checked ? [...ordered, ...plain] : plain
+    case 'external':
+      return plain
     case 'composite':
     case 'plain':
       return ['MarshalText']

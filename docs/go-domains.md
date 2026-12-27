@@ -124,7 +124,8 @@ list of values. Its values are then
 of the type beneath, and are checked against the domain before they are sent.
 
 Values of a domain over a type the driver does not know, such as one of an
-extension, travel as text, as those of the type itself do.
+extension, travel as text, as those of the type itself do. Such a domain has a
+constructor only where it adds neither a check nor a type modifier.
 
 An expression evaluated here checks its parameter of a domain before it answers,
 as the server does when it reads one. The domain's checks can also be asked of a

@@ -83,6 +83,11 @@ import {
   UnsupportedJsonSchemaError,
   type GenerateTypescriptJsonSchemaValidatorOptions,
 } from './json-schema-validator.js'
+import {
+  externalTypeReports,
+  queryExternalTypes,
+  type externalTypeCode,
+} from '../shared/external-types.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import {
   resolveTypescriptPgType,
@@ -104,6 +109,7 @@ export type TypescriptQueryDiagnosticCode =
   | 'check-before-trigger'
   | 'expression-unsupported'
   | 'money-locale'
+  | typeof externalTypeCode
 
 export interface TypescriptQueryDiagnostic {
   code: TypescriptQueryDiagnosticCode
@@ -307,7 +313,7 @@ const containedJson = (container: 'Json' | 'Jsonb', field: ts.TypeNode): ts.Type
 
 // Containers convert their public value for the CHECK evaluator as scalars do.
 const publicContainer = (codec: TypescriptCodec): boolean =>
-  codec.kind !== 'scalar' && codec.kind !== 'enum'
+  codec.kind !== 'scalar' && codec.kind !== 'enum' && codec.kind !== 'external'
 
 export function renderTypescriptQueryArtifacts(
   analyses: readonly QueryAnalysisItem[],
@@ -699,6 +705,7 @@ const renderQuery = (
           message,
         })
     }
+  diagnostics.push(...externalTypeReports(queryExternalTypes(analysis, options.catalog)))
   if (options.emitRuntime !== false && exchangesMoney(analysis))
     diagnostics.push({
       code: 'money-locale',
@@ -2408,7 +2415,9 @@ const codecName = (codec: TypescriptCodec, direction: 'decode' | 'encode'): stri
             ? 'Multirange'
             : codec.kind === 'enum'
               ? 'Enum'
-              : 'Composite'
+              : codec.kind === 'external'
+                ? 'External'
+                : 'Composite'
   }`
 
 // A container converts its elements through a function, so a nested codec becomes a closure.
@@ -2485,40 +2494,42 @@ const codecArguments = (
             codec.labels.map((label) => factory.createStringLiteral(label)),
           ),
         ]
-      : codec.kind === 'composite'
-        ? [
-            factory.createStringLiteral(codec.type),
-            factory.createArrayLiteralExpression(
-              codec.fields.map((field) => {
-                const read = codecFunction(field.codec, direction, settings, carried)
-                const print = direction === 'decode' ? elementPrinter(field.codec) : undefined
-                return direction === 'encode'
-                  ? read
-                  : factory.createArrayLiteralExpression([
-                      factory.createStringLiteral(field.name),
-                      read,
-                      ...(print ? [factory.createIdentifier(print)] : []),
-                    ])
-              }),
-            ),
-            // One with a text field carries the encoding and the default collation.
-            ...(direction === 'decode' && codec.fields.some((field) => field.text)
-              ? [
-                  factory.createObjectLiteralExpression([
-                    factory.createPropertyAssignment('text', factory.createTrue()),
-                    ...(carried ? [factory.createPropertyAssignment('settings', carried())] : []),
-                  ]),
-                ]
-              : []),
-          ]
-        : [
-            ...(direction === 'decode' && codec.kind !== 'array' ? rangeNames(codec) : []),
-            codecFunction(codec.element, direction, settings, carried),
-            ...(codec.kind === 'array' ? [dimensionCounts(codec.dimensions)] : []),
-            ...(direction === 'decode' && codec.kind !== 'array'
-              ? rangeReading(codec, carried)
-              : []),
-          ]
+      : codec.kind === 'external'
+        ? [factory.createStringLiteral(codec.type)]
+        : codec.kind === 'composite'
+          ? [
+              factory.createStringLiteral(codec.type),
+              factory.createArrayLiteralExpression(
+                codec.fields.map((field) => {
+                  const read = codecFunction(field.codec, direction, settings, carried)
+                  const print = direction === 'decode' ? elementPrinter(field.codec) : undefined
+                  return direction === 'encode'
+                    ? read
+                    : factory.createArrayLiteralExpression([
+                        factory.createStringLiteral(field.name),
+                        read,
+                        ...(print ? [factory.createIdentifier(print)] : []),
+                      ])
+                }),
+              ),
+              // One with a text field carries the encoding and the default collation.
+              ...(direction === 'decode' && codec.fields.some((field) => field.text)
+                ? [
+                    factory.createObjectLiteralExpression([
+                      factory.createPropertyAssignment('text', factory.createTrue()),
+                      ...(carried ? [factory.createPropertyAssignment('settings', carried())] : []),
+                    ]),
+                  ]
+                : []),
+            ]
+          : [
+              ...(direction === 'decode' && codec.kind !== 'array' ? rangeNames(codec) : []),
+              codecFunction(codec.element, direction, settings, carried),
+              ...(codec.kind === 'array' ? [dimensionCounts(codec.dimensions)] : []),
+              ...(direction === 'decode' && codec.kind !== 'array'
+                ? rangeReading(codec, carried)
+                : []),
+            ]
 
 // Whether a parameter or an output of the query holds money, alone or in a type built from it.
 const exchangesMoney = (analysis: QueryAnalysisItem): boolean =>
@@ -2540,7 +2551,7 @@ const codecStyle = (codec: TypescriptCodec): string | undefined =>
 const writesStyle = (codec: TypescriptCodec): boolean =>
   codec.kind === 'scalar' && codec.name === 'Money'
 const readsStyle = (codec: TypescriptCodec): boolean =>
-  codec.kind === 'scalar' || codec.kind === 'enum'
+  codec.kind === 'scalar' || codec.kind === 'enum' || codec.kind === 'external'
     ? codecStyle(codec) !== undefined
     : codec.kind === 'composite'
       ? codec.fields.some((field) => readsStyle(field.codec))
@@ -2551,14 +2562,17 @@ const holdsLabel = (codec: TypescriptCodec): boolean =>
   codec.kind === 'enum' ||
   (codec.kind === 'composite'
     ? codec.fields.some((field) => holdsLabel(field.codec))
-    : codec.kind !== 'scalar' && holdsLabel(codec.element))
+    : codec.kind !== 'scalar' && codec.kind !== 'external' && holdsLabel(codec.element))
 
 // Whether a value holds an array beneath it, in whose text a session reads the word NULL its own way.
 const holdsArray = (codec: TypescriptCodec): boolean =>
   codec.kind === 'array' ||
   (codec.kind === 'composite'
     ? codec.fields.some((field) => holdsArray(field.codec))
-    : codec.kind !== 'scalar' && codec.kind !== 'enum' && holdsArray(codec.element))
+    : codec.kind !== 'scalar' &&
+      codec.kind !== 'enum' &&
+      codec.kind !== 'external' &&
+      holdsArray(codec.element))
 
 const rangeNames = ({ kind, type, range }: TypescriptRangeCodec): ts.Expression[] => [
   factory.createStringLiteral(type),
@@ -2632,6 +2646,7 @@ const elementPrinter = (element: TypescriptCodec): string | undefined => {
     case 'composite':
       return 'printComposite'
     case 'enum':
+    case 'external':
     case 'range':
     case 'multirange':
     case 'array':

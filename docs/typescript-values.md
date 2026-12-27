@@ -38,7 +38,7 @@ duration, the text it prints. A month equals thirty days and a day 24 hours, so
 equal intervals can differ: they share a key, and a separate test tells them
 apart. Each of the server's own types, such as a log position, a row's place, a
 snapshot or a table reference, is a frozen value of a class of its own, never a
-string. A json or a jsonb value holds a document as the server's text; the JSON
+string. So is one of a type generation knows nothing of, such as an extension's. A json or a jsonb value holds a document as the server's text; the JSON
 null document is such a value, while SQL NULL is `null`.
 
 ## Native numbers and typed values

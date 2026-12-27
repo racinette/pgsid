@@ -57,6 +57,7 @@ import { goMessageName, goSettingsParameter } from './setting-parameter.js'
 import { normalizeGoImports } from './imports.js'
 import { goRuntimeModule } from './runtime-source.js'
 import { goCompositeDeclarations, type GoCompositeNames } from './composite-types.js'
+import { goExternalDeclarations } from './external-types.js'
 import { goEnumDeclarations, goEnumNames, type GoEnumNames } from './enum-types.js'
 import {
   goDomainDeclarations,
@@ -70,11 +71,16 @@ import {
   domainNull,
   type DomainNull,
   domainPlanningMayFail,
-  uncheckedDomainMessage,
+  uncheckedDomainMessages,
   unlistedDomainChecks,
   type RenderedDomainChecks,
-  type UntranslatedDomainCheck,
 } from '../shared/domain-constructors.js'
+import {
+  declaredExternalTypes,
+  externalType,
+  parsesHere,
+  type ExternalType,
+} from '../shared/external-types.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { enumType } from '../../sql-semantics/expressions.js'
 import { formatSqlTypeBe } from '../shared/check-rust-evaluator.js'
@@ -144,6 +150,11 @@ const enumDeclarations = (
     formatSqlTypeBe(enumType(enumeration)),
     runtimeType,
   )
+}
+
+const externalDeclarations = (type: ExternalType, imports: GoTypeImport[]): GoDeclaration[] => {
+  imports.push({ path: goRuntimeModule, as: 'pgsid' })
+  return goExternalDeclarations(type, runtimeType)
 }
 
 // The functions the checks of a schema's package declare, each with whether it takes the settings; none for a
@@ -236,7 +247,7 @@ const domainDeclarations = (
   context: GoTypeContext,
   imports: GoTypeImport[],
   functions: GoCheckFunctions,
-): { declarations: GoDeclaration[]; unchecked: readonly UntranslatedDomainCheck[] } => {
+): { declarations: GoDeclaration[]; unchecked: readonly string[] } => {
   const chain = domainChain(domain, catalog)
   const base = resolveGoDomainBase(domain, catalog, config, context)
   const bottom = goBeneathDomains(base)
@@ -258,7 +269,7 @@ const domainDeclarations = (
   const unmade = unmadeChecking(chain.at(-1)!.baseTypeName, catalog, rules, true)
   // The modifier of a type the application chose the Go type of is the server's alone to apply.
   const constructor = {
-    constructed: decided.constructed,
+    constructed: mapped ? untranslated.length === 0 : decided.constructed,
     refuses: mapped ? checks.translated > 0 : decided.refuses || unmade.refuses,
     settings: mapped
       ? checks.translated > 0 && checks.settings.length > 0
@@ -314,7 +325,7 @@ const domainDeclarations = (
       },
       runtimeType,
     ),
-    unchecked: untranslated,
+    unchecked: uncheckedDomainMessages(domain, catalog, untranslated, set !== null, mapped),
   }
 }
 
@@ -380,6 +391,8 @@ const domainBottom = (
   catalog: CatalogSnapshot,
 ): GoDomainBottom => {
   if (enumeration) return { kind: 'enum' }
+  if (externalType(baseTypeName, catalog) && !goTypeIsMapped(baseTypeName, config))
+    return { kind: 'external' }
   if (arrayDimensions) return { kind: 'array' }
   if (goComposites(catalog).some((item) => printedTypeName(item) === baseTypeName))
     return { kind: 'composite' }
@@ -449,6 +462,7 @@ const goCompositeTypeDeclarations = (
       refuses: fields.some(({ checking }) => checking.refuses),
       settings: fields.some(({ checking }) => checking.settings),
       parsedUnderSettings: parsingReadsSettings(printed, rules),
+      parses: parsesHere(printed, catalog),
       operators: goHoldsMapped(printed, config, catalog) ? 'none' : typeOperators(printed, rules),
     },
     runtimeType,
@@ -518,7 +532,8 @@ const unmadeChecking = (
   typed: boolean,
 ): FieldChecking => {
   const named = (item: { schema: string; name: string }) => printedTypeName(item) === type
-  if (catalog.enums.some(named)) return { refuses: true, settings: false }
+  if (catalog.enums.some(named) || externalType(type, catalog))
+    return { refuses: true, settings: false }
   const domain = catalog.domains.find(named)
   if (domain)
     return typed
@@ -569,6 +584,7 @@ const goRangeTypeDeclarations = (
         printedTypeName(range),
         goTypeRules(catalog, functions),
       ),
+      parses: parsesHere(of.subtype, catalog),
     },
     runtimeType,
   )
@@ -651,14 +667,18 @@ const renderGoValueTypesFile = (
   const types = goValueTypes(catalog)
   const { named } = types
   const enums = goEnumNames(types.enums, [
+    ...types.externals.map(({ name }) => goName(name)),
     ...[...types.composites.values()].map(({ type }) => type),
     ...goCompositeFunctions(types.composites.values()),
     ...types.ranges.flatMap((range) => [goName(range.name), goName(range.multirangeName)]),
   ])
   for (const { schema, name } of group.flatMap((use) => use.types)) {
-    const found = [...types.enums, ...types.composites.keys(), ...types.ranges].find(
-      (item) => item.schema === schema && item.name === name,
-    )
+    const found = [
+      ...types.enums,
+      ...types.externals,
+      ...types.composites.keys(),
+      ...types.ranges,
+    ].find((item) => item.schema === schema && item.name === name)
     if (!found) throw new Error(`Go output names ${schema}.${name}, which the catalog lacks`)
     named.add(found)
   }
@@ -681,31 +701,34 @@ const renderGoValueTypesFile = (
         item,
         'values' in item
           ? enumDeclarations(item, enums, imports)
-          : 'multirange' in item
-            ? goRangeTypeDeclarations(
-                item,
-                config,
-                catalog,
-                undefined,
-                context,
-                imports,
-                () => undefined,
-              )
-            : goCompositeTypeDeclarations(
-                item,
-                types.composites.get(item)!,
-                config,
-                catalog,
-                undefined,
-                context,
-                imports,
-                () => undefined,
-              ),
+          : 'delimiter' in item
+            ? externalDeclarations(item, imports)
+            : 'multirange' in item
+              ? goRangeTypeDeclarations(
+                  item,
+                  config,
+                  catalog,
+                  undefined,
+                  context,
+                  imports,
+                  () => undefined,
+                )
+              : goCompositeTypeDeclarations(
+                  item,
+                  types.composites.get(item)!,
+                  config,
+                  catalog,
+                  undefined,
+                  context,
+                  imports,
+                  () => undefined,
+                ),
       )
     pending = [...named].filter((item) => !declarations.has(item))
   }
   const ordered = [
     ...catalog.enums.filter((item) => declarations.has(item)).sort(byQualifiedName),
+    ...types.externals.filter((item) => declarations.has(item)).sort(byQualifiedName),
     ...[...types.composites.keys()].filter((item) => declarations.has(item)).sort(byQualifiedName),
     ...types.ranges.filter((item) => declarations.has(item)).sort(byQualifiedName),
   ]
@@ -714,7 +737,7 @@ const renderGoValueTypesFile = (
     [
       ...ordered.flatMap((item) =>
         packageLevel(declarations.get(item)!).map((declaration) => ({
-          source: `${'values' in item ? 'enum' : 'multirange' in item ? 'range type' : item.row ? 'row type' : 'composite'} ${item.schema}.${item.name}`,
+          source: `${'values' in item ? 'enum' : 'delimiter' in item ? 'type' : 'multirange' in item ? 'range type' : item.row ? 'row type' : 'composite'} ${item.schema}.${item.name}`,
           generated: declaration.name,
         })),
       ),
@@ -803,14 +826,16 @@ export function renderGoSchemaArtifacts(
     // The pgsid value package's types the schema's files name.
     const values = new Set<string>()
     const dependencies = new Map<string, string[]>()
-    const unchecked: { domain: DomainInfo; check: UntranslatedDomainCheck }[] = []
+    const unchecked: string[] = []
     const ranges = goProjectRanges(catalog)
       .map((range) => ({ ...goRangeNames(range, config, catalog), type: range }))
       .sort((left, right) => byQualifiedName(left.type, right.type))
+    const externals = declaredExternalTypes(catalog)
     const scopes: string[] = [
       ...new Set(
         [
           ...catalog.enums,
+          ...externals,
           ...catalog.domains,
           ...catalog.compositeTypes,
           ...ranges,
@@ -868,6 +893,10 @@ export function renderGoSchemaArtifacts(
           `enum ${enumeration.schema}.${enumeration.name}`,
           enumDeclarations(enumeration, enums, imports),
         )
+      for (const external of externals
+        .filter((item) => item.schema === scope)
+        .sort(byQualifiedName))
+        declare(`type ${external.schema}.${external.name}`, externalDeclarations(external, imports))
       for (const domain of [...domains].sort(byQualifiedName)) {
         const made = domainDeclarations(
           domain,
@@ -885,7 +914,7 @@ export function renderGoSchemaArtifacts(
           functions,
         )
         declare(`domain ${domain.schema}.${domain.name}`, made.declarations)
-        unchecked.push(...made.unchecked.map((check) => ({ domain, check })))
+        unchecked.push(...made.unchecked)
       }
       for (const composite of [...composites.keys()]
         .filter((item) => item.schema === scope)
@@ -1004,17 +1033,8 @@ export function renderGoSchemaArtifacts(
           message: uncheckedRangeMessage({ type: printedTypeName(range), reason: unchecked }),
         })
     }
-    for (const { domain, check } of unchecked)
-      diagnostics.push({
-        code: 'unchecked-domain',
-        severity: 'info',
-        message: uncheckedDomainMessage(
-          domain,
-          catalog,
-          check,
-          goDomainSet(domain, config, catalog) !== null,
-        ),
-      })
+    for (const message of unchecked)
+      diagnostics.push({ code: 'unchecked-domain', severity: 'info', message })
     return {
       artifacts: [
         ...artifacts,

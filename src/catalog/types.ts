@@ -1120,6 +1120,20 @@ export interface RangeTypeInfo extends RangeTypeMetadata {
   callResolution?: RangeCallResolution
 }
 
+/**
+ * A base type of the deployment, as an extension or CREATE TYPE makes one: a type whose values pgsid
+ * knows nothing of beside their name.
+ */
+export interface ExternalTypeInfo {
+  schema: string
+  name: string
+  oid: number
+  /** Whether the type has a send function, without which the server gives no value of it in binary. */
+  binaryOutput: boolean
+  /** What separates two elements in the text of an array of the type. */
+  delimiter: string
+}
+
 export interface CatalogSnapshot {
   tables: TableInfo[]
   views: ViewInfo[]
@@ -1129,6 +1143,8 @@ export interface CatalogSnapshot {
   operators: OperatorInfo[]
   enums: EnumInfo[]
   domains: DomainInfo[]
+  /** Absent from a catalog made without reading a database. */
+  externalTypes?: readonly ExternalTypeInfo[]
   compositeTypes: CompositeTypeInfo[]
   compositeTypeGraph?: CompositeTypeGraph
   /** The libc collations an expression may name. */

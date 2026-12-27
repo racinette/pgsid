@@ -60,6 +60,7 @@ import type {
   DomainInfo,
   EnumInfo,
   ExtensionInfo,
+  ExternalTypeInfo,
   FunctionArgInfo,
   FunctionInfo,
   ArgMode,
@@ -708,6 +709,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     partitionKeyRows,
     userTypeResolution,
     localeCollations,
+    externalTypes,
   ] = await Promise.all([
     readConstantStorageTypes(pg),
     queryTables(pg),
@@ -781,6 +783,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     queryPartitionKeys(pg),
     queryUserTypeResolution(pg),
     queryLocaleCollations(pg),
+    queryExternalTypes(pg),
   ])
 
   const rangeTypes = await readCatalogRangeTypes(
@@ -1665,6 +1668,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     domains,
     compositeTypes,
     compositeTypeGraph,
+    externalTypes,
     ...(localeCollations.length ? { localeCollations } : {}),
     rangeTypes,
     sequences,
@@ -2638,6 +2642,21 @@ async function queryOperatorHashComparisons(pg: PGlite) {
   return (await pg.query<HashComparisonRow>(hashComparisonQuery(USER_FAMILY_ROW))).rows.map(
     hashComparison,
   )
+}
+
+// A base type is an array's where another type names it as the type of its arrays. An extension put in
+// pg_catalog leaves its types there, with OIDs the server gives after its own.
+async function queryExternalTypes(pg: PGlite): Promise<ExternalTypeInfo[]> {
+  const res = await pg.query<ExternalTypeInfo>(
+    `SELECT n.nspname AS schema, t.typname AS name, t.oid,
+       t.typsend <> 0 AS "binaryOutput", t.typdelim AS delimiter
+     FROM pg_type t
+     JOIN pg_namespace n ON n.oid = t.typnamespace
+     WHERE t.typtype = 'b' AND t.typisdefined
+       AND NOT EXISTS (SELECT 1 FROM pg_type item WHERE item.typarray = t.oid)
+       AND (${USER_NS} OR n.nspname = 'pg_catalog' AND t.oid >= 16384);`,
+  )
+  return [...res.rows].sort(bySchemaName)
 }
 
 async function queryEnumTypes(pg: PGlite): Promise<EnumTypeRow[]> {

@@ -12,6 +12,7 @@ import {
   compositeFieldCollation,
   type ColumnCollation,
 } from './column-collations.js'
+import { externalType } from './external-types.js'
 import { rangeSubtype } from './range-subtype.js'
 
 // Which range types the generated code can order and bring to the form the server stores, by the catalog
@@ -24,7 +25,7 @@ export interface RangeSupport {
   readonly range: { readonly schema: string; readonly name: string }
   readonly multirange: { readonly schema: string; readonly name: string }
   readonly subtype: string
-  /** The collation the bounds are ordered under, where the subtype has one. */
+  /** The collation the bounds are ordered under, where they are text or arrays of text. */
   readonly collation: ColumnCollation | null
   /** Why only the server orders the type's bounds, or null where they are ordered here too. */
   readonly unchecked: string | null
@@ -71,6 +72,7 @@ type Catalog = Pick<
   CatalogSnapshot,
   | 'domains'
   | 'enums'
+  | 'externalTypes'
   | 'rangeTypes'
   | 'compositeTypes'
   | 'compositeTypeGraph'
@@ -99,6 +101,17 @@ const rangeCollation = (range: RangeTypeInfo): ColumnCollation | null => {
     deterministic: range.collationDeterministic === true,
     ...(range.collationByCodePoint ? { order: 'C' } : {}),
   }
+}
+
+// Whether a type is an external one, an array of one or a domain over either. Such a type may have a collation,
+// which its own operators read.
+const externalBeneath = (type: string, catalog: Catalog): boolean => {
+  const element = type.replace(/(?:\[\])+$/u, '')
+  const { schema, name } = splitQualifiedName(element)
+  const domain = catalog.domains.find((item) => item.schema === schema && item.name === name)
+  return domain
+    ? externalBeneath(domain.baseTypeName, catalog)
+    : externalType(element, catalog) !== null
 }
 
 // The fields of a composite type or of a relation's row type, or nothing for any other.
@@ -215,7 +228,7 @@ function supportOf(
     range,
     multirange: { schema: info.multirangeSchema, name: info.multirangeName },
     subtype,
-    collation,
+    collation: collation !== null && externalBeneath(subtype, catalog) ? null : collation,
     unchecked: seen.has(identity)
       ? null
       : uncheckedReason(

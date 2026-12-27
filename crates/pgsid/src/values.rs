@@ -18,6 +18,8 @@ pub mod element;
 pub mod enumeration;
 mod error;
 mod expression;
+#[doc(hidden)]
+pub mod external;
 mod geometry;
 mod held;
 mod identifiers;
@@ -66,9 +68,13 @@ pub use collation::Collation;
 pub use composite::{Composite, EqualComposite};
 pub use connection::{ConnectError, SettingContradiction, SettingGap};
 pub use date::Date;
-pub use element::{Element, EqualElement, OrderedElement, ParsedElement, PlainElement, TextElement};
+pub use element::{Element, EqualElement, OrderedElement, ParsedElement, PlainElement, PrintedElement, TextElement};
 pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_domain_null, ParameterReading, QueryError};
 pub use expression::ExpressionError;
+pub use external::{
+    Gtsvector, PgBrinBloomSummary, PgBrinMinmaxMultiSummary, PgDependencies, PgMcvList,
+    PgNdistinct, PgNodeTree,
+};
 pub use geometry::{Box, Circle, Line, Lseg, Path, Point, Polygon};
 pub use identifiers::{Cid, Oid, Xid, Xid8};
 pub use internal_char::Char;

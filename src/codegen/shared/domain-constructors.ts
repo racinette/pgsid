@@ -11,6 +11,7 @@ import {
   serverCheckGroups,
 } from './check-inputs.js'
 import { domainChainTypeMod } from './check-type-modifiers.js'
+import { externalType } from './external-types.js'
 import { builtinTypeName, domainChain, typeModifiers, type TypeRules } from './type-operators.js'
 
 // What a domain's constructor is, decided once for every language. A language renders the domain's checks first,
@@ -38,7 +39,10 @@ export interface RenderedDomainChecks {
 }
 
 export interface DomainConstructor {
-  /** Whether there is one: a domain with a check that has no translation has values from the server alone. */
+  /**
+   * Whether there is one: a domain with a check that has no translation, or with a type modifier of an external
+   * type, has values from the server alone. One over an external type is given a value the server made.
+   */
   readonly constructed: boolean
   /** Whether it may refuse a present value, and so gives a result. */
   readonly refuses: boolean
@@ -49,6 +53,8 @@ export interface DomainConstructor {
 // The setting a violation's message alone turns on: whether the server quotes every name. A constructor does not
 // take the settings for it, and writes the name as a server that has it off, as by default.
 const messageSetting = 'quoteAllIdentifiers'
+
+type DomainCatalog = Pick<CatalogSnapshot, 'domains' | 'externalTypes'>
 
 /** The type modifier a domain's values are read under and the built-in type it is of; null where there is none. */
 export const domainModifier = (
@@ -62,10 +68,20 @@ export const domainModifier = (
   return typeMod >= 0 && typeModifiers.has(type) ? { type, typeMod } : null
 }
 
+// The external type at the bottom of a domain that has a type modifier, which the server alone applies.
+const externalModifier = (domain: DomainInfo, catalog: DomainCatalog): string | null => {
+  const chain = domainChain(domain, catalog)
+  const bottom = chain.at(-1)!.baseTypeName
+  return (domainChainTypeMod(chain) ?? -1) >= 0 &&
+    externalType(bottom.replace(/(?:\[\])+$/u, ''), catalog)
+    ? bottom
+    : null
+}
+
 /** The constructor of a domain, `textArrays` as the target's type rules have it. */
 export function domainConstructor(
   domain: DomainInfo,
-  catalog: Pick<CatalogSnapshot, 'domains'>,
+  catalog: DomainCatalog,
   checks: RenderedDomainChecks,
   textArrays: TypeRules['textArrays'] = 'own',
 ): DomainConstructor {
@@ -76,7 +92,7 @@ export function domainConstructor(
   const cuts =
     builtinTypeName(textArrays === 'any' ? bottom.replace(/(?:\[\])+$/u, '') : bottom) === 'name'
   return {
-    constructed: checks.untranslated.length === 0,
+    constructed: checks.untranslated.length === 0 && externalModifier(domain, catalog) === null,
     refuses: modifier !== null || cuts || checks.translated > 0,
     settings:
       cuts ||
@@ -236,22 +252,37 @@ export const unlistedDomainChecks = (
 const lengthModifiers = new Set(['varchar', 'bpchar', 'bit', 'varbit'])
 
 /**
- * The report that a domain has no constructor for one of its checks, with the way to have the server make its
- * values: a parameter of the type beneath every domain it is over, cast to the domain.
+ * The reports that a domain has no constructor, one for each of its checks that is left to the server, with the
+ * way to have the server make its values: a parameter of the type beneath every domain it is over, cast to the
+ * domain, or of text where that type is one no value is made of here.
  */
-export const uncheckedDomainMessage = (
+export const uncheckedDomainMessages = (
   domain: DomainInfo,
-  catalog: Pick<CatalogSnapshot, 'domains'>,
-  { constraint, reason }: UntranslatedDomainCheck,
+  catalog: DomainCatalog,
+  untranslated: readonly UntranslatedDomainCheck[],
   // Whether it has a list of values, which are read of their texts and not constructed.
   listed: boolean,
-): string => {
+  // Whether the application chose the type the domain is over, whose modifier it leaves to the server.
+  mapped = false,
+): readonly string[] => {
   const bottom = domainChain(domain, catalog).at(-1)!.baseTypeName
+  const element = bottom.replace(/(?:\[\])+$/u, '')
+  const text = externalType(element, catalog) ? `text${bottom.slice(element.length)}::` : ''
   // An explicit cast applies the domain's type modifier as one, which cuts what the domain's input refuses.
   const cuts = lengthModifiers.has(domainModifier(domain, catalog)?.type ?? '')
   const cast = `${quotedIdentifier(domain.schema)}.${quotedIdentifier(domain.name)}`
-  return (
-    `Domain ${domain.schema}.${domain.name} has no ${listed ? 'parser' : 'constructor'}, since its check ${JSON.stringify(constraint)} is left to ` +
-    `the server: ${reason}. A query can make its value by a cast, such as $1::${bottom}::${cast}${cuts ? ", which cuts the value to the domain's length" : ''}`
+  const modifier = mapped ? null : externalModifier(domain, catalog)
+  return [
+    ...untranslated.map(
+      ({ constraint, reason }) =>
+        `its check ${JSON.stringify(constraint)} is left to the server: ${reason}`,
+    ),
+    ...(modifier
+      ? [`its type modifier is one of ${modifier}, which the server alone applies`]
+      : []),
+  ].map(
+    (reason) =>
+      `Domain ${domain.schema}.${domain.name} has no ${listed ? 'parser' : 'constructor'}, since ${reason}. ` +
+      `A query can make its value by a cast, such as $1::${text}${bottom}::${cast}${cuts ? ", which cuts the value to the domain's length" : ''}`,
   )
 }

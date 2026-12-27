@@ -3,6 +3,7 @@ import fg from 'fast-glob'
 import picomatch from 'picomatch'
 import { functionIdentity } from './postgres/composite-types.js'
 import { createFreshDatabase } from './postgres/fresh-database.js'
+import { shippedExtensions } from './postgres/shipped-extensions.js'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { DescribeQueryResult, PGlite } from '@electric-sql/pglite'
@@ -563,13 +564,26 @@ const loadMigrations = async (
   )
 }
 
+// The server's own words tell to install the extension beside the server, which is not the one a
+// project runs its queries on.
+const unavailableExtension = ({ message }: SqlDiagnostic): Partial<SqlDiagnostic> =>
+  /^extension ".*" is not available$/u.test(message)
+    ? {
+        message: `${message} in the database pgsid analyzes a project with, which is PGlite with the extensions it is shipped with`,
+        hint: undefined,
+      }
+    : {}
+
 const buildGeneration = async (
   migrations: readonly LoadedMigration[],
   key: string,
   config: Config,
 ): Promise<SchemaGeneration> => {
   const checkPlpgsql = config.sql.typecheck.plpgsql
-  const pg = await createFreshDatabase(checkPlpgsql ? 'plpgsql-check' : 'plain')
+  const pg = await createFreshDatabase(
+    checkPlpgsql ? 'plpgsql-check' : 'plain',
+    await shippedExtensions(migrations.map((migration) => migration.content)),
+  )
   try {
     const builder = new SchemaBuilder({ checkPlpgsql })
     await builder.snapshotBeforeMigrations(pg)
@@ -580,6 +594,7 @@ const buildGeneration = async (
           migration.path,
           result.diagnostics.map((diagnostic) => ({
             ...diagnostic,
+            ...unavailableExtension(diagnostic),
             migrationIndex: migration.index,
           })),
           migration.content,

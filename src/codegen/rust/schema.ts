@@ -107,6 +107,7 @@ import {
   parsingReadsSettings,
   typeOperators,
 } from '../shared/type-operators.js'
+import { declaredExternalTypes, parsesHere, type ExternalType } from '../shared/external-types.js'
 import { generatorVersion } from '../shared/generator-version.js'
 import {
   planRustChecks,
@@ -150,6 +151,31 @@ function enumItems(schema: string, name: string, labels: readonly string[]): Rus
             items: [rust.ident(variants[index]!), rust.string(label)],
           })),
         },
+      ],
+    },
+  ]
+}
+
+// The type of an external type, whose values are the server's alone. What it does is the runtime's.
+function externalItems({ schema, name, delimiter }: ExternalType): RustItem[] {
+  const typeName = rustTypeName(name)
+  return [
+    {
+      kind: 'struct',
+      name: typeName,
+      visibility: 'pub',
+      attributes: [rust.derive('Debug', 'Clone')],
+      doc: `The type ${schema}.${name}, which pgsid knows nothing of: the server alone makes its values.`,
+      fields: { kind: 'tuple', items: [{ type: runtimeType('external', 'Held') }] },
+    },
+    {
+      kind: 'macro',
+      path: [...rustRuntime, 'external_type'],
+      arguments: [
+        rust.ident(typeName),
+        rust.string(schema),
+        rust.string(name),
+        { kind: 'char', value: delimiter },
       ],
     },
   ]
@@ -726,7 +752,11 @@ function compositeItems(
           { none: 'none', equality: 'equal', order: 'ordered', text: 'ordered' }[operators],
         ),
         rust.ident(
-          parsingReadsSettings(printedTypeName(composite), rules) ? 'settings' : 'settled',
+          !parsesHere(printedTypeName(composite), catalog)
+            ? 'opaque'
+            : parsingReadsSettings(printedTypeName(composite), rules)
+              ? 'settings'
+              : 'settled',
         ),
         {
           kind: 'array',
@@ -1512,10 +1542,10 @@ const assertUniqueRustItemNames = (
   }
 }
 
-/** A check that leaves its domain without a constructor. */
-export interface UntranslatedDomain {
+/** A domain, and the checks that leave it without a constructor. */
+export interface RenderedDomain {
   readonly domain: DomainInfo
-  readonly check: UntranslatedDomainCheck
+  readonly untranslated: readonly UntranslatedDomainCheck[]
 }
 
 /**
@@ -1530,8 +1560,8 @@ export function renderRustSchemaArtifacts(
   relations: SchemaRelationAnalyses = {},
   needs?: Parameters<typeof rustValueArtifacts>[2],
   parameterTypes?: readonly { typeName: string; typeOid: number }[],
-): { artifacts: Artifact[]; untranslated: UntranslatedDomain[] } {
-  const untranslated: UntranslatedDomain[] = []
+): { artifacts: Artifact[]; domains: RenderedDomain[] } {
+  const domains: RenderedDomain[] = []
   const mappings = config?.sql.codegen?.rust?.mappings.column ?? {}
   const checkPlan = planRustChecks(catalog)
   const checkGroup = (kind: 'table' | 'domain', schema: string, name: string) =>
@@ -1546,6 +1576,7 @@ export function renderRustSchemaArtifacts(
     rustRowTypeDeclared(relation, catalog),
   )
   const ranges = declaredRanges(catalog)
+  const externals = declaredExternalTypes(catalog)
   const schemas = [
     ...new Set(
       [
@@ -1555,6 +1586,7 @@ export function renderRustSchemaArtifacts(
         ...catalog.tables.filter((table) => table.relkind !== 'S'),
         ...rowTypes,
         ...ranges,
+        ...externals,
       ].map((item) => item.schema),
     ),
   ].sort()
@@ -1577,6 +1609,12 @@ export function renderRustSchemaArtifacts(
     const columnTypeName = rustColumnTypeNames(schema, catalog, casesOf)
     // Each object's items, with the object they are generated from.
     const before: { source: string; items: RustItem[] }[] = [
+      ...externals
+        .filter((item) => item.schema === schema)
+        .map((item) => ({
+          source: `type ${item.schema}.${item.name}`,
+          items: externalItems(item),
+        })),
       ...ranges
         .filter((item) => item.schema === schema)
         .map((item) => ({
@@ -1629,7 +1667,7 @@ export function renderRustSchemaArtifacts(
             }),
             settings: [],
           }
-          untranslated.push(...checks.untranslated.map((check) => ({ domain: item, check })))
+          domains.push({ domain: item, untranslated: checks.untranslated })
           const items: RustItem[] = [
             ...(set
               ? domainSetItems(
@@ -1761,5 +1799,5 @@ export function renderRustSchemaArtifacts(
       })(),
     ),
   ]
-  return { artifacts, untranslated }
+  return { artifacts, domains }
 }
