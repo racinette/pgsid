@@ -143,8 +143,10 @@ declared dimension counts takes the counts they share. A column read straight
 from a table or view has that column's own type, so a domain column is the
 domain's type although the server describes it as its base type; any other
 column has the type the server describes. A text or integer column whose
-CHECKs admit only some literals is an enum of them, named after the query and
-the column, which fails to read a value outside the set.
+CHECKs admit only some literals has the enum its table's column has. A set
+operation over columns of different lists has that of a column whose list is the
+whole union, or else an enum of its own, named after the query and the column.
+Reading a value outside the set fails.
 
 ## Row groups
 

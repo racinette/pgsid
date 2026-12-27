@@ -3849,6 +3849,7 @@ func CheckInputOf[T any](value any, _ pgsid.CheckValue[T]) pgsid.CheckValue[T] {
   case *T: return pgsid.CheckValueOf(given)
   case pgsid.Null[T]: return pgsid.CheckValueOfNull(given)
   case T: return pgsid.KnownCheckValue(given)
+  case pgsid.CheckValue[T]: return given
   case nil:
     // A choice of arrays given none is refused as it is sent.
     return pgsid.CheckValue[T]{}

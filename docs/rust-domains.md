@@ -6,12 +6,34 @@ nothing changes one. A domain over another holds a value of that domain. A base
 value does not pass for one of the domain, nor does a value of another domain,
 whatever they are over.
 
-A domain whose CHECKs admit only some literals is an enum of them instead, whose
-variants are its values.
+A domain whose CHECKs admit only some texts, integers or labels of an enum is an
+enum of them instead, whose variants are its values.
+
+## A domain of a list of values
+
+The variants are named as those of an enum type are, a number's with an `N`
+before its digits and `NMinus` before those of a negative one. Where two values
+come to one name, the order that numbers them is the one the CHECKs write them
+in. A value is copied, matched exhaustively, and gives the value beneath it; a
+`match` on it needs no other arm. A value that the server may refuse is a
+variant too, so that a row holding it is read, and has a field only the server's
+values fill.
+
+It has a parser in place of a constructor, which reads a text as the server
+reads one for a parameter of the domain and then does all that a constructor
+does. It takes the settings first only where a CHECK or a length asks more of a
+text than which value it is, and serde and the standard parsing trait read a
+value only where it does not. A domain with a check left to the server has no
+parser.
+
+Equality and order are those of the type beneath, not of the list's order. A
+value the CHECKs have come to admit since the code was generated is none of the
+variants: reading it is an error naming the domain, the value and the need to
+generate again.
 
 ## Making a value
 
-The constructor takes a value of the type beneath every domain it is over: text
+The constructor of any other domain takes a value of the type beneath every domain it is over: text
 for a domain over a domain over text. It does what the server does when it reads
 a parameter of the domain. It applies the type modifier first, so a numeric is
 rounded to its scale and a text past its length is refused, and the checks see

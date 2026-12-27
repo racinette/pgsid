@@ -87,15 +87,11 @@ export interface RustCheckPlan {
 }
 
 /** Every CHECK of the catalog's tables and domains, prepared for the evaluator at once. */
-export function planRustChecks(
-  catalog: CatalogSnapshot,
-  literalDomain: (domain: DomainInfo) => boolean,
-): RustCheckPlan {
+export function planRustChecks(catalog: CatalogSnapshot): RustCheckPlan {
   const reads = new RustSettingReads()
   const containers = createRustCheckContainers({
     catalog,
     reads,
-    literalDomain,
     scalar: (type, rustType, base, values) => {
       const definition = type.startsWith('enum:')
         ? (JSON.parse(type.slice('enum:'.length)) as [string, string])
@@ -674,7 +670,13 @@ export function rustCheckItems(
         // Columns of a domain with CHECKs, which the server checks as it reads them.
         domains: readonly { column: string; type: RustType; domain: DomainInfo }[]
       }
-    | { kind: 'domain'; domain: DomainInfo; type: string },
+    | {
+        kind: 'domain'
+        domain: DomainInfo
+        type: string
+        // The type beneath a domain of a list, whose checks take a value of it.
+        bottom: RustType | null
+      },
 ): { items: RustItem[]; domain: RustDomainChecks | null } {
   const checks = plan?.checks ?? []
   const routing = plan?.group.routing
@@ -1145,9 +1147,29 @@ export function rustCheckItems(
         kind: 'impl',
         type: rust.path(owner.type),
         items: [
+          ...(owner.bottom
+            ? [
+                {
+                  kind: 'fn' as const,
+                  name: 'check_constraints',
+                  visibility: 'pub(crate)' as const,
+                  parameters: [rustSettingsParameter(rustSettings()), valueParameter],
+                  result: rust.vec(evaluationType),
+                  body: [
+                    rust.return(
+                      rust.call(
+                        valueExpression('literal_set', 'constraints'),
+                        rustSettings(),
+                        rust.ident('value'),
+                      ),
+                    ),
+                  ],
+                },
+              ]
+            : []),
           {
             kind: 'fn',
-            name: 'check_constraints',
+            name: owner.bottom ? 'check_base' : 'check_constraints',
             visibility: 'pub(crate)',
             parameters: [
               rustSettingsParameter(decisions),
@@ -1155,7 +1177,9 @@ export function rustCheckItems(
                 pattern: rust.binding(
                   referencesIdentifier(decisions, 'value') ? 'value' : '_value',
                 ),
-                type: valueParameter.type,
+                type: owner.bottom
+                  ? rust.generic([...subject.values, 'CheckValue'], rust.ref(owner.bottom))
+                  : valueParameter.type,
               },
             ],
             result: rust.vec(evaluationType),

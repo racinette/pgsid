@@ -40,6 +40,16 @@ vi.mock('../../../src/ast.js', async (importOriginal) => {
     },
   }
 })
+vi.mock('../../../src/sql-parser.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../src/sql-parser.js')>()
+  return {
+    ...original,
+    parseSync: (sql: string) => {
+      if (injected.parsed !== null && sql.includes(injected.parsed)) throw injected.defect
+      return original.parseSync(sql)
+    },
+  }
+})
 vi.mock('pgsql-deparser', async (importOriginal) => {
   const original = await importOriginal<typeof import('pgsql-deparser')>()
   return {
@@ -130,7 +140,8 @@ describe('reading the catalog', () => {
   ])('fails where parsing %s meets a defect', async (_name, text) => {
     injected.parsed = text
     try {
-      await expect(buildNullabilityCatalog(snapshot)).rejects.toThrow(injected.defect)
+      // What is read of a snapshot once is kept with it, so each case reads one of its own.
+      await expect(buildNullabilityCatalog({ ...snapshot })).rejects.toThrow(injected.defect)
     } finally {
       injected.parsed = null
     }

@@ -1,4 +1,5 @@
 import {
+  columnLiterals,
   projectCases,
   tableCheckCases,
   type OutputCaseGroup,
@@ -1223,10 +1224,10 @@ export function checkInputCases(
   for (const plan of plans) {
     const cases = tableCheckCases(catalog, plan.table.schema, plan.table.name, 'written')
     for (const { name, parameter } of plan.columns) {
-      const column = cases.columns.get(name)
-      if (!column?.kind || column.summary.values === null) continue
+      const admitted = columnLiterals(cases.columns.get(name))
+      if (!admitted) continue
       const list = restrictions.get(parameter - 1) ?? []
-      list.push({ kind: column.kind, values: column.summary.values })
+      list.push(admitted)
       restrictions.set(parameter - 1, list)
     }
     for (const group of cases.groups) {
@@ -1260,7 +1261,11 @@ export function checkInputCases(
         (kept, item) => kept.filter((value) => item.values.includes(value)),
         list[0]!.values,
       )
-    return { kind: list[0]!.kind, values }
+    return {
+      kind: list[0]!.kind,
+      values,
+      written: list[0]!.written.filter((value) => values.includes(value)),
+    }
   })
   if (groups.length === 0 && literals.every((item) => item === null)) return undefined
   return { literals, groups }

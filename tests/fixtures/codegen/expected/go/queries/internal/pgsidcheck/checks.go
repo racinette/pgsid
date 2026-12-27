@@ -2044,6 +2044,8 @@ func CheckInputOf[T any](value any, _ pgsid.CheckValue[T]) pgsid.CheckValue[T] {
 		return pgsid.CheckValueOfNull(given)
 	case T:
 		return pgsid.KnownCheckValue(given)
+	case pgsid.CheckValue[T]:
+		return given
 	case nil:
 		return pgsid.CheckValue[T]{}
 	}

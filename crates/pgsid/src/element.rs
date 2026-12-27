@@ -650,6 +650,8 @@ pub trait Declared: Sized {
     const NULL: DomainNull = DomainNull::Accepted;
     /// Whether the server may fail as it plans a domain's checks, which it does before it reads a value.
     const PLANNED: bool = false;
+    /// Whether a domain's values are those of a list, each of which its constraints take.
+    const LISTED: bool = false;
     /// The results of a domain's constraints and of those of every domain it is over, in the order the server
     /// meets them.
     fn constraints(_: &Settings, _: CheckValue<&Self>) -> Vec<CheckEvaluation> {
@@ -658,6 +660,9 @@ pub trait Declared: Sized {
     /// The refusal of a value by those constraints. Panics where one that is undecided here comes first.
     #[track_caller]
     fn refused(&self, settings: &Settings) -> Option<SqlError> {
+        if Self::LISTED {
+            return None;
+        }
         domain_refusal::<Self>(settings, CheckValue::Value(self))
     }
     #[track_caller]
@@ -726,7 +731,7 @@ impl<D: Declared> Element for D {
         D::Base::readable(super::domain_base(ty))
     }
     fn may_refuse() -> bool {
-        D::Base::may_refuse()
+        D::LISTED || D::Base::may_refuse()
     }
 }
 impl<D: Declared<Base: PlainElement>> PlainElement for D {}
@@ -802,7 +807,21 @@ pub(crate) fn identical_fields<T: Element>(left: &Option<T>, right: &Option<T>) 
 // The error a domain's constraints refuse a value with. Panics where one that is undecided here comes first.
 #[track_caller]
 fn domain_refusal<D: Declared>(settings: &Settings, value: CheckValue<&D>) -> Option<SqlError> {
-    for CheckEvaluation { owner, constraint, result, column, .. } in D::constraints(settings, value) {
+    refusal_among(D::domain_name(settings), D::constraints(settings, value))
+}
+
+/// The server's refusal of a value that a constraint of a domain does not hold for.
+pub(crate) fn violation(domain: &str, constraint: &str) -> SqlError {
+    SqlError::new(
+        "23514".to_owned(),
+        format!("value for domain {domain} violates check constraint \"{constraint}\""),
+    )
+}
+
+/// The first refusal among the results of a domain's constraints. Panics where one that is undecided comes first.
+#[track_caller]
+pub(crate) fn refusal_among(domain: &str, evaluations: Vec<CheckEvaluation>) -> Option<SqlError> {
+    for CheckEvaluation { owner, constraint, result, column, .. } in evaluations {
         let undecided = |reason: &str, waits: &[&str]| {
             let what = match column {
                 Some(_) => owner.to_owned(),
@@ -812,11 +831,7 @@ fn domain_refusal<D: Declared>(settings: &Settings, value: CheckValue<&D>) -> Op
         };
         match result {
             Ok(Some(false)) => {
-                let domain = D::domain_name(settings);
-                return Some(SqlError::new(
-                    "23514".to_owned(),
-                    format!("value for domain {domain} violates check constraint \"{constraint}\""),
-                ));
+                return Some(violation(domain, constraint));
             }
             Err(CheckFailure::Sql(error)) => return Some(error),
             Err(CheckFailure::Database { waits, reason }) => {
@@ -831,7 +846,7 @@ fn domain_refusal<D: Declared>(settings: &Settings, value: CheckValue<&D>) -> Op
 
 // The error the server raises planning a domain's checks, which it does before it reads a text that is no
 // value of the type beneath the domain.
-fn planning_failure<D: Declared>(settings: &Settings) -> Option<SqlError> {
+pub(crate) fn planning_failure<D: Declared>(settings: &Settings) -> Option<SqlError> {
     if !D::PLANNED {
         return None;
     }

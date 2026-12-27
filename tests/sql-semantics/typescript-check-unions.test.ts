@@ -91,7 +91,7 @@ import type { GetStepRow } from './generated/types/q/GetStep.js'
 import type { GetMarkRow } from './generated/types/q/GetMark.js'
 import type { AddMarkParams } from './generated/types/q/AddMark.js'
 import type { PayKind, Step } from './generated/schema/public/enums.js'
-import { payKind, step } from './generated/schema/public/types.js'
+import { payKind, step, tier } from './generated/schema/public/types.js'
 import * as pg from '@pgsid/runtime/pg'
 declare function expectType<T>(value: T): void
 // An integer is its type's value, which its constructor makes; a member of an integer literal set
@@ -220,12 +220,12 @@ void badMarkNote
 // A domain's CHECKs narrow its alias, and so every value of the domain.
 declare const member: GetMemberRow
 expectType<'gold' | 'silver'>(member.tier)
-type Branded<T> = pg.Domain<T, 'public.tier'>
-const addMember: AddMemberParams = { id: int4(1), tier: 'gold' as Branded<'gold'> }
+const addMember: AddMemberParams = { id: int4(1), tier: tier.gold }
 void addMember
 // @ts-expect-error The tier domain admits gold and silver only.
-const badMember: AddMemberParams = { id: int4(1), tier: 'bronze' as Branded<'bronze'> }
-void badMember
+void ({ id: int4(1), tier: tier.bronze } satisfies AddMemberParams)
+// @ts-expect-error A text is no value of the domain.
+void ({ id: int4(1), tier: 'gold' } satisfies AddMemberParams)
 
 // A NOT VALID CHECK binds writes, while stored rows may predate it.
 declare const draft: GetDraftRow
@@ -276,6 +276,9 @@ expectType<GetMarkRow['step']>(stepped.step)
 // @ts-expect-error A label of one enum is none of another.
 expectType<AnyKindRow['kind']>(stepped.step)
 declare const settled: GetSettlementRow
+if (settled.kind === 'paid') expectType<pg.Date>(settled.paid_at)
+else expectType<null>(settled.paid_at)
+// @ts-expect-error A value of the domain is told from one of the enum beneath it.
 expectType<AnyKindRow['kind']>(settled.kind)
 // The declarations of a program that exports what it infers name the labels' types.
 export const inferred = { kind: row.kind, step: mark.step, list: [stepped.step] }

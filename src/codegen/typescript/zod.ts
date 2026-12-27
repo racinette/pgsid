@@ -1,13 +1,15 @@
 import ts from 'typescript'
 import type { CatalogSnapshot, ColumnInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
-import type { OutputCheckCases, OutputLiterals } from '../../query/check-cases.js'
-import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
+import type { OutputCheckCases, CheckLiterals } from '../../query/check-cases.js'
+import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { arrayDimensionsMapping } from '../shared/array-dimensions.js'
+import { literalsWithin } from '../shared/literal-sets.js'
 import { notNullColumns } from '../shared/check-inputs.js'
 import { exportModifier, factory, globalType, identifier, printUsedFile, unionType } from './ast.js'
 import { encodeExpression } from './query.js'
 import { typescriptArrayDimensions, typescriptCodec } from './sql/codecs.js'
+import { literalType } from './check-case-types.js'
 import { typeName } from './type-mapping.js'
 import { withSharedRuntimeHelpers } from './runtime-helpers.js'
 import { typescriptSettingsImport, typescriptSettingsType } from './setting-parameter.js'
@@ -45,7 +47,7 @@ export const nativeSchema = (schema: string): ts.Expression =>
       ])
     : z(schema)
 
-const literal = (kind: OutputLiterals['kind'], value: string): ts.Expression => {
+const literal = (kind: CheckLiterals['kind'], value: string): ts.Expression => {
   if (kind === 'string') return factory.createStringLiteral(value)
   if (kind === 'boolean') return value === 'true' ? factory.createTrue() : factory.createFalse()
   const negative = value.startsWith('-')
@@ -57,7 +59,7 @@ const literal = (kind: OutputLiterals['kind'], value: string): ts.Expression => 
   return negative ? factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, number) : number
 }
 
-export const literalSchema = (literals: OutputLiterals): ts.Expression =>
+export const literalSchema = (literals: CheckLiterals): ts.Expression =>
   literals.kind === 'string'
     ? z('enum', [
         factory.createArrayLiteralExpression(
@@ -72,18 +74,16 @@ export const literalSchema = (literals: OutputLiterals): ts.Expression =>
           ),
         ])
 
-// The schema of an enum's labels, which reads their plain texts and gives values of the enum.
-export const labelSchema = (labels: readonly string[], type: ts.TypeNode): ts.Expression =>
+// The schema of the values of a type of their own, which reads the plain ones and gives values of the type.
+export const labelSchema = (literals: CheckLiterals, type: ts.TypeNode): ts.Expression =>
   factory.createAsExpression(
     factory.createAsExpression(
-      literalSchema({ kind: 'string', values: [...labels] }),
+      literalSchema(literals),
       factory.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword),
     ),
     factory.createTypeReferenceNode(factory.createQualifiedName(identifier('z'), 'ZodType'), [
       type,
-      unionType(
-        labels.map((label) => factory.createLiteralTypeNode(factory.createStringLiteral(label))),
-      ),
+      unionType(literals.values.map((value) => literalType(literals.kind, value))),
     ]),
   )
 
@@ -132,8 +132,6 @@ export function renderTypescriptZodSchemas(input: {
     // The settings the evaluator reads, which it then takes first.
     settings: readonly string[]
   }[]
-  // The literals each domain's CHECKs admit, keyed `schema.name`.
-  domains: SchemaDomainLiterals
   storedSemantics: (column: ColumnInfo) => { notNull: boolean; hasDefault: boolean }
 }): string {
   if (input.tables.length === 0) return ''
@@ -176,10 +174,7 @@ export function renderTypescriptZodSchemas(input: {
       const key = `${table.schema}.${table.name}.${column.name}`
       const mapping = mappings[key]
       const domain = input.catalog.domains.find((item) => item.oid === column.typeOid)
-      const literals =
-        cases?.literals[index] ??
-        (domain ? input.domains[`${domain.schema}.${domain.name}`] : undefined) ??
-        undefined
+      const literals = literalsWithin(cases?.literals[index], domain, input.catalog)
       // A domain's own CHECKs decide its values, as domain input does.
       const evaluatedDomain =
         domain &&
@@ -215,7 +210,7 @@ export function renderTypescriptZodSchemas(input: {
       if (!domain) {
         if (enumType) {
           tableTypes = true
-          return labelSchema(literals?.values ?? enumType.values, fieldType)
+          return labelSchema(literals ?? { kind: 'string', values: enumType.values }, fieldType)
         }
         if (literals) return literalSchema(literals)
         if (codec.kind === 'scalar') {

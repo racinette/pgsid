@@ -36,8 +36,7 @@ const rustType = (name: string): string => {
   const plain = name.replace('app.', '')
   return `${name.startsWith('app.') ? 'app' : 'public'}::${plain[0]!.toUpperCase()}${plain.slice(1)}`
 }
-const schema = `${enumFixture}CREATE TYPE app.clash AS ENUM ('a', 'a!', 'a2', 'A', 'self', 'Self', '?');
-CREATE TABLE app.held (
+const schema = `${enumFixture}CREATE TABLE app.held (
   id integer PRIMARY KEY, level app.level, odd app.odd, one app.one, none app.none, other level,
   levels app.level[], span app.level_range, spans app.level_multirange, least app.least, pair app.pair
 );
@@ -134,8 +133,8 @@ where
 // Whatever a label is, its variant's name is one of Rust's, and no two are one.
 fn names_each_label() {
     use app::{Clash, Level, Odd};
-    let labels = [Clash::A, Clash::A3, Clash::A2, Clash::A4, Clash::Self_, Clash::Self2, Clash::Unnamed].map(|value| value.key());
-    assert_eq!(labels, ["a", "a!", "a2", "A", "self", "Self", "?"]);
+    let labels = [Clash::A, Clash::A2, Clash::A22, Clash::A3, Clash::Self_, Clash::Self2, Clash::Unnamed, Clash::Unnamed2].map(|value| value.key());
+    assert_eq!(labels, ["a", "a!", "a2", "A", "self", "Self", "+", "-"]);
     let odd = [Odd::Unnamed, Odd::ToString, Odd::WithSpace, Odd::Self_, Odd::N1st, Odd::Null, Odd::Case];
     assert_eq!(odd.map(|value| value.key()), ["", "toString", "with space", "self", "1st", "NULL", "case"]);
     assert_eq!((app::One::Unnamed.key(), format!("{:?}|{:<5}|{:.1}", Level::High, Level::Low, Level::Mid).as_str()), ("", "High|low  |m"));

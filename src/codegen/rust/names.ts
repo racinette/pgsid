@@ -1,3 +1,4 @@
+import { valueNames } from '../shared/literal-sets.js'
 import { rustIdentifier } from './ast.js'
 
 const words = (name: string): string[] =>
@@ -76,30 +77,20 @@ export function rustCompositeNames(names: readonly string[]): {
 }
 
 /**
- * The name of a composite type's struct of fields, which no object of the database gives: an underscore ends it for
- * as long as another type of the module has it. `taken` then holds it too.
+ * A name of the module that no object of the database gives: an underscore ends it for as long as another type of the
+ * module has it. `taken` then holds it too.
  */
-export const rustFieldsName = (type: string, taken: Set<string>): string => {
-  let name = `${type}Fields`
-  while (taken.has(name)) name += '_'
-  taken.add(name)
-  return name
+export const rustFreeName = (name: string, taken: Set<string>): string => {
+  let free = name
+  while (taken.has(free)) free += '_'
+  taken.add(free)
+  return free
 }
 
-// A name unique among others generated in one scope, numbered after the first where none of them has the number.
-export const uniqueNames = (names: readonly string[]): string[] => {
-  const taken = new Set(names)
-  const seen = new Map<string, number>()
-  return names.map((name) => {
-    let count = (seen.get(name) ?? 0) + 1
-    while (count > 1 && taken.has(`${name}${count}`)) count++
-    seen.set(name, count)
-    if (count === 1) return name
-    taken.add(`${name}${count}`)
-    return `${name}${count}`
-  })
-}
+/** The name of a composite type's struct of fields. */
+export const rustFieldsName = (type: string, taken: Set<string>): string =>
+  rustFreeName(`${type}Fields`, taken)
 
 // The variant of each label of a PostgreSQL enum.
 export const rustEnumVariants = (labels: readonly string[]): string[] =>
-  uniqueNames(labels.map(capitalized)).map((name) => (name === 'Self' ? 'Self_' : name))
+  valueNames(labels.map(capitalized)).map((name) => (name === 'Self' ? 'Self_' : name))

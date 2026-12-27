@@ -257,7 +257,7 @@ func TestPartitionKeyErrors(t *testing.T) {
 	key("NULL in a NOT NULL column", ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.NullCheckValue[int32](), D: pgsid.KnownCheckValue(MustNewDpos(5))}), "public.ek")
 	key("a false check", ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.KnownCheckValue(int32(50)), D: pgsid.KnownCheckValue(MustNewDpos(5))}), "public.ek")
 	key("a level below another", ValidatePublicEnChecks(PublicEnCheckInput{K: pgsid.KnownCheckValue(int32(1)), V: pgsid.KnownCheckValue(int32(0))}), "public.en1")
-	key("a partition written directly", ValidatePublicEn1Checks(PublicEn1CheckInput{K: pgsid.KnownCheckValue(int32(1)), V: pgsid.KnownCheckValue(int32(0))}), "public.en1")
+	key("a partition written directly", ValidatePublicEn1Checks(PublicEn1CheckInput{K: pgsid.KnownCheckValue(En1KN1), V: pgsid.KnownCheckValue(int32(0))}), "public.en1")
 	key("a range key", ValidatePublicEoChecks(PublicEoCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.KnownCheckValue(int32(50))}), "public.eo")
 	if violation, ok := ValidatePublicEkChecks(PublicEkCheckInput{A: pgsid.KnownCheckValue(int32(0)), B: pgsid.KnownCheckValue(int32(1)), D: pgsid.KnownCheckValue(pgsidtest.SentInteger[Dpos](-1))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dpos_positive" {
 		t.Errorf("a domain's check before routing: %v", violation)

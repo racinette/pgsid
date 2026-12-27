@@ -55,6 +55,10 @@
       "types": "./dist/pg/enum.d.ts",
       "default": "./dist/pg/enum.js"
     },
+    "./pg/literals": {
+      "types": "./dist/pg/literals.d.ts",
+      "default": "./dist/pg/literals.js"
+    },
     "./pg/integer-ranges": {
       "types": "./dist/pg/integer-ranges.d.ts",
       "default": "./dist/pg/integer-ranges.js"

@@ -1,4 +1,4 @@
-import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
+import type { CatalogSnapshot } from '../../catalog/types.js'
 import {
   compositeFieldType,
   compositePhysicalType,
@@ -59,8 +59,6 @@ export interface RustCheckContainerOptions {
   catalog: CatalogSnapshot
   // Which converters read a setting, recorded as each is generated.
   reads: RustSettingReads
-  // A domain that is an enum of literals, which gives its value rather than holding it.
-  literalDomain: (domain: DomainInfo) => boolean
   /**
    * A scalar's evaluator value from the public value `base`, as the server reads it, or null
    * where the family is not read. `values` is the runtime crate's path.
@@ -257,7 +255,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       if (definition && !domain) return null
       const read = definition ? definition.base : type
       const base = domain
-        ? rustDomainAccess(domain, catalog, options.literalDomain)(rust.ident('value'))
+        ? rustDomainAccess(domain, catalog)(rust.ident('value'))
         : rust.ident('value')
       const valueFamily = family(read)
       const converted = valueFamily && value(read, typeMod, base)

@@ -66,7 +66,9 @@ A text or integer column whose stored rows' CHECKs admit only some literals is
 an enum of them, named after its table and column, and a domain whose CHECKs
 admit only some literals is an enum instead. Each variant holds one
 admitted value, which it reads and writes as the base type, and a value outside
-the set fails to read rather than become a variant no CHECK allows.
+the set fails to read rather than become a variant no CHECK allows. Two columns
+with one list have two types. A text from outside is parsed, or read by serde;
+one outside the set is refused with the SQLSTATE of a CHECK, naming the column.
 
 ## Table rows
 

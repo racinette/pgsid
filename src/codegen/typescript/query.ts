@@ -37,7 +37,8 @@ import { queryZodSchema } from './query-zod.js'
 import { typescriptRuntimeHelperRefuses, withSharedRuntimeHelpers } from './runtime-helpers.js'
 import { typescriptQueryableModule } from './runtime-package.js'
 import { typescriptSettingReaders } from './setting-parameter.js'
-import type { OutputLiterals } from '../../query/check-cases.js'
+import type { CheckLiterals } from '../../query/check-cases.js'
+import { literalsWithin } from '../shared/literal-sets.js'
 import {
   parameterInputReading,
   typescriptDomainBase,
@@ -574,7 +575,15 @@ const sharedLabels = (types: readonly ResolvedTypescriptType[]): { labels?: Labe
     labels:
       first.labels && printNode(type) === printNode(first.type)
         ? first.labels
-        : { type, members: false },
+        : {
+            type,
+            members: false,
+            values: types
+              .map(({ labels }) => labels?.values)
+              .reduce((left, right) =>
+                left && right ? left.filter((label) => right.includes(label)) : (left ?? right),
+              )!,
+          },
   }
 }
 
@@ -1069,10 +1078,21 @@ const renderQuery = (
       ...checkCaseRefinements(outputNames, baseTypes, analysis.contract.outputCases?.groups ?? []),
     ]),
   ]
-  // An enum's labels, which a zod field takes as its literals.
-  const enumLiterals = (oid: number | undefined): OutputLiterals | undefined => {
-    const labels = options.catalog?.enums.find((item) => item.oid === oid)?.values
-    return labels ? { kind: 'string', values: labels } : undefined
+  // The values of a field, an enum's labels and a domain's own literals too, which zod takes as its literals.
+  const fieldLiterals = (
+    literals: CheckLiterals | null | undefined,
+    oid: number | undefined,
+  ): CheckLiterals | null => {
+    const catalog = options.catalog
+    const labels = catalog?.enums.find((item) => item.oid === oid)?.values
+    if (labels) return literals ?? { kind: 'string', values: labels }
+    return catalog
+      ? literalsWithin(
+          literals,
+          catalog.domains.find((item) => item.oid === oid),
+          catalog,
+        )
+      : (literals ?? null)
   }
   // zod schemas of the parameters and the row, where the project asks for them.
   const zodSchemas =
@@ -1093,9 +1113,10 @@ const renderQuery = (
                       base: parameterBases[index]!.type,
                       notNull: param.notNull,
                       typed: typedParameters.has(index + 1),
-                      literals:
-                        parameterCases?.literals[index] ??
-                        enumLiterals(analysis.description?.parameterTypeOids?.[index]),
+                      literals: fieldLiterals(
+                        parameterCases?.literals[index],
+                        analysis.description?.parameterTypeOids?.[index],
+                      ),
                     }
                   }),
                   analysis.query.definition.parameters.length === 0,
@@ -1114,9 +1135,10 @@ const renderQuery = (
                     base: baseTypes[index]!.type,
                     notNull: analysis.contract.outputs[index]?.notNull ?? false,
                     alwaysNull: analysis.contract.outputs[index]?.alwaysNull ?? false,
-                    literals:
-                      analysis.contract.outputCases?.literals[index] ??
-                      enumLiterals(analysis.description?.columnTypeOids?.[index]),
+                    literals: fieldLiterals(
+                      analysis.contract.outputCases?.literals[index],
+                      analysis.description?.columnTypeOids?.[index],
+                    ),
                   })),
                   false,
                 ),

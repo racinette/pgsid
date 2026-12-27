@@ -116,20 +116,32 @@ type OpenState struct {
 	openState_held
 }
 
-// NewOpenState is the value of the domain the server makes of this one. The error, a *SQLError, is the server's refusing it. It panics where a check turns on what is not known here.
-func NewOpenState(settings pgsid.Settings, value EventState) (OpenState, error) {
-	return pgsid.NewDomain[OpenState](settings, value)
+var OpenStateReady = pgsid.DomainMember[OpenState, EventState](EventStateReady)
+var OpenStateInProgress = pgsid.DomainMember[OpenState, EventState](EventStateInProgress)
+
+// ParseOpenState reads the text of a value as the server reads one for a parameter of the domain. The error, a *SQLError, is the server's refusing it. It panics where a check turns on what is not known here.
+func ParseOpenState(text string) (OpenState, error) {
+	return pgsid.ParseMember[OpenState](pgsid.Settings{}, text)
 }
 
-// MustNewOpenState is NewOpenState for what is known to make one; it panics with the error on any other.
-func MustNewOpenState(settings pgsid.Settings, value EventState) OpenState {
-	return pgsid.MustDomain(NewOpenState(settings, value))
+// MustParseOpenState is ParseOpenState for what is known to be a value; it panics with the error on any other.
+func MustParseOpenState(text string) OpenState {
+	return pgsid.MustDomain(ParseOpenState(text))
+}
+func (value *OpenState) UnmarshalJSON(text []byte) error {
+	return pgsid.UnmarshalMember[OpenState, EventState](value, text)
+}
+func (value *OpenState) UnmarshalText(text []byte) error {
+	return pgsid.UnmarshalMemberText[OpenState](value, text)
+}
+func (value OpenState) IsValid() bool {
+	return pgsid.IsMember(value)
 }
 
 type openState_held = pgsid.Domain[OpenState, EventState]
 
 func (OpenState) Domain_type() pgsid.DomainType {
-	return pgsid.DomainTypeOf(pgsid.DomainParts[OpenState, EventState]{Schema: "public", Name: "open_state", Message: "open_state", Quoted: "\"open_state\"", Beneath: pgsid.FieldOf[EventState]("open_state"), Null: pgsid.DomainAcceptsNull, Constraints: func(settings pgsid.Settings, value pgsid.CheckValue[OpenState]) ([]pgsid.CheckEvaluation, error) {
+	return pgsid.DomainTypeOf(pgsid.DomainParts[OpenState, EventState]{Schema: "public", Name: "open_state", Message: "open_state", Quoted: "\"open_state\"", Beneath: pgsid.FieldOf[EventState]("open_state"), Null: pgsid.DomainAcceptsNull, Members: []EventState{EventStateReady, EventStateInProgress}, Refusing: "open_state_check", Alone: true, Constraints: func(settings pgsid.Settings, value pgsid.CheckValue[OpenState]) ([]pgsid.CheckEvaluation, error) {
 		return EvaluatePublicOpenStateDomainConstraints(settings, PublicOpenStateCheckInput{Value: value})
 	}})
 }

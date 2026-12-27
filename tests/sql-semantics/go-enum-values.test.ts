@@ -188,7 +188,7 @@ func row(id int32, level pgsid.Null[app.Level], odd pgsid.Null[app.Odd]) InsertH
 			span(pgsid.Inclusive(app.LevelHigh), pgsid.Unbounded[app.Level]()),
 			span(pgsid.Inclusive(app.LevelLow_), pgsid.Exclusive(app.LevelMid_)),
 		})),
-		Least: given(must(app.NewLeast(pgsid.Settings{ClientEncoding: given(pgsid.ClientEncodingUTF8)}, app.LevelHigh))),
+		Least: given(app.LeastHigh),
 		Pair:  given(must(app.NewPair(app.PairFields{One: level, Many: given(pgsid.MustNewArray1([]pgsid.Null[app.Level]{given(app.LevelMid_)}))}))),
 	}
 }
@@ -325,6 +325,12 @@ func TestLabelsAddedLater(t *testing.T) {
 	}
 }
 
+// Whatever a label is, its variable's name is one of Go's, and no two are one.
+func TestNamesOfLabels(t *testing.T) {
+	labels := []app.Clash{app.ClashA, app.ClashA2, app.ClashA22, app.ClashA3, app.ClashSelf, app.ClashSelf2, app.ClashUnnamed, app.ClashUnnamed2}
+	same(t, fmt.Sprint(labels), "[a a! a2 A self Self + -]")
+}
+
 func TestLabelsAreValues(t *testing.T) {
 	name := func(level app.Level) string {
 		switch level {
@@ -396,26 +402,6 @@ sql:
 `,
   )
 }
-
-it('refuses two labels of one Go name', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'pgsid-go-enum-names-'))
-  try {
-    await project(
-      root,
-      "CREATE TYPE level AS ENUM ('low', 'Low');",
-      '-- name: One :one\nSELECT 1 AS one;\n',
-    )
-    const { state } = await buildProject({ baseDirectory: root })
-    expect(state.diagnostics.map(({ diagnostic }) => diagnostic)).toMatchObject([
-      {
-        code: 'generated-name-collision',
-        message: 'enum public.level value names "low" and "Low" both generate LevelLow',
-      },
-    ])
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-}, 120_000)
 
 describe.skipIf(!serverUrl || !goAvailable)('enums in Go', () => {
   let root: string

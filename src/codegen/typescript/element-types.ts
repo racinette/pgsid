@@ -22,11 +22,22 @@ import {
   type TypeOperators,
   type TypeRules,
 } from '../shared/type-operators.js'
-import { exportModifier, factory, printFile } from './ast.js'
+import {
+  domainSet,
+  setChecks,
+  type LiteralKind,
+  type ListRefusals,
+  type LiteralSet,
+  type RefusingCheck,
+} from '../shared/literal-sets.js'
+import { exportModifier, factory, printFile, unionType } from './ast.js'
+import { literalType } from './check-case-types.js'
+import { labelsUnion } from './enum-types.js'
 import { typescriptValuesModule } from './runtime-package.js'
 import { typescriptDomainBase } from './sql/codecs.js'
 import {
   resolveTypescriptPgType,
+  textSet,
   typescriptCompositeType,
   typeName,
   type TypescriptTypeContext,
@@ -34,7 +45,7 @@ import {
 
 // A schema's module of element types: a constant of each of its enums, domains, composites and ranges,
 // which a program makes an array of that type with, the constants, the parser and the order of each of its
-// enums, the constructor of each of its domains, and the alias, the constructor, the parser and the operations of each of its composite types, range
+// enums, the constructor of each of its domains, or the constants and the reader of one that is a list of values, and the alias, the constructor, the parser and the operations of each of its composite types, range
 // types and multirange types. The row types of its
 // relations have a module of their own, as a relation's rows have a type of the same name.
 
@@ -132,6 +143,17 @@ export interface ElementTypeNames {
   readonly print?: string
 }
 
+/** A column that holds one of the values its table's CHECKs admit, and the name of its reader. */
+export interface ColumnValues {
+  readonly table: string
+  readonly column: string
+  readonly type: string
+  readonly set: LiteralSet
+  /** The type of the column's values. */
+  readonly value: ts.TypeNode
+  readonly parse: string
+}
+
 /** The name a schema's index has the module of its relations' row types under. */
 export const rowTypesName = 'rowTypes'
 
@@ -144,6 +166,8 @@ const lowered = (name: string): string => `${name[0]!.toLowerCase()}${name.slice
  */
 export function elementTypeNames(
   declared: readonly DeclaredElementType[],
+  // The domains that hold one of a list of values, by their names.
+  sets: { has(name: string): boolean } = new Set<string>(),
 ): ReadonlyMap<DeclaredElementType, ElementTypeNames> {
   const names = new Map<DeclaredElementType, ElementTypeNames>()
   const modules = new Map<string, DeclaredElementType[]>()
@@ -167,7 +191,11 @@ export function elementTypeNames(
       const constant = derived(elementTypeName(item.name))
       const own = reserved.has(make) || (make === rowTypesName && !isRow(item)) ? `${make}_` : make
       if (type.kind === 'domain') {
-        names.set(item, { constant, make: own })
+        names.set(item, {
+          constant,
+          make: own,
+          ...(sets.has(printedTypeName(item)) ? { parse: derived(`parse${alias}`) } : {}),
+        })
         continue
       }
       if (type.kind === 'enum') {
@@ -197,6 +225,20 @@ export function elementTypeNames(
     }
   }
   return names
+}
+
+/** The names of the readers of columns' values, by the column, beside the declarations of a schema's types. */
+export function columnParserNames(
+  columns: readonly { readonly table: string; readonly column: string }[],
+  types: readonly ElementTypeNames[],
+): readonly string[] {
+  const taken = new Set<string>([rowTypesName, ...types.flatMap((names) => Object.values(names))])
+  return columns.map(({ table, column }) => {
+    let name = `parse${typeName(table)}${typeName(column)}`
+    while (taken.has(name)) name += '_'
+    taken.add(name)
+    return name
+  })
 }
 
 const isRow = ({ type }: DeclaredElementType): boolean =>
@@ -281,6 +323,17 @@ export function declaredElementTypes(catalog: CatalogSnapshot): readonly Declare
 }
 
 const string = (text: string) => factory.createStringLiteral(text)
+const literalValue = (kind: LiteralKind, value: string): ts.Expression => {
+  if (kind === 'string') return string(value)
+  const digits = value.replace('-', '')
+  const number =
+    kind === 'bigint'
+      ? factory.createBigIntLiteral(`${digits}n`)
+      : factory.createNumericLiteral(digits)
+  return digits === value
+    ? number
+    : factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, number)
+}
 const thunk = (body: ts.Expression): ts.ArrowFunction =>
   factory.createArrowFunction(
     undefined,
@@ -303,8 +356,10 @@ export function renderTypescriptElementTypes(
   // Another module of element types.
   moduleOf: (schema: string, rows: boolean) => string,
   // What the checks module of a domain's schema has of the domain's checks.
-  domainChecks: (domain: DomainInfo) => RenderedDomainChecks,
+  renderedChecks: (domain: DomainInfo) => RenderedDomainChecks,
+  columns: readonly ColumnValues[] = [],
 ): string {
+  const domainChecks = (domain: DomainInfo) => setChecks(domain, catalog, renderedChecks(domain))
   const imports = new Map<string, Set<string>>()
   const schemas = new Map<string, string>()
   const imported = (name: string, module: string): ts.Identifier => {
@@ -402,6 +457,8 @@ export function renderTypescriptElementTypes(
     imported(name, `${typescriptValuesModule}/domain`)
   const enumMaker = (name: string): ts.Identifier =>
     imported(name, `${typescriptValuesModule}/enum`)
+  const literalMaker = (name: string): ts.Identifier =>
+    imported(name, `${typescriptValuesModule}/literals`)
   const maker = (name: string): ts.Identifier =>
     imported(name, `${typescriptValuesModule}/element-types/project`)
   const rangeMaker = (name: string): ts.Identifier =>
@@ -437,10 +494,79 @@ export function renderTypescriptElementTypes(
         : 'default'
     return own === null || JSON.stringify(own) === JSON.stringify(usual) ? null : own
   }
-  const constraints = (domain: DomainInfo): ts.Expression | undefined => {
-    const { translated, untranslated, settings: read } = domainChecks(domain)
+  const pure = (value: ts.Expression): ts.Expression =>
+    ts.addSyntheticLeadingComment(value, ts.SyntaxKind.MultiLineCommentTrivia, ' @__PURE__ ')
+  // What refuses the values that are none of a domain's list, where no check has to be evaluated to tell.
+  const listName = (item: DeclaredElementType): ts.Identifier =>
+    factory.createIdentifier(`_${names.get(item)!.constant.replace(/Type(_*)$/u, 'List$1')}`)
+  const listDeclaration = (
+    item: DeclaredElementType,
+    domain: DomainInfo,
+    { kind, members }: LiteralSet,
+    { usual, named, null: ofNull }: ListRefusals,
+  ): ts.Statement => {
+    const array = (items: readonly ts.Expression[]) => factory.createArrayLiteralExpression(items)
+    const check = ({ owner, constraint }: RefusingCheck) =>
+      array([string(owner), string(constraint)])
+    const property = (name: string, value: ts.Expression) =>
+      factory.createPropertyAssignment(name, value)
+    return factory.createVariableStatement(
+      undefined,
+      factory.createVariableDeclarationList(
+        [
+          factory.createVariableDeclaration(
+            listName(item),
+            undefined,
+            undefined,
+            factory.createAsExpression(
+              factory.createObjectLiteralExpression(
+                [
+                  property(
+                    'name',
+                    array([
+                      string(domainMessageName(domain)),
+                      string(domainMessageName(domain, true)),
+                    ]),
+                  ),
+                  property('values', array(members.map(({ value }) => literalValue(kind, value)))),
+                  property('usual', check(usual)),
+                  ...(named.length
+                    ? [
+                        property(
+                          'named',
+                          array(
+                            named.map((item) =>
+                              array([literalValue(kind, item.value), check(item.check)]),
+                            ),
+                          ),
+                        ),
+                      ]
+                    : []),
+                  ...(ofNull ? [property('null', check(ofNull))] : []),
+                ],
+                true,
+              ),
+              factory.createTypeReferenceNode('const'),
+            ),
+          ),
+        ],
+        ts.NodeFlags.Const,
+      ),
+    )
+  }
+  const constraints = (
+    item: DeclaredElementType,
+    domain: DomainInfo,
+  ): ts.Expression | undefined => {
+    const { translated, untranslated, settings: read } = renderedChecks(domain)
     if (translated + untranslated.length === 0) return undefined
     const { name } = domain
+    if (domainSet(domain, catalog)?.refusals)
+      return pure(
+        factory.createCallExpression(literalMaker('listedConstraints'), undefined, [
+          listName(item),
+        ]),
+      )
     const settings = read.length > 0
     const evaluator = `evaluate${typeName(`${schema}_${name}`)}DomainConstraints`
     const parameter = (item: string) =>
@@ -457,7 +583,8 @@ export function renderTypescriptElementTypes(
       ]),
     )
   }
-  const made = ({ type }: DeclaredElementType, printed: string): ts.Expression => {
+  const made = (item: DeclaredElementType, printed: string): ts.Expression => {
+    const { type } = item
     switch (type.kind) {
       case 'enum':
         return factory.createCallExpression(
@@ -467,7 +594,7 @@ export function renderTypescriptElementTypes(
         )
       case 'domain': {
         const domain = domainOf(printed)!
-        const check = constraints(domain)
+        const check = constraints(item, domain)
         const base = typescriptDomainBase(type.base, catalog)
         const modifier = domainModifier(domain, catalog)
         const modifiedBase = modifier
@@ -495,6 +622,10 @@ export function renderTypescriptElementTypes(
                   ]
                 : []),
               ...(check ? [factory.createPropertyAssignment('constraints', check)] : []),
+              ...(textSet(domain, catalog) &&
+              !domainConstructor(domain, catalog, domainChecks(domain)).settings
+                ? [factory.createPropertyAssignment('under', domainMaker('anyEncoding'))]
+                : []),
               ...(check && domainPlanningMayFail(domain, catalog)
                 ? [factory.createPropertyAssignment('plans', factory.createTrue())]
                 : []),
@@ -561,8 +692,6 @@ export function renderTypescriptElementTypes(
     .sort((left, right) => compareText(left.name, right.name))
   // A multirange type is made of its range type's constant, so it comes after it.
   own.sort((left, right) => Number(isMultirange(left)) - Number(isMultirange(right)))
-  const pure = (value: ts.Expression): ts.Expression =>
-    ts.addSyntheticLeadingComment(value, ts.SyntaxKind.MultiLineCommentTrivia, ' @__PURE__ ')
   const exported = (
     name: string,
     type: ts.TypeNode | undefined,
@@ -707,6 +836,8 @@ export function renderTypescriptElementTypes(
     const own = names.get(item)!
     const resolved = (type: string): ts.TypeNode =>
       resolveTypescriptPgType(type, config, catalog, undefined, context).type
+    const set = domainSet(domain, catalog)
+    if (set) return setDeclarations(item, domain, set, printed)
     const interfaceName = {
       none: 'DomainType',
       equality: 'EqualDomainType',
@@ -747,6 +878,110 @@ export function renderTypescriptElementTypes(
         : []),
     ]
   }
+  // The constant of a domain that holds one of a list of values, the object of those the server is certain to take,
+  // and the reader of their texts.
+  const setDeclarations = (
+    item: DeclaredElementType,
+    domain: DomainInfo,
+    set: LiteralSet,
+    printed: string,
+  ): ts.Statement[] => {
+    const { kind, members, refusals } = set
+    const own = names.get(item)!
+    const { type: value, labels } = resolveTypescriptPgType(
+      printed,
+      config,
+      catalog,
+      undefined,
+      context,
+    )
+    const { settings, constructed } = domainConstructor(domain, catalog, domainChecks(domain))
+    const constants = members.filter(({ constant }) => constant).map((member) => member.value)
+    const interfaceName = {
+      none: 'ElementType',
+      equality: 'EqualElementType',
+      order: 'OrderedElementType',
+      text: 'TextElementType',
+    }[abilities(printed).operators]
+    const base = typescriptDomainBase(domain.baseTypeName, catalog)
+    const text = ['text', 'varchar'].includes(builtinTypeName(base))
+    const listed = refusals
+      ? factory.createCallExpression(
+          literalMaker(text ? 'listedTextParser' : 'listedParser'),
+          [value],
+          [...(text ? [] : [thunk(use(base).value)]), listName(item)],
+        )
+      : null
+    return [
+      ...(refusals ? [listDeclaration(item, domain, set, refusals)] : []),
+      exported(
+        own.constant,
+        pgType(interfaceName, interfaceName === 'TextElementType' ? [value, value] : [value]),
+        made(item, printed),
+      ),
+      ...(!constants.length
+        ? []
+        : [
+            exported(
+              own.make!,
+              undefined,
+              kind === 'string'
+                ? factory.createCallExpression(
+                    enumMaker('enumLabels'),
+                    [labelsUnion(labels!, constants)],
+                    [factory.createArrayLiteralExpression(constants.map(string))],
+                  )
+                : factory.createCallExpression(
+                    literalMaker('numberConstants'),
+                    [value, unionType(constants.map((literal) => literalType(kind, literal)))],
+                    [
+                      factory.createArrayLiteralExpression(
+                        constants.map((literal) => literalValue(kind, literal)),
+                      ),
+                    ],
+                  ),
+            ),
+          ]),
+      ...(constructed
+        ? [
+            exported(
+              own.parse!,
+              undefined,
+              listed ??
+                factory.createCallExpression(
+                  domainMaker(settings ? 'domainParserWithSettings' : 'domainParser'),
+                  undefined,
+                  [factory.createIdentifier(own.constant)],
+                ),
+            ),
+          ]
+        : []),
+    ]
+  }
+  // The reader of a column's values.
+  const columnDeclaration = ({
+    table,
+    column,
+    type,
+    set: { kind, members },
+    value,
+    parse,
+  }: ColumnValues): ts.Statement =>
+    exported(
+      parse,
+      undefined,
+      factory.createCallExpression(
+        literalMaker(kind === 'string' ? 'columnReader' : 'numberColumnReader'),
+        [value],
+        [
+          ...(kind === 'string' ? [] : [use(type).value]),
+          string(`${schema}.${table}.${column}`),
+          factory.createArrayLiteralExpression(
+            members.map((member) => literalValue(kind, member.value)),
+          ),
+        ],
+      ),
+    )
   // An enum's constant, the object of its labels, its parser and its order.
   const enumDeclarations = (
     item: DeclaredElementType,
@@ -783,6 +1018,7 @@ export function renderTypescriptElementTypes(
     if ('support' in item.type) return rangeDeclarations(item, item.type, printed)
     return domainDeclarations(item, domainOf(printed)!, printed)
   })
+  declarations.push(...columns.map(columnDeclaration))
   if (!declarations.length) return ''
   return printFile([
     ...[...imports]

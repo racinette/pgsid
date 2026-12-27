@@ -5,15 +5,22 @@ of its schema, that holds one of the type's labels. Two enums are two types,
 also where they have the same labels, or the same name in two schemas, and no
 string is converted to either.
 
+A column or a domain whose CHECKs admit only some values is such a type too, over
+those values in the order of the type beneath it.
+
 ## Obtaining a label
 
 Each label is a package variable named after the type and the label's words, a
 label with no letter or digit being `Unnamed`. Go has no constant of a struct,
 so the variables could be assigned; a program that does changes what its own
-code writes by that name and nothing pgsid reads or sends. Two labels of an enum
-that come to one name, such as two that differ in the case of the first letter,
-are refused when the code is generated. A variable or function whose name
-another type of the package has ends in an underscore.
+code writes by that name and nothing pgsid reads or sends. A variable or function
+whose name another type of the package has ends in an underscore.
+
+Two labels may come to one name, such as two that differ in the case of the
+first letter. The labels are named in the order the type declares them, and one
+whose name a label before it has takes the least number from 2 that leaves it a
+name of its own. A label added after the others therefore renames none; one
+added before others may.
 
 A label from outside is parsed. The parser takes the type's labels as they are
 written and refuses any other text with the SQLSTATE and message the server

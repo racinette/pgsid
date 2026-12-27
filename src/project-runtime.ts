@@ -44,12 +44,7 @@ import type { QueryAnalysisCatalog } from './query-analysis.js'
 import type { CheckCaseCatalog } from './query/types.js'
 import { discoverQueryFiles } from './query-discovery.js'
 import { loadQuerySources } from './query-source-loader.js'
-import {
-  analyzeSchemaDomains,
-  analyzeSchemaRelations,
-  type SchemaDomainLiterals,
-  type SchemaRelationAnalyses,
-} from './schema-analysis.js'
+import { analyzeSchemaRelations, type SchemaRelationAnalyses } from './schema-analysis.js'
 import { SchemaBuilder } from './schema-builder.js'
 
 export interface ProjectRuntimeOptions {
@@ -104,7 +99,6 @@ interface SchemaGeneration {
   catalog?: QueryAnalysisCatalog & CheckCaseCatalog
   relationAnalysisKey?: string
   relationAnalyses?: SchemaRelationAnalyses
-  domainLiterals?: SchemaDomainLiterals
   typeNames: Map<number, string>
   types: Map<number, DescribedType>
   delegateCounter: number
@@ -318,7 +312,6 @@ export class ProjectRuntime {
         generation.catalog!,
         walkOptions,
       )
-      generation.domainLiterals = analyzeSchemaDomains(generation.snapshot, generation.catalog!)
       generation.relationAnalysisKey = relationAnalysisKey
     }
     const sources = await loadQuerySources(config, {
@@ -336,7 +329,6 @@ export class ProjectRuntime {
           ? {
               catalog: generation.snapshot,
               relations: generation.relationAnalyses!,
-              domains: generation.domainLiterals!,
               key: relationAnalysisKey,
               sourcePath: this.configPath,
             }

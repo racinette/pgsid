@@ -39,6 +39,7 @@ export function createCodegenTargets(
       baseDirectory: options.baseDirectory ?? process.cwd(),
       key: key(config.sql.codegen?.go ?? null, schemas),
       catalog: options.catalog,
+      ...(options.checkCases ? { checkCases: options.checkCases } : {}),
     }),
     createRustCodegenTarget(config, {
       baseDirectory: options.baseDirectory ?? process.cwd(),

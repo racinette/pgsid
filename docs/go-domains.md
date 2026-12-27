@@ -7,9 +7,29 @@ nothing changes one. A domain over another holds a value of that domain. A base
 value is not converted to one of the domain, nor is a value of another domain,
 whatever they are over.
 
+## A domain of a list of values
+
+A domain whose CHECKs admit only some texts, integers or labels of an enum has a
+package variable for each value, named as an enum's labels are, a number's with
+an `N` before its digits and `NMinus` before those of a negative one. Where two
+values come to one name, the order that numbers them is the one the CHECKs write
+them in. A value that the server may refuse has no variable.
+
+It has a parser in place of a constructor, and a form of it that panics instead
+of returning the error. The parser reads a text as the server reads one for a
+parameter of the domain and then does all that a constructor does. It takes the
+settings first only where a CHECK or a length asks more of a text than which
+value it is, and a value is read back from JSON only where it does not. A domain
+with a check left to the server has no parser.
+
+`==`, a `switch` and a map key tell the values apart. Order, where there is one,
+is that of the type beneath and not of the list. A value the CHECKs have come to
+admit since the code was generated is not read: the error names the domain, the
+value and the need to generate again.
+
 ## Making a value
 
-The constructor takes a value of the type beneath every domain it is over: text
+The constructor of any other domain takes a value of the type beneath every domain it is over: text
 for a domain over a domain over text. It does what the server does when it reads
 a parameter of the domain. It applies the type modifier first, so a numeric is
 rounded to its scale and a text past its length is refused, and the checks see
@@ -51,7 +71,7 @@ base where the base has them. A domain that declares a collation compares under
 it. `==` compiles, and a value is a map key, where the base's type allows both,
 and then tells values apart as it does those of the base.
 
-A value is not read back from JSON, since that would pass over its constructor:
+A value made by a constructor is not read back from JSON, since that would pass over its constructor:
 the base is read, and the constructor makes the value.
 
 ## Leaving a value to the server
@@ -99,7 +119,8 @@ the query makes it one of the domain. A declared mapping, a JSON Schema and
 declared array dimensions come before the domain. Reading a column evaluates no
 check.
 
-Without a schema output no type is generated for a domain. Its values are then
+Without a schema output no type is generated for a domain, nor for a column of a
+list of values. Its values are then
 of the type beneath, and are checked against the domain before they are sent.
 
 Values of a domain over a type the driver does not know, such as one of an
@@ -120,5 +141,6 @@ as a range or a composite holding one.
 ## Names
 
 A domain has its own name in Go's spelling. Its constructor's name begins with
-`New`, and that of the form that panics with `MustNew`. One whose name another
+`New`, and that of the form that panics with `MustNew`; a parser's begin with
+`Parse` and `MustParse`. One whose name another
 type or function of the package has ends in an underscore.

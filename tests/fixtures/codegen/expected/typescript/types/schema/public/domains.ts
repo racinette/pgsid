@@ -3,4 +3,8 @@ import type * as _PgsidPg from "@pgsid/runtime/pg";
 export type DefaultEventId = _PgsidPg.Domain<EventId, "public.default_event_id">;
 export type EarlyEventId = _PgsidPg.Domain<DefaultEventId, "public.early_event_id">;
 export type EventId = _PgsidPg.Domain<_PgsidPg.Int8, "public.event_id">;
-export type OpenState = _PgsidPg.Domain<import("./enums.js").EventState.ready | globalThis.Extract<import("./enums.js").EventState, "in-progress">, "public.open_state">;
+declare enum public_open_state {
+    ready = "ready",
+    "in-progress" = "in-progress"
+}
+export type { public_open_state as OpenState };

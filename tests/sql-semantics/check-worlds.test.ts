@@ -97,7 +97,7 @@ import { typeName } from '../../src/codegen/typescript/type-mapping.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { createExpressionEvaluator } from '../../src/query/expression-evaluation.js'
-import { analyzeSchemaDomains, analyzeSchemaRelations } from '../../src/schema-analysis.js'
+import { analyzeSchemaRelations } from '../../src/schema-analysis.js'
 import { worldPurpose } from '../unit/query/world-purpose.js'
 import { deparseWorldSql, worldSourceDigest } from '../../scripts/check-measurements/worlds.js'
 import {
@@ -1035,7 +1035,6 @@ describe('world CHECK INSERT parity', () => {
         evaluate: createExpressionEvaluator(),
         materializedViews: config.sql.analysis.nullability.materializedViews,
       }),
-      domains: analyzeSchemaDomains(catalog, queryCatalog),
     }
     const targets = createCodegenTargets(
       config,

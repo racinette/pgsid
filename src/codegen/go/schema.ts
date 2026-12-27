@@ -32,7 +32,15 @@ import {
   goNullsOutDir,
   goNullsImportPath,
 } from './nulls.js'
-import { columnCollation, domainCollation } from '../shared/column-collations.js'
+import { setChecks, setColumns, type LiteralSet } from '../shared/literal-sets.js'
+import {
+  goCompositeFunctions,
+  goDomainSet,
+  goSchemaNames,
+  goSchemaRelations,
+  type GoSchemaNames,
+} from './schema-names.js'
+import { columnCollation, directColumn, domainCollation } from '../shared/column-collations.js'
 import type { CatalogComposite, CatalogCompositeField } from '../shared/catalog-composites.js'
 import {
   builtinTypeName,
@@ -48,16 +56,12 @@ import { domainMessageName } from '../shared/check-inputs.js'
 import { goMessageName, goSettingsParameter } from './setting-parameter.js'
 import { normalizeGoImports } from './imports.js'
 import { goRuntimeModule } from './runtime-source.js'
-import {
-  goCompositeDeclarations,
-  goCompositeOperations,
-  type GoCompositeNames,
-} from './composite-types.js'
+import { goCompositeDeclarations, type GoCompositeNames } from './composite-types.js'
 import { goEnumDeclarations, goEnumNames, type GoEnumNames } from './enum-types.js'
 import {
   goDomainDeclarations,
-  goDomainNames,
   type GoDomainBottom,
+  type GoColumnSetNames,
   type GoDomainNames,
 } from './domain-types.js'
 import {
@@ -74,7 +78,7 @@ import {
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { enumType } from '../../sql-semantics/expressions.js'
 import { formatSqlTypeBe } from '../shared/check-rust-evaluator.js'
-import { goRangeDeclarations, goRangeFunctions } from './range-types.js'
+import { goRangeDeclarations } from './range-types.js'
 import { printedTypeName, uncheckedRangeMessage } from '../shared/range-support.js'
 import {
   goJsonSchemasOutDir,
@@ -99,6 +103,10 @@ import {
   type GoTypeContext,
   goBoundText,
   goCollation,
+  goColumnSet,
+  goColumnSetType,
+  goSchemaMember,
+  type GoColumnSets,
   goComposites,
   goDomainIsMapped,
   goHoldsMapped,
@@ -137,10 +145,6 @@ const enumDeclarations = (
     runtimeType,
   )
 }
-
-// What the composite types of a package declare beside their types.
-const compositeFunctions = (composites: Iterable<GoCompositeNames>): string[] =>
-  [...composites].flatMap(({ of }) => goCompositeOperations.map(of))
 
 // The functions the checks of a schema's package declare, each with whether it takes the settings; none for a
 // schema whose package the code does not name.
@@ -225,6 +229,7 @@ const appliedModifier = (type: string, typeMod: number | null | undefined): numb
 const domainDeclarations = (
   domain: DomainInfo,
   names: GoDomainNames,
+  namesOf: (schema: string) => GoSchemaNames,
   checks: RenderedDomainChecks,
   config: Config,
   catalog: CatalogSnapshot,
@@ -241,7 +246,15 @@ const domainDeclarations = (
   const settings = functions(domain.schema)?.get(evaluate)
   const { untranslated } = checks
   const rules = goTypeRules(catalog, functions)
-  const decided = domainConstructor(domain, catalog, checks, rules.textArrays)
+  const set = goDomainSet(domain, config, catalog)
+  const memberValue = (set: LiteralSet, value: string) =>
+    bottom.enumeration ? enumLabel(chain.at(-1)!, value) : goMemberValue(set, value)
+  const decided = domainConstructor(
+    domain,
+    catalog,
+    set ? setChecks(domain, catalog, checks) : checks,
+    rules.textArrays,
+  )
   const unmade = unmadeChecking(chain.at(-1)!.baseTypeName, catalog, rules, true)
   // The modifier of a type the application chose the Go type of is the server's alone to apply.
   const constructor = {
@@ -252,6 +265,14 @@ const domainDeclarations = (
       : decided.settings || unmade.settings,
   }
   const text = mapped ? null : goBoundText(domain.baseTypeName, config, catalog)
+  // The variable the package of an enum has for a label.
+  const enumLabel = ({ baseTypeName }: DomainInfo, label: string): GoExpression => {
+    const { schema, name } = splitQualifiedName(baseTypeName)
+    const enumeration = catalog.enums.find((item) => item.schema === schema && item.name === name)!
+    const { labels } = namesOf(enumeration.schema).enums.get(enumeration)!
+    return goSchemaMember(labels[enumeration.values.indexOf(label)]!, enumeration.schema, context)
+      .type
+  }
   return {
     declarations: goDomainDeclarations(
       {
@@ -277,11 +298,78 @@ const domainDeclarations = (
         planned: settings !== undefined && domainPlanningMayFail(domain, catalog),
         constraints: settings === undefined ? null : { evaluate, input, settings },
         constructor,
+        set: set && {
+          members: set.members.map(({ value }) => ({ value, expression: memberValue(set, value) })),
+          refusals: set.refusals && {
+            usual: set.refusals.usual.constraint,
+            named: set.refusals.named.map(({ value, check }) => ({
+              expression: memberValue(set, value),
+              constraint: check.constraint,
+            })),
+          },
+          integers: set.kind !== 'string',
+          alone: set.alone,
+          column: null,
+        },
       },
       runtimeType,
     ),
     unchecked: untranslated,
   }
+}
+
+const goMemberValue = ({ kind }: LiteralSet, value: string): GoExpression =>
+  kind === 'string' ? go.string(value) : go.number(BigInt(value))
+
+/** The type of a list of values that is no domain's: a column's, or that of a query's result column alone. */
+export const goListDeclarations = (
+  names: GoColumnSetNames,
+  set: LiteralSet,
+  owner: string,
+  type: GoExpression,
+): GoDeclaration[] =>
+  goDomainDeclarations(
+    {
+      names,
+      schema: '',
+      name: owner,
+      message: owner,
+      quoted: owner,
+      base: type,
+      bottom: type,
+      of: { kind: 'plain' },
+      text: null,
+      modifier: null,
+      mapped: false,
+      null: 'accepts',
+      planned: false,
+      constraints: null,
+      constructor: { constructed: true, refuses: true, settings: false },
+      set: {
+        members: set.members.map(({ value }) => ({ value, expression: goMemberValue(set, value) })),
+        refusals: null,
+        integers: set.kind !== 'string',
+        alone: true,
+        column: owner,
+      },
+    },
+    runtimeType,
+  )
+
+/** The types of the columns with a list of values, told what each table's CHECKs admit, with all a package's names. */
+export function goColumnSets(
+  catalog: CatalogSnapshot,
+  config: Config,
+  casesOf: Parameters<typeof setColumns>[1],
+): GoColumnSets & { names: (schema: string) => GoSchemaNames } {
+  const columns = setColumns(catalog, casesOf)
+  const known = new Map<string, GoSchemaNames>()
+  const names = (schema: string): GoSchemaNames => {
+    const found = known.get(schema) ?? goSchemaNames(schema, catalog, config, columns)
+    known.set(schema, found)
+    return found
+  }
+  return { columns, names, type: (column) => names(column.schema).columns.get(column)!.type }
 }
 
 // What the type beneath every domain is, by what its values are compared and written with.
@@ -564,7 +652,7 @@ const renderGoValueTypesFile = (
   const { named } = types
   const enums = goEnumNames(types.enums, [
     ...[...types.composites.values()].map(({ type }) => type),
-    ...compositeFunctions(types.composites.values()),
+    ...goCompositeFunctions(types.composites.values()),
     ...types.ranges.flatMap((range) => [goName(range.name), goName(range.multirangeName)]),
   ])
   for (const { schema, name } of group.flatMap((use) => use.types)) {
@@ -726,7 +814,7 @@ export function renderGoSchemaArtifacts(
           ...catalog.domains,
           ...catalog.compositeTypes,
           ...ranges,
-          ...schemaRelations(catalog),
+          ...goSchemaRelations(catalog),
         ].map((item) => item.schema),
       ),
     ].sort(compareText)
@@ -735,9 +823,15 @@ export function renderGoSchemaArtifacts(
       ...(jsonArtifacts.length ? { jsonschemas: 'JSON Schema types' } : {}),
     })
     const composites = goSchemaCompositeNames(catalog, config)
+    const columnSets = goColumnSets(
+      catalog,
+      config,
+      (table) => relations[`${table.schema}.${table.name}`]?.outputCases,
+    )
+    const namesOf = columnSets.names
     const packages = new Map(
       scopes.map((scope) => {
-        const context = createGoTypeContext(importPath, config, catalog, scope)
+        const context = createGoTypeContext(importPath, config, catalog, scope, columnSets)
         const directory = goSchemaDirectory(scope, target.schema!.names)
         const currentPath = `${importPath.replace(/\/$/u, '')}/${directory}`
         const checks = renderGoSchemaCheckArtifacts(
@@ -759,65 +853,9 @@ export function renderGoSchemaArtifacts(
       const functions: GoCheckFunctions = (schema) => packages.get(schema)?.checks.functions
       const declarations: GoDeclaration[] = []
       const imports: GoTypeImport[] = []
-      const named = [
-        ...catalog.enums
-          .filter((item) => item.schema === scope)
-          .map((item) => ({
-            source: `enum ${item.schema}.${item.name}`,
-            generated: goName(item.name),
-          })),
-        ...catalog.domains
-          .filter((item) => item.schema === scope)
-          .map((item) => ({
-            source: `domain ${item.schema}.${item.name}`,
-            generated: goName(item.name),
-          })),
-        ...catalog.compositeTypes
-          .filter((item) => item.schema === scope)
-          .map((item) => ({
-            source: `composite ${item.schema}.${item.name}`,
-            generated: goName(item.name),
-          })),
-        ...ranges
-          .filter((item) => item.schema === scope)
-          .flatMap(({ range, multirange, type }) => [
-            { source: `range type ${type.schema}.${type.name}`, generated: goName(range) },
-            {
-              source: `multirange type ${type.multirangeSchema}.${type.multirangeName}`,
-              generated: goName(multirange),
-            },
-          ]),
-        ...schemaRelations(catalog)
-          .filter((item) => item.schema === scope)
-          .map((item) => ({
-            source: `relation ${item.schema}.${item.name}`,
-            generated: goName(item.name),
-          })),
-      ]
-      assertUniqueGoNames(named, 'generated Go type')
+      const { enums, domains: domainNames, columns: columnNames } = namesOf(scope)
       const own = catalog.enums.filter((item) => item.schema === scope)
-      const taken = [
-        ...named.map(({ generated }) => generated),
-        ...[...composites].flatMap(([{ schema }, names]) =>
-          schema === scope ? [names.type, ...compositeFunctions([names])] : [],
-        ),
-      ]
-      const enums = goEnumNames(own, taken)
       const domains = catalog.domains.filter((item) => item.schema === scope)
-      const domainNames = goDomainNames(domains, [
-        ...taken,
-        ...[...enums.values()].flatMap(({ labels, parse, mustParse }) => [
-          ...labels,
-          parse,
-          mustParse,
-        ]),
-        ...ranges
-          .filter((item) => item.schema === scope)
-          .flatMap(({ range, multirange }) => [
-            ...goRangeFunctions(goName(range)),
-            ...goRangeFunctions(goName(multirange)),
-          ]),
-      ])
 
       // Each declaration's name, with the object it is generated from.
       const declared: GoCheckName[] = []
@@ -834,6 +872,7 @@ export function renderGoSchemaArtifacts(
         const made = domainDeclarations(
           domain,
           domainNames.get(domain)!,
+          namesOf,
           checks.domains.get(domain) ?? {
             translated: 0,
             untranslated: unlistedDomainChecks(domainChain(domain, catalog)),
@@ -874,6 +913,29 @@ export function renderGoSchemaArtifacts(
       for (const table of [...catalog.tables]
         .filter((item) => item.relkind !== 'S' && item.schema === scope)
         .sort(byQualifiedName)) {
+        for (const [column, names] of columnNames) {
+          if (column.table !== table.name) continue
+          const type = table.columns.find((item) => item.name === column.column)!
+          const resolved = resolveGoColumnType(
+            table.schema,
+            table.name,
+            type,
+            catalog,
+            config,
+            context,
+          )
+          if (!resolved.domain?.column) continue
+          imports.push({ path: goRuntimeModule, as: 'pgsid' })
+          declare(
+            `column ${table.schema}.${table.name}.${column.column}`,
+            goListDeclarations(
+              names,
+              column.set,
+              `${table.schema}.${table.name}.${column.column}`,
+              resolved.domain.base.type,
+            ),
+          )
+        }
         const fields = tableFields(table, catalog, config, imports, context)
         declare(`table ${table.schema}.${table.name}`, [
           go.type(goName(table.name), go.struct(fields)),
@@ -946,7 +1008,12 @@ export function renderGoSchemaArtifacts(
       diagnostics.push({
         code: 'unchecked-domain',
         severity: 'info',
-        message: uncheckedDomainMessage(domain, catalog, check),
+        message: uncheckedDomainMessage(
+          domain,
+          catalog,
+          check,
+          goDomainSet(domain, config, catalog) !== null,
+        ),
       })
     return {
       artifacts: [
@@ -1029,8 +1096,13 @@ const viewFields = (
             context,
           )
         : null
-    const resolved =
-      inferred ?? resolveGoColumnType(view.schema, view.name, column, catalog, config, context)
+    const value = analysis?.columns[index]?.value
+    const passed = value && directColumn(interpretValueLineage(value))
+    const resolved = goColumnSetType(
+      passed ? goColumnSet(passed, context) : undefined,
+      inferred ?? resolveGoColumnType(view.schema, view.name, column, catalog, config, context),
+      context,
+    )
     imports.push(...resolved.imports)
     addGoNullImport(
       imports,
@@ -1077,12 +1149,6 @@ const assertUniqueFields = (columns: readonly ColumnInfo[], relation: string): v
     columns.map((column) => ({ source: column.name, generated: goName(column.name) })),
     `column in ${relation}`,
   )
-
-const schemaRelations = (catalog: CatalogSnapshot): { schema: string; name: string }[] => [
-  ...catalog.tables.filter((item) => item.relkind !== 'S'),
-  ...catalog.views,
-  ...catalog.materializedViews,
-]
 
 const assertAcyclicPackages = (dependencies: ReadonlyMap<string, readonly string[]>): void => {
   const done = new Set<string>()

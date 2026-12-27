@@ -2,6 +2,7 @@ import ts from 'typescript'
 import type {
   CheckCaseLiteralKind,
   CheckColumnCase,
+  CheckLiterals,
   OutputCheckCases,
 } from '../../query/check-cases.js'
 import { factory, propertyName, unionType } from './ast.js'
@@ -16,6 +17,8 @@ import { labelsUnion, type LabelsType } from './enum-types.js'
 export interface CheckNarrowedType {
   readonly type: ts.TypeNode
   readonly labels?: LabelsType
+  /** The values of a domain that holds one of a list, which its type has already. */
+  readonly values?: readonly string[]
 }
 
 // The runtime's integer types a CHECK's integer literals narrow (`_PgsidPg.Int4`), by the kind of
@@ -66,7 +69,7 @@ const narrowable = (type: ts.TypeNode, kind: CheckCaseLiteralKind): boolean => {
   }
 }
 
-const literalType = (kind: CheckCaseLiteralKind, value: string): ts.TypeNode => {
+export const literalType = (kind: CheckCaseLiteralKind, value: string): ts.TypeNode => {
   const negative = value.startsWith('-')
   const magnitude = negative ? value.slice(1) : value
   const signed = (literal: ts.LiteralExpression): ts.TypeNode =>
@@ -91,10 +94,10 @@ const literalType = (kind: CheckCaseLiteralKind, value: string): ts.TypeNode => 
 
 /** A column's type narrowed to the literals its CHECKs admit, or the type itself. */
 export function checkLiteralType(
-  { type, labels }: CheckNarrowedType,
-  literals: OutputCheckCases['literals'][number] | undefined,
+  { type, labels, values }: CheckNarrowedType,
+  literals: CheckLiterals | null | undefined,
 ): ts.TypeNode {
-  if (!literals) return type
+  if (!literals || values?.every((value) => literals.values.includes(value))) return type
   // A domain's type is narrowed beneath its mark.
   if (isDomainType(type)) {
     const [base, name] = type.typeArguments!
@@ -108,6 +111,22 @@ export function checkLiteralType(
     )
   }
   if (labels) return labelsUnion(labels, literals.values)
+  const union = unionType(literals.values.map((value) => literalType(literals.kind, value)))
+  if (values) return factory.createIntersectionTypeNode([type, parenthesized(union)])
+  // The texts or numbers the type is narrowed to already, of which these are some.
+  if (literals.kind === 'string' && (ts.isUnionTypeNode(type) || ts.isLiteralTypeNode(type)))
+    return union
+  const [listed, integer] = ts.isIntersectionTypeNode(type) ? type.types : []
+  if (
+    listed &&
+    integer &&
+    (ts.isParenthesizedTypeNode(listed) || ts.isLiteralTypeNode(listed)) &&
+    narrowable(integer, literals.kind)
+  )
+    return factory.updateIntersectionTypeNode(
+      type as ts.IntersectionTypeNode,
+      factory.createNodeArray([parenthesized(union), integer]),
+    )
   if (!narrowable(type, literals.kind)) return type
   return literalUnion(type, literals.kind, literals.values)
 }
@@ -129,22 +148,18 @@ const parenthesized = (type: ts.TypeNode): ts.TypeNode =>
   ts.isUnionTypeNode(type) ? factory.createParenthesizedType(type) : type
 
 const caseType = (
-  { type, labels }: CheckNarrowedType,
+  type: CheckNarrowedType,
   kind: CheckCaseLiteralKind | null,
   item: CheckColumnCase,
 ): ts.TypeNode =>
   unionType([
-    ...(item.values === null
-      ? [type]
-      : item.values.length === 0
-        ? []
-        : labels
-          ? [checkLiteralType({ type, labels }, { kind: 'string', values: item.values })]
-          : kind && narrowable(type, kind)
-            ? integerType(type)
-              ? [literalUnion(type, kind, item.values)]
-              : item.values.map((value) => literalType(kind, value))
-            : [type]),
+    ...(item.values?.length === 0
+      ? []
+      : [
+          item.values && (kind || type.labels)
+            ? checkLiteralType(type, { kind: kind ?? 'string', values: item.values })
+            : type.type,
+        ]),
     ...(item.null ? [factory.createLiteralTypeNode(factory.createNull())] : []),
   ])
 

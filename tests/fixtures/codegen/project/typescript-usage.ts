@@ -82,7 +82,7 @@ const plain: EventId = 1n
 void plain
 const early: DefaultEventId = pg.must(earlyEventId(beneath!))
 void early
-const open: EventState = pg.must(openState({}, eventState.ready))
+const open: EventState = eventState[openState.ready]
 void open
 
 // A zod schema takes the labels of the enum its field's type names, not of one sharing its name.

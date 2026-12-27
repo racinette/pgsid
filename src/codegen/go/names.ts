@@ -1,3 +1,5 @@
+import { valueNames } from '../shared/literal-sets.js'
+
 const goKeywords = new Set([
   'break',
   'case',
@@ -36,6 +38,9 @@ export const goName = (name: string): string => {
   if (goKeywords.has(result.toLowerCase())) result = `${result}Value`
   return result
 }
+
+/** The names of the labels of an enum, or of a list's texts, without that of their type before them. */
+export const goLabelNames = (labels: readonly string[]): string[] => valueNames(labels.map(goName))
 
 export const goPackageName = (name: string): string => {
   const words = name

@@ -1,6 +1,7 @@
 import { splitQualifiedName } from '../catalog/qualified-name.js'
 import type { Node } from 'libpg-query'
 import { litOf, type Lit } from './check-entailment.js'
+import type { DomainCheckFacts } from './domain-check-facts.js'
 import type { CheckCaseCatalog, ColumnOrigin, OutputNullability } from './types.js'
 
 // ---------------------------------------------------------------------------
@@ -8,8 +9,8 @@ import type { CheckCaseCatalog, ColumnOrigin, OutputNullability } from './types.
 //
 // Each column a CHECK tests takes a small abstract state: NULL, one of the
 // literals the CHECKs compare it with, or OTHER (any non-NULL value equal to
-// none of them). An enum column takes its labels instead of OTHER and a
-// boolean column true and false; a column only tested for NULL takes NULL or
+// none of them). An enum column takes its labels instead of OTHER, a
+// boolean column true and false and one of a domain the literals the domain admits; a column only tested for NULL takes NULL or
 // NONNULL. Every CHECK is evaluated over each combination in three-valued
 // logic on SETS of truth values: an atom the derivation cannot read is any of
 // TRUE, FALSE and NULL, so the sets only ever widen. A combination survives
@@ -67,6 +68,8 @@ export interface CheckCaseColumn {
   domain: readonly string[] | null
   /** What every admitted row holds in the column. */
   summary: CheckColumnCase
+  /** The literals the CHECKs compare the column with, as they first meet them. */
+  written: readonly string[]
 }
 
 export interface TableCheckCases {
@@ -94,10 +97,14 @@ const OTHER_STATE = -2
 
 interface ColumnSpace {
   kind: CheckCaseLiteralKind | null
+  /** The type whose values the column holds, beneath its domains. */
+  typeName: string
   /** Whether literal comparisons decide: unequal literals are unequal values. */
   distinct: boolean
   notNull: boolean
-  /** Enumerated non-NULL values (enum labels, booleans), or the mentioned literals. */
+  /** Whether the type holds a literal at all: one past its range or its length equals no value. */
+  held: (literal: string) => boolean
+  /** Enumerated non-NULL values (enum labels, booleans, a domain's list), or the mentioned literals. */
   literals: string[]
   closed: boolean
   /** The values the CHECKs compare the column with. */
@@ -123,7 +130,11 @@ export function tableCheckCases(
 /** What derivation reads of one column. */
 interface CaseColumnFacts {
   typeName: string
+  /** The type modifier the type's name does not tell. */
+  typeMod?: number | null
   labels: readonly string[] | null
+  /** The literals the CHECKs of the column's domain admit, or null for another column. */
+  admitted?: OutputLiterals | null
   /** Unequal text literals are unequal values. */
   distinctText: boolean
   notNull: boolean
@@ -152,8 +163,10 @@ function deriveCases(
       if (domain)
         return {
           typeName: domain.baseTypeName,
+          typeMod: domain.baseTypeMod,
           labels: domain.labels,
-          distinctText: domain.distinctText,
+          admitted: domainCheckLiterals(domain),
+          distinctText: domain.distinctColumnText,
           notNull:
             reading === 'stored'
               ? catalog.resolveColumnNotNullTree(schema, table, column)
@@ -176,15 +189,10 @@ function deriveCases(
  * The literals a domain's values hold: its validated CHECKs and its base
  * domains', with VALUE read as a column of the base type.
  */
-export function domainCheckLiterals(
-  catalog: CheckCaseCatalog,
-  schema: string,
-  name: string,
-): OutputLiterals | null {
-  const domain = catalog.resolveDomainCheckFacts(schema, name)
-  if (!domain) return null
+export function domainCheckLiterals(domain: DomainCheckFacts): OutputLiterals | null {
   const facts: CaseColumnFacts = {
     typeName: domain.baseTypeName,
+    typeMod: domain.baseTypeMod,
     labels: domain.labels,
     distinctText: domain.distinctText,
     notNull: domain.notNull,
@@ -192,8 +200,18 @@ export function domainCheckLiterals(
   const column = deriveFrom(domain.checks, (column) =>
     column === 'value' ? facts : null,
   ).columns.get('value')
-  return column?.kind && column.summary.values !== null
-    ? { kind: column.kind, values: column.summary.values }
+  return columnLiterals(column)
+}
+
+/** The only values the CHECKs admit of a column, or null where it may hold any. */
+export function columnLiterals(column: CheckCaseColumn | undefined): OutputLiterals | null {
+  const values = column?.summary.values
+  return column?.kind && values
+    ? {
+        kind: column.kind,
+        values,
+        written: column.written.filter((value) => values.includes(value)),
+      }
     : null
 }
 
@@ -209,16 +227,20 @@ function deriveFrom(
     if (found === null) return null
     const { typeName, labels } = found
     const kind = literalKind(typeName, labels)
+    const listed =
+      found.admitted?.values ?? labels ?? (kind === 'boolean' ? ['true', 'false'] : null)
     const created: ColumnSpace = {
       kind,
+      typeName,
+      held: heldLiteral(typeName, found.typeMod ?? null),
       distinct:
         kind === 'number' ||
         kind === 'bigint' ||
         kind === 'boolean' ||
         (kind === 'string' && (labels !== null || found.distinctText)),
       notNull: found.notNull,
-      literals: labels ? [...labels] : kind === 'boolean' ? ['true', 'false'] : [],
-      closed: labels !== null || kind === 'boolean',
+      literals: [...(listed ?? [])],
+      closed: listed !== null,
       mentioned: new Set(),
     }
     spaces.set(column, created)
@@ -226,10 +248,12 @@ function deriveFrom(
   }
   const reader: Reader = {
     column: (node) => {
-      const name = columnName(node)
-      if (name === null) return null
-      const found = space(name)
-      return found ? { name, space: found } : null
+      const read = columnRead(node)
+      if (read === null) return null
+      const found = space(read.name)
+      return found && read.casts.every((cast) => sameValue(found.typeName, cast))
+        ? { name: read.name, space: found }
+        : null
     },
   }
   // The first pass collects the columns each CHECK reads and the literals
@@ -280,6 +304,7 @@ function deriveFrom(
         kind: own.kind,
         domain: domains[index]!,
         summary: whole(joinCases(cases.map((member) => member[index]!)), domains[index]!),
+        written: own.literals,
       })
     })
     const split = discriminate(
@@ -424,6 +449,49 @@ function literalKind(
   return null
 }
 
+// The bounds of the integer types, by their names in the catalog and in a parsed cast.
+const integerBits: Readonly<Record<string, number>> = {
+  smallint: 16,
+  int2: 16,
+  integer: 32,
+  int4: 32,
+  bigint: 64,
+  int8: 64,
+}
+
+/**
+ * Whether a type holds a literal. A text of more characters than a varchar's length is none of its
+ * values: under SQL_ASCII, whose characters are bytes, it is longer still.
+ */
+function heldLiteral(typeName: string, typeMod: number | null): (literal: string) => boolean {
+  const bits = integerBits[typeName]
+  if (bits !== undefined)
+    return (literal) =>
+      /^-?\d+$/u.test(literal) && BigInt.asIntN(bits, BigInt(literal)) === BigInt(literal)
+  const varying = /^character varying(?:\((\d+)\))?$/u.exec(typeName)
+  // A varchar's type modifier counts the four bytes of its header.
+  const length = varying?.[1]
+    ? Number(varying[1])
+    : varying && typeMod !== null && typeMod >= 4
+      ? typeMod - 4
+      : null
+  return length === null ? () => true : (literal) => [...literal].length <= length
+}
+
+/**
+ * Whether a cast gives the value a column of a type holds as it is: a cast of a domain's value to the
+ * type beneath it, of a varchar to text, or of an integer to one as wide or wider.
+ */
+function sameValue(typeName: string, cast: string): boolean {
+  const type = splitQualifiedName(typeName.replace(/\(\d+\)$/u, ''))
+  const bits = integerBits[type.name]
+  if (cast === 'text') return true
+  if (type.schema === undefined && bits !== undefined) return (integerBits[cast] ?? 0) >= bits
+  return type.schema === undefined
+    ? type.name === 'character varying' && cast === 'varchar'
+    : cast === JSON.stringify([type.schema, type.name])
+}
+
 function statesOf(space: ColumnSpace): number[] {
   const states = space.literals.map((_, index) => index)
   if (!space.closed) states.push(OTHER_STATE)
@@ -553,29 +621,43 @@ type Assignment = ReadonlyMap<string, number>
 const record = (node: Node): Record<string, unknown> => node as unknown as Record<string, unknown>
 
 /**
- * The column a CHECK reads: a bare reference, or a varchar column cast to
- * text, which is how PostgreSQL stores a comparison of one with a literal.
+ * The column a CHECK reads: a bare reference, or one under casts, as PostgreSQL stores a comparison of a
+ * varchar column with a literal and one of a domain's value. A cast is named by pg_catalog's name for the
+ * type, or by the schema and the name of another's as JSON.
  */
-function columnName(node: Node): string | null {
+function columnRead(node: Node): { name: string; casts: string[] } | null {
+  const casts: string[] = []
   let current = record(node)
-  if ('TypeCast' in current) {
-    const cast = current['TypeCast'] as { arg?: Node; typeName?: { names?: Node[] } }
-    if (!cast.arg || castName(cast.typeName?.names) !== 'text') return null
-    current = record(cast.arg)
+  while ('TypeCast' in current) {
+    const { arg, typeName } = current['TypeCast'] as {
+      arg?: Node
+      typeName?: { names?: Node[]; typmods?: Node[]; arrayBounds?: Node[] }
+    }
+    if (!arg || typeName?.typmods?.length || typeName?.arrayBounds?.length) return null
+    const names = nameParts(typeName?.names)
+    if (names === null || names.length > 2) return null
+    casts.push(names.length === 1 ? names[0]! : JSON.stringify(names))
+    current = record(arg)
   }
   const fields = (current['ColumnRef'] as { fields?: Node[] } | undefined)?.fields
   if (fields?.length !== 1) return null
-  return (fields[0] as { String?: { sval?: string } }).String?.sval ?? null
+  const name = (fields[0] as { String?: { sval?: string } }).String?.sval
+  return name === undefined ? null : { name, casts }
 }
 
 // The name of a pg_catalog type, operator or function a stored CHECK names, or null for one of the
 // deployment's: the server prints the CHECK under an empty search path, so a name it leaves
 // unqualified is pg_catalog's, and any other keeps its schema.
 function castName(names: Node[] | undefined): string | null {
+  const parts = nameParts(names)
+  return parts?.length === 1 ? parts[0]! : null
+}
+
+// The parts of a name, without pg_catalog.
+function nameParts(names: Node[] | undefined): string[] | null {
   const parts = (names ?? []).map((name) => (name as { String?: { sval?: string } }).String?.sval)
-  if (parts.some((part) => part === undefined)) return null
-  if (parts[0] === 'pg_catalog') parts.shift()
-  return parts.length === 1 ? parts[0]! : null
+  if (!parts.length || parts.some((part) => part === undefined)) return null
+  return (parts[0] === 'pg_catalog' ? parts.slice(1) : parts) as string[]
 }
 
 /** A literal read as a value of the column, or null when it cannot be read exactly. */
@@ -659,7 +741,11 @@ function collect(node: Node, reader: Reader, columns: Set<string>): void {
         const value = literal ? literalValue(column.space, literal) : null
         if (value === null) continue
         column.space.mentioned.add(value)
-        if (!column.space.closed && !column.space.literals.includes(value))
+        if (
+          !column.space.closed &&
+          column.space.held(value) &&
+          !column.space.literals.includes(value)
+        )
           column.space.literals.push(value)
       }
     return true
@@ -999,9 +1085,14 @@ function evaluateCase(node: CaseNode, reader: Reader, assignment: Assignment): n
 // Statement outputs.
 // ---------------------------------------------------------------------------
 
-export interface OutputLiterals {
+export interface CheckLiterals {
   kind: CheckCaseLiteralKind
   values: readonly string[]
+}
+
+export interface OutputLiterals extends CheckLiterals {
+  /** The same values in the order the CHECKs write them. */
+  written: readonly string[]
 }
 
 export interface OutputCaseGroup {
@@ -1083,9 +1174,7 @@ export function outputCheckCases(
   for (const { origin, indices } of rows.values()) {
     const cases = tableCheckCases(catalog, origin.schema, origin.table, 'stored')
     for (const index of indices) {
-      const column = cases.columns.get(outputs[index]!.origins![0]!.column)
-      if (column?.kind && column.summary.values !== null)
-        literals[index] = { kind: column.kind, values: column.summary.values }
+      literals[index] = columnLiterals(cases.columns.get(outputs[index]!.origins![0]!.column))
     }
     for (const group of cases.groups) {
       const selected = indices.flatMap((index) => {
@@ -1122,18 +1211,13 @@ export function outputCheckCases(
     if (!output.origins || output.origins.length < 2) return
     const sets = output.origins.map((origin) => {
       if (!origin) return null
-      const column = tableCheckCases(catalog, origin.schema, origin.table, 'stored').columns.get(
-        origin.column,
+      return columnLiterals(
+        tableCheckCases(catalog, origin.schema, origin.table, 'stored').columns.get(origin.column),
       )
-      return column?.kind && column.summary.values !== null
-        ? { kind: column.kind, values: column.summary.values }
-        : null
     })
     if (sets.some((set) => set === null || set.kind !== sets[0]!.kind)) return
-    literals[index] = {
-      kind: sets[0]!.kind,
-      values: [...new Set(sets.flatMap((set) => set!.values))].sort(),
-    }
+    const written = [...new Set(sets.flatMap((set) => set!.written))]
+    literals[index] = { kind: sets[0]!.kind, values: [...written].sort(), written }
   })
   if (groups.length === 0 && literals.every((item) => item === null)) return undefined
   return { literals, groups }
@@ -1151,12 +1235,7 @@ export function tableColumnCases(
   reading: CheckCaseReading,
 ): OutputCheckCases | undefined {
   const cases = tableCheckCases(catalog, schema, table, reading)
-  const literals = columns.map((name): OutputLiterals | null => {
-    const column = cases.columns.get(name)
-    return column?.kind && column.summary.values !== null
-      ? { kind: column.kind, values: column.summary.values }
-      : null
-  })
+  const literals = columns.map((name) => columnLiterals(cases.columns.get(name)))
   const groups = cases.groups.flatMap((group): OutputCaseGroup[] => {
     const indices = group.columns.map((name) => columns.indexOf(name))
     if (indices.some((index) => index < 0)) return []

@@ -117,6 +117,8 @@ function expectSound(cases: TableCheckCases, rows: readonly Record<string, unkno
   }
 }
 
+const literalsOf = (domain: string) =>
+  domainCheckLiterals(catalog.resolveDomainCheckFacts('public', domain)!)
 const summary = (cases: TableCheckCases) =>
   Object.fromEntries([...cases.columns].map(([name, column]) => [name, column.summary]))
 
@@ -130,7 +132,7 @@ const domainCandidates: Record<string, readonly (string | number | null)[]> = {
 describe('CHECK case derivation', () => {
   it('reads the literals a domain chain admits, covering every value the server accepts', async () => {
     for (const [domain, values] of Object.entries(domainCandidates)) {
-      const literals = domainCheckLiterals(catalog, 'public', domain)
+      const literals = literalsOf(domain)
       expect(literals, domain).not.toBeNull()
       for (const value of values) {
         const accepted = await pg.query(`SELECT $1::${domain}`, [value]).then(
@@ -141,21 +143,20 @@ describe('CHECK case derivation', () => {
           expect(literals!.values, `${domain} ${value}`).toContain(String(value))
       }
     }
-    expect(domainCheckLiterals(catalog, 'public', 'tier')).toEqual({
+    expect(literalsOf('tier')).toEqual({
       kind: 'string',
       values: ['gold', 'silver'],
+      written: ['gold', 'silver'],
     })
-    expect(domainCheckLiterals(catalog, 'public', 'gold_tier')!.values).toEqual(['gold'])
-    expect(domainCheckLiterals(catalog, 'public', 'unpaid')!.values).toEqual([
-      'pending',
-      'refunded',
-    ])
-    expect(domainCheckLiterals(catalog, 'public', 'step')).toEqual({
+    expect(literalsOf('gold_tier')!.values).toEqual(['gold'])
+    expect(literalsOf('unpaid')!.values).toEqual(['pending', 'refunded'])
+    expect(literalsOf('step')).toEqual({
       kind: 'number',
       values: ['-1', '1'],
+      written: ['-1', '1'],
     })
     // Stored values may predate a NOT VALID constraint: coded_values holds 'y'.
-    expect(domainCheckLiterals(catalog, 'public', 'coded')).toBeNull()
+    expect(literalsOf('coded')).toBeNull()
   })
 
   it('covers every row the server accepts, for stored and written readings', async () => {

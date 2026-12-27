@@ -3,6 +3,7 @@ import { quotedIdentifier } from '../../catalog/type-lookup.js'
 import { evaluateBound } from '../../query/expression-evaluation.js'
 import { typedNull } from '../../query/planned-expression.js'
 import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.js'
+import type { EvalExpression } from '../../sql-semantics/eval-expressions.js'
 import {
   domainChecked,
   hasRuntimePlanning,
@@ -99,7 +100,8 @@ export const domainPlanningMayFail = (domain: DomainInfo, catalog: CatalogSnapsh
   )
 }
 
-const domainPlans = (domains: readonly DomainInfo[], catalog: CatalogSnapshot) =>
+/** The checks of domains as the server meets them, by the domain. */
+export const domainPlans = (domains: readonly DomainInfo[], catalog: CatalogSnapshot) =>
   serverCheckGroups(
     [],
     catalog.domains,
@@ -149,7 +151,7 @@ function nullAnswers(catalog: CatalogSnapshot): ReadonlyMap<number, DomainNull> 
     }
     const checks = domainPlans([domain], catalog)
       .flatMap((group) => group.checks)
-      .map(({ plan }) => givenNull(plan.expression))
+      .map(({ plan }) => checkGiven(plan.expression, typedNull))
     if (checks.every((check) => check !== null)) asked.push({ domain, checks })
   }
   if (!asked.length) return result
@@ -172,11 +174,14 @@ function nullAnswers(catalog: CatalogSnapshot): ReadonlyMap<number, DomainNull> 
   return result
 }
 
-// A check with a NULL in place of the domain's value; null where there is none of its type.
-function givenNull(expression: EvalBoolExpression): EvalBoolExpression | null {
+/** A check with a constant in place of the domain's value, or a NULL; null where there is none of its type. */
+export function checkGiven(
+  expression: EvalBoolExpression,
+  given: (type: string) => EvalExpression | null,
+): EvalBoolExpression | null {
   let missing = false
   const typed = (type: string) => {
-    const value = typedNull(type)
+    const value = given(type)
     if (value === null) missing = true
     return value
   }
@@ -238,13 +243,15 @@ export const uncheckedDomainMessage = (
   domain: DomainInfo,
   catalog: Pick<CatalogSnapshot, 'domains'>,
   { constraint, reason }: UntranslatedDomainCheck,
+  // Whether it has a list of values, which are read of their texts and not constructed.
+  listed: boolean,
 ): string => {
   const bottom = domainChain(domain, catalog).at(-1)!.baseTypeName
   // An explicit cast applies the domain's type modifier as one, which cuts what the domain's input refuses.
   const cuts = lengthModifiers.has(domainModifier(domain, catalog)?.type ?? '')
   const cast = `${quotedIdentifier(domain.schema)}.${quotedIdentifier(domain.name)}`
   return (
-    `Domain ${domain.schema}.${domain.name} has no constructor, since its check ${JSON.stringify(constraint)} is left to ` +
+    `Domain ${domain.schema}.${domain.name} has no ${listed ? 'parser' : 'constructor'}, since its check ${JSON.stringify(constraint)} is left to ` +
     `the server: ${reason}. A query can make its value by a cast, such as $1::${bottom}::${cast}${cuts ? ", which cuts the value to the domain's length" : ''}`
   )
 }

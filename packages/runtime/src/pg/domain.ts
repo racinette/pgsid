@@ -7,7 +7,7 @@ import type {
 } from '../element-type.js'
 import { SqlError, type Result } from '../queryable.js'
 import { messageName } from '../setting-arguments.js'
-import type { Settings } from '../settings.js'
+import { clientEncoding, serverEncoding, type Settings } from '../settings.js'
 import { UnansweredError } from '../unanswered.js'
 import type { Collation } from './collation.js'
 
@@ -64,6 +64,7 @@ export const domainType = <Type extends AnyElementType>({
   constraints,
   plans = false,
   collation,
+  under = (settings) => settings,
 }: {
   readonly name: string
   /** The type beneath every domain it is over. */
@@ -76,11 +77,13 @@ export const domainType = <Type extends AnyElementType>({
   /** Whether the server may fail as it plans a check, which it does before it reads a value. */
   readonly plans?: boolean
   readonly collation?: Collation
+  /** The settings a text is read and checked under, of those given. */
+  readonly under?: (settings: Settings) => Settings
 }): Type => {
   // The first refusal among the constraints' results. One that is undecided before it throws, unless no value was
   // read, of which nothing but the checks' planning is told.
   const refused = (settings: Settings, value: unknown, unread = false): SqlError | undefined => {
-    const evaluated = constraints?.(settings, value)
+    const evaluated = constraints?.(under(settings), value)
     if (evaluated === undefined) return undefined
     if (!evaluated.ok)
       throw new TypeError(evaluated.error.message ?? 'A value of ' + name + ' is one of its type')
@@ -160,7 +163,7 @@ export const domainType = <Type extends AnyElementType>({
     },
     check: (value, settings) => of().check(value, settings),
     parse: (text, settings) => {
-      const read = (modified() as TextElementType).parse(text, settings)
+      const read = (modified() as TextElementType).parse(text, under(settings))
       // Of a text that is not read there is no value to check, and nothing but the planning refuses it before.
       return checked(read, settings, undefined, !read.ok)
     },
@@ -214,3 +217,32 @@ export const domainWithSettings =
   <T, Given>(type: Constructing<T, Given>) =>
   (settings: Settings, value: Given): Result<T, SqlError> =>
     type.construct(value, settings)
+
+type Parsing<T> = Pick<ElementType<T>, 'type' | 'parse'>
+
+/** The reader of the text of a value, of a domain that holds one of a list. */
+export const domainParser =
+  <T>(type: Parsing<T>) =>
+  (text: string): Result<T, SqlError> => {
+    if (typeof text !== 'string')
+      throw new TypeError('A value of ' + type.type + ' is read from a string')
+    return type.parse(text, {})
+  }
+
+/** The same of a domain whose reader takes the settings first. */
+export const domainParserWithSettings =
+  <T>(type: Parsing<T>) =>
+  (settings: Settings, text: string): Result<T, SqlError> => {
+    if (typeof text !== 'string')
+      throw new TypeError('A value of ' + type.type + ' is read from a string')
+    return type.parse(text, settings)
+  }
+
+/** Settings under which checks read a text whose answer turns on no encoding: any will do. */
+export const anyEncoding = (settings: Settings): Settings => {
+  const client = clientEncoding('UTF8')
+  const server = serverEncoding('UTF8')
+  return client.ok && server.ok
+    ? { ...settings, clientEncoding: client.value, serverEncoding: server.value }
+    : settings
+}

@@ -56,8 +56,11 @@ import {
   renderGoSchemaArtifacts,
   renderGoValueTypes,
   type GoValueTypesUse,
+  goColumnSets,
 } from './schema.js'
 import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
+import { storedCases } from '../shared/literal-sets.js'
+import type { CheckCaseCatalog } from '../../query/types.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
@@ -65,6 +68,7 @@ export interface CreateGoCodegenTargetOptions {
   baseDirectory: string
   key: string
   catalog?: CatalogSnapshot
+  checkCases?: CheckCaseCatalog
 }
 
 // What a Go render leaves for the files written once for all renders.
@@ -101,7 +105,15 @@ export function createGoCodegenTarget(
   // Why the schema output has no import path; every render that names its packages reports it.
   const schemaUnresolved = typeof schemaModule === 'object' ? schemaModule : undefined
   const typeContext = schemaImportPath
-    ? createGoTypeContext(schemaImportPath, config, options.catalog)
+    ? createGoTypeContext(
+        schemaImportPath,
+        config,
+        options.catalog,
+        undefined,
+        options.catalog && options.checkCases
+          ? goColumnSets(options.catalog, config, storedCases(options.checkCases))
+          : undefined,
+      )
     : undefined
 
   const helpers = new Map<string, { path: string; importPath: string }>()
@@ -587,6 +599,7 @@ export function createGoCodegenTarget(
             helperImportPath: helper?.importPath,
             checkCatalog: options.catalog,
             checkContext: helper && helperCheckContext(helper, types),
+            checkCases: options.checkCases,
           },
         )
         return {

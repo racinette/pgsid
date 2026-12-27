@@ -1,6 +1,6 @@
 import type { EnumInfo } from '../../catalog/types.js'
 import { go, type GoDeclaration, type GoExpression } from './ast.js'
-import { assertUniqueGoNames, byQualifiedName, goName } from './names.js'
+import { byQualifiedName, goLabelNames, goName } from './names.js'
 
 /** The names an enum's declarations have in its package. */
 export interface GoEnumNames {
@@ -14,8 +14,7 @@ export interface GoEnumNames {
 /**
  * The names the enums of a package declare, of which `taken` are the names of its other types and of what is
  * named after them. A name made of an enum's gives way to a type of that name, and to one made before it in
- * the order of the enums' names: it ends in an underscore. Two labels of an enum that come to one name are a
- * collision, since neither is the other's.
+ * the order of the enums' names: it ends in an underscore.
  */
 export function goEnumNames(
   enums: readonly EnumInfo[],
@@ -30,11 +29,7 @@ export function goEnumNames(
   return new Map(
     [...enums].sort(byQualifiedName).map((enumeration) => {
       const type = goName(enumeration.name)
-      const labels = enumeration.values.map((label) => `${type}${goName(label)}`)
-      assertUniqueGoNames(
-        enumeration.values.map((source, index) => ({ source, generated: labels[index]! })),
-        `enum ${enumeration.schema}.${enumeration.name} value`,
-      )
+      const labels = goLabelNames(enumeration.values).map((label) => `${type}${label}`)
       return [
         enumeration,
         {

@@ -1,17 +1,15 @@
 import { join } from 'node:path'
 import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
-import type { OutputCheckCases, OutputLiterals } from '../../query/check-cases.js'
-import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
+import type { OutputCheckCases } from '../../query/check-cases.js'
+import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { enumType } from '../../sql-semantics/expressions.js'
 import {
-  isRustStd,
   printRustFile,
   rust,
   type RustExpression,
   type RustFunction,
   type RustItem,
-  type RustPattern,
   type RustStatement,
   type RustType,
 } from './ast.js'
@@ -23,7 +21,6 @@ import {
   rustFieldName,
   rustFieldsName,
   rustTypeName,
-  uniqueNames,
 } from './names.js'
 import {
   nullableRustType,
@@ -44,6 +41,7 @@ import {
   rustDomainTraits,
   rustRowTypeDeclared,
   rustRowTypeModule,
+  rustSetAccess,
   rustRangeTypeModule,
   rustRowTypeRelations,
   rustTextRange,
@@ -78,12 +76,27 @@ import {
 } from '../shared/column-collations.js'
 import {
   domainConstructor,
+  domainModifier,
   domainNull,
   domainPlanningMayFail,
   unlistedDomainChecks,
   type RenderedDomainChecks,
   type UntranslatedDomainCheck,
 } from '../shared/domain-constructors.js'
+import {
+  domainSet,
+  setChecks,
+  tableSets,
+  type LiteralSet,
+  type SetColumn,
+} from '../shared/literal-sets.js'
+import {
+  rustColumnSetItems,
+  rustColumnTypeNames,
+  rustDomainSetItems,
+  rustSetBottom,
+  rustSetRefusals,
+} from './literal-sets.js'
 import { domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import { domainMessageName } from '../shared/check-inputs.js'
 import { formatSqlTypeBe } from '../shared/check-rust-evaluator.js'
@@ -105,72 +118,6 @@ import {
 } from './checks.js'
 
 type Artifact = { path: string; content: string }
-
-const boxError: RustType = rust.boxError()
-const typeParameter: { pattern: { kind: 'ident'; name: string }; type: RustType } = {
-  pattern: { kind: 'ident', name: 'ty' },
-  type: rust.ref(rust.path('postgres_types', 'Type')),
-}
-
-const outParameter: { pattern: RustPattern; type: RustType } = {
-  pattern: rust.binding('out'),
-  type: { kind: 'reference', mutable: true, type: rust.path('bytes', 'BytesMut') },
-}
-
-// `ToSql::to_sql_checked` as postgres-types' `to_sql_checked!` writes it, but with the standard
-// library's names global: the macro names `Box` unqualified, which an item of the module the impl
-// is in may take.
-const toSqlChecked = (): RustFunction => ({
-  kind: 'fn',
-  name: 'to_sql_checked',
-  receiver: '&self',
-  parameters: [typeParameter, outParameter],
-  result: rust.result(rust.path('postgres_types', 'IsNull'), boxError),
-  body: [
-    rust.if(
-      {
-        kind: 'unary',
-        operator: '!',
-        operand: rust.call(
-          {
-            kind: 'qualified',
-            type: rust.path('Self'),
-            trait: rust.path('postgres_types', 'ToSql'),
-            name: 'accepts',
-          },
-          rust.ident('ty'),
-        ),
-      },
-      [
-        rust.expression({
-          kind: 'return',
-          value: rust.call(
-            rust.stdValue('Err'),
-            rust.call(
-              rust.stdValue('Box', 'new'),
-              rust.call(
-                {
-                  kind: 'path',
-                  path: ['postgres_types', 'WrongType', 'new'],
-                  generics: [rust.path('Self')],
-                },
-                rust.method(rust.ident('ty'), 'clone'),
-              ),
-            ),
-          ),
-        }),
-      ],
-    ),
-    rust.return(
-      rust.call(
-        rust.expressionPath('postgres_types', 'ToSql', 'to_sql'),
-        rust.ident('self'),
-        rust.ident('ty'),
-        rust.ident('out'),
-      ),
-    ),
-  ],
-})
 
 // An enum's variants, in the type's order, which the derived order is. What it does beside is the runtime's,
 // told the label of each.
@@ -269,72 +216,31 @@ function domainElement(
   domain: DomainInfo,
   catalog: CatalogSnapshot,
   context: RustTypeContext,
-  literals: { base: string; literals: OutputLiterals; variants: readonly string[] } | null,
+  set: LiteralSet | null,
   checked: boolean,
 ): RustItem {
-  const base = rustDomainBase(domain, catalog, context)
   const chain = domainChain(domain, catalog)
-  const checks = chain.flatMap((layer) => layer.checks)
-  const made: RustStatement[] = literals
-    ? [
-        rust.return({
-          kind: 'match',
-          value:
-            literals.base === 'String'
-              ? rust.method(rust.ident('base'), 'as_str')
-              : rust.ident('base'),
-          arms: [
-            ...literals.literals.values.map((value, index) => ({
-              pattern: {
-                kind: 'literal' as const,
-                value: literals.base === 'String' ? rust.string(value) : rust.number(value),
-              },
-              body: rust.call(
-                rust.stdValue('Ok'),
-                rust.expressionPath('Self', literals.variants[index]!),
-              ),
-            })),
-            {
-              pattern: { kind: 'wild' as const },
-              // Which of several constraints refuses a value the enum has not is not known here.
-              body:
-                checks.length === 1
-                  ? rust.call(
-                      rust.stdValue('Err'),
-                      rust.call(
-                        rust.expressionPath(...rustRuntime, 'SqlError', 'new'),
-                        rust.method(rust.string('23514'), 'to_owned'),
-                        rust.macro(
-                          'format',
-                          rust.string(
-                            `value for domain {domain} violates check constraint "${checks[0]!.name.replaceAll('{', '{{').replaceAll('}', '}}')}"`,
-                          ),
-                        ),
-                      ),
-                    )
-                  : rust.call(
-                      rust.expressionPath(...rustRuntime, 'unanswered'),
-                      rust.string(`${domain.schema}.${domain.name}`),
-                      rust.string('Which constraint refuses the value is not known.'),
-                      rust.ref_({ kind: 'array', items: [] }),
-                      rust.stdValue('None'),
-                    ),
-            },
-          ],
-        }),
-      ]
-    : [
-        rust.return(
-          rust.call(rust.stdValue('Ok'), rust.call(rust.ident('Self'), rust.ident('base'))),
-        ),
-      ]
+  // A domain of a list is read as the type beneath every domain it is over.
+  const read = set ? chain.at(-1)! : domain
+  const base = rustDomainBase(read, catalog, context)
+  const made: RustStatement[] = [
+    rust.return(
+      set
+        ? rust.call(
+            rust.expressionPath(...rustRuntime, 'literal_set', 'from_base'),
+            rustSettings(),
+            rust.ref_(rust.ident('base')),
+          )
+        : rust.call(rust.stdValue('Ok'), rust.call(rust.ident('Self'), rust.ident('base'))),
+    ),
+  ]
   // A domain none of whose checks has a result here answers for a NULL by its NOT NULL alone.
   const answer = checked
     ? domainNull(domain, catalog)
     : chain.some((layer) => layer.notNull)
       ? 'refuses'
       : 'accepts'
-  const textType = rustTextType(domain.baseTypeName, catalog, domain.baseTypeOid)
+  const textType = rustTextType(read.baseTypeName, catalog, read.baseTypeOid)
   const functions: RustFunction[] = []
   const ownName = rustMessageName(domainMessageName(domain), domainMessageName(domain, true))
   functions.push({
@@ -382,8 +288,10 @@ function domainElement(
         ),
       ],
     })
-  const modified = domain.baseTypeMod ?? -1
-  if (rustModifiedType(domain.baseTypeName, modified))
+  const modified = set
+    ? (domainModifier(domain, catalog)?.typeMod ?? -1)
+    : (domain.baseTypeMod ?? -1)
+  if (rustModifiedType(read.baseTypeName, modified))
     functions.push({
       kind: 'fn',
       name: 'modifier',
@@ -426,7 +334,7 @@ function domainElement(
       ],
     })
   if (textType) {
-    if (!literals)
+    if (!set)
       functions.push({
         kind: 'fn',
         name: 'cut_declared',
@@ -446,15 +354,17 @@ function domainElement(
   }
   return declaredImpl(rust.path(rustTypeName(domain.name)), {
     base,
-    value: literals
+    value: set
       ? owned(
-          literals.base === 'String'
-            ? rust.method(rust.method(rust.ident('self'), 'value'), 'to_owned')
-            : rust.method(rust.ident('self'), 'value'),
+          rust.call(
+            rust.expressionPath(...rustRuntime, 'literal_set', 'Literal', 'held'),
+            rust.method(rust.ident('self'), 'value'),
+          ),
         )
       : rust.call(cow('Borrowed'), rust.ref_(rust.field(rust.ident('self'), '0'))),
     from: made,
     constants: [
+      ...(set ? [{ name: 'LISTED', type: rust.path('bool'), value: rust.bool(true) }] : []),
       ...(answer === 'accepts'
         ? []
         : [
@@ -473,7 +383,6 @@ function domainElement(
         ? [{ name: 'PLANNED', type: rust.path('bool'), value: rust.bool(true) }]
         : []),
     ],
-    ...(literals && checks.length === 1 ? { domain: 'domain' } : {}),
     functions,
   })
 }
@@ -911,7 +820,6 @@ function carryingItems(
 
 /** What a domain's type is beside a value of the type it is over. */
 interface DomainType {
-  readonly literalDomain: (domain: DomainInfo) => boolean
   readonly checks: RenderedDomainChecks
   readonly reads: RustSettingReads
 }
@@ -922,18 +830,15 @@ function domainItems(
   domain: DomainInfo,
   catalog: CatalogSnapshot,
   context: RustTypeContext,
-  { literalDomain, checks, reads }: DomainType,
+  { checks, reads }: DomainType,
 ): RustItem[] {
   const name = rustTypeName(domain.name)
   const self = rust.path(name)
   const own = rust.path('Self')
   const base = rustDomainBase(domain, catalog, context)
   const held = rust.field(rust.ident('self'), '0')
-  const { derived, forwarded } = rustDomainTraits(domain, catalog, literalDomain)
-  // The type beneath every domain it is over, or a domain that is an enum of literals.
-  const chain = domainChain(domain, catalog)
-  const literal = chain.findIndex(literalDomain)
-  const last = literal < 0 ? chain.at(-1)! : chain[literal - 1]!
+  const { derived, forwarded } = rustDomainTraits(domain, catalog)
+  const last = domainChain(domain, catalog).at(-1)!
   const bottom = rustDomainBase(last, catalog, context)
   const newtype = runtimeType('domain', 'Newtype')
   const within = rustDomain(domain.baseTypeName, catalog, domain.baseTypeOid)
@@ -1053,7 +958,7 @@ function domainItems(
             rust.return(
               rust.call(
                 rust.ident('Self'),
-                within && !literalDomain(within)
+                within
                   ? rust.call(
                       { kind: 'qualified', type: base, trait: newtype, name: 'of' },
                       rust.ident('bottom'),
@@ -1092,221 +997,74 @@ function domainItems(
   ]
 }
 
-// A Rust type a literal set narrows: text to an enum of its strings, an integer to an enum of its
-// integers. Other types keep their values.
-export const literalBase = (type: RustType, literals: OutputLiterals): string | null => {
-  if (literals.kind === 'string' && isRustStd(type, 'String')) return 'String'
-  if (type.kind !== 'path' || type.path.length !== 1 || type.generics) return null
-  const name = type.path[0]!
-  if (
-    (literals.kind === 'number' || literals.kind === 'bigint') &&
-    ['i16', 'i32', 'i64'].includes(name)
-  )
-    return literals.values.every((value) => /^-?\d+$/u.test(value)) ? name : null
-  return null
-}
-
-export const literalVariant = (value: string, kind: OutputLiterals['kind']): string => {
-  if (kind !== 'string') return `N${value.replace('-', 'Minus')}`
-  const name = rustTypeName(value)
-  return /^[A-Za-z]/u.test(value) && name !== 'Unnamed'
-    ? name
-    : `Value${name === 'Unnamed' ? '' : name}`
-}
-
-const literalVariants = (literals: OutputLiterals): string[] =>
-  uniqueNames(literals.values.map((value) => literalVariant(value, literals.kind)))
-
-/**
- * An enum of the values a column's or domain's CHECKs admit, read and written as its base type:
- * a value outside the set is an error, since the stored rows cannot hold it.
- */
-export function literalItems(
-  name: string,
-  base: string,
-  literals: OutputLiterals,
-  owner: string,
-  domain?: DomainInfo,
+// The type of a domain that holds one of a list, with its reader of texts, and how its checks judge a value of the type
+// beneath, which names the one that refuses it.
+function domainSetItems(
+  domain: DomainInfo,
+  set: LiteralSet,
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+  { checks, reads }: DomainType,
+  checked: boolean,
 ): RustItem[] {
-  const variants = literalVariants(literals)
-  const text = base === 'String'
-  const valueType: RustType = text ? rust.ref(rust.path('str'), 'static') : rust.path(base)
-  const storedType: RustType = text ? rust.std('String') : rust.path(base)
-  const literal = (value: string): RustExpression =>
-    text ? rust.string(value) : rust.number(value)
-  const self = rust.path(name)
-  const baseType: RustExpression = domain
-    ? rust.call(rust.expressionPath(...rustRuntime, 'domain_base'), rust.ident('ty'))
-    : rust.ident('ty')
-  const fromSql: RustType = {
-    kind: 'path',
-    path: ['postgres_types', 'FromSql'],
-    generics: [{ kind: 'lifetime', name: 'a' }],
-  }
-  const toSql = rust.path('postgres_types', 'ToSql')
-  const named: RustExpression[] = domain
-    ? [
+  const name = rustTypeName(domain.name)
+  const runtime = (...path: string[]): RustExpression =>
+    rust.expressionPath(...rustRuntime, 'literal_set', ...path)
+  const decided = (settings: readonly string[]) =>
+    domainConstructor(domain, catalog, setChecks(domain, catalog, { ...checks, settings }))
+  const parse = decided([]).constructed
+    ? reads.public(
+        name,
         {
-          kind: 'paren',
-          value: {
-            kind: 'binary',
-            operator: '&&',
-            left: {
-              kind: 'binary',
-              operator: '==',
-              left: rust.method(rust.ident('ty'), 'name'),
-              right: rust.string(domain.name),
-            },
-            right: {
-              kind: 'binary',
-              operator: '==',
-              left: rust.method(rust.ident('ty'), 'schema'),
-              right: rust.string(domain.schema),
-            },
-          },
+          kind: 'fn' as const,
+          name: 'parse',
+          visibility: 'pub' as const,
+          doc: 'Reads the text of a value as the server reads one for a parameter of the domain, or gives its refusal. Panics where a check is met that is not decided here.',
+          attributes: [{ path: 'track_caller' }],
+          parameters: [{ pattern: rust.binding('text'), type: rust.ref(rust.path('str')) }],
+          result: rust.result(rust.path('Self'), runtimeType('SqlError')),
+          body: [
+            rust.return(rust.call(runtime('parse_domain'), rustSettings(), rust.ident('text'))),
+          ],
         },
-      ]
-    : []
-  const accepts = (trait: RustType) => ({
-    kind: 'fn' as const,
-    name: 'accepts',
-    parameters: [typeParameter],
-    result: rust.path('bool'),
-    body: [
-      rust.return(
-        [
-          ...named,
-          rust.call({ kind: 'qualified', type: storedType, trait, name: 'accepts' }, baseType),
-        ].reduce((left, right): RustExpression => ({
-          kind: 'binary',
-          operator: '||',
-          left,
-          right,
-        })),
-      ),
-    ],
-  })
-  const read: RustExpression = rust.try(
-    rust.call(
-      { kind: 'qualified', type: storedType, trait: fromSql, name: 'from_sql' },
-      baseType,
-      rust.ident('raw'),
-    ),
-  )
+        (settings) => decided(settings).settings,
+      )
+    : null
+  const evaluated = checked
+    ? rust.call(rust.expressionPath('Self', 'check_base'), rustSettings(), rust.ident('value'))
+    : rust.stdValue('Vec', 'new')
   return [
-    {
-      kind: 'enum',
-      name,
-      visibility: 'pub',
-      attributes: [rust.derive('Debug', 'Clone', 'Copy', 'PartialEq', 'Eq', 'Hash')],
-      doc: `The values the CHECKs of ${owner} admit.`,
-      variants: variants.map((variant) => ({ name: variant })),
-    },
+    ...rustDomainSetItems(domain, set, catalog, context, parse),
     {
       kind: 'impl',
-      type: self,
+      trait: runtimeType('literal_set', 'DomainSet'),
+      type: rust.path(name),
       items: [
+        { kind: 'const', name: 'ALONE', type: rust.path('bool'), value: rust.bool(set.alone) },
         {
-          kind: 'fn',
-          name: 'value',
-          visibility: 'pub',
-          doc: 'The value as the server stores it.',
-          receiver: '&self',
-          parameters: [],
-          result: valueType,
-          body: [
-            rust.return({
-              kind: 'match',
-              value: rust.ident('self'),
-              arms: variants.map((variant, index) => ({
-                pattern: { kind: 'path', path: ['Self', variant] },
-                body: literal(literals.values[index]!),
-              })),
-            }),
-          ],
+          kind: 'const',
+          name: 'REFUSALS',
+          type: rust.option(
+            rust.generic([...rustRuntime, 'literal_set', 'Refusals'], rust.path('Self', 'Value')),
+          ),
+          value: rustSetRefusals(domain, set, catalog, context),
         },
-      ],
-    },
-    {
-      kind: 'impl',
-      generics: [{ name: 'a', lifetime: true }],
-      trait: fromSql,
-      type: self,
-      items: [
         {
           kind: 'fn',
-          name: 'from_sql',
+          name: 'base_constraints',
           parameters: [
-            typeParameter,
+            rustSettingsParameter(evaluated),
             {
-              pattern: rust.binding('raw'),
-              type: rust.ref({ kind: 'slice', type: rust.path('u8') }, 'a'),
-            },
-          ],
-          result: rust.result(self, boxError),
-          body: [
-            rust.return({
-              kind: 'match',
-              value: text ? rust.method(read, 'as_str') : read,
-              arms: [
-                ...variants.map((variant, index) => ({
-                  pattern: {
-                    kind: 'literal',
-                    value: literal(literals.values[index]!),
-                  } as RustPattern,
-                  body: rust.call(rust.stdValue('Ok'), rust.expressionPath('Self', variant)),
-                })),
-                {
-                  pattern: rust.binding('other'),
-                  body: rust.call(
-                    rust.stdValue('Err'),
-                    rust.method(
-                      rust.macro(
-                        'format',
-                        rust.string(`{:?} is not a value the CHECKs of ${owner} admit`),
-                        rust.ident('other'),
-                      ),
-                      'into',
-                    ),
-                  ),
-                },
-              ],
-            }),
-          ],
-        },
-        accepts(fromSql),
-      ],
-    },
-    {
-      kind: 'impl',
-      trait: toSql,
-      type: self,
-      items: [
-        {
-          kind: 'fn',
-          name: 'to_sql',
-          receiver: '&self',
-          parameters: [
-            typeParameter,
-            {
-              pattern: rust.binding('out'),
-              type: { kind: 'reference', mutable: true, type: rust.path('bytes', 'BytesMut') },
-            },
-          ],
-          result: rust.result(rust.path('postgres_types', 'IsNull'), boxError),
-          body: [
-            rust.return(
-              rust.call(
-                { kind: 'qualified', type: valueType, trait: toSql, name: 'to_sql' },
-                rust.ref_(rust.method(rust.ident('self'), 'value')),
-                baseType,
-                rust.ident('out'),
+              pattern: rust.binding(checked ? 'value' : '_value'),
+              type: rust.generic(
+                [...rustRuntime, 'CheckValue'],
+                rust.ref(rustSetBottom(domain, catalog, context)),
               ),
-            ),
+            },
           ],
+          result: rust.vec(runtimeType('CheckEvaluation')),
+          body: [rust.return(checked ? evaluated : rust.call(evaluated))],
         },
-        accepts(toSql),
-        toSqlChecked(),
       ],
     },
   ]
@@ -1318,34 +1076,31 @@ function tableItems(
   context: RustTypeContext,
   dimensions: (column: string) => number | readonly number[] | undefined,
   cases: OutputCheckCases | undefined,
+  columnTypeName: (column: Pick<SetColumn, 'table' | 'column'>) => string,
   checks?: {
     plan: RustCheckPlan
     group: RustCheckPlan['groups'][number] | undefined
-    literalDomain: (domain: DomainInfo) => boolean
     domainChecked: (domain: DomainInfo) => boolean
   },
 ): RustItem[] {
   const name = rustTypeName(table.name)
   const enums: RustItem[] = []
-  // The columns that hold one of a set of literals, each with its literals' base type.
-  const literal = new Map<string, string>()
-  const columns = table.columns.map((column, index) => {
+  const sets = tableSets(table, cases, catalog)
+  const columns = table.columns.map((column) => {
     let type = resolveRustColumnType(
       column,
       dimensions(`${table.schema}.${table.name}.${column.name}`),
       catalog,
       context,
     )
-    // A column whose stored rows' CHECKs admit only some literals holds one of them.
-    const literals = cases?.literals[index]
-    const base = literals && literalBase(type, literals)
-    if (literals && base) {
-      const enumName = `${name}${rustTypeName(column.name)}`
+    // A column whose stored rows' CHECKs admit only some values holds one of them.
+    const set = sets.get(column.name)
+    if (set) {
+      const enumName = columnTypeName({ table: table.name, column: column.name })
       enums.push(
-        ...literalItems(enumName, base, literals, `${table.schema}.${table.name}.${column.name}`),
+        ...rustColumnSetItems(enumName, `${table.schema}.${table.name}.${column.name}`, set, type),
       )
       type = rust.path(enumName)
-      literal.set(column.name, base)
     }
     return {
       column,
@@ -1381,22 +1136,14 @@ function tableItems(
           input: (input) => {
             const item = columns.find(({ column }) => column.name === input)
             if (!item) return null
-            const literalType = literal.get(item.column.name)
-            const base = literalType
+            const set = sets.get(item.column.name)
+            const base = set
               ? {
-                  access: (value: RustExpression) =>
-                    literalType === 'String'
-                      ? rust.reference(rust.method(value, 'value'))
-                      : rust.method(value, 'value'),
+                  access: rustSetAccess(set.kind === 'string'),
                   baseOid: item.column.typeOid,
                   typeMod: item.column.typeMod ?? -1,
                 }
-              : rustBaseAccess(
-                  item.column.typeOid,
-                  item.column.typeMod ?? -1,
-                  catalog,
-                  checks.literalDomain,
-                )
+              : rustBaseAccess(item.column.typeOid, item.column.typeMod ?? -1, catalog)
             return { type: item.set, ...base }
           },
         },
@@ -1412,18 +1159,14 @@ function tableItems(
                 field,
                 nullable: !column.notNullTree,
                 copy:
-                  literal.has(column.name) ||
-                  rustTypeIsCopy(
-                    set,
-                    rustValuesPath(context),
-                    rustDeclaredCopy(catalog, context, checks.literalDomain),
-                  ),
+                  sets.has(column.name) ||
+                  rustTypeIsCopy(set, rustValuesPath(context), rustDeclaredCopy(catalog, context)),
               },
             ]),
           ),
           domains: columns.flatMap(({ column, set }) => {
             const domain = catalog.domains.find((item) => item.oid === column.typeOid)
-            return domain && checks.domainChecked(domain) && !literal.has(column.name)
+            return domain && checks.domainChecked(domain)
               ? [
                   {
                     column: column.name,
@@ -1608,18 +1351,17 @@ function rustBaseAccess(
   oid: number,
   typeMod: number,
   catalog: CatalogSnapshot,
-  literalDomain: (domain: DomainInfo) => boolean,
   // Whether it is given a reference to such a reference.
   lent = false,
 ): { access: (value: RustExpression) => RustExpression; baseOid: number; typeMod: number } {
   const domain = catalog.domains.find((item) => item.oid === oid)
   if (!domain) return { access: (value) => value, baseOid: oid, typeMod }
   const chain = domainChain(domain, catalog)
-  const access = rustDomainAccess(domain, catalog, literalDomain)
+  const access = rustDomainAccess(domain, catalog)
   return {
-    // A method of an enum of literals is called through either.
+    // A method of the type of a list is called through either.
     access:
-      lent && !literalDomain(domain)
+      lent && !domainSet(domain, catalog)
         ? (value) => access({ kind: 'unary', operator: '*', operand: value })
         : access,
     baseOid: chain.at(-1)!.baseTypeOid,
@@ -1636,7 +1378,6 @@ function parameterReaders(
   types: readonly { typeName: string; typeOid: number }[],
   catalog: CatalogSnapshot,
   checkPlan: RustCheckPlan,
-  literalDomain: (domain: DomainInfo) => boolean,
   context: RustTypeContext,
 ): RustItem[] {
   const values = rustValuesPath(context)
@@ -1664,7 +1405,7 @@ function parameterReaders(
       type.typeName.endsWith('[]') && parameterType.kind === 'path'
         ? parameterType.generics?.[0]
         : undefined
-    const base = rustBaseAccess(type.typeOid, -1, catalog, literalDomain, true)
+    const base = rustBaseAccess(type.typeOid, -1, catalog, true)
     const input: Input = {
       name: 'value',
       rustName: 'reading',
@@ -1787,25 +1528,20 @@ export function renderRustSchemaArtifacts(
   directory: string,
   config?: Config,
   relations: SchemaRelationAnalyses = {},
-  domainLiterals: SchemaDomainLiterals = {},
   needs?: Parameters<typeof rustValueArtifacts>[2],
   parameterTypes?: readonly { typeName: string; typeOid: number }[],
 ): { artifacts: Artifact[]; untranslated: UntranslatedDomain[] } {
   const untranslated: UntranslatedDomain[] = []
   const mappings = config?.sql.codegen?.rust?.mappings.column ?? {}
-  const checkPlan = planRustChecks(catalog, (domain) => literalDomain(domain))
+  const checkPlan = planRustChecks(catalog)
   const checkGroup = (kind: 'table' | 'domain', schema: string, name: string) =>
     checkPlan.groups.find(
       ({ group }) =>
         group.kind === kind && group.source.schema === schema && group.source.name === name,
     )
   const modules = config?.sql.codegen?.rust?.schema?.names ?? {}
-  // A domain whose CHECKs admit only some literals is an enum of them.
-  const literalDomain = (domain: DomainInfo): boolean => {
-    const literals = domainLiterals[`${domain.schema}.${domain.name}`]
-    return Boolean(literals && literalBase(rustDomainBase(domain, catalog, { depth: 1 }), literals))
-  }
   const dimensions = (column: string) => mappings[column]?.dimensions
+  const casesOf = (table: TableInfo) => relations[`${table.schema}.${table.name}`]?.outputCases
   const rowTypes = rustRowTypeRelations(catalog).filter((relation) =>
     rustRowTypeDeclared(relation, catalog),
   )
@@ -1838,6 +1574,7 @@ export function renderRustSchemaArtifacts(
       modules,
     }
     checkPlan.reads.enter(rustSchemaModule(schema, { modules }))
+    const columnTypeName = rustColumnTypeNames(schema, catalog, casesOf)
     // Each object's items, with the object they are generated from.
     const before: { source: string; items: RustItem[] }[] = [
       ...ranges
@@ -1857,11 +1594,10 @@ export function renderRustSchemaArtifacts(
       ...catalog.domains
         .filter((item) => item.schema === schema)
         .map((item) => {
-          // A domain whose CHECKs admit only some literals is an enum of them.
-          const literals = domainLiterals[`${item.schema}.${item.name}`]
-          const base = literals && literalBase(rustDomainBase(item, catalog, context), literals)
+          const set = domainSet(item, catalog)
           const group = checkGroup('domain', item.schema, item.name)
-          const access = rustBaseAccess(item.oid, -1, catalog, literalDomain, true)
+          const access = rustBaseAccess(item.oid, -1, catalog, true)
+          const bottom = set && rustSetBottom(item, catalog, context)
           const evaluated = group
             ? rustCheckItems(
                 group,
@@ -1871,10 +1607,19 @@ export function renderRustSchemaArtifacts(
                   catalog,
                   containers: checkPlan.containers,
                   enumType: (schema, enumName) => rustDeclaredType(schema, enumName, context),
-                  input: () => ({ type: rust.path(rustTypeName(item.name)), ...access }),
+                  input: () => ({
+                    type: bottom ?? rust.path(rustTypeName(item.name)),
+                    ...access,
+                    ...(bottom ? { access: (value: RustExpression) => value } : {}),
+                  }),
                 },
                 checkPlan.reads,
-                { kind: 'domain', domain: item, type: rustTypeName(item.name) },
+                {
+                  kind: 'domain',
+                  domain: item,
+                  type: rustTypeName(item.name),
+                  bottom,
+                },
               )
             : null
           const checks = {
@@ -1884,29 +1629,19 @@ export function renderRustSchemaArtifacts(
             }),
             settings: [],
           }
-          if (!base)
-            untranslated.push(...checks.untranslated.map((check) => ({ domain: item, check })))
+          untranslated.push(...checks.untranslated.map((check) => ({ domain: item, check })))
           const items: RustItem[] = [
-            ...(literals && base
-              ? literalItems(
-                  rustTypeName(item.name),
-                  base,
-                  literals,
-                  `${item.schema}.${item.name}`,
+            ...(set
+              ? domainSetItems(
                   item,
+                  set,
+                  catalog,
+                  context,
+                  { checks, reads: checkPlan.reads },
+                  group !== undefined,
                 )
-              : domainItems(item, catalog, context, {
-                  literalDomain,
-                  checks,
-                  reads: checkPlan.reads,
-                })),
-            domainElement(
-              item,
-              catalog,
-              context,
-              literals && base ? { base, literals, variants: literalVariants(literals) } : null,
-              group !== undefined,
-            ),
+              : domainItems(item, catalog, context, { checks, reads: checkPlan.reads })),
+            domainElement(item, catalog, context, set, group !== undefined),
             ...(evaluated?.items ?? []),
           ]
           return { source: `domain ${item.schema}.${item.name}`, items }
@@ -1915,20 +1650,12 @@ export function renderRustSchemaArtifacts(
         .filter((item) => item.schema === schema && item.relkind !== 'S')
         .map((item) => ({
           source: `table ${item.schema}.${item.name}`,
-          items: tableItems(
-            item,
-            catalog,
-            context,
-            dimensions,
-            relations[`${item.schema}.${item.name}`]?.outputCases,
-            {
-              plan: checkPlan,
-              group: checkGroup('table', item.schema, item.name),
-              literalDomain,
-              domainChecked: (domain) =>
-                checkGroup('domain', domain.schema, domain.name) !== undefined,
-            },
-          ),
+          items: tableItems(item, catalog, context, dimensions, casesOf(item), columnTypeName, {
+            plan: checkPlan,
+            group: checkGroup('table', item.schema, item.name),
+            domainChecked: (domain) =>
+              checkGroup('domain', domain.schema, domain.name) !== undefined,
+          }),
         })),
     ]
     const composites = catalog.compositeTypes.filter((item) => item.schema === schema)
@@ -2020,7 +1747,7 @@ export function renderRustSchemaArtifacts(
         // The readers name the converters they read through, which the checks module then holds;
         // without one no query checks what it writes.
         const parameters = checkPlan.groups.length
-          ? parameterReaders(parameterTypes ?? [], catalog, checkPlan, literalDomain, {
+          ? parameterReaders(parameterTypes ?? [], catalog, checkPlan, {
               depth: 2,
               modules,
             })

@@ -203,14 +203,14 @@ async fn main() {
 
     // Writes and counts, and a column whose CHECKs admit only some literals read as their enum.
     let price = |text: &str| Numeric::parse(text).unwrap();
-    add_plan(&client, &AddPlanParams { id: 1, tier: "free".to_owned(), price: price("0"), note: None }).await.unwrap();
-    add_plan(&client, &AddPlanParams { id: 2, tier: "pro".to_owned(), price: price("9.50"), note: Some("support".to_owned()) }).await.unwrap();
+    add_plan(&client, &AddPlanParams { id: 1, tier: db::public::PlansTier::Free, price: price("0"), note: None }).await.unwrap();
+    add_plan(&client, &AddPlanParams { id: 2, tier: db::public::PlansTier::Pro, price: price("9.50"), note: Some("support".to_owned()) }).await.unwrap();
     let raised = raise_prices(&client, &RaisePricesParams { factor: price("2"), tier: Some("pro".to_owned()) }).await.unwrap();
     check!(failures, raised, 1);
     let plans = list_plans(&client).await.unwrap();
     check!(failures, plans.iter().map(|row| (row.id, row.tier, row.price.to_string())).collect::<Vec<_>>(), vec![
-        (1, ListPlansTier::Free, "0".to_owned()),
-        (2, ListPlansTier::Pro, "19.00".to_owned()),
+        (1, db::public::PlansTier::Free, "0".to_owned()),
+        (2, db::public::PlansTier::Pro, "19.00".to_owned()),
     ]);
 
     // Arrays take the dimension counts their columns declare.

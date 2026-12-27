@@ -19,6 +19,7 @@ import {
   type RustExpression,
   type RustType,
 } from './ast.js'
+import { domainSet, type LiteralSet } from '../shared/literal-sets.js'
 import { rustFieldName, rustTypeName } from './names.js'
 
 // Where generated code stands relative to the generated module root, so that a type of another
@@ -170,31 +171,23 @@ export function rustTypeIsCopy(
 }
 
 /**
- * Whether a type the schema modules declare derives `Copy`: an enum's, and a domain's that is an
- * enum of the literals its CHECKs admit, which `literalDomain` says, or is over a type that does.
+ * Whether a type the schema modules declare derives `Copy`: an enum's, and a domain's that is
+ * one of the values its CHECKs admit, or is over a type that does.
  */
 export const rustDeclaredCopy =
-  (
-    catalog: CatalogSnapshot,
-    context: RustTypeContext,
-    literalDomain: (domain: DomainInfo) => boolean,
-  ) =>
+  (catalog: CatalogSnapshot, context: RustTypeContext) =>
   (type: RustType): boolean => {
     const printed = printRustType(type)
     const named = (item: { schema: string; name: string }) =>
       printRustType(rustDeclaredType(item.schema, item.name, context)) === printed
     if (catalog.enums.some(named)) return true
     const domain = catalog.domains.find(named)
-    return domain !== undefined && rustDomainIsCopy(domain, catalog, literalDomain)
+    return domain !== undefined && rustDomainIsCopy(domain, catalog)
   }
 
-const rustDomainIsCopy = (
-  domain: DomainInfo,
-  catalog: CatalogSnapshot,
-  literalDomain: (domain: DomainInfo) => boolean,
-): boolean => {
+const rustDomainIsCopy = (domain: DomainInfo, catalog: CatalogSnapshot): boolean => {
   const chain = domainChain(domain, catalog)
-  if (chain.some(literalDomain)) return true
+  if (domainSet(domain, catalog)) return true
   const { baseTypeName, baseTypeOid } = chain.at(-1)!
   return (
     !baseTypeName.endsWith('[]') &&
@@ -214,16 +207,9 @@ const equalAlone: ReadonlySet<string> = new Set(['uuid', 'oid', 'xid', 'cid', 'x
 export function rustDomainTraits(
   domain: DomainInfo,
   catalog: CatalogSnapshot,
-  literalDomain: (domain: DomainInfo) => boolean,
 ): { readonly derived: readonly string[]; readonly forwarded: readonly string[] } {
   const chain = domainChain(domain, catalog)
-  const shown = [
-    'Debug',
-    'Clone',
-    ...(rustDomainIsCopy(domain, catalog, literalDomain) ? ['Copy'] : []),
-  ]
-  if (chain.some(literalDomain))
-    return { derived: [...shown, 'PartialEq', 'Eq', 'Hash'], forwarded: [] }
+  const shown = ['Debug', 'Clone', ...(rustDomainIsCopy(domain, catalog) ? ['Copy'] : [])]
   const { baseTypeName, baseTypeOid } = chain.at(-1)!
   const named = baseTypeName.endsWith('[]') ? null : namedType(baseTypeName, catalog, baseTypeOid)
   const builtin = named?.builtin ? builtinTypeName(named.name) : null
@@ -671,30 +657,34 @@ export const rustDomainBase = (
 
 /**
  * How a reference to a value of a domain gives one to the value beneath it: through the type of each domain it
- * is over, down to the base type of the last or to a domain that is an enum of literals, which gives its value.
+ * is over, down to the base type of the last, or as the value a domain of a list of them gives.
  */
 export const rustDomainAccess =
-  (
-    domain: DomainInfo,
-    catalog: CatalogSnapshot,
-    literalDomain: (domain: DomainInfo) => boolean,
-  ): ((value: RustExpression) => RustExpression) =>
+  (domain: DomainInfo, catalog: CatalogSnapshot): ((value: RustExpression) => RustExpression) =>
   (value) => {
-    let inner = value
-    for (const layer of domainChain(domain, catalog)) {
-      if (literalDomain(layer)) {
-        const literal = rust.method(inner, 'value')
-        // A text literal's value is a reference already, an integer's the integer.
-        return isRustStd(rustDomainBase(layer, catalog, { depth: 0 }), 'String')
-          ? rust.reference(literal)
-          : literal
-      }
-      inner = rust.reference(
-        rust.call(rust.expressionPath(...rustRuntime, 'element', 'beneath'), inner),
-      )
-    }
-    return inner
+    const set = domainSet(domain, catalog)
+    if (set) return rustSetAccess(rustSetIsText(set, domain, catalog))(value)
+    return domainChain(domain, catalog).reduce(
+      (inner) =>
+        rust.reference(rust.call(rust.expressionPath(...rustRuntime, 'element', 'beneath'), inner)),
+      value,
+    )
   }
+
+/** How a reference to a value of a list gives the one beneath: a string is a reference already, any other a copy. */
+export const rustSetAccess =
+  (text: boolean): ((value: RustExpression) => RustExpression) =>
+  (value) =>
+    text ? rust.reference(rust.method(value, 'value')) : rust.method(value, 'value')
+
+/** Whether the values of a domain's list are strings, not integers or an enum's labels. */
+export const rustSetIsText = (
+  set: LiteralSet,
+  domain: DomainInfo,
+  catalog: CatalogSnapshot,
+): boolean =>
+  set.kind === 'string' &&
+  !namedType(domainChain(domain, catalog).at(-1)!.baseTypeName, catalog).enumeration
 
 export const nullableRustType = (type: RustType, notNull: boolean): RustType =>
   notNull ? type : rust.option(type)

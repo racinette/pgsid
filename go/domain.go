@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -28,6 +29,12 @@ const (
 	DomainChecksNull
 )
 
+// DomainRefusal is a value of the type beneath a domain, with the constraint that refuses it.
+type DomainRefusal[V any] struct {
+	Value      V
+	Constraint string
+}
+
 // DomainParts is a domain D over values of the type V, which is beneath every domain it is over.
 type DomainParts[D, V any] struct {
 	Schema, Name string
@@ -41,6 +48,17 @@ type DomainParts[D, V any] struct {
 	Planned bool
 	// The constraints of the domain and of those it is over, in the server's order; nil where there is none.
 	Constraints func(settings Settings, value CheckValue[D]) ([]CheckEvaluation, error)
+	// The values of a domain that has a list of them, and nil for any other.
+	Members []V
+	// The constraint that refuses any other value of such a domain, but those another one refuses, where that is
+	// known without evaluating one; empty where it is not.
+	Refusing string
+	Refused  []DomainRefusal[V]
+	// Whether the constraints of such a domain judge a text alike under every encoding.
+	Alone bool
+	// A column of a table that has a list of values, by the name with the table's, which has a type as a domain
+	// does; empty for a domain.
+	Column string
 }
 
 // DomainType is a domain as generated code declares it.
@@ -56,11 +74,31 @@ type DomainType struct {
 	parsed func(settings Settings, text string) (any, error)
 	// The error of the first constraint that refuses a NULL.
 	refusesNull func(settings Settings) error
+	// Whether a value of the type beneath is of the list of one that has a list, and nil for any other.
+	member func(bottom any) bool
+	// The column it is the type of, if any.
+	column string
+	// Whether the type beneath is a string.
+	stringly bool
 }
 
 // DomainTypeOf is the domain of these parts.
 func DomainTypeOf[D, V any](parts DomainParts[D, V]) DomainType {
 	field := parts.Beneath
+	member := func(bottom V) bool {
+		return slices.ContainsFunc(parts.Members, func(value V) bool { return any(value) == any(bottom) })
+	}
+	refusing := func(bottom V) string {
+		for _, refusal := range parts.Refused {
+			if any(refusal.Value) == any(bottom) {
+				return refusal.Constraint
+			}
+		}
+		if member(bottom) {
+			return ""
+		}
+		return parts.Refusing
+	}
 	refused := func(settings Settings, value CheckValue[D]) error {
 		if parts.Constraints == nil {
 			return nil
@@ -84,31 +122,55 @@ func DomainTypeOf[D, V any](parts DomainParts[D, V]) DomainType {
 		return err
 	}
 	made := func(settings Settings, bottom V) (any, error) {
+		if parts.Column != "" && !member(bottom) {
+			return nil, NewSQLError("23514", literalText(bottom)+" is not a value the CHECKs of "+parts.Column+" admit")
+		}
 		if err := field.settleFor(settings, &bottom); err != nil {
 			return nil, unread(settings, err)
 		}
+		if constraint := refusing(bottom); constraint != "" {
+			return nil, domainViolation(CheckMessageName(settings, parts.Message, parts.Quoted), constraint)
+		}
 		var value D
 		any(&value).(domainTarget).putBottom(bottom)
-		if err := refused(settings, KnownCheckValue(value)); err != nil {
-			return nil, err
+		if parts.Refusing == "" {
+			if err := refused(settings, KnownCheckValue(value)); err != nil {
+				return nil, err
+			}
 		}
 		return value, nil
+	}
+	under := func(settings Settings) Settings {
+		if parts.Alone {
+			settings.ServerEncoding = Null[ServerEncoding]{V: ServerEncodingUTF8, Valid: true}
+			settings.ClientEncoding = Null[ClientEncoding]{V: ClientEncodingUTF8, Valid: true}
+		}
+		return settings
 	}
 	kind := DomainType{
 		schema: parts.Schema, name: parts.Name, message: parts.Message, quoted: parts.Quoted, null: parts.Null,
 		made: func(settings Settings, bottom any) (any, error) {
 			// Nil where V is an interface that holds nothing.
 			value, _ := bottom.(V)
-			return made(settings, value)
+			return made(under(settings), value)
 		},
 		parsed: func(settings Settings, text string) (any, error) {
+			settings = under(settings)
 			bottom, err := field.parsed(field.valueType(), settings, text)
 			if err != nil {
 				return nil, unread(settings, err)
 			}
 			return made(settings, bottom.(Null[V]).V)
 		},
-		refusesNull: func(settings Settings) error { return refused(settings, NullCheckValue[D]()) },
+		refusesNull: func(settings Settings) error { return refused(under(settings), NullCheckValue[D]()) },
+		column:      parts.Column,
+	}
+	_, kind.stringly = any(*new(V)).(string)
+	if parts.Members != nil {
+		kind.member = func(bottom any) bool {
+			value, ok := bottom.(V)
+			return ok && member(value)
+		}
 	}
 	if field.strings() {
 		kind.kind = field.kind
@@ -121,10 +183,19 @@ func DomainTypeOf[D, V any](parts DomainParts[D, V]) DomainType {
 	return kind
 }
 
-func (t DomainType) printed() string { return printedTypeName(t.schema, t.name) }
+func (t DomainType) printed() string {
+	if t.column != "" {
+		return t.column
+	}
+	return printedTypeName(t.schema, t.name)
+}
 
 func (t DomainType) zero() error {
 	return errors.New("pgsid: the zero value of " + t.printed() + " is no value of it")
+}
+
+func domainViolation(domain, constraint string) error {
+	return NewSQLError("23514", "value for domain "+domain+` violates check constraint "`+constraint+`"`)
 }
 
 // domainRefusal is the error of the first constraint of a domain that refuses a value, of those its input
@@ -145,7 +216,7 @@ func domainRefusal(domain string, evaluations []CheckEvaluation, err error) erro
 			panic(UnansweredError{Function: check(), Reason: failure.Reason()})
 		}
 		if value.Valid && !value.V {
-			return NewSQLError("23514", "value for domain "+domain+` violates check constraint "`+evaluation.Constraint()+`"`)
+			return domainViolation(domain, evaluation.Constraint())
 		}
 	}
 	return nil
@@ -463,6 +534,11 @@ func (p *domainScanPlan) Scan(raw []byte, target any) error {
 		return err
 	}
 	made.holds()
+	if kind := made.Domain_type(); kind.member != nil {
+		if held, _, _ := DomainHeld(made); !kind.member(held) {
+			return fmt.Errorf("pgsid: %s is not a value the CHECKs of %s admitted when this code was generated, which must be generated again", literalText(held), kind.printed())
+		}
+	}
 	if collation := made.Domain_type().elements; collation.Valid {
 		made.carryCollation(collation.V)
 	}

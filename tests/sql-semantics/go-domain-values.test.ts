@@ -179,6 +179,8 @@ SELECT length(@v::app.asked) AS v;
 interface Form {
   readonly settings: boolean
   readonly refuses: boolean
+  // Whether its values are a list, which are read of their texts.
+  readonly listed?: boolean
 }
 
 const goTest = (forms: ReadonlyMap<string, Form>) => `package held
@@ -382,7 +384,9 @@ ${names
     if (!form) return []
     const query = pascal(column(name))
     const read = bottoms[domainCases[name].bottom]!
-    const call = `${goType(name, 'New')}(${form.settings ? 'settings, ' : ''}value)`
+    const call = form.listed
+      ? `${goType(name, 'Parse')}(value.String())`
+      : `${goType(name, 'New')}(${form.settings ? 'settings, ' : ''}value)`
     const parameter = required.has(name) ? 'value' : 'some(value)'
     return `	constructed(s, "${name}", "${domainCases[name].bottom}", ${read},
 		func(value ${valueTypes[domainCases[name].bottom] ?? 'string'}) (${goType(name)}, error) { return ${call}${form.refuses ? '' : ', nil'} },
@@ -590,7 +594,7 @@ func TestSendsAValueInEveryMode(t *testing.T) {
 	list := must(pgsid.NewArray1WithSettings(s.settings, []pgsid.Null[app.Email]{some(email), {}}))
 	emails := must(app.NewEmails(s.settings, list))
 	contact := must(app.NewContact(s.settings, app.ContactFields{Id: some(int32(1)), E: some(email)}))
-	amt, hi := must(app.NewAmt(pgsid.MustParseNumeric("1.5"))), must(app.NewHi(s.settings, app.LevelMid))
+	amt, hi := must(app.NewAmt(pgsid.MustParseNumeric("1.5"))), app.HiMid
 	doc := must(app.NewDoc(s.settings, pgsid.MustParseJSONB[any](s.settings, "{\\"id\\": 1}")))
 	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeCacheDescribe, pgx.QueryExecModeDescribeExec, pgx.QueryExecModeExec, pgx.QueryExecModeSimpleProtocol} {
 		var values struct {
@@ -651,16 +655,16 @@ func TestComparesAsTheTypeBeneath(t *testing.T) {
 	usernames := func(text string) pgsid.Array1[app.Username] { return must(pgsid.NewArray1WithSettings(unknown, []pgsid.Null[app.Username]{some(app.NewUsername(text))})) }
 	unanswered(t, []string{"defaultCollation"}, func() { usernames("a").Compare(usernames("B")) })
 	// An enum, a composite, a row and a range, each beneath a domain.
-	mid, high := must(app.NewHi(settings, app.LevelMid)), must(app.NewHi(settings, app.LevelHigh))
-	same(t, []any{mid.Compare(high), mid.Base() == app.LevelMid, refused(app.NewHi(settings, app.LevelLow))}, []any{-1, true, violated("app.hi", "hi_check")})
+	mid, high := app.HiMid, app.HiHigh
+	same(t, []any{mid.Compare(high), mid.Base() == app.LevelMid, refused(app.ParseHi("low"))}, []any{-1, true, violated("app.hi", "hi_check")})
 	place := must(app.NewPlace(settings, must(app.NewPair(settings, app.PairFields{A: some(int32(1))}))))
 	same(t, []any{place.Base().A(), place.Base().B()}, []any{some(int32(1)), pgsid.Null[string]{}})
 	row := func(a int32) (app.WholeRow, error) { return app.NewWholeRow(settings, must(app.NewPlainRowType(settings, app.PlainRowTypeFields{A: some(a)}))) }
 	same(t, []any{must(row(1)).Base().A(), refused(row(0))}, []any{some(int32(1)), violated("app.whole_row", "whole_row_check")})
 	span := must(app.NewLengths(settings, pgsid.MustParseInt4Range("[1,5)")))
 	same(t, []any{span.String(), span.Base().Base().IsEmpty(), refused(app.NewLengths(settings, pgsid.MustParseInt4Range("[1,200)")))}, []any{"[1,5)", false, violated("app.lengths", "lengths_check")})
-	closed := must(app.NewReallyClosed(settings, "closed"))
-	same(t, []any{closed.Base().Base(), refused(app.NewReallyClosed(settings, "open")), refused(app.NewReallyClosed(settings, "shut"))}, []any{"closed", violated("app.really_closed", "really_closed_check"), violated("app.really_closed", "closed_check")})
+	closed := app.ReallyClosedClosed
+	same(t, []any{closed.Base().Base(), refused(app.ParseReallyClosed("open")), refused(app.ParseReallyClosed("shut"))}, []any{"closed", violated("app.really_closed", "really_closed_check"), violated("app.really_closed", "closed_check")})
 	// A field has the name of a method of the domain, which is reached through the value.
 	shadowed := must(app.NewShadowed(settings, app.NewShadows(app.ShadowsFields{Base: some(int32(1)), String: some(int32(2)), Value: some(int32(3))})))
 	same(t, []any{shadowed.Base().Base(), shadowed.Base().String(), shadowed.Base().Value(), shadowed.String()}, []any{some(int32(1)), some(int32(2)), some(int32(3)), "(1,2,3,)"})
@@ -752,10 +756,6 @@ func TestRefusesTheZeroValue(t *testing.T) {
 	says("a bound", err)
 	_, err = s.conn.CopyFrom(ctx, pgx.Identifier{"app", "t_app_email"}, []string{"id", "v"}, pgx.CopyFromRows([][]any{{int32(30), app.Email{}}}))
 	says("a value copied", err)
-	// One a constructor takes for the type beneath is the enum's or the composite's own zero value.
-	if _, err := app.NewHi(settings, app.Level{}); err == nil {
-		t.Error("the zero value of an enum is taken")
-	}
 	// A CHECK leaves the row that has one to the server.
 	for _, evaluation := range must(app.EvaluateAppStrictChecks(settings, app.AppStrictCheckInput{E: pgsid.KnownCheckValue(app.Email{}), G: pgsid.KnownCheckValue(app.NewGiven("y"))})) {
 		if value, failure := evaluation.Result(); failure == nil {
@@ -799,7 +799,7 @@ func TestHasTheMethodsOfTheTypeBeneath(t *testing.T) {
 				t.Errorf("%s has %s: %v, and %s: %v", domain, name, has, bottom, wants)
 			}
 		}
-		if _, reads := reflect.PointerTo(domain).MethodByName("UnmarshalJSON"); reads {
+		if _, reads := reflect.PointerTo(domain).MethodByName("UnmarshalJSON"); reads && domain != reflect.TypeOf(app.Hi{}) {
 			t.Errorf("%s is read from JSON past its constructor", domain)
 		}
 	}
@@ -950,16 +950,20 @@ sql:
     reported = built.state.diagnostics.map(({ diagnostic }) => diagnostic)
     for (const module of ['app', 'other']) {
       const directory = join(root, 'generated/db', module)
-      for (const file of (await readdir(directory)).filter((name) => name.endsWith('.go')))
-        for (const [, name, settings, result] of (
-          await readFile(join(directory, file), 'utf8')
-        ).matchAll(
+      for (const file of (await readdir(directory)).filter((name) => name.endsWith('.go'))) {
+        const source = await readFile(join(directory, file), 'utf8')
+        for (const [, name, settings, result] of source.matchAll(
           /^func New(\w+)\((settings pgsid\.Settings, )?value [^\n]*?\) (\(\w+, error\)|\w+) \{\n\treturn pgsid\.(?:New|Direct)Domain/gmu,
         ))
           forms.set(`${module}.${name!}`, {
             settings: settings !== undefined,
             refuses: result!.startsWith('('),
           })
+        for (const [, name] of source.matchAll(
+          /^func Parse(\w+)\(text string\) [^\n]*\{\n\treturn pgsid\.ParseMember/gmu,
+        ))
+          forms.set(`${module}.${name!}`, { settings: false, refuses: true, listed: true })
+      }
     }
     await writeFile(join(root, 'generated/queries/held/domains_test.go'), goTest(forms))
   }, 300_000)
@@ -982,7 +986,9 @@ sql:
       'app.ref',
       ...directDomains.slice(3),
     ])
-    expect(having((form) => form !== undefined && form.refuses && !form.settings)).toEqual([
+    expect(
+      having((form) => form !== undefined && form.refuses && !form.settings && !form.listed),
+    ).toEqual([
       'app.amt',
       'app.exact',
       'app.positive',

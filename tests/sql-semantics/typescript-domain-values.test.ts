@@ -179,7 +179,9 @@ sql:
     const key = camel(bare(name))
     return {
       type: from[`${key}Type`] as DomainType<unknown, unknown> & OrderedElementType<unknown>,
-      strict: from[key] as ((...args: unknown[]) => unknown) | undefined,
+      // One that is a list of values is read of a text.
+      strict: (typeof from[key] === 'object' ? from[`parse${pascal(bare(name))}`] : from[key]) as
+        ((...args: unknown[]) => unknown) | undefined,
     }
   }
   const bottomType = (name: string): { parse(text: string, settings: Settings): Made } => {
@@ -572,7 +574,7 @@ sql:
       ['app.amt', 1],
       ['app.count', 1],
       ['app.weight', 1],
-      ['app.hi', 2],
+      ['app.hi', 1],
       ['app.few', 1],
       ['app.username', 1],
       ['app.code', 2],
@@ -631,8 +633,8 @@ const big: app.Big = pg.must(app.big(5n))
 const weight: app.Weight = pg.must(app.weight(0.1))
 const plain: pg.Int4 = positive
 const number: number = positive
-const hi: app.Hi = pg.must(app.hi(settings, app.level.mid))
-const level: app.Level = hi
+const hi: app.Hi = app.hi.mid
+const level: app.Level = app.level[hi]
 const few: app.Few = pg.must(app.few(pg.must(pg.array(settings, pg.int4Type, [1]))))
 const size: number = few.dimensions.length
 const emails = pg.must(pg.array(settings, app.emailType, [work, null]))

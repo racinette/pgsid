@@ -456,7 +456,6 @@ const cases: [string, Parameter[]][] = [
   ['Calmed', ['{loud,calm}']],
   ['Calmed', ['{loud,NULL}']],
   ['Kept', ['calm']],
-  ['Kept', [{ rust: 'Some(decoded(Type::TEXT, b"loud"))' }]],
   ['Moody', ['(loud,1)']],
   ['Moody', ['(,1)']],
   ['Whole', ['(calm,2)']],
@@ -939,7 +938,9 @@ async fn main() {
     assert!(matches!(q_err, e::QuotientError::Sql { code: e::QuotientSqlCode::Code22012, .. }));
     // The values of domains the sweep decodes are refused as they are made.
     refused(&client, db::public::Positive::new(-5), "SELECT '-5'::positive", &mut failures).await;
-    refused(&client, db::public::CalmMood::new(db::public::Mood::Loud), "SELECT 'loud'::calm_mood", &mut failures).await;
+    refused(&client, db::public::CalmMood::parse("loud"), "SELECT 'loud'::calm_mood", &mut failures).await;
+    let unlisted = <db::public::CalmMood as tokio_postgres::types::FromSql>::from_sql(&Type::TEXT, b"loud").unwrap_err();
+    assert!(unlisted.to_string().starts_with("\\"loud\\" is not a value the CHECKs of public.calm_mood admitted"), "{unlisted}");
     refused(&client, db::public::PositiveFloat::new(-1.0), "SELECT '-1'::positive_float", &mut failures).await;
     refused(&client, db::public::ShortText::new(&settings, "toolong".to_owned()), "SELECT 'toolong'::short_text", &mut failures).await;
     refused(&client, db::public::Unplannable::new("abc".to_owned()), "SELECT 'abc'::unplannable", &mut failures).await;
@@ -978,7 +979,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 202 54 1')
+    expect(result.stdout).toContain('outcomes 202 53 1')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

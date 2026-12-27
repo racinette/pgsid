@@ -11,7 +11,7 @@ import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
-import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
+import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { renderTypescriptEvaluations, type TypescriptEvaluationsConsumer } from './evaluator.js'
 import { checkRustParses } from '../shared/check-rust-transpile.js'
 import {
@@ -35,7 +35,9 @@ import type { OutputCheckCases } from '../../query/check-cases.js'
 import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
 import { renderTypescriptColumns } from './columns.js'
+import { domainSet, tableSets } from '../shared/literal-sets.js'
 import {
+  columnParserNames,
   declaredElementTypes,
   elementTypeNames,
   renderTypescriptElementTypes,
@@ -47,12 +49,17 @@ import {
   type RenderedDomainChecks,
 } from '../shared/domain-constructors.js'
 import { domainChain } from '../shared/type-operators.js'
-import { uncheckedRangeMessage, uncheckedRangeTypes } from '../shared/range-support.js'
+import {
+  printedTypeName,
+  uncheckedRangeMessage,
+  uncheckedRangeTypes,
+} from '../shared/range-support.js'
 import { renderTypescriptZodSchemas } from './zod.js'
 import { shareSchemaCheckHelpers } from './schema-check-helpers.js'
 import {
   resolveTypescriptColumnType,
   resolveTypescriptDomainBase,
+  textSet,
   typeName,
   type ResolvedTypescriptType,
 } from './type-mapping.js'
@@ -95,8 +102,6 @@ export interface TypescriptSchemaArtifacts {
 
 export interface RenderTypescriptSchemaArtifactsOptions {
   relations?: SchemaRelationAnalyses
-  // The literals domains' CHECKs admit, which their aliases narrow to.
-  domains?: SchemaDomainLiterals
   jsonSchemasDirectory?: string
   emitJsonSchemaTypes?: boolean
   // Leave the module of the schemas' evaluations out and return what it needs, so the target can
@@ -189,7 +194,15 @@ export function renderTypescriptSchemaArtifacts(
     }
   }
   const elementTypes = declaredElementTypes(catalog)
-  const elementNames = elementTypeNames(elementTypes)
+  const elementNames = elementTypeNames(
+    elementTypes,
+    new Map(
+      catalog.domains.flatMap((domain) => {
+        const set = domainSet(domain, catalog)
+        return set ? [[printedTypeName(domain), set] as const] : []
+      }),
+    ),
+  )
   const schemaNames = new Set([
     ...elementTypes.map((item) => item.schema),
     ...catalog.tables.filter((item) => item.relkind !== 'S').map((item) => item.schema),
@@ -299,22 +312,21 @@ export function renderTypescriptSchemaArtifacts(
       )
       const domainImports: TypeImport[] = []
       const domainReferences = new Map<string, Set<string>>()
-      const domainDeclarations = domains.sort(byName).map((item) => {
-        const literals = options.domains?.[`${item.schema}.${item.name}`]
-        const resolved = resolveTypescriptDomainBase(
-          item,
-          catalog,
-          config,
-          { nativeModuleSpecifier: nativeModuleOf(schema) },
-          !!literals,
-        )
+      const domainDeclarations = domains.sort(byName).flatMap((item): ts.Statement[] => {
+        const listed = textSet(item, catalog)
+        if (listed) return enumDeclaration(listed, typeName(item.name))
+        const resolved = resolveTypescriptDomainBase(item, catalog, config, {
+          nativeModuleSpecifier: nativeModuleOf(schema),
+        })
         collectTypeDependencies(schema, [resolved], domainImports, domainReferences, 'domain')
-        return factory.createTypeAliasDeclaration(
-          [exportModifier],
-          typeName(item.name),
-          undefined,
-          checkLiteralType(resolved, literals),
-        )
+        return [
+          factory.createTypeAliasDeclaration(
+            [exportModifier],
+            typeName(item.name),
+            undefined,
+            resolved.type,
+          ),
+        ]
       })
       const domainFile = printFile([
         ...referenceImports(domainReferences),
@@ -328,7 +340,12 @@ export function renderTypescriptSchemaArtifacts(
           diagnostics.push({
             code: 'unchecked-domain',
             severity: 'info',
-            message: uncheckedDomainMessage(domain, catalog, check),
+            message: uncheckedDomainMessage(
+              domain,
+              catalog,
+              check,
+              domainSet(domain, catalog) !== null,
+            ),
           })
       if (checks.checks) checkModules.push({ path: checksModule, content: checks.checks })
       if (checks.rustParts) checkParts.push(checks.rustParts)
@@ -340,7 +357,6 @@ export function renderTypescriptSchemaArtifacts(
             config,
             relations: options.relations ?? {},
             evaluated: checks.evaluated ?? [],
-            domains: options.domains ?? {},
             storedSemantics: (column) => storedColumnSemantics(column, catalog),
           })
         : ''
@@ -353,6 +369,42 @@ export function renderTypescriptSchemaArtifacts(
       const native: TypescriptTypeContext = {
         nativeModuleSpecifier: nativeModuleOf(schema),
       }
+      const columnValues = [...tables].sort(byName).flatMap((table) => {
+        const sets = tableSets(
+          table,
+          options.relations?.[`${schema}.${table.name}`]?.outputCases,
+          catalog,
+        )
+        return [...table.columns].sort(byName).flatMap((column) => {
+          const set = sets.get(column.name)
+          return set
+            ? [
+                {
+                  table: table.name,
+                  column: column.name,
+                  type: column.typeName,
+                  set,
+                  value: checkLiteralType(
+                    resolveTypescriptColumnType(
+                      schema,
+                      table.name,
+                      column,
+                      catalog,
+                      config,
+                      schemas,
+                      native,
+                    ),
+                    { kind: set.kind, values: set.members.map((member) => member.value) },
+                  ),
+                },
+              ]
+            : []
+        })
+      })
+      const parserNames = columnParserNames(
+        columnValues,
+        ownElementTypes.map((item) => elementNames.get(item)!),
+      )
       const elementTypesModule = (rows: boolean): string =>
         withTypescriptValueTypes(
           renderTypescriptElementTypes(
@@ -365,6 +417,9 @@ export function renderTypescriptSchemaArtifacts(
             elementNames,
             (other, otherRows) => nativeModuleOf(schema)(other, otherRows ? 'row' : 'composite'),
             domainChecks,
+            rows
+              ? []
+              : columnValues.map((values, index) => ({ ...values, parse: parserNames[index]! })),
           ),
         )
       const rowTypesFile = elementTypesModule(true)
@@ -393,12 +448,18 @@ export function renderTypescriptSchemaArtifacts(
           ...enums.map((item) => ({ source: `enum ${schema}.${item.name}`, item })),
           ...domains.map((item) => ({ source: `domain ${schema}.${item.name}`, item })),
         ].map(({ source, item }) => ({ source, generated: typeName(item.name) })),
-        ownElementTypes.flatMap((item) =>
-          Object.values(elementNames.get(item)!).map((generated) => ({
-            source: `type ${schema}.${item.name}`,
-            generated,
+        [
+          ...ownElementTypes.flatMap((item) =>
+            Object.values(elementNames.get(item)!).map((generated) => ({
+              source: `type ${schema}.${item.name}`,
+              generated,
+            })),
+          ),
+          ...columnValues.map(({ table, column }, index) => ({
+            source: `column ${schema}.${table}.${column}`,
+            generated: parserNames[index]!,
           })),
-        ),
+        ],
         checks.generated ?? [],
       )
       if (rowTypesFile)

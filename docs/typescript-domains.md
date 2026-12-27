@@ -7,9 +7,38 @@ beside it, passes for one of the domain. A domain over another has the marks of
 both, so its values are values of the domain beneath too, and not the other way.
 Two domains of one name in two schemas are two types.
 
+## A domain of a list of values
+
+A domain whose CHECKs admit only some texts, or some labels of an enum, is an
+enum of them: its type is declared as one, no bare text is a value of it, and a
+`switch` over its constants is known to be exhaustive. A domain that admits only
+some numbers keeps the marked type, over the union of the numbers, since an enum
+of numbers would take any. A `switch` over such numbers is exhaustive by the
+numbers themselves and not by their constants.
+
+Either has an object of constants in place of a constructor, one under each
+value's text, and a parser. The parser reads a text as the server reads one for a
+parameter of the domain, a number's text too, then does all that a constructor
+does, and returns a result. It takes the settings first only where a CHECK or a
+length asks more of a text than which value it is. A domain with a check left to
+the server has the type and no parser.
+
+Where the CHECKs do no more than compare a text or a number with constants for
+equality, or are over an enum, the constraint that refuses each value outside
+the list is known when the code is generated. The parser then looks the value up
+and evaluates no CHECK, and a bundle that has it carries none of them.
+
+The type of a domain over another list is not one of the other's. The text of a
+value finds the other's constant, or is read by its parser. One of numbers is
+usable as the other, being marked with both.
+
+A value read from the server is not compared with the list, as no check of a
+domain is evaluated on reading, so one that a CHECK has come to admit since the
+code was generated is there under a type that does not name it.
+
 ## Making a value
 
-Each domain has a constructor, exported by its schema's generated module under
+Any other domain has a constructor, exported by its schema's generated module under
 the domain's name. It takes what an array of the type beneath every domain it is
 over takes for an element: a plain number or bigint for a domain over a number
 type, a string for one over text, the value of any other type, such as a frozen

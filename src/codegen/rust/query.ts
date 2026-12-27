@@ -1,7 +1,6 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
-import { domainCheckLiterals, tableColumnCases } from '../../query/check-cases.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import {
   assertDeclaredDimensionTargets,
@@ -11,6 +10,15 @@ import {
   resolveArrayDimensions,
 } from '../shared/array-dimensions.js'
 import { domainNull } from '../shared/domain-constructors.js'
+import {
+  domainSet,
+  outputSetOwner,
+  parameterSetColumns,
+  setColumns,
+  storedCases,
+  type LiteralSet,
+  type SetColumn,
+} from '../shared/literal-sets.js'
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import {
   checkParameterTypes,
@@ -40,11 +48,16 @@ import {
   rustEnumVariants,
   rustFieldName,
   rustTypeName,
-  uniqueNames,
 } from './names.js'
 import { rustMessageName } from './setting-parameter.js'
 import { renderRustRowGroups, rustRowGroupLocal, rustRowGroupTestable } from './row-groups.js'
-import { carriedValue, literalBase, literalItems, literalVariant } from './schema.js'
+import { carriedValue } from './schema.js'
+import {
+  rustColumnSetItems,
+  rustColumnTypeNames,
+  rustListedSet,
+  rustSetPattern,
+} from './literal-sets.js'
 import { outputCollation } from '../shared/column-collations.js'
 import { outputValues } from '../shared/output-types.js'
 import {
@@ -52,7 +65,6 @@ import {
   resolveRustColumnType,
   rustDeclaredCopy,
   rustDeclaredType,
-  rustDomainBase,
   rustTypeIsCopy,
   rustXmlReached,
   rustValues,
@@ -127,11 +139,12 @@ export function renderRustQueryModule(
   }
   const taken = new Set<string>()
   const items: RustItem[] = []
-  const inputs = checkCases ? checkInputs(catalog, config, context, checkCases) : undefined
+  const sets = checkCases ? columnTypes(catalog, context, checkCases) : undefined
+  const inputs = checkCases && sets ? checkInputs(catalog, config, context, sets) : undefined
   for (const analysis of ordered) {
     try {
       items.push(
-        ...queryItems(analysis, catalog, config, context, taken, diagnostics, inputs, reads),
+        ...queryItems(analysis, catalog, config, context, taken, diagnostics, sets, inputs, reads),
       )
     } catch (error) {
       if (!(
@@ -220,6 +233,7 @@ function queryItems(
   context: RustTypeContext,
   taken: Set<string>,
   diagnostics: RustQueryDiagnostic[],
+  sets: ColumnTypes | undefined,
   inputs: CheckInputs | undefined,
   reads: Map<number, ParameterType> | undefined,
 ): RustItem[] {
@@ -262,6 +276,14 @@ function queryItems(
     analysis.contract.params.length,
     analysis.description?.columns ?? analysis.contract.outputs.map((output) => output.name),
   )
+  const setColumnsWritten = sets
+    ? parameterSetColumns(
+        writePlans(analysis, catalog, parameterTypes),
+        sets.cases,
+        analysis.contract.params.length,
+        sets.columns,
+      )
+    : []
   const parameters = analysis.contract.params.map((parameter, index) => {
     const type = parameterTypes[index] ?? 'unknown'
     const destinations = arrayInputs.get(index + 1) ?? []
@@ -284,13 +306,15 @@ function queryItems(
         )
       dimensions = common.length > 1 ? common : common[0]!
     }
+    const own = resolveRustColumnType({ typeName: type, typeOid: 0 }, dimensions, catalog, context)
+    // One written to a column of a list has the column's type.
+    const column = setColumnsWritten[index]
+    const listed = column && sets!.held(column, own) ? sets!.type(column) : null
     return {
       field: rustFieldName(named.get(index + 1) ?? `param_${index + 1}`),
       source: named.get(index + 1) ?? `param_${index + 1}`,
-      type: nullableRustType(
-        resolveRustColumnType({ typeName: type, typeOid: 0 }, dimensions, catalog, context),
-        parameter.notNull,
-      ),
+      listed: listed !== null,
+      type: nullableRustType(listed ?? own, parameter.notNull),
     }
   })
   assertUniqueRustNames(
@@ -429,8 +453,8 @@ function queryItems(
   )
   const outputs = analysis.contract.outputs
   const notNull = outputNames.map((_, index) => outputs[index]?.notNull ?? false)
-  // A column whose CHECKs admit only some literals holds one of them, as an enum of its own.
-  const literalEnums = new Map<number, { name: string; variants: Map<string, string> }>()
+  // The columns that hold one of a list, each with its type's path.
+  const listed = new Map<number, { set: LiteralSet; path: readonly string[] }>()
   const traced = outputValues(analysis, outputNames, outputTypes, mappings, catalog)
   const setTypes = outputNames.map((column, index): RustType => {
     const dimensions = entryDimensions(
@@ -446,21 +470,35 @@ function queryItems(
       catalog,
       context,
     )
+    const domain = catalog.domains.find(
+      (item) =>
+        printRustType(rustDeclaredType(item.schema, item.name, context)) === printRustType(type),
+    )
+    const typed = (set: LiteralSet, of: RustType): RustType => {
+      listed.set(index, { set, path: (of as { path: string[] }).path })
+      return of
+    }
+    if (domain) {
+      const set = domainSet(domain, catalog)
+      return set ? typed(set, type) : type
+    }
     const literals = analysis.contract.outputCases?.literals[index]
-    const base = literals && literalBase(type, literals)
-    if (!literals || !base) return type
+    const set = literals && rustListedSet(type, literals)
+    if (!set) return type
+    // One that a column or a domain has the list of has its type, and any other a type of its own.
+    const owner = outputSetOwner(outputs[index]?.origins, literals, catalog, sets?.columns ?? [])
+    if (owner?.kind === 'domain')
+      return typed(
+        domainSet(owner.domain, catalog)!,
+        rustDeclaredType(owner.domain.schema, owner.domain.name, context),
+      )
+    if (owner && sets!.held(owner.column, type))
+      return typed(owner.column.set, sets!.type(owner.column))
     const enumName = claim(`${name}${rustTypeName(column)}`)
-    const variants = uniqueNames(
-      literals.values.map((value) => literalVariant(value, literals.kind)),
-    )
-    literalEnums.set(index, {
-      name: enumName,
-      variants: new Map(literals.values.map((value, item) => [value, variants[item]!])),
-    })
     items.push(
-      ...literalItems(enumName, base, literals, `column ${column} of ${analysis.query.name}`),
+      ...rustColumnSetItems(enumName, `column ${column} of ${analysis.query.name}`, set, type),
     )
-    return rust.path(enumName)
+    return typed(set, rust.path(enumName))
   })
   const fieldNames = outputNames.map((column) => rustFieldName(column))
   assertUniqueRustNames(
@@ -480,10 +518,10 @@ function queryItems(
     value: string,
     binding: string,
   ): { pattern: RustPattern; guard?: RustExpression } | null => {
-    const literalEnum = literalEnums.get(column)
-    if (literalEnum) {
-      const variant = literalEnum.variants.get(value)
-      return variant ? { pattern: { kind: 'path', path: [literalEnum.name, variant] } } : null
+    const list = listed.get(column)
+    if (list) {
+      const pattern = rustSetPattern(list.set, list.path, value)
+      return pattern && { pattern }
     }
     const type = setTypes[column]!
     if (type.kind !== 'path' || type.generics) return null
@@ -526,8 +564,8 @@ function queryItems(
     }
   }
   const domain = (column: number): readonly string[] | null => {
-    const literalEnum = literalEnums.get(column)
-    if (literalEnum) return [...literalEnum.variants.keys()]
+    const list = listed.get(column)
+    if (list) return list.set.members.map(({ value }) => value)
     const type = setTypes[column]!
     if (type.kind !== 'path' || type.generics) return null
     if (type.path.length === 1 && type.path[0] === 'bool') return ['true', 'false']
@@ -776,50 +814,93 @@ function queryItems(
 }
 
 // A table's CHECK input, as the schema tree declares it: its path, and the type of each column it
-// takes a value of, none for a column that holds one of a set of literals, an enum no parameter
-// has; or none where the table has no input. `copy` says a column's type is `Copy`.
+// takes a value of; or none where the table has no input. `beneath` is the type a column of a list is of, and `copy`
+// says a column's type is `Copy`.
 interface CheckInput {
   path: string[]
   fieldCount: number
   column: (name: string) => RustType | null
+  beneath: (name: string) => RustType | null
   copy: (name: string) => boolean
 }
 type CheckInputs = (table: TableInfo) => CheckInput | null
+
+// The types the schema tree declares of the columns that hold one of a list.
+interface ColumnTypes {
+  cases: CheckCaseCatalog
+  columns: readonly SetColumn[]
+  type: (column: SetColumn) => RustType
+  // Whether a value of a type is one of the column's, but for its list.
+  held: (column: SetColumn, type: RustType) => boolean
+}
+
+const columnTypes = (
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+  cases: CheckCaseCatalog,
+): ColumnTypes => {
+  const casesOf = storedCases(cases)
+  const names = new Map<string, ReturnType<typeof rustColumnTypeNames>>()
+  return {
+    cases,
+    columns: setColumns(catalog, casesOf),
+    type: (column) => {
+      const named = names.get(column.schema) ?? rustColumnTypeNames(column.schema, catalog, casesOf)
+      names.set(column.schema, named)
+      const row = rustDeclaredType(column.schema, column.table, context) as { path: string[] }
+      return rust.path(...row.path.slice(0, -1), named(column))
+    },
+    held: ({ schema, table, column }, type) => {
+      const declared = catalog.tables
+        .find((item) => item.schema === schema && item.name === table)!
+        .columns.find((item) => item.name === column)!
+      return (
+        printRustType(resolveRustColumnType(declared, undefined, catalog, context)) ===
+        printRustType(type)
+      )
+    },
+  }
+}
+
+const writePlans = (
+  analysis: QueryAnalysisItem,
+  catalog: CatalogSnapshot,
+  parameterTypes: readonly string[],
+) =>
+  planCheckInputs(
+    analysis.query.definition.stmt,
+    analysis.writeLineage ?? [],
+    catalog,
+    checkParameterTypes(parameterTypes, analysis.description?.parameterTypeOids),
+    () => 'public',
+  )
 
 const checkInputs = (
   catalog: CatalogSnapshot,
   config: Config,
   context: RustTypeContext,
-  checkCases: CheckCaseCatalog,
+  sets: ColumnTypes,
 ): CheckInputs => {
   const mappings = config.sql.codegen?.rust?.mappings.column ?? {}
   const found = new Map<TableInfo, CheckInput | null>()
-  // A domain whose CHECKs admit only some literals is an enum of them, which derives `Copy`.
-  const copy = rustDeclaredCopy(catalog, context, (domain) => {
-    const literals = domainCheckLiterals(checkCases, domain.schema, domain.name)
-    return !!literals && !!literalBase(rustDomainBase(domain, catalog, context), literals)
-  })
+  const copy = rustDeclaredCopy(catalog, context)
   return (table) => {
     if (found.has(table)) return found.get(table)!
-    const cases = tableColumnCases(
-      checkCases,
-      table.schema,
-      table.name,
-      table.columns.map((column) => column.name),
-      'stored',
-    )
-    const types = table.columns.map((column, index) => {
-      const type = resolveRustColumnType(
+    const types = table.columns.map((column) =>
+      resolveRustColumnType(
         column,
         mappings[`${table.schema}.${table.name}.${column.name}`]?.dimensions,
         catalog,
         context,
-      )
-      const literals = cases?.literals[index]
-      return literals && literalBase(type, literals) ? null : type
-    })
+      ),
+    )
+    const listed = new Map(
+      sets.columns
+        .filter((item) => item.schema === table.schema && item.table === table.name)
+        .map((item) => [item.column, sets.type(item)]),
+    )
     // A table has an input where it has CHECKs, a partitioned table's routing, or a column of a
-    // domain with CHECKs that holds no literal set of its own.
+    // domain with CHECKs.
     const group = serverCheckGroups(
       [table],
       catalog.domains,
@@ -836,20 +917,23 @@ const checkInputs = (
         item.source.schema === table.schema &&
         item.source.name === table.name,
     )
-    const domainColumns = table.columns.some((column, index) => {
+    const domainColumns = table.columns.some((column) => {
       const domain = catalog.domains.find((item) => item.oid === column.typeOid)
-      return domain && domainChecked(domain, catalog.domains) && types[index] !== null
+      return domain && domainChecked(domain, catalog.domains)
     })
     const declared = rustDeclaredType(table.schema, table.name, context) as { path: string[] }
-    const column = (name: string) =>
+    const own = (name: string) =>
       types[table.columns.findIndex((item) => item.name === name)] ?? null
+    const column = (name: string) => listed.get(name) ?? own(name)
     const input: CheckInput | null =
       group?.checks.length || group?.routing || domainColumns
         ? {
             path: [...declared.path.slice(0, -1), `${declared.path.at(-1)!}CheckInput`],
             fieldCount: table.columns.length,
             column,
+            beneath: (name) => (listed.has(name) ? own(name) : null),
             copy: (name) => {
+              if (listed.has(name)) return true
               const type = column(name)
               return (
                 !!type && rustTypeIsCopy(type, values(context, 'QueryError').slice(0, -1), copy)
@@ -872,18 +956,12 @@ function writeChecks(
   catalog: CatalogSnapshot,
   context: RustTypeContext,
   inputs: CheckInputs,
-  parameters: readonly { field: string; source: string; type: RustType }[],
+  parameters: readonly { field: string; source: string; listed: boolean; type: RustType }[],
   parameterTypes: readonly string[],
   reads: Map<number, ParameterType> | undefined,
 ): RustStatement[] {
   const oids = analysis.description?.parameterTypeOids
-  const plans = planCheckInputs(
-    analysis.query.definition.stmt,
-    analysis.writeLineage ?? [],
-    catalog,
-    checkParameterTypes(parameterTypes, oids),
-    () => 'public',
-  )
+  const plans = writePlans(analysis, catalog, parameterTypes)
   if (!plans.length) return []
   const pgsid = (...names: string[]): RustExpression =>
     rust.expressionPath(...values(context, 'QueryError').slice(0, -1), ...names)
@@ -929,7 +1007,14 @@ function writeChecks(
   ) =>
     columns.flatMap(({ name: column, parameter: number }) => {
       const type = input.column(column)
-      const value = type && given(number, type, input.copy(column))
+      const beneath = input.beneath(column)
+      const whole =
+        beneath && given(number, beneath, input.copy(column) && !isRustStd(beneath, 'String'))
+      // A value of the type beneath a column's list is the column's where it is one of it, and is left to the server
+      // where it is none.
+      const value =
+        (type && given(number, type, input.copy(column))) ??
+        (whole && rust.call(pgsid('literal_set', 'given'), whole))
       return value ? [{ column, parameter: number, value }] : []
     })
   const inputOf = (input: CheckInput, fields: { name: string; value: RustExpression }[]) => ({
@@ -1025,6 +1110,8 @@ function writeChecks(
       if (step) steps.push(step)
       continue
     }
+    // One of a column's list is a value the server has read before.
+    if (parameters[number - 1]!.listed) continue
     const type = { typeName: parameterTypes[number - 1] ?? 'unknown', typeOid: oid ?? 0 }
     const reading =
       oid === undefined ? ({ kind: 'unread' } as const) : rustParameterReading(type, catalog)

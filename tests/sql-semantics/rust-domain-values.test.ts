@@ -290,7 +290,9 @@ ${names
       'value, may refuse': `<${own}>::new(value)`,
       'settings and value, may refuse': `<${own}>::new(settings, value)`,
       none: '',
-    }[form ?? 'none']
+      // One that is a list of values is read of a text.
+      list: `<${own}>::parse(&value.to_string())`,
+    }[form ?? 'list']
     return `        "${name}" ${own}, ${bottoms[domainCases[name].bottom]}, echo_${query} Echo${pascal(query)}Params, put_${query} Put${pascal(query)}Params, |${form?.startsWith('settings') ? '' : '_'}settings, value| ${make}, |owned| ${required.has(name) ? 'owned' : 'Some(owned)'};`
   })
   .join('\n')}
@@ -454,9 +456,8 @@ fn compares_as_the_type_beneath(settings: &Settings) {
     assert!(unanswered(|| usernames("a") < usernames("B")).contains("defaultCollation"));
     assert!(app::Slug::new(settings, "b".to_owned()).unwrap().compare_element(&app::Slug::new(settings, "c".to_owned()).unwrap(), None).is_lt());
     // An enum, a composite, a range and a domain of a few literals, each beneath a domain.
-    let hi = |level| app::Hi::new(level).unwrap();
-    assert!(hi(app::Level::Mid) < hi(app::Level::High) && *hi(app::Level::Mid) == app::Level::Mid);
-    assert_eq!(refused(app::Hi::new(app::Level::Low)), violated("app.hi", "hi_check"));
+    assert!(app::Hi::Mid < app::Hi::High && app::Hi::Mid.into_base() == app::Level::Mid);
+    assert_eq!(refused(app::Hi::parse("low")), violated("app.hi", "hi_check"));
     let place = app::Place::new(settings, app::Pair::new(settings, app::PairFields { a: Some(1), b: None }).unwrap()).unwrap();
     assert_eq!((place.a(), place.b()), (Some(&1), None));
     let row = |a| app::WholeRow::new(settings, app::row_types::Plain::new(settings, app::row_types::PlainFields { a, b: None }).unwrap());
@@ -464,10 +465,10 @@ fn compares_as_the_type_beneath(settings: &Settings) {
     let span: app::Lengths = of(settings, "[1,5)");
     assert_eq!((span.to_string().as_str(), span.is_empty()), ("[1,5)", false));
     assert_eq!(refused(app::Lengths::new("[1,200)".parse().unwrap())), violated("app.lengths", "lengths_check"));
-    let closed = app::ReallyClosed::new(settings, app::Closed::Closed).unwrap();
+    let closed = app::ReallyClosed::Closed;
     let copied = closed;
     assert_eq!((copied.value(), copied == closed), ("closed", true));
-    assert_eq!(refused(app::ReallyClosed::new(settings, app::Closed::Open)), violated("app.really_closed", "really_closed_check"));
+    assert_eq!(refused(app::ReallyClosed::parse("open")), violated("app.really_closed", "really_closed_check"));
     // A function of the domain's type is before one of the type beneath, which is reached through the value.
     let shadowed = app::Shadowed::new(app::Shadows::new(app::ShadowsFields { into_base: Some(1), evaluate_checks: Some(2), len: Some(3) })).unwrap();
     assert_eq!(((*shadowed).into_base(), (*shadowed).evaluate_checks(), shadowed.len()), (Some(&1), Some(&2), Some(&3)));
@@ -738,14 +739,13 @@ sql:
       'app.d1',
       'app.d2',
       'app.big',
-      'app.hi',
       'app.few',
       'app.span',
       'app.milli',
       'app.planned_count',
       'app.ratio',
     ])
-    expect(names.filter((name) => !forms.has(rustType(name)))).toEqual([])
+    expect(names.filter((name) => !forms.has(rustType(name)))).toEqual(['app.hi'])
     const left = (name: string, check: string) => ({
       code: 'unchecked-domain',
       severity: 'info',

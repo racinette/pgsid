@@ -2,7 +2,7 @@
 
 A table's CHECK constraints often say more than its column types: that a text
 column holds one of a few words, or that one column is set exactly when another
-holds a given value. Generated TypeScript types carry both facts.
+holds a given value. Generated types carry both facts, as TypeScript shows here.
 
 ```sql
 CREATE TABLE payments (
@@ -20,11 +20,19 @@ type Row = { status: 'closed' | 'open'; kind: PayKind; paid_at: Date | null } & 
 )
 ```
 
-A column whose CHECKs admit only some literals takes their union. CHECKs that
-tie columns together add one union per group of columns, intersected with the
-flat row type the way outer-join presence groups are, so testing `kind` narrows
-`paid_at` and leaves other groups alone. An enum's labels are members of its
-type, which a test of a label's text or of its constant tells apart.
+A column whose CHECKs admit only some literals takes their union, a type the
+texts and numbers themselves are of. CHECKs that tie columns together add one
+union per group of columns, intersected with the flat row type the way
+outer-join presence groups are, so testing `kind` narrows `paid_at` and leaves
+other groups alone. An enum's labels are members of its type, which a test of a
+label's text or of its constant tells apart.
+
+In TypeScript two columns with one list are interchangeable. In Rust and Go each
+such column has a type of its own, named after its table and column, with the
+constants, the parser, the texts and the refusal of anything else that an enum
+has there. In every language a text from outside is read as a column's value by
+a parser of the column, whose refusal has the SQLSTATE of the server's and names
+the column, since several CHECKs may have made the list.
 
 ## Where the types apply
 
@@ -33,35 +41,60 @@ type, which a test of a label's text or of its constant tells apart.
   reached through an outer join may be absent, which adds the all-NULL member.
   A column of a set operation takes the union of its branches' literals when
   every branch passes such a column through, and no cases. Expressions and
-  casts are not narrowed. Stored
-  rows meet the table's validated CHECKs, including its inheritance tree's, so
-  a `NOT VALID` CHECK narrows nothing here: older rows may break it.
+  casts are not narrowed, and neither is a column by the query's WHERE clause.
+  In Rust and Go a result has the type of the column it passes through; one of
+  a set operation has that of the first branch whose list is the whole union,
+  and where no branch's is, a type of the query's own. Stored rows meet the
+  table's validated CHECKs, including its inheritance tree's, so a `NOT VALID`
+  CHECK narrows nothing here: older rows may break it.
 - **Values written**: query parameters written straight to a column, and
   table insert and update types, meet the enforced CHECKs, `NOT VALID` ones
   included. A parameter takes its column's literals, and parameters written to
   one row take that row's cases over the columns they supply; columns left to
   defaults or to the stored row may hold anything. An insert may leave out a
   column only in cases where its default or NULL fits. An update type takes
-  literals only, since the rest of the row is the stored one.
+  literals only, since the rest of the row is the stored one. In Rust and Go a
+  parameter has a column's type where the statement writes it to that column
+  alone; one written to two such columns, or only compared, has the type
+  beneath.
+- **Domains**: a domain whose CHECKs, with its base domains', admit only some
+  literals is an enum of them in every language, and a type of its own, so
+  every column, parameter and row of the domain is. A `NOT VALID` domain
+  constraint narrows nothing, since stored values may predate it.
 
-- **Domains**: a domain whose CHECKs, with its base domains', admit only
-  some literals has its alias narrowed to them, still its own type, so every column,
-  parameter and row of the domain is. A `NOT VALID` domain constraint narrows
-  nothing, since stored values may predate it.
+## The values of a domain's list
+
+The list holds what the server takes, whatever the CHECK writes: a number out of
+the type's range, a text longer than the type's length, a value that another of
+the domain's CHECKs refuses and one that makes a CHECK fail are none of it. So a
+domain over another has those of the other's values that its own CHECKs admit,
+and one over an enum the labels they admit. A list may have one value, the empty
+text, or none. One that writes NULL is no list, since `VALUE IN ('a', NULL)` is
+never false, and one that admits every label of an enum is the enum's.
+
+A value has a constant where the server is certain to take it. One that a
+`NOT VALID` constraint refuses may be stored, and one whose CHECK is left to the
+server, or turns on its encoding, may be refused, so such a value is of the
+type, read from the server, and has no constant.
 
 ## Members
 
-A group's members follow its discriminant: a column whose value fixes the
-other columns' shapes, preferring an enum, then a boolean, then a literal set,
-then fewer members. Each value the CHECKs mention is a member, values they
-never mention behave alike and share one, NULL is one more, and a value no row
-can hold is none:
+A group's members follow its discriminant: a column whose value fixes the other
+columns' shapes, preferring an enum, then a boolean, then a literal set, then
+fewer members. A domain that is a list of texts counts as an enum. Each value
+the CHECKs mention is a member, values they never mention behave alike and
+share one, NULL is one more, and a value no row can hold is none:
 
 ```ts
 | { state: 'paid'; since: Date }
 | { state: 'pending'; since: null }
 | { state: 'refunded'; since: Date | null }   // matched by no CASE branch
 ```
+
+TypeScript tells the members apart by a text, a label, a boolean or a NULL. It
+does not by a number that carries a mark, as integers do, so a test of one
+leaves the other columns as they are, while the members still refuse a row they
+do not have.
 
 Without such a column, which columns are NULL may tell the members apart, as
 for `num_nonnulls(a, b, c) = 1`. Without either, members are merged
@@ -71,10 +104,10 @@ columns but not its discriminant gets merged members over what it selected.
 ## What is read
 
 Each CHECK is evaluated over a small set of abstract states per column: NULL,
-each literal the CHECKs compare it with, and any other value (an enum's labels
-and a boolean's two values instead of "other"). Equality, `IN`, `= ANY` and
-`<> ALL` over literal lists, `IS [NOT] DISTINCT FROM`, null tests, boolean
-connectives, `CASE`, boolean columns, comparisons of truth values and
+each literal the CHECKs compare it with, and any other value (an enum's labels,
+a boolean's two values and a domain's list instead of "other"). Equality, `IN`,
+`= ANY` and `<> ALL` over literal lists, `IS [NOT] DISTINCT FROM`, null tests,
+boolean connectives, `CASE`, boolean columns, comparisons of truth values and
 `num_nulls`/`num_nonnulls` counts are read. Anything else may be TRUE, FALSE or
 NULL, so it never excludes a case. A combination survives when every CHECK may
 be TRUE or NULL for it, as PostgreSQL accepts a row whose CHECK is NULL; the
@@ -84,3 +117,4 @@ Literals become types only where unequal literals are unequal values and the
 literal is the value the column holds: text and varchar under a deterministic
 collation, enums, integers and booleans. `char(n)` compares without trailing
 blanks and is not narrowed; neither is numeric, whose `1.0` and `1` are equal.
+A domain that compares under a nondeterministic collation is no list either.

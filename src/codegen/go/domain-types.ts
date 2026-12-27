@@ -1,13 +1,67 @@
 import type { DomainInfo } from '../../catalog/types.js'
 import type { DomainConstructor, DomainNull } from '../shared/domain-constructors.js'
 import { go, type GoDeclaration, type GoExpression, type GoField } from './ast.js'
-import { byQualifiedName, goName } from './names.js'
+import { setNames as valuesNames, type LiteralSet, type SetColumn } from '../shared/literal-sets.js'
+import { byQualifiedName, compareText, goLabelNames, goName } from './names.js'
 
 /** The names a domain's declarations have in its package. */
 export interface GoDomainNames {
   readonly type: string
+  /** Its constructor's, or that of the reader of one with a list of values. */
   readonly new: string
   readonly mustNew: string
+  /** Those of the values of its list, by the value, where it has one. */
+  readonly members: ReadonlyMap<string, string>
+}
+export type GoColumnSetNames = GoDomainNames
+
+const giver = (taken: Iterable<string>): ((name: string) => string) => {
+  const used = new Set(taken)
+  const made = (name: string): string => {
+    if (used.has(name)) return made(`${name}_`)
+    used.add(name)
+    return name
+  }
+  return made
+}
+
+// What belongs to a type with a list of values, named as what belongs to an enum is, a number after its digits.
+const setNames = (type: string, set: LiteralSet, made: (name: string) => string): GoDomainNames => {
+  const names = valuesNames(set, goLabelNames)
+  return {
+    type,
+    new: made(`Parse${type}`),
+    mustNew: made(`MustParse${type}`),
+    members: new Map(
+      set.members.flatMap(({ value, constant }) =>
+        constant ? [[value, made(`${type}${names.get(value)!}`)] as const] : [],
+      ),
+    ),
+  }
+}
+
+/** The names of a type with a list of values in a package that gives none of them. */
+export const goListNames = (type: string, set: LiteralSet): GoDomainNames =>
+  setNames(type, set, (name) => name)
+
+/**
+ * The names the columns of a package's tables that have a list of values declare, of which `taken` are all its other
+ * names, to which a type's gives way as a function's does.
+ */
+export function goColumnSetNames(
+  columns: readonly SetColumn[],
+  taken: Iterable<string>,
+): ReadonlyMap<SetColumn, GoColumnSetNames> {
+  const made = giver(taken)
+  const qualified = ({ schema, table, column }: SetColumn) => `${schema}.${table}.${column}`
+  return new Map(
+    [...columns]
+      .sort((left, right) => compareText(qualified(left), qualified(right)))
+      .map((column) => [
+        column,
+        setNames(made(`${goName(column.table)}${goName(column.column)}`), column.set, made),
+      ]),
+  )
 }
 
 /**
@@ -18,17 +72,24 @@ export interface GoDomainNames {
 export function goDomainNames(
   domains: readonly DomainInfo[],
   taken: Iterable<string>,
+  setOf: (domain: DomainInfo) => LiteralSet | null,
 ): ReadonlyMap<DomainInfo, GoDomainNames> {
-  const used = new Set([...taken, ...domains.map(({ name }) => goName(name))])
-  const made = (name: string): string => {
-    if (used.has(name)) return made(`${name}_`)
-    used.add(name)
-    return name
-  }
+  const made = giver([...taken, ...domains.map(({ name }) => goName(name))])
   return new Map(
     [...domains].sort(byQualifiedName).map((domain) => {
       const type = goName(domain.name)
-      return [domain, { type, new: made(`New${type}`), mustNew: made(`MustNew${type}`) }]
+      const set = setOf(domain)
+      return [
+        domain,
+        set
+          ? setNames(type, set, made)
+          : {
+              type,
+              new: made(`New${type}`),
+              mustNew: made(`MustNew${type}`),
+              members: new Map(),
+            },
+      ]
     }),
   )
 }
@@ -151,19 +212,33 @@ export interface GoDomainType {
     readonly settings: boolean
   } | null
   readonly constructor: DomainConstructor
+  /** The values of one that has a list of them. */
+  readonly set: {
+    readonly members: readonly { readonly value: string; readonly expression: GoExpression }[]
+    /** What refuses each other value of a domain, where no check has to be evaluated to tell. */
+    readonly refusals: {
+      readonly usual: string
+      readonly named: readonly { readonly expression: GoExpression; readonly constraint: string }[]
+    } | null
+    readonly integers: boolean
+    readonly alone: boolean
+    /** The column whose list it is, with its table, where it is no domain's. */
+    readonly column: string | null
+  } | null
 }
 
 const id = go.ident
 
 /**
  * What a domain is in Go: a struct that holds the runtime's part of it, its constructor where a value can be
- * decided here, the method that tells the runtime what the domain is, and the methods of the type it is over.
+ * decided here, the method that tells the runtime what the domain is, and the methods of the type it is over. One
+ * with a list of values has a variable for each in place of a constructor, and a reader of their texts.
  */
 export function goDomainDeclarations(
   domain: GoDomainType,
   runtime: (name: string) => GoExpression,
 ): GoDeclaration[] {
-  const { names, schema, name, constraints, bottom } = domain
+  const { names, schema, name, constraints, bottom, set } = domain
   const { constructed, refuses, settings } = domain.constructor
   const own = id(names.type)
   // The underscore, which no name of a method has, tells the part from what the type exports.
@@ -183,7 +258,7 @@ export function goDomainDeclarations(
   }
   const parameters: GoField[] = [
     ...(settings ? [{ names: ['settings'], type: runtime('Settings') }] : []),
-    { names: ['value'], type: bottom },
+    set ? { names: ['text'], type: id('string') } : { names: ['value'], type: bottom },
   ]
   const under = settings ? id('settings') : go.composite(runtime('Settings'))
   const typed = (function_: string) => go.index(runtime(function_), own)
@@ -217,14 +292,104 @@ export function goDomainDeclarations(
       receiver,
     )
   }
+  // What a type with a list of values has beside what any domain has.
+  const members = ({ members, integers, column }: NonNullable<GoDomainType['set']>) => {
+    const pointer = [{ names: ['value'], type: go.pointer(own) }]
+    const other = [{ names: ['other'], type: own }]
+    const read = (called: string, function_: GoExpression): GoDeclaration =>
+      go.function(
+        called,
+        [{ names: ['text'], type: go.slice(id('byte')) }],
+        [{ type: id('error') }],
+        [go.return(go.call(function_, [id('value'), id('text')]))],
+        pointer,
+      )
+    const on = (
+      called: string,
+      given: GoField[],
+      result: string,
+      value: GoExpression,
+    ): GoDeclaration =>
+      go.function(called, given, [{ type: id(result) }], [go.return(value)], receiver)
+    return [
+      ...members.flatMap(({ value, expression }) => {
+        const constant = names.members.get(value)
+        return constant === undefined
+          ? []
+          : [
+              go.var(
+                constant,
+                go.call(go.indexList(runtime('DomainMember'), [own, bottom]), [expression]),
+              ),
+            ]
+      }),
+      ...(constructed
+        ? [
+            go.function(
+              names.new,
+              parameters,
+              [{ type: own }, { type: id('error') }],
+              [go.return(go.call(typed('ParseMember'), [under, id('text')]))],
+              undefined,
+              undefined,
+              column
+                ? `${names.new} reads the text of a value as the type of the column is read. The error of any other, a *SQLError, has the code of the server's.`
+                : `${names.new} reads the text of a value as the server reads one for a parameter of the domain. The error, a *SQLError, is the server's refusing it. It panics where a check turns on what is not known here.`,
+            ),
+            go.function(
+              names.mustNew,
+              parameters,
+              [{ type: own }],
+              [
+                go.return(
+                  go.call(runtime('MustDomain'), [
+                    go.call(id(names.new), [...(settings ? [id('settings')] : []), id('text')]),
+                  ]),
+                ),
+              ],
+              undefined,
+              undefined,
+              `${names.mustNew} is ${names.new} for what is known to be a value; it panics with the error on any other.`,
+            ),
+          ]
+        : []),
+      ...(constructed && !settings
+        ? [
+            read('UnmarshalJSON', go.indexList(runtime('UnmarshalMember'), [own, bottom])),
+            read('UnmarshalText', typed('UnmarshalMemberText')),
+          ]
+        : []),
+      on('IsValid', [], 'bool', go.call(runtime('IsMember'), [id('value')])),
+      // An enum's label has these of its own.
+      ...(domain.of.kind === 'enum'
+        ? []
+        : [
+            on('Equal', other, 'bool', go.equal(id('value'), id('other'))),
+            on('Key', [], 'string', go.call(runtime('MemberKey'), [id('value')])),
+            ...(integers
+              ? [
+                  on(
+                    'Compare',
+                    other,
+                    'int',
+                    go.call(runtime('CompareMembers'), [id('value'), id('other')]),
+                  ),
+                ]
+              : []),
+          ]),
+    ]
+  }
   return [
     go.type(
       names.type,
       go.struct([{ type: id(part) }]),
       undefined,
-      `${names.type} is a value of the domain ${schema}.${name}. The zero value is none of it.${constructed ? '' : ' A check of the domain is left to the server, which alone makes its values.'}`,
+      set?.column
+        ? `${names.type} is a value the CHECKs of ${set.column} admit. The zero value is none of them.`
+        : `${names.type} is a value of the domain ${schema}.${name}. The zero value is none of it.${constructed ? '' : ` A check of the domain is left to the server, which alone ${set ? 'reads its texts' : 'makes its values'}.`}`,
     ),
-    ...(!constructed
+    ...(set ? members(set) : []),
+    ...(!constructed || set
       ? []
       : refuses
         ? [
@@ -280,6 +445,40 @@ export function goDomainDeclarations(
               go.keyValue('Beneath', beneath),
               go.keyValue('Null', runtime(nulls[domain.null])),
               ...(domain.planned && constraints ? [go.keyValue('Planned', id('true'))] : []),
+              ...(set
+                ? [
+                    go.keyValue(
+                      'Members',
+                      go.composite(
+                        go.slice(bottom),
+                        set.members.map(({ expression }) => expression),
+                      ),
+                    ),
+                    ...(set.refusals
+                      ? [
+                          go.keyValue('Refusing', go.string(set.refusals.usual)),
+                          ...(set.refusals.named.length
+                            ? [
+                                go.keyValue(
+                                  'Refused',
+                                  go.composite(
+                                    go.slice(go.index(runtime('DomainRefusal'), bottom)),
+                                    set.refusals.named.map(({ expression, constraint }) =>
+                                      go.composite(go.index(runtime('DomainRefusal'), bottom), [
+                                        go.keyValue('Value', expression),
+                                        go.keyValue('Constraint', go.string(constraint)),
+                                      ]),
+                                    ),
+                                  ),
+                                ),
+                              ]
+                            : []),
+                        ]
+                      : []),
+                    ...(set.alone ? [go.keyValue('Alone', id('true'))] : []),
+                    ...(set.column ? [go.keyValue('Column', go.string(set.column))] : []),
+                  ]
+                : []),
               ...(constraints
                 ? [
                     go.keyValue('Constraints', {

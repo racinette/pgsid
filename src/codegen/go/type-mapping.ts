@@ -17,6 +17,7 @@ import type { DatabaseColumn, ValueLineage } from '../../query/value-lineage.js'
 import { directColumn, type ColumnCollation } from '../shared/column-collations.js'
 import { resolveJsonSchemaLineage } from '../shared/json-schema-lineage.js'
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
+import type { LiteralSet, SetColumn } from '../shared/literal-sets.js'
 import { go, type GoExpression, type GoField } from './ast.js'
 import {
   nullStruct,
@@ -65,7 +66,43 @@ export interface GoTypeContext {
   // Where no schema package declares the catalog's types: its enums, composites, relations' row types and
   // range types, which the project's package declares.
   valueTypes?: GoValueTypes
+  // Where a schema package declares them, the types of the columns with a list of values.
+  columnSets?: GoColumnSets
 }
+
+/** The columns with a list of values, and the name of each one's type in the package of its schema. */
+export interface GoColumnSets {
+  columns: readonly SetColumn[]
+  type: (column: SetColumn) => string
+}
+
+/** The type of a column with a list of values, where a value of it has the type `resolved` but for the list. */
+export const goColumnSetType = (
+  column: SetColumn | undefined,
+  resolved: ResolvedGoType,
+  context: GoTypeContext | undefined,
+): ResolvedGoType =>
+  column && context?.columnSets && goSetHolds(column.set, resolved)
+    ? {
+        ...goSchemaMember(context.columnSets.type(column), column.schema, context),
+        domain: { base: resolved, column: true },
+      }
+    : resolved
+
+/** Whether values of a type are those a list may be of. */
+export const goSetHolds = ({ kind }: LiteralSet, { type }: ResolvedGoType): boolean =>
+  type.kind === 'parsed' &&
+  (kind === 'string' ? ['string'] : kind === 'bigint' ? ['int64'] : ['int16', 'int32']).includes(
+    type.value,
+  )
+
+export const goColumnSet = (
+  { schema, relation, column }: DatabaseColumn,
+  context: GoTypeContext | undefined,
+): SetColumn | undefined =>
+  context?.columnSets?.columns.find(
+    (item) => item.schema === schema && item.table === relation && item.column === column,
+  )
 
 // The catalog's enums, composites with their names, and range types where the project's package declares
 // them, and the ones a render has named, which that package must declare; a multirange type is of its range
@@ -167,8 +204,8 @@ export interface ResolvedGoType {
   arrayElementType?: GoExpression
   // Whether it is the type of an enum.
   enumeration?: boolean
-  // The domain whose type it is, and the type that one is over.
-  domain?: { of: DomainInfo; base: ResolvedGoType }
+  // For the type of a domain, and that of a column with a list of values, the type it is over.
+  domain?: { base: ResolvedGoType; column?: boolean }
 }
 
 const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImport[] }>> = {
@@ -288,7 +325,11 @@ export function resolveGoColumnType(
     }
     return mapped(mapping as GoTargetTypeMapping)
   }
-  return resolveGoPgType(column.typeName, config, catalog, column.typeOid, context)
+  return goColumnSetType(
+    goColumnSet({ schema, relation, column: column.name }, context),
+    resolveGoPgType(column.typeName, config, catalog, column.typeOid, context),
+    context,
+  )
 }
 
 // How the config maps a type, and the parts of the type's name it is looked up by.
@@ -422,7 +463,7 @@ export function resolveGoPgType(
       : {
           ...namedType(domain.name, domain.schema, context),
           ...(base.arrayDimensions ? { arrayDimensions: base.arrayDimensions } : {}),
-          domain: { of: domain, base },
+          domain: { base },
         }
   } else if (valueType) {
     if (!context?.nullsImportPath)
@@ -930,6 +971,7 @@ export const createGoTypeContext = (
   config: Config,
   catalog?: CatalogSnapshot,
   schema?: string,
+  columnSets?: GoColumnSets,
 ): GoTypeContext => {
   const customImports = [
     ...Object.values(config.sql.codegen?.go?.mappings.pgType ?? {}),
@@ -991,5 +1033,6 @@ export const createGoTypeContext = (
     aliases,
     directories,
     nullsImportPath: goNullsImportPath(importPath),
+    ...(columnSets ? { columnSets } : {}),
   }
 }

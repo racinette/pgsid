@@ -1,11 +1,10 @@
 import type { CatalogSnapshot } from '../catalog/types.js'
 import type { QueryAnalysisItem } from '../query-analysis.js'
-import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../schema-analysis.js'
+import type { SchemaRelationAnalyses } from '../schema-analysis.js'
 
 export interface CodegenSchemaInput {
   catalog: CatalogSnapshot
   relations: SchemaRelationAnalyses
-  domains?: SchemaDomainLiterals
   // The dimension counts query and expression entries declare, which values the schema output
   // holds may have to represent.
   declaredDimensions?: readonly (number | readonly number[])[]

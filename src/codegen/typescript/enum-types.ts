@@ -1,9 +1,12 @@
 import ts from 'typescript'
-import type { EnumInfo } from '../../catalog/types.js'
+import type { EnumInfo as CatalogEnum } from '../../catalog/types.js'
 import { exportModifier, factory, globalType, unionType } from './ast.js'
 
-// The type of an enum is an ambient TypeScript enum, which no code is emitted for: its members are unit types, by
+// The type of an enum, and of a domain that holds one of a list of texts or labels, is an ambient TypeScript enum, which no code is emitted for: its members are unit types, by
 // which a union of rows narrows, and no string is one of them.
+
+/** What the type of an enum is declared of: an enum, or a domain and the values it holds. */
+export type EnumInfo = Pick<CatalogEnum, 'schema' | 'name' | 'values'>
 
 /** The enums a module declares the types of itself, by the names it declares them under. */
 export type DeclaredEnums = Map<string, EnumInfo>
@@ -113,6 +116,7 @@ export interface LabelsType {
   readonly type: ts.TypeNode
   /** Whether the type is an enum's own, of which a label's type is a member. */
   readonly members: boolean
+  readonly values: readonly string[]
 }
 
 // `Level.low`, where the label is an identifier and so its member's name.
@@ -133,9 +137,11 @@ const memberType = (type: ts.TypeNode, label: string): ts.TypeNode | undefined =
 
 /** The type of some of the labels. */
 export const labelsUnion = (
-  { type, members }: LabelsType,
-  labels: readonly string[],
+  { type, members, values }: LabelsType,
+  given: readonly string[],
 ): ts.TypeNode => {
+  if (values.every((label) => given.includes(label))) return type
+  const labels = given.filter((label) => values.includes(label))
   const named = labels.map((label) => (members ? memberType(type, label) : undefined))
   const others = labels.filter((_, index) => !named[index])
   return unionType([

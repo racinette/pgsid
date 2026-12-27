@@ -17,6 +17,7 @@ export type { FunctionInfo } from '../catalog/types.js'
 export type { BuiltinFunctionSignature, BuiltinOperatorSignature } from '../catalog/types.js'
 
 // Import types needed for the NullabilityCatalog interface.
+import type { DomainCheckFacts } from './domain-check-facts.js'
 import type {
   BuiltinFunctionSignature,
   BuiltinOperatorSignature,
@@ -342,16 +343,7 @@ export interface CheckCaseCatalog
    * unequal values under the domain's collation, and NOT NULL. Null for a
    * name that is no domain.
    */
-  resolveDomainCheckFacts(
-    schema: string,
-    name: string,
-  ): {
-    checks: readonly Node[]
-    baseTypeName: string
-    labels: readonly string[] | null
-    distinctText: boolean
-    notNull: boolean
-  } | null
+  resolveDomainCheckFacts(schema: string, name: string): DomainCheckFacts | null
 }
 
 /**

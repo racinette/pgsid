@@ -6,7 +6,18 @@ import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { goExecutorDeclaration, goQuerySettings, type GoCheckInputPlan } from './executor.js'
 import { goCheckColumnType, goCheckDomainType } from './sql/catalog-checks.js'
 import { goParameterParts } from './parameter-parts.js'
-import { goEncodedReached, type GoTypeContext } from './type-mapping.js'
+import {
+  goColumnSetType,
+  goEncodedReached,
+  goSetHolds,
+  type GoTypeContext,
+} from './type-mapping.js'
+import { goListNames } from './domain-types.js'
+import { goListDeclarations } from './schema.js'
+import { goDomainSet } from './schema-names.js'
+import { listedSet, outputSetOwner, parameterSetColumns } from '../shared/literal-sets.js'
+import { printedTypeName } from '../shared/range-support.js'
+import type { CheckCaseCatalog } from '../../query/types.js'
 import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
 import { domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
@@ -105,6 +116,8 @@ export function renderGoQueryArtifacts(
     checkCatalog?: CatalogSnapshot
     // The type context the helper's CHECK inputs are declared in, where it is not the queries'.
     checkContext?: GoTypeContext
+    // What CHECKs admit, for a parameter written to a column with a list of values.
+    checkCases?: CheckCaseCatalog
   } = {},
 ): GoQueryArtifacts {
   if (options.executor && !options.helperImportPath)
@@ -147,6 +160,7 @@ export function renderGoQueryArtifacts(
         options.helperImportPath,
         options.checkCatalog ?? catalog,
         'checkContext' in options ? options.checkContext : context,
+        options.checkCases,
       )
     } catch (error) {
       if (!(
@@ -231,6 +245,7 @@ const renderQuery = (
   helperImportPath: string | undefined,
   checkCatalog: CatalogSnapshot | undefined,
   checkContext: GoTypeContext | undefined,
+  checkCases: CheckCaseCatalog | undefined,
 ): void => {
   const queryName = goName(analysis.query.name)
   declarations.push(go.const(`${queryName}SQL`, go.string(analysis.query.definition.sql)))
@@ -407,6 +422,21 @@ const renderQuery = (
     analysis.contract.params.length,
     analysis.description?.columns ?? analysis.contract.outputs.map((output) => output.name),
   )
+  const writtenSets =
+    catalog && checkCases && context?.columnSets
+      ? parameterSetColumns(
+          planCheckInputs(
+            definition.stmt,
+            analysis.writeLineage ?? [],
+            catalog,
+            checkParameterTypes(parameterTypes, analysis.description?.parameterTypeOids),
+            () => 'public',
+          ),
+          checkCases,
+          analysis.contract.params.length,
+          context.columnSets.columns,
+        )
+      : []
   const parameterFields: GoField[] = analysis.contract.params.map((parameter, index) => {
     const declared = declaredDimensions(definition, { parameter: index + 1 }, parameterTypes[index])
     const destinations = declared
@@ -416,7 +446,7 @@ const renderQuery = (
       resolveGoValueType(destination, config, schemas, catalog, context)!,
     )
     const destinationType = destinationTypes[0]
-    let resolved = declared
+    let resolved: ResolvedGoType = declared
       ? resolveGoPgType(
           parameterTypes[index]!,
           config,
@@ -457,6 +487,8 @@ const renderQuery = (
         common.length > 1 ? common : common[0]!,
       )
     }
+    // One written to a column of a list has the column's type.
+    resolved = goColumnSetType(writtenSets[index] ?? undefined, resolved, context)
     imports.push(...resolved.imports)
     addGoNullImport(imports, context, nullableGoType(resolved.type, parameter.notNull))
     const sourceName = named.get(index + 1) ?? `param_${index + 1}`
@@ -500,6 +532,11 @@ const renderQuery = (
       const field = parameterFields[parameter - 1]
       return field?.names?.[0] ? { name: field.names[0], type: field.type } : undefined
     }
+    // Whether a parameter of a type holds a value of another, or its nullable form.
+    const holds = (type: GoExpression, parameter: GoExpression): boolean =>
+      [type, nullableGoType(type, false)].some(
+        (item) => JSON.stringify(item) === JSON.stringify(parameter),
+      )
     // Each parameter of a column the checks read, as the table's checks take it: the parameter's
     // own type, or that made nullable where only the parameter is known not to be NULL.
     const tableInputs = (written: readonly { name: string; parameter: number }[]) =>
@@ -509,19 +546,31 @@ const renderQuery = (
         if (!column || !target) return []
         // The input takes the column's value in its Go type; a parameter holds it so, or as the
         // nullable form of it, which the input reads as NULL or the value.
-        const inputType = goCheckColumnType(
-          plan.table,
-          column,
-          checkCatalog,
-          config,
-          checkContext,
-        ).type
+        const input = goCheckColumnType(plan.table, column, checkCatalog, config, checkContext)
+        const inputType = input.type
+        const given = input.domain?.column && holds(input.domain.base.type, target.type)
+        if (given) imports.push(...input.imports, { path: goRuntimeModule, as: 'pgsid' })
         const parameterValue = go.selector(go.ident('params'), target.name)
         const parameterName = named.get(parameter) ?? `$${parameter}`
-        return JSON.stringify(inputType) === JSON.stringify(target.type) ||
-          JSON.stringify(nullableGoType(inputType, false)) === JSON.stringify(target.type)
+        return holds(inputType, target.type)
           ? [{ name, parameter, parameterName, value: parameterValue }]
-          : []
+          : given && input.domain
+            ? [
+                {
+                  name,
+                  parameter,
+                  parameterName,
+                  // One of the type beneath a column's list is the column's where it is of the list.
+                  value: go.call(
+                    go.indexList(go.selector(go.ident('pgsid'), 'GivenMember'), [
+                      inputType,
+                      input.domain.base.type,
+                    ]),
+                    [parameterValue],
+                  ),
+                },
+              ]
+            : []
       })
     const columns = tableInputs(plan.columns)
     // A domain column's parameter, which the row's checks meet first, as the table's checks take it.
@@ -541,8 +590,7 @@ const renderQuery = (
       const domainType = resolved.type
       const parameterValue = go.selector(go.ident('params'), target.name)
       const name = named.get(parameter) ?? `$${parameter}`
-      return JSON.stringify(domainType) === JSON.stringify(target.type) ||
-        JSON.stringify(nullableGoType(domainType, false)) === JSON.stringify(target.type)
+      return holds(domainType, target.type)
         ? [{ domain, parameter, name, value: parameterValue, made: resolved.domain !== undefined }]
         : []
     })
@@ -632,11 +680,43 @@ const renderQuery = (
     config.sql.codegen?.go?.mappings.column ?? {},
     catalog,
   )
+  // The type of a column that holds one of a list: that of the column or the domain that has the list, and its own
+  // where none has.
+  const listed = (name: string, index: number, type: ResolvedGoType): ResolvedGoType => {
+    const literals = analysis.contract.outputCases?.literals[index]
+    if (!catalog || !context?.columnSets || !literals || literals.kind === 'boolean') return type
+    const kind = (['string', 'number', 'bigint'] as const).find((item) =>
+      goSetHolds(listedSet(item, []), type),
+    )
+    if (!kind || (kind === 'string') !== (literals.kind === 'string')) return type
+    const owner = outputSetOwner(
+      analysis.contract.outputs[index]?.origins,
+      literals,
+      catalog,
+      context.columnSets.columns,
+    )
+    if (owner?.kind === 'column') return goColumnSetType(owner.column, type, context)
+    if (owner && goDomainSet(owner.domain, config, catalog))
+      return resolveGoPgType(
+        printedTypeName(owner.domain),
+        config,
+        catalog,
+        owner.domain.oid,
+        context,
+      )
+    const set = listedSet(kind, literals.written)
+    const names = goListNames(`${queryName}${goName(name)}`, set)
+    imports.push({ path: goRuntimeModule, as: 'pgsid' })
+    declarations.push(
+      ...goListDeclarations(names, set, `column ${name} of ${queryName}`, type.type),
+    )
+    return { type: go.ident(names.type), imports: [], domain: { base: type, column: true } }
+  }
   const setTypes: GoExpression[] = []
   const outputTests: ((value: GoExpression) => GoExpression)[] = []
   const outputFields: GoField[] = outputNames.map((name, index) => {
     const declared = declaredDimensions(definition, { column: name }, outputTypes[index])
-    const resolved =
+    const own =
       (declared
         ? resolveGoPgType(
             outputTypes[index]!,
@@ -649,6 +729,7 @@ const renderQuery = (
         : null) ??
       resolveGoValueType(values[index], config, schemas, catalog, context) ??
       resolveGoPgType(outputTypes[index] ?? 'unknown', config, catalog, undefined, context)
+    const resolved = declared ? own : listed(name, index, own)
     setTypes[index] = resolved.type
     outputTests[index] = goTested(resolved)
     imports.push(...resolved.imports)

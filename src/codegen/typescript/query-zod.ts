@@ -1,12 +1,12 @@
 import ts from 'typescript'
-import type { OutputLiterals } from '../../query/check-cases.js'
+import type { CheckLiterals } from '../../query/check-cases.js'
 import { exportModifier, factory, globalType, identifier } from './ast.js'
 import { encodeExpression } from './query.js'
 import type { TypescriptCodec } from './sql/codecs.js'
 import { labelSchema, literalSchema, method, nativeSchema, z } from './zod.js'
 
 // zod v4 schemas of a query's parameters and rows. A field takes exactly the values the query's
-// codec sends: a value of a CHECK literal set, a boolean or text without a lone surrogate natively
+// codec sends: a value of a list of literals, a boolean or text without a lone surrogate natively
 // where the field's type is that plain type, and every other shape, a native number's brand and a
 // parameter's typed value included, through the codec's own encoder, typed as the field of the
 // generated parameters or row.
@@ -20,13 +20,17 @@ export interface QueryZodField {
   alwaysNull?: boolean
   // A parameter that also takes the typed value of its native type, which no plain schema reads.
   typed?: boolean
-  literals?: OutputLiterals | null | undefined
+  literals?: CheckLiterals | null | undefined
 }
 
 const native: Readonly<Record<string, { codec: string; kind: ts.SyntaxKind; schema: string }>> = {
   Bool: { codec: 'Bool', kind: ts.SyntaxKind.BooleanKeyword, schema: 'boolean' },
   Text: { codec: 'Text', kind: ts.SyntaxKind.StringKeyword, schema: 'string' },
 }
+
+// Whether a type is a union of literals alone, whose values are the plain ones.
+const plainLiterals = (type: ts.TypeNode): boolean =>
+  ts.isUnionTypeNode(type) ? type.types.every(plainLiterals) : ts.isLiteralTypeNode(type)
 
 /** The schema of one parameter list or row. */
 export function queryZodSchema(
@@ -49,8 +53,7 @@ export function queryZodSchema(
         ),
       ),
     ])
-    if (item.literals && item.codec.kind === 'enum')
-      schema = labelSchema(item.literals.values, fieldType)
+    if (item.literals && !plainLiterals(item.base)) schema = labelSchema(item.literals, fieldType)
     else if (item.literals) schema = literalSchema(item.literals)
     else if (plain && !item.typed && item.base.kind === plain.kind)
       schema = nativeSchema(plain.schema)

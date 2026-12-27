@@ -340,54 +340,56 @@ impl EventId {
     }
 }
 
-/// The domain public.open_state.
+/// The values of the domain public.open_state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct OpenState(EventState);
+pub enum OpenState {
+    Ready,
+    InProgress,
+}
+
+::pgsid::literal_set!(OpenState, "public.open_state", ::core::option::Option::Some(("public", "open_state")), EventState, [(Self::Ready, EventState::Ready), (Self::InProgress, EventState::InProgress)]);
 
 impl OpenState {
-    /// The value the server makes of one of the type beneath, or its refusal. Panics where a check is met that is not decided here.
+    /// Reads the text of a value as the server reads one for a parameter of the domain, or gives its refusal. Panics where a check is met that is not decided here.
     #[track_caller]
-    pub fn new(value: EventState) -> ::core::result::Result<Self, ::pgsid::SqlError> {
-        ::pgsid::domain::checked(&::core::default::Default::default(), value)
+    pub fn parse(text: &str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        ::pgsid::literal_set::parse_domain(&::core::default::Default::default(), text)
     }
 
     /// The value of the type the domain is over.
     pub fn into_base(self) -> EventState {
-        self.0
+        ::pgsid::literal_set::Literal::held(self.value())
+    }
+
+    /// The text, which two values share exactly where they are equal.
+    pub fn key(&self) -> &'static str {
+        self.value().key()
     }
 }
 
-impl ::core::ops::Deref for OpenState {
-    type Target = EventState;
+::pgsid::literal_set_reading!(OpenState, ::pgsid::literal_set::from_base, ::pgsid::Settings::default());
 
-    fn deref(&self) -> &EventState {
-        &self.0
+impl ::pgsid::literal_set::DomainSet for OpenState {
+    const ALONE: bool = true;
+
+    const REFUSALS: ::core::option::Option<::pgsid::literal_set::Refusals<Self::Value>> = ::core::option::Option::Some(::pgsid::literal_set::Refusals::new("open_state_check", &[]));
+
+    fn base_constraints(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&EventState>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        Self::check_base(settings, value)
     }
 }
-
-impl ::pgsid::domain::Newtype for OpenState {
-    type Bottom = EventState;
-
-    fn beneath() -> ::pgsid::composite::FieldType {
-        ::pgsid::composite::FieldType::new("open_state")
-    }
-
-    fn of(bottom: EventState) -> Self {
-        Self(bottom)
-    }
-}
-
-::pgsid::domain_type!(OpenState, "public", "open_state", [Display, Serialize]);
 
 impl ::pgsid::element::Declared for OpenState {
     type Base = EventState;
 
+    const LISTED: bool = true;
+
     fn base(&self) -> ::std::borrow::Cow<'_, EventState> {
-        ::std::borrow::Cow::Borrowed(&self.0)
+        ::std::borrow::Cow::Owned(::pgsid::literal_set::Literal::held(self.value()))
     }
 
-    fn from_base(_settings: &::pgsid::Settings, base: EventState, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
-        ::core::result::Result::Ok(Self(base))
+    fn from_base(settings: &::pgsid::Settings, base: EventState, _domain: &'static str) -> ::core::result::Result<Self, ::pgsid::SqlError> {
+        ::pgsid::literal_set::from_base(settings, &base)
     }
 
     fn domain_name(settings: &::pgsid::Settings) -> &'static str {
@@ -400,9 +402,13 @@ impl ::pgsid::element::Declared for OpenState {
 }
 
 impl OpenState {
-    pub(crate) fn check_constraints(_settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+    pub(crate) fn check_constraints(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        ::pgsid::literal_set::constraints(settings, value)
+    }
+
+    pub(crate) fn check_base(_settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&EventState>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
         super::pgsid::checks::reported(super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::evaluation("public.open_state", "open_state_check", {
-            let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::EnumValue::Unknown, ::pgsid::evaluator::checkruntime::EnumValue::Null, |value| ::pgsid::wrap::enumeration::<EventState>(::pgsid::element::beneath(*value)));
+            let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::EnumValue::Unknown, ::pgsid::evaluator::checkruntime::EnumValue::Null, |value| ::pgsid::wrap::enumeration::<EventState>(value));
             let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
                 ::pgsid::evaluator::checkruntime::EnumValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::EnumValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),

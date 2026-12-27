@@ -33,6 +33,8 @@ export const enumLabels = {
   // Labels with no letter or digit, each alone, since in some languages they come to one name.
   'app.accented': ['é'],
   'app.sign': ['('],
+  // Labels that come to one name in some languages, and one with the name such a label is given.
+  'app.clash': ['a', 'a!', 'a2', 'A', 'self', 'Self', '+', '-'],
   // The name of a type of another schema.
   level: ['mid', 'low', 'other'],
 } as const satisfies Record<string, readonly string[]>

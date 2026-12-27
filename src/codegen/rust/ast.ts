@@ -102,6 +102,8 @@ export type RustExpression =
   | { kind: 'range'; from?: RustExpression; to?: RustExpression; inclusive?: boolean }
   | { kind: 'paren'; value: RustExpression }
   | { kind: 'qualified'; type: RustType; trait: RustType; name: string }
+  // A type given to a macro.
+  | { kind: 'type'; type: RustType }
 
 export type RustStatement =
   | {
@@ -590,6 +592,8 @@ function printExpression(expression: RustExpression, depth: number): string {
       return `(${printExpression(expression.value, depth)})`
     case 'qualified':
       return `<${printRustType(expression.type)} as ${printRustType(expression.trait)}>::${rustIdentifier(expression.name)}`
+    case 'type':
+      return printRustType(expression.type)
   }
 }
 
@@ -805,6 +809,7 @@ export function rustBareExpressionNames(items: readonly RustItem[]): Set<string>
       case 'bool':
       case 'char':
       case 'qualified':
+      case 'type':
         return
       case 'call':
         expression(node.callee)
@@ -1041,6 +1046,9 @@ export function rustItemPaths(root: RustItem): string[][] {
         type(node.type)
         type(node.trait)
         paths.push([node.name])
+        return
+      case 'type':
+        type(node.type)
         return
       case 'call':
         expression(node.callee)

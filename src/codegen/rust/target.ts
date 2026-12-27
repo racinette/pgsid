@@ -1,3 +1,4 @@
+import { domainSet } from '../shared/literal-sets.js'
 import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import picomatch from 'picomatch'
@@ -134,7 +135,6 @@ export function createRustCodegenTarget(
                 schemaOutDir,
                 config,
                 input.relations,
-                input.domains,
                 // Queries are rendered apart, so the project's module holds what they name.
                 queries
                   ? { unions: rustDimensionUnions(config, input.declaredDimensions) }
@@ -162,7 +162,12 @@ export function createRustCodegenTarget(
                     code: 'unchecked-domain',
                     severity: 'info' as const,
                     queryId: '<schema>',
-                    message: uncheckedDomainMessage(domain, input.catalog, check),
+                    message: uncheckedDomainMessage(
+                      domain,
+                      input.catalog,
+                      check,
+                      domainSet(domain, input.catalog) !== null,
+                    ),
                   })),
                 ],
               }

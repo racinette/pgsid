@@ -5,7 +5,8 @@ TypeScript enum that is declared for the compiler alone, so no code stands for
 the type. It is usable wherever a string is and serialises as one. A bare string
 is not a value of an enum, even with a label's text, and a label of one enum is
 none of another, also where the two have the same labels, or the same name in
-two schemas.
+two schemas. A domain whose CHECKs admit only some texts or labels is such a type
+too, while a column whose CHECKs do is a union of the plain texts.
 
 The type is a type alone: naming a member of it as a value is a compile error,
 and the constants below give the value. The type of one label is a member of the

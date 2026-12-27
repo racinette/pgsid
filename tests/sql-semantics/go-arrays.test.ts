@@ -218,7 +218,7 @@ func things(settings pgsid.Settings) public.Things {
 		Id:      1,
 		Levels:  some(pgsid.MustNewArray1([]pgsid.Null[public.Level]{some(public.LevelHigh), {}, some(public.LevelAB)})),
 		Digits:  some(pgsid.MustArray1FromSlice([]public.Digit{digit(1), digit(9)})),
-		Sizes:   some(pgsid.MustNewArray1WithSettings(settings, []pgsid.Null[public.Size]{some(public.MustNewSize(settings, "small")), {}})),
+		Sizes:   some(pgsid.MustNewArray1WithSettings(settings, []pgsid.Null[public.Size]{some(public.SizeSmall), {}})),
 		Labels:  some(pgsid.MustNewArray1WithSettings(settings, list(label("NULL"), label("é"), label("a,b")))),
 		Corners: some(pgsid.MustNewArray1([]pgsid.Null[public.Corner]{corner(1), {}, corner(2)})),
 		Tag:     some(public.NewTags(words("x", "y z"))),

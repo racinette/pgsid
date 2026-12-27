@@ -26,6 +26,8 @@ mod interval;
 mod json;
 mod json_numbers;
 mod jsonpath;
+#[doc(hidden)]
+pub mod literal_set;
 mod macaddr;
 mod money;
 mod network;
@@ -75,6 +77,7 @@ pub use interval::{Interval, IntervalFields, IntervalParts};
 pub use json::Document;
 pub use json::{Json, JsonError, Jsonb};
 pub use jsonpath::Jsonpath;
+pub use literal_set::FromServer;
 pub use macaddr::{Macaddr, Macaddr8};
 pub use money::Money;
 pub use network::{Cidr, Inet};

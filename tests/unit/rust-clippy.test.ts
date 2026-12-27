@@ -37,6 +37,8 @@ it('copies, rather than clones, exactly the values types that derive Copy', asyn
           'TextKind',
           'Compared',
           'DomainNull',
+          // Or what the variant of a value without a constant holds.
+          'FromServer',
         ].includes(match[2]!)
       )
         derived.add(match[2]!)
