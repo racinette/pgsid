@@ -35,10 +35,14 @@ const reader = (name: SettingName): Reader => ({
 })
 
 const encodingReader: Reader = { helper: 'serverEncodingArgument', settings: ['serverEncoding'] }
+const orderReader: Reader = {
+  helper: 'codepointOrderArgument',
+  settings: ['regexCharacterProfile'],
+}
 const nameReader: Reader = { helper: 'messageName', settings: ['quoteAllIdentifiers'] }
 
 const settingsRead = new Map(
-  [...settingNames.map(reader), encodingReader, nameReader].map((item) => [
+  [...settingNames.map(reader), encodingReader, orderReader, nameReader].map((item) => [
     item.helper,
     item.settings,
   ]),
@@ -62,6 +66,8 @@ const literalOf = (value: SettingArgument): ts.Expression =>
 export interface TypescriptSettingReaders {
   /** A setting as the evaluator takes it. */
   readonly argument: (name: SettingName) => ts.Expression
+  /** Whether a locale that is not the database's own orders text by its characters' code points. */
+  readonly ordered: (locale: string) => ts.Expression
   /** The client's encoding being UTF8 and the server's encoding, which reading text takes. */
   readonly encodings: () => ts.Expression[]
   /** A name as the server's messages write it. */
@@ -97,6 +103,7 @@ export const typescriptSettingReaders = (
       .reduce((left, right) => factory.createLogicalOr(left, right))
   return {
     argument,
+    ordered: (locale) => call(orderReader, [factory.createStringLiteral(locale)]),
     encodings: () => [argument('client_utf8'), call(encodingReader)],
     messageName: (plain, quoted) =>
       plain === quoted

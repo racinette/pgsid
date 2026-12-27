@@ -1859,7 +1859,7 @@ function deferredFailure(part: IrNode, arg: EvalExpression | undefined): IrNode 
     const column = 'pgsid_literal'
     const converted = bindCatalogValue(
       { TypeCast: { arg: { ColumnRef: { fields: [{ String: { sval: column } }] } }, typeName } },
-      [{ name: column, typeName: 'text', collationIsC: false, isRowType: false }],
+      [{ name: column, typeName: 'text', collationByCodePoint: false, isRowType: false }],
     )
     if (converted.expression.kind !== 'eval-scalar' || converted.type !== type) return null
     const literal = {

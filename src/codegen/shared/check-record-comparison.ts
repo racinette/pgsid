@@ -23,6 +23,8 @@ export interface RecordComparisonField {
   support: CompositeTypeDefinition['comparison']
   collationIdentity: string | null
   collation: 'C' | 'default' | 'deterministic' | 'other'
+  // The locale of a libc collation's order, where that is not C.
+  order: string | null
 }
 export interface RecordComparisonLayout {
   identity: string
@@ -110,6 +112,7 @@ export function recordComparisonLayouts(type: string): RecordComparisonLayout[] 
                     },
                 collationIdentity: field.collationIdentity ?? field.collation ?? 'default',
                 collation: field.collation ?? 'default',
+                order: field.collationOrder ?? null,
               }
             }),
           },
@@ -128,13 +131,14 @@ export function recordComparisonLayouts(type: string): RecordComparisonLayout[] 
           type,
           support: profile.graph.definitions.find((n) => n.identity === field.type)?.comparison,
           collationIdentity: field.collation === null ? null : catalogCollation(field).identity,
-          collation: field.collationIsC
+          collation: field.collationByCodePoint
             ? 'C'
             : field.collationIsDefault
               ? 'default'
               : field.collationDeterministic
                 ? 'deterministic'
                 : 'other',
+          order: field.collationOrder ?? null,
         }
       }),
     },

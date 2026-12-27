@@ -1521,7 +1521,7 @@ function boundDomainCheck(
           typeName: domain.baseTypeName,
           typeOid: domain.baseTypeOid,
           isRowType: domain.isRowType,
-          collationIsC: null,
+          collationByCodePoint: null,
           ...domain.valueCollation,
         },
       ],

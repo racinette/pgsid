@@ -1,6 +1,6 @@
 import { compositeHeld } from './composite.js'
 import { heldForm, type HeldForms } from './held-form.js'
-import type { Collation } from './pg/collation.js'
+import type { CollationParts } from './pg/collation.js'
 import type { ServerEncoding, Settings } from './settings.js'
 
 // The class of arrays, and what makes and reads one within the package. It loads nothing of the
@@ -76,12 +76,13 @@ export const textCarried = (
         characterType: settings?.defaultCtype ?? null,
         regexCharacterProfile: settings?.regexCharacterProfile ?? null,
       }
-    : collation,
+    : collation?.order
+      ? { regexCharacterProfile: settings?.regexCharacterProfile ?? null, ...collation }
+      : collation,
 })
 
 /** A collation, whose parts are left out where it is `C` or one not implemented here. */
-export type ArrayCollation = Pick<Collation, 'name' | 'isDefault' | 'deterministic'> &
-  Partial<Collation>
+export type ArrayCollation = CollationParts
 
 /** An array's dimensions, and its elements with the last dimension varying fastest. */
 export interface ArrayParts {

@@ -188,7 +188,10 @@ const strings = (value: unknown): string[] | null => {
   return names.every((name): name is string => typeof name === 'string') ? names : null
 }
 
-export type CheckColumn = Pick<ColumnInfo, 'name' | 'typeName' | 'collationIsC' | 'isRowType'> &
+export type CheckColumn = Pick<
+  ColumnInfo,
+  'name' | 'typeName' | 'collationByCodePoint' | 'isRowType'
+> &
   Partial<
     Pick<
       ColumnInfo,
@@ -332,17 +335,19 @@ function storedCollation(value: unknown): BoundCollation | null | undefined {
     !identity ||
     typeof identity['schema'] !== 'string' ||
     typeof identity['name'] !== 'string' ||
-    typeof identity['deterministic'] !== 'boolean'
+    typeof identity['deterministic'] !== 'boolean' ||
+    typeof identity['byCodePoint'] !== 'boolean'
   )
     return undefined
   const collation = {
     schema: identity['schema'],
     name: identity['name'],
     ...(typeof identity['ctype'] === 'string' ? { ctype: identity['ctype'] } : {}),
+    ...(typeof identity['order'] === 'string' ? { order: identity['order'] } : {}),
   }
   return catalogCollation({
     collation,
-    collationIsC: isCCollation(collation),
+    collationByCodePoint: identity['byCodePoint'],
     collationIsDefault: collationIdentity(collation) === 'default',
     collationDeterministic: identity['deterministic'],
   })
@@ -2632,13 +2637,42 @@ const comparisonCandidate = (
     : null
 }
 
-// The character type a call asks of a collation it is under other than the database's default.
-const namedCtype = (signature: string, collation?: BoundCollation | null): { ctype?: string } =>
-  collation?.ctype !== undefined &&
-  !collation.default &&
-  (isCtypeCallable(signature) || isRegexArrayCallable(signature))
-    ? { ctype: collation.ctype }
-    : {}
+// Whether a call asks the character type of the collation it is under.
+const asksCtype = (signature: string): boolean => {
+  const metadata = builtinMetadata(signature)
+  return (
+    isCtypeCallable(signature) ||
+    isRegexArrayCallable(signature) ||
+    isTemporalTimestampFormatting(metadata) ||
+    isTemporalTemplateParsing(metadata)
+  )
+}
+
+// Whether a call orders text, or the elements of an array, under the collation it is under.
+const asksOrder = (signature: string): boolean => {
+  const { args } = builtinMetadata(signature)
+  return (
+    isTextOrderingCallable(signature) ||
+    args.includes('pg_catalog.anyarray') ||
+    args.includes('pg_catalog.anycompatiblearray')
+  )
+}
+
+// What a call asks of a collation it is under other than the database's default.
+const namedLocales = (
+  signature: string,
+  collation?: BoundCollation | null,
+): { ctype?: string; order?: string } =>
+  !collation || collation.default
+    ? {}
+    : {
+        ...(collation.ctype !== undefined && asksCtype(signature)
+          ? { ctype: collation.ctype }
+          : {}),
+        ...(collation.order !== undefined && asksOrder(signature)
+          ? { order: collation.order }
+          : {}),
+      }
 
 const callDefaultCollation = (
   signature: string,
@@ -2650,6 +2684,7 @@ const callDefaultCollation = (
   collationConflict?: true
   collationNondeterministic?: true
   ctype?: string
+  order?: string
 } => {
   const metadata = builtinMetadata(signature)
   // Implicit collations that disagree leave the call without one, which the server reports only
@@ -2671,16 +2706,9 @@ const callDefaultCollation = (
         ? { collationAbsent: true as const }
         : {}),
     }
-  return collation?.default &&
-    (isTextOrderingCallable(signature) ||
-      isCtypeCallable(signature) ||
-      metadata.args.includes('pg_catalog.anyarray') ||
-      metadata.args.includes('pg_catalog.anycompatiblearray') ||
-      isRegexArrayCallable(signature) ||
-      isTemporalTimestampFormatting(metadata) ||
-      isTemporalTemplateParsing(metadata))
+  return collation?.default && (asksOrder(signature) || asksCtype(signature))
     ? { collationDefault: true, ...conflict }
-    : { ...conflict, ...namedCtype(signature, collation) }
+    : { ...conflict, ...namedLocales(signature, collation) }
 }
 
 const arrayCollations = (
@@ -4641,7 +4669,7 @@ function bindCatalogCheckTree(
               : sourceNames.map((name) => '"' + name.replaceAll('"', '""') + '"').join('.'),
           ...(sourceDefinition ? { typeOid: sourceDefinition.oid } : {}),
           ...(sourceTypmod !== null ? { typeMod: sourceTypmod } : {}),
-          collationIsC: true,
+          collationByCodePoint: true,
           isRowType: false,
         },
       ],
@@ -4702,7 +4730,13 @@ function bindCatalogCheckTree(
   ): EvalExpression | null => {
     const parsed = bindCatalogCheckIn(
       run,
-      [{ name: '__pgsid_composite_io_text', typeName: 'pg_catalog.text', collationIsC: true }],
+      [
+        {
+          name: '__pgsid_composite_io_text',
+          typeName: 'pg_catalog.text',
+          collationByCodePoint: true,
+        },
+      ],
       {
         NullTest: {
           nulltesttype: 'IS_NOT_NULL',
@@ -7980,7 +8014,7 @@ function bindCatalogCheckTree(
             type: 'pg_catalog.bool',
             collation: collation?.kind,
             ...(collation?.default ? { collationDefault: true as const } : {}),
-            ...namedCtype(selected.signature, collation),
+            ...namedLocales(selected.signature, collation),
             ...(resolved.enum ? { enum: resolved.enum } : {}),
           },
           any: storedScalarArray['any'],
@@ -8429,6 +8463,9 @@ function bindCatalogCheckTree(
           ...(comparisonContext ? { comparisonContext } : {}),
           ...(bound.collation
             ? { collation: bound.collation.default ? ('default' as const) : bound.collation.kind }
+            : {}),
+          ...(bound.collation?.order !== undefined && !bound.collation.default
+            ? { collationOrder: bound.collation.order }
             : {}),
           ...(bound.collation && !['C', 'default'].includes(bound.collation.identity)
             ? { collationIdentity: bound.collation.identity }
@@ -9175,7 +9212,7 @@ function bindCatalogCheckTree(
                   {
                     name: '__pgsid_array_text_element',
                     typeName: 'pg_catalog.text',
-                    collationIsC: true,
+                    collationByCodePoint: true,
                     isRowType: false,
                   },
                 ],
@@ -9310,7 +9347,7 @@ function bindCatalogCheckTree(
                   {
                     name: '__pgsid_array_text_element',
                     typeName: 'pg_catalog.text',
-                    collationIsC: true,
+                    collationByCodePoint: true,
                     isRowType: false,
                   },
                 ],
@@ -10116,7 +10153,7 @@ function bindCatalogCheckTree(
                 {
                   name: '__pgsid_composite_text_field',
                   typeName: 'pg_catalog.text',
-                  collationIsC: true,
+                  collationByCodePoint: true,
                   isRowType: false,
                 },
               ],
@@ -11918,21 +11955,26 @@ function bindCatalogCheckTree(
             ? own
             : null
       const identity = name ? collationIdentity(name) : `explicit:${JSON.stringify(names)}`
-      const ctype = run.localeCollations.find((item) =>
+      const known = run.localeCollations.find((item) =>
         name
           ? item.schema === name.schema && item.name === name.name
           : names?.length === 1 && item.sole && item.name === names[0],
-      )?.ctype
+      )
       const collation: BoundCollation =
         identity === 'default'
           ? { ...defaultCollation, explicit: true }
           : {
-              // Every libc collation is deterministic.
+              // Every collation of libc and of the builtin provider is deterministic.
               kind:
-                name && isCCollation(name) ? 'C' : ctype === undefined ? 'other' : 'deterministic',
+                known?.byCodePoint || (name && isCCollation(name))
+                  ? 'C'
+                  : known
+                    ? 'deterministic'
+                    : 'other',
               identity,
               explicit: true,
-              ...(ctype === undefined ? {} : { ctype }),
+              ...(known?.ctype === undefined ? {} : { ctype: known.ctype }),
+              ...(known?.order === undefined ? {} : { order: known.order }),
             }
       return underCollate(run, bind(collate['arg']), collation)
     }
@@ -12190,7 +12232,7 @@ function bindCatalogCheckTree(
             type: 'pg_catalog.bool',
             collation: collation?.kind,
             ...(collation?.default ? { collationDefault: true as const } : {}),
-            ...namedCtype(resolved.signature, collation),
+            ...namedLocales(resolved.signature, collation),
           },
           any: operator['kind'] === 'AEXPR_OP_ANY',
         },
@@ -13892,7 +13934,7 @@ function bindCatalogCheckTree(
         {
           name: '__pgsid_range_text_bound',
           typeName: 'pg_catalog.text',
-          collationIsC: true,
+          collationByCodePoint: true,
           isRowType: false,
         },
       ],
@@ -13947,7 +13989,7 @@ function bindCatalogCheckTree(
         {
           name: '__pgsid_array_text_element',
           typeName: 'pg_catalog.text',
-          collationIsC: true,
+          collationByCodePoint: true,
           isRowType: false,
         },
       ],

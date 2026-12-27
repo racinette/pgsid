@@ -31,14 +31,23 @@ it('admits captured text bounds and selects comparison only from captured C coll
         canonical: 1,
       })
       for (const change of [
-        { collationIsC: false, collationIsDefault: false },
-        { collationIsC: null, collationIsDefault: null },
+        { collationByCodePoint: false, collationIsDefault: false },
+        { collationByCodePoint: null, collationIsDefault: null },
         { comparator: 'function:["private","compare"](pg_catalog.text,pg_catalog.text)' },
         { comparator: null },
       ])
         expect(
           comparisonUnder(rangeProfileSupport({ ...profile, ...change }).comparison, utf8C),
         ).toBe(0)
+      // Another locale of the C library orders text by code point under some libraries.
+      expect(
+        rangeProfileSupport({
+          ...profile,
+          collationByCodePoint: false,
+          collationIsDefault: false,
+          collationOrder: 'en_US.UTF-8',
+        }).comparison,
+      ).toEqual({ code: 1009, order: 'en_US.UTF-8' })
       if (profile.name !== 'bound_words')
         expect(capturedRangeType(profile, 'pg_catalog.int4')).toBeNull()
     }
@@ -46,7 +55,7 @@ it('admits captured text bounds and selects comparison only from captured C coll
     expect(rangeTypeProfile(profile.rangeType)).toMatchObject({
       identity: '"Text.Range".words',
       elementType: 'pg_catalog.text',
-      collationIsC: true,
+      collationByCodePoint: true,
     })
     expect(
       capturedRangeType(

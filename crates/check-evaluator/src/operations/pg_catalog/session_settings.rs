@@ -2,10 +2,6 @@
 // functions that read it take it, and has a value that says it is not known: 0 for a choice, a
 // negative number for a count, an empty text, or false where only one value is modelled.
 
-pub fn setting_ctype_c(ctype: i32) -> bool {
-    ctype == 1
-}
-
 pub fn setting_both(first: bool, second: bool) -> bool {
     first && second
 }

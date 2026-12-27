@@ -194,7 +194,8 @@ export function supportsBoundTextCallableCollation(
     supportsTextCallableCollation(signature, collation?.kind) ||
     (collation?.default === true &&
       (isTextOrderingCallable(signature) || isCtypeCallable(signature))) ||
-    (collation?.ctype !== undefined && isCtypeCallable(signature))
+    (collation?.ctype !== undefined && isCtypeCallable(signature)) ||
+    (collation?.order !== undefined && isTextOrderingCallable(signature))
   )
 }
 
@@ -844,15 +845,17 @@ export function supportsTextCallableCollation(signature: string, collation?: str
 }
 
 export type BoundCollation = {
-  // `C` where it orders and classifies characters as C does, by either of its names.
+  // `C` where it orders text by its characters' code points, as C does.
   kind: 'C' | 'deterministic' | 'other'
   // Of a collation the catalog names, what `collationIdentity` gives it.
   identity: string
   default?: true
   explicit?: true
   nondeterministic?: true
-  // The locale of a libc collation's character type.
+  // The locale of its character type, where the catalog tells one and it is not C's as the order is.
   ctype?: string
+  // The locale of a libc collation's order, where that is not C.
+  order?: string
 }
 
 export const defaultCollation: BoundCollation = {
@@ -887,29 +890,35 @@ export function quotedCollationName(quoted: string): CollationName | null {
 export function catalogCollation(
   of: {
     collation?: CollationName | string | null
-    collationIsC?: boolean | null
+    collationByCodePoint?: boolean | null
     collationIsDefault?: boolean | null
     collationDeterministic?: boolean | null
+    collationOrder?: string | null
   },
   unnamed = 'unnamed',
 ): BoundCollation {
   const name = typeof of.collation === 'string' ? quotedCollationName(of.collation) : of.collation
   return {
-    kind: of.collationIsC ? 'C' : of.collationDeterministic ? 'deterministic' : 'other',
+    kind: of.collationByCodePoint ? 'C' : of.collationDeterministic ? 'deterministic' : 'other',
     identity: of.collationIsDefault
       ? 'default'
       : name
         ? collationIdentity(name)
-        : of.collationIsC
+        : of.collationByCodePoint
           ? 'C'
           : unnamed,
-    ...(!of.collationIsC && of.collationDeterministic === false
+    ...(!of.collationByCodePoint && of.collationDeterministic === false
       ? { nondeterministic: true as const }
       : {}),
     ...(of.collationIsDefault ? { default: true as const } : {}),
     ...(typeof of.collation === 'object' && of.collation?.ctype !== undefined
       ? { ctype: of.collation.ctype }
       : {}),
+    ...(typeof of.collation === 'object' && of.collation?.order !== undefined
+      ? { order: of.collation.order }
+      : of.collationOrder
+        ? { order: of.collationOrder }
+        : {}),
   }
 }
 

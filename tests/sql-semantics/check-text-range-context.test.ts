@@ -36,6 +36,7 @@ it.each([
         textRangeSchema +
           `CREATE COLLATION "Text.Range".copied FROM "C";
    CREATE TYPE "Text.Range".copied_words AS RANGE(subtype=text,collation="Text.Range".copied,multirange_type_name=copied_sets);
+   CREATE TYPE "Text.Range".named_words AS RANGE(subtype=text,collation="en_US",multirange_type_name=named_sets);
    CREATE FUNCTION "Text.Range".reverse(text,text) RETURNS int4 LANGUAGE sql IMMUTABLE STRICT AS $$SELECT bttextcmp($2 COLLATE "C",$1 COLLATE "C")$$;
    CREATE OPERATOR CLASS "Text.Range".reverse_ops FOR TYPE text USING btree AS OPERATOR 1 >,OPERATOR 2 >=,OPERATOR 3 =,OPERATOR 4 <=,OPERATOR 5 <,FUNCTION 1 "Text.Range".reverse(text,text);
    CREATE TYPE "Text.Range".reverse_words AS RANGE(subtype=text,collation="C",subtype_opclass="Text.Range".reverse_ops,multirange_type_name=reverse_word_sets);`,
@@ -50,7 +51,7 @@ it.each([
           type: multi ? profile.multirange : profile.identity,
           unavailable:
             profile.name === 'reverse_words' ||
-            profile.name === 'copied_words' ||
+            profile.name === 'named_words' ||
             (profile.name === 'default_words' && !declared),
         })),
       )

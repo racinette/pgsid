@@ -41,17 +41,37 @@ impl Collation {
         }
     }
 
+    /// The collation with an order, that of a locale.
+    pub const fn ordered_by(name: &'static str, deterministic: bool, order: DefaultCollation) -> Self {
+        Self {
+            name: Cow::Borrowed(name),
+            is_default: false,
+            deterministic,
+            order: Some(order),
+            character_type: None,
+            regex_character_profile: None,
+        }
+    }
+
     /// The collation as a value has it: the database's default takes from the settings the parts
-    /// it lacks and they have.
+    /// it lacks and they have, and any other with an order the library's profile, which that may
+    /// turn on.
     pub(crate) fn within(&self, settings: &Settings) -> Self {
         let mut own = self.clone();
         if own.is_default {
-            own.order = own.order.or(settings.default_collation);
+            own.order = own.order.or_else(|| settings.default_collation.clone());
             own.character_type = own.character_type.or_else(|| settings.default_ctype.clone());
+        }
+        if own.is_default || own.order.is_some() {
             own.regex_character_profile =
                 own.regex_character_profile.or_else(|| settings.regex_character_profile.clone());
         }
         own
+    }
+
+    /// Whether the order is the one implemented here, that of the characters' code points.
+    pub(crate) fn ordered(&self) -> bool {
+        crate::setting_arguments::codepoint_order(self.order.as_ref(), self.regex_character_profile.as_ref())
     }
 
     const fn c_named(name: &'static str) -> Self {

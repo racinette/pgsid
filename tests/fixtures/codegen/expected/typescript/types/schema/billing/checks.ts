@@ -8,7 +8,7 @@ export type { CheckFailure, CheckEvaluation, CheckInputError, CheckPartitionFail
 import type { Settings as _CheckSettings } from "@pgsid/runtime/settings";
 import * as _checkSettings from "@pgsid/runtime/internal/setting-arguments";
 import * as _pgsidCheck from "../pgsid/check-runtime.js";
-function checkRustCompositeHdtg9ry(settings: _CheckSettings, value: unknown, name: string): _checkRust.CompositeValue | _pgsidCheck.CheckReadFault {
+function checkRustCompositeH8a3xpx(settings: _CheckSettings, value: unknown, name: string): _checkRust.CompositeValue | _pgsidCheck.CheckReadFault {
     return _pgsidCheck.checkRustPublicComposite(value, name, "billing.event_metadata", "billing.event_metadata", [(value: unknown, name: string) => checkRustDomainHx31bef(settings, value, name)], () => ({ kind: "Value", value: { nodes: [{ typeName: "billing.event_metadata", kind: 44, elementType: "", child: 0, fields: [1], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.int8", kind: 3, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.int8", kind: 3, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } }));
 }
 function checkRustDomainHx31bef(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayElement | _pgsidCheck.CheckReadFault {
@@ -25,7 +25,7 @@ function evaluateBillingEventsChecksFilled(settings: _CheckSettings, row: Billin
         ["id", _pgsidCheck.checkRustUnreadRead(row, "billing.events", "events", "id", () => _pgsidCheck.checkRustInt8(row, "id"))],
         ["source_id", _pgsidCheck.checkColumnDomain(row, "source_id", (row: PublicEventIdCheckInput) => evaluatePublicEventIdDomainConstraints(settings, row))],
         ["state", _pgsidCheck.checkRustUnreadRead(row, "billing.events", "events", "state", () => _pgsidCheck.checkRustEnum(row, "state", _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings), ["pending", "paid"]))],
-        ["metadata", _pgsidCheck.checkRustUnreadRead(row, "billing.events", "events", "metadata", () => _pgsidCheck.checkRustCompositeColumn(row, "metadata", (value: unknown, name: string) => checkRustCompositeHdtg9ry(settings, value, name)))]
+        ["metadata", _pgsidCheck.checkRustUnreadRead(row, "billing.events", "events", "metadata", () => _pgsidCheck.checkRustCompositeColumn(row, "metadata", (value: unknown, name: string) => checkRustCompositeH8a3xpx(settings, value, name)))]
     ], _pgsidCheck.checkEvaluations([
         _pgsidCheck.checkNotNull(row, "billing.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", filled.includes("id")),
         _pgsidCheck.checkNotNull(row, "billing.events", "events_source_id_not_null", "source_id", "null value in column \"source_id\" of relation \"events\" violates not-null constraint", filled.includes("source_id")),

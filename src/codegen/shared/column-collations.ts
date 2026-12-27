@@ -3,8 +3,10 @@ import type { CatalogSnapshot, ColumnInfo, DomainInfo } from '../../catalog/type
 import type { DatabaseColumn, ValueLineage } from '../../query/value-lineage.js'
 
 // The collation a program gives the text values it makes of a column's strings: one the runtimes
-// have a value of, or another, of which they are told the name and whether it is deterministic.
-export type ColumnCollation = 'default' | 'C' | 'POSIX' | { name: string; deterministic: boolean }
+// have a value of, or another, of which they are told the name, whether it is deterministic, and the
+// locale of its order where the catalog tells that, `C` where it is by code point.
+export type ColumnCollation =
+  'default' | 'C' | 'POSIX' | { name: string; deterministic: boolean; order?: string }
 
 const textTypes = new Set(['text', 'varchar', 'character varying', 'bpchar', 'character', 'name'])
 
@@ -30,14 +32,14 @@ export function columnCollation(
   const { collation } = column
   if (!collation || !isText(column.typeName, domains)) return null
   const { schema, name } = collation
-  if (schema !== 'pg_catalog')
-    return {
-      name: `${quoted(schema)}.${quoted(name)}`,
-      deterministic: column.collationDeterministic === true,
-    }
-  return name === 'default' || name === 'C' || name === 'POSIX'
-    ? name
-    : { name, deterministic: column.collationDeterministic === true }
+  if (schema === 'pg_catalog' && (name === 'default' || name === 'C' || name === 'POSIX'))
+    return name
+  const order = column.collationByCodePoint === true ? 'C' : collation.order
+  return {
+    name: schema === 'pg_catalog' ? name : `${quoted(schema)}.${quoted(name)}`,
+    deterministic: column.collationDeterministic === true,
+    ...(order === undefined ? {} : { order }),
+  }
 }
 
 type Collated = Parameters<typeof columnCollation>[0]
@@ -52,6 +54,7 @@ export const domainCollation = (
       typeName: domain.baseTypeName,
       collation: domain.collation,
       collationDeterministic: domain.collationDeterministic ?? null,
+      collationByCodePoint: domain.collationByCodePoint ?? null,
     } as Collated,
     catalog,
   )
@@ -70,8 +73,9 @@ export function compositeFieldCollation(
   return columnCollation(
     {
       typeName: field.typeName,
-      collation: { schema, name },
+      collation: { schema, name, ...(found.collationOrder ? { order: found.collationOrder } : {}) },
       collationDeterministic: found.collationDeterministic,
+      collationByCodePoint: found.collationByCodePoint,
     } as Collated,
     catalog,
   )

@@ -97,7 +97,7 @@ export type Labels = _PgsidPg.Composite<{
 export const labelsType: _PgsidPg.OrderedCompositeType<Labels> = /* @__PURE__ */ _compositeType("public.labels", () => [
     ["code", _textType, _collationC],
     ["title", _textType],
-    ["sorted", _modifiedType(_varcharType, _varcharModifier, 24), _collation({ name: "en_US.utf8", isDefault: false, deterministic: true })],
+    ["sorted", _modifiedType(_varcharType, _varcharModifier, 24), _collation({ name: "en_US.utf8", isDefault: false, deterministic: true, order: "en_US.UTF-8" })],
     ["slug", _nameType],
     ["aliases", _arrayType(_textType), _collationC]
 ]);

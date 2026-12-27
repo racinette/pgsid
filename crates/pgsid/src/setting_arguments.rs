@@ -2,6 +2,7 @@
 // not known, which leaves unanswered what turns on it. An enumerated setting is given as its place
 // among the setting's values, counted from one.
 
+use crate::evaluator::pg_catalog as operations;
 use crate::*;
 
 pub fn server_utf8(settings: &Settings) -> bool {
@@ -16,12 +17,22 @@ pub fn client_utf8(settings: &Settings) -> bool {
     settings.client_encoding == Some(ClientEncoding::Utf8)
 }
 
-pub fn default_collation_c(settings: &Settings) -> bool {
-    settings.default_collation == Some(DefaultCollation::C)
+/// Whether the database's default collation orders text by its characters' code points.
+pub fn default_order_codepoint(settings: &Settings) -> bool {
+    codepoint_order(settings.default_collation.as_ref(), settings.regex_character_profile.as_ref())
+}
+
+pub(crate) fn codepoint_order(order: Option<&DefaultCollation>, profile: Option<&RegexCharacterProfile>) -> bool {
+    let library = profile.and_then(RegexCharacterProfile::library).unwrap_or("");
+    operations::setting_codepoint_order(order.map_or("", DefaultCollation::as_str), library)
 }
 
 pub fn default_ctype(settings: &Settings) -> &str {
     settings.default_ctype.as_ref().map_or("", DefaultCtype::as_str)
+}
+
+pub fn server_version(settings: &Settings) -> i32 {
+    settings.server_version.map_or(0, ServerVersion::get)
 }
 
 pub fn regex_ranges(settings: &Settings) -> &str {
@@ -177,13 +188,14 @@ pub fn xpath_power_bits(settings: &Settings) -> &str {
 
 /// Those of the settings named, by the names a panic gives them, that are not known. The server's
 /// trigonometry is also known from its mathematics library, and its money's fractional digits from
-/// its locale.
+/// its locale; its version tells nothing unless its character type is of the builtin provider.
 pub fn absent(settings: &Settings, names: &[&'static str]) -> Vec<&'static str> {
     let known = |name: &str| match name {
         "serverEncoding" => settings.server_encoding.is_some(),
         "clientEncoding" => settings.client_encoding.is_some(),
         "defaultCollation" => settings.default_collation.is_some(),
         "defaultCtype" => settings.default_ctype.is_some(),
+        "serverVersion" => settings.server_version.is_some() || !settings.default_ctype.as_ref().is_some_and(DefaultCtype::is_builtin),
         "regexCharacterProfile" => settings.regex_character_profile.is_some(),
         "nativeByteOrder" => settings.native_byte_order.is_some(),
         "maxIdentifierBytes" => settings.max_identifier_bytes.is_some(),

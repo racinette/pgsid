@@ -854,7 +854,9 @@ it('decides textcat past MaxAllocSize from the operands’ lengths, folded', asy
 // hold a text that constant builds, the target computes the constant first and runs the plan the
 // server makes of what it comes to, so Rust and Go hold it; TypeScript names the engine's length.
 it('leaves a constant past the engine’s length for the target to compute, as the server plans it', () => {
-  const columns = [{ name: 'expected', typeName: 'text', collationIsC: false, isRowType: false }]
+  const columns = [
+    { name: 'expected', typeName: 'text', collationByCodePoint: false, isRowType: false },
+  ]
   const root = expressionOf("((bpchar('a'::bpchar, 536870916, true) IS NULL)::text) = expected")
   const [{ planned, simplification }] = planBound(
     createEvaluatorEngine({}),
@@ -886,7 +888,9 @@ it('leaves a constant past the engine’s length for the target to compute, as t
 // constant it reads: a constant whose NULL-ness nothing reads is planned once, for whatever it
 // comes to.
 it('plans a constant past the engine’s length after the parts before it, for the values the plan reads', () => {
-  const columns = [{ name: 'expected', typeName: 'text', collationIsC: false, isRowType: false }]
+  const columns = [
+    { name: 'expected', typeName: 'text', collationByCodePoint: false, isRowType: false },
+  ]
   const engine = createEvaluatorEngine({})
   let simplifications = 0
   const simplifyAll = engine.simplifyAll

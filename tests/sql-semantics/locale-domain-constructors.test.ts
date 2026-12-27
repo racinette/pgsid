@@ -18,17 +18,21 @@ import { declaredSettings, goSettingValue, rustSettingValue } from '../support/s
 
 const run = promisify(execFile)
 const serverUrl = process.env['PGSID_TEST_SERVER_URL']
-// A server with the locales the captured answers are under: given one, they are captured again.
+// A server whose answers are among the captured ones: given one, they are captured again.
 const localeServerUrl = process.env['PGSID_TEST_LOCALE_SERVER_URL']
-const answersPath = join(import.meta.dirname, '../fixtures/locale-ctype/domains.json')
+const pathOf = (library: string) =>
+  join(import.meta.dirname, `../fixtures/locale-ctype/domains-${library}.json`)
 const database = `pgsid_enc_probe_locale_domains_${process.pid}`
 const schema = `CREATE DOMAIN email AS text CHECK (VALUE ~* '^[a-z]+@');
 CREATE DOMAIN shouted AS text CHECK (upper(VALUE) = VALUE);
 CREATE DOMAIN named AS text COLLATE "en_US" CHECK (VALUE ~ '^[[:alpha:]]+$');
 CREATE DOMAIN clause AS text CHECK (VALUE COLLATE "en_US" ILIKE 'é%');
 CREATE DOMAIN sorted AS text CHECK (VALUE < 'b');
+CREATE TYPE spans AS RANGE (subtype = text, collation = "en_US");
+CREATE DOMAIN spanned AS text CHECK (spans(NULL, VALUE) @> 'b'::text);
+CREATE DOMAIN street AS text CHECK (lower(VALUE) = 'οδος');
 `
-const domains = ['email', 'shouted', 'named', 'clause', 'sorted'] as const
+const domains = ['email', 'shouted', 'named', 'clause', 'sorted', 'spanned', 'street'] as const
 const values = [
   'me@example.com',
   'ME@x',
@@ -42,6 +46,10 @@ const values = [
   '😀@',
   'I',
   'i',
+  'b',
+  'ß',
+  'ΟΔΟΣ',
+  'ΟΔΟσ',
 ]
 
 const contexts = {
@@ -69,15 +77,46 @@ const contexts = {
     clientEncoding: 'UTF8',
     serverEncoding: 'UTF8',
   },
+  musl: {
+    defaultCollation: 'en_US.UTF-8',
+    defaultCtype: 'en_US.UTF-8',
+    regexCharacterProfile: 'musl 1.2',
+    clientEncoding: 'UTF8',
+    serverEncoding: 'UTF8',
+  },
+  builtin: {
+    defaultCollation: 'C.UTF-8 (builtin)',
+    defaultCtype: 'C.UTF-8 (builtin)',
+    regexCharacterProfile: 'musl 1.2',
+    serverVersion: 180007,
+    clientEncoding: 'UTF8',
+    serverEncoding: 'UTF8',
+  },
+  fast: {
+    defaultCollation: 'PG_UNICODE_FAST (builtin)',
+    defaultCtype: 'PG_UNICODE_FAST (builtin)',
+    regexCharacterProfile: 'musl 1.2',
+    serverVersion: 180007,
+    clientEncoding: 'UTF8',
+    serverEncoding: 'UTF8',
+  },
 } as const satisfies Record<string, CheckExecutionContext>
-// The locale of the database whose answers a context's are, where the ordinary server has none.
-const elsewhere: { [context: string]: string } = { turkish: 'tr_TR', ethiopian: 'am_ET' }
+// The databases whose answers a context's are, where the ordinary server has none, by the library of
+// their server.
+const elsewhere: { [library: string]: { [context: string]: string } } = {
+  glibc: { turkish: "LOCALE 'tr_TR.UTF-8'", ethiopian: "LOCALE 'am_ET.UTF-8'" },
+  musl: {
+    musl: "LOCALE 'en_US.UTF-8'",
+    builtin: "LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'",
+    fast: "LOCALE_PROVIDER builtin BUILTIN_LOCALE 'PG_UNICODE_FAST'",
+  },
+}
 type Said = 'accepted' | 'refused' | 'undecided'
 type Report = Record<string, Record<string, Said[]>>
 
 const decides = (context: string, domain: string, value: string): boolean => {
-  // The order of the locale is told by no setting.
-  if (domain === 'sorted') return false
+  // The order of a locale of glibc is told by no setting.
+  if (domain === 'sorted' || domain === 'spanned') return context in elsewhere['musl']!
   // An explicit collation needs the library alone, and its pattern here is beyond ASCII.
   if (domain === 'clause') return context !== 'unversioned'
   // The others read the database's character type, as a VALUE does under a domain's own collation too.
@@ -125,16 +164,23 @@ sql:
       schema: { outDir: src/db }
 `,
     )
-    expect((await buildProject({ baseDirectory: root })).state.diagnostics).toEqual([])
+    const { diagnostics } = (await buildProject({ baseDirectory: root })).state
+    // A range type of a collation whose order a setting tells has no order in the generated types,
+    // while the check of the text it bounds is decided.
+    expect(diagnostics.map(({ diagnostic }) => diagnostic.code)).toEqual(
+      Array(3).fill('unchecked-range-type'),
+    )
     // What a database of the locale says of each value of each domain.
     const answered = async (server: string, locale: string): Promise<Report[string]> => {
       await over(server, (client) =>
-        client.query(
-          `CREATE DATABASE ${database} ENCODING 'UTF8' LOCALE '${locale}.utf8' TEMPLATE template0`,
-        ),
+        client.query(`CREATE DATABASE ${database} ENCODING 'UTF8' ${locale} TEMPLATE template0`),
       )
       try {
         return await over(url(server, database), async (client) => {
+          // A server on musl comes without the collation the domains name.
+          await client.query(
+            `CREATE COLLATION public."en_US" (provider = libc, locale = 'en_US.UTF-8')`,
+          )
           await client.query(schema)
           const said: Report[string] = {}
           for (const domain of domains) {
@@ -159,13 +205,17 @@ sql:
       }
     }
     if (localeServerUrl !== undefined) {
-      const read: { [locale: string]: Report[string] } = {}
-      for (const locale of Object.values(elsewhere))
-        read[locale] = await answered(localeServerUrl, locale)
-      await writeFile(answersPath, `${JSON.stringify(read, undefined, 1)}\n`)
+      const { rows } = await over(localeServerUrl, (client) => client.query('SELECT version()'))
+      const library = rows[0].version.includes('linux-musl') ? 'musl' : 'glibc'
+      const read: { [context: string]: Report[string] } = {}
+      for (const [context, locale] of Object.entries(elsewhere[library]!))
+        read[context] = await answered(localeServerUrl, locale)
+      await writeFile(pathOf(library), `${JSON.stringify(read, undefined, 1)}\n`)
     }
-    const captured = JSON.parse(await readFile(answersPath, 'utf8')) as Report
-    const ordinary = await answered(serverUrl!, 'en_US')
+    const captured: Report = {}
+    for (const library of Object.keys(elsewhere))
+      Object.assign(captured, JSON.parse(await readFile(pathOf(library), 'utf8')))
+    const ordinary = await answered(serverUrl!, "LOCALE 'en_US.utf8'")
     expected = Object.fromEntries(
       Object.keys(contexts).map((context) => [
         context,
@@ -174,9 +224,7 @@ sql:
             domain,
             values.map((value, index) =>
               decides(context, domain, value)
-                ? (context in elsewhere ? captured[elsewhere[context]!]! : ordinary)[domain]![
-                    index
-                  ]!
+                ? (captured[context] ?? ordinary)[domain]![index]!
                 : 'undecided',
             ),
           ]),

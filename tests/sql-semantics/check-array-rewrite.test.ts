@@ -486,7 +486,7 @@ it('preserves rewrite preparation, reached collation requirements, nominal enum 
           ['a', 'needle', 'replacement'].includes(column.name)
             ? {
                 ...column,
-                collationIsC: false,
+                collationByCodePoint: false,
                 collationDeterministic: false,
                 collationIsDefault: false,
               }

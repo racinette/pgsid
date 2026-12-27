@@ -82,12 +82,29 @@ export const dateOrderCode = (order: DateStyle['order'] | 'unknown'): number =>
 export const dateFormatCode = (format: DateStyle['format'] | 'kept' | 'unknown'): number =>
   ['ISO', 'SQL', 'Postgres', 'German'].indexOf(format) + 1
 
+// Every locale of musl orders text by its characters' code points, and glibc's C.UTF-8 from 2.35 on.
+const codePointOrder = (
+  locale: string | undefined,
+  profile: CheckExecutionContext['regexCharacterProfile'],
+): boolean => {
+  if (locale === undefined || locale === '') return false
+  if (locale === 'C' || locale.endsWith(' (builtin)')) return true
+  const [library, version = ''] = typeof profile === 'string' ? profile.split(' ') : []
+  if (library === 'musl') return !locale.includes(' (')
+  const [major, minor] = version.split('.').map(Number)
+  return library === 'glibc' && locale === 'C.UTF-8' && major === 2 && minor! >= 35
+}
+
 const parameters = {
   server_utf8: flag('serverEncoding', (settings) => settings.serverEncoding === 'UTF8'),
   server_known: flag('serverEncoding', (settings) => settings.serverEncoding !== undefined),
   client_utf8: flag('clientEncoding', (settings) => settings.clientEncoding === 'UTF8'),
-  default_collation_c: flag('defaultCollation', (settings) => settings.defaultCollation === 'C'),
+  // Whether the database's default collation orders text by its characters' code points.
+  default_order_codepoint: flag(['defaultCollation', 'regexCharacterProfile'], (settings) =>
+    codePointOrder(settings.defaultCollation, settings.regexCharacterProfile),
+  ),
   default_ctype: text('defaultCtype', (settings) => settings.defaultCtype),
+  server_version: count('serverVersion', 0, (settings) => settings.serverVersion),
   regex_ranges: text('regexCharacterProfile', profile('ranges')),
   regex_cases: text('regexCharacterProfile', profile('cases')),
   native_byte_order: choice('nativeByteOrder', ['little', 'big']),
@@ -163,7 +180,7 @@ export const settingConstant = (name: SettingName): string =>
   settingBinding(name).replace(/_([a-z0-9])/gu, (_, part: string) => part.toUpperCase())
 
 // What a range comparison that turns on a setting is resolved with.
-export const rangeComparisonSettings = ['default_collation_c', 'server_utf8'] as const
+export const rangeComparisonSettings = ['default_order_codepoint', 'server_utf8'] as const
 
 export const settingParameter = (name: SettingName): SettingParameter => parameters[name]
 

@@ -1005,14 +1005,19 @@ const polymorphicTypes: ReadonlySet<string> = new Set(
 // of its names.
 function collationFlags(
   collation: CollationFact,
-): Pick<CheckColumn, 'collation' | 'collationIsC' | 'collationIsDefault'> | null {
-  if (collation.form === 'none') return { collationIsC: false, collationIsDefault: true }
+): Pick<CheckColumn, 'collation' | 'collationByCodePoint' | 'collationIsDefault'> | null {
+  if (collation.form === 'none') return { collationByCodePoint: false, collationIsDefault: true }
   if (collation.form !== 'named' || collation.names.length !== 2) return null
   if (collation.names[0] !== 'pg_catalog') return null
-  if (collation.names[1] === 'default') return { collationIsC: false, collationIsDefault: true }
+  if (collation.names[1] === 'default')
+    return { collationByCodePoint: false, collationIsDefault: true }
   const [schema, name] = collation.names
   if (name !== 'C' && name !== 'POSIX') return null
-  return { collation: { schema: schema!, name }, collationIsC: true, collationIsDefault: false }
+  return {
+    collation: { schema: schema!, name },
+    collationByCodePoint: true,
+    collationIsDefault: false,
+  }
 }
 
 // exprCollation of a bound node as the parser built it, where its facts establish it.

@@ -52,7 +52,7 @@ export async function measureTypes(pg: PGlite) {
         name: 'value',
         typeName: type.identity,
         isRowType: type.isRowType,
-        collationIsC: true,
+        collationByCodePoint: true,
         collationDeterministic: true,
         collationIsDefault: false,
       },

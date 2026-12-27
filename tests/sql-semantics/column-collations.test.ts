@@ -96,7 +96,7 @@ const collationsUnder = (order: string): Said['collations'] => ({
   c: ['C', false, true, 'C', false],
   p: ['POSIX', false, true, 'C', false],
   d: ['default', true, true, order, true],
-  e: ['en_US.utf8', false, true, 'none', false],
+  e: ['en_US.utf8', false, true, 'en_US.UTF-8', false],
   n: ['C', false, true, 'C', false],
   dc: ['C', false, true, 'C', false],
   dd: ['default', true, true, order, true],
@@ -321,7 +321,7 @@ ${rustDecoded}
 fn collation(settings: &Settings, given: &Collation) -> serde_json::Value {
     let value = Text::with_collation(settings, "x", given).unwrap();
     let of = value.collation();
-    let order = of.order.map_or("none".to_owned(), |order| order.to_string());
+    let order = of.order.as_ref().map_or("none".to_owned(), |order| order.to_string());
     json!([of.name, of.is_default, of.deterministic, order, of == Text::new(settings, "x").unwrap().collation()])
 }
 

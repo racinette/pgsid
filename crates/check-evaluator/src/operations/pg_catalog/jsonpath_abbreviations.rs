@@ -119,7 +119,7 @@ fn jsonpath_template_parse_context(
     defaults: bool,
     utf8: bool,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
 ) -> JsonpathTemporalValue {
     let original = input.clone();
     if let TextValue::Value(text) = original {
@@ -141,7 +141,7 @@ fn jsonpath_template_parse_context(
                     template,
                     prefixes,
                     locale_c,
-                    collation_c,
+                    ctype_names,
                 );
             };
         };
@@ -168,7 +168,7 @@ fn jsonpath_template_parse_context(
             index += 1;
         }
         let parsed =
-            jsonpath_template_parse_prefixes(input, template, prefixes, locale_c, collation_c);
+            jsonpath_template_parse_prefixes(input, template, prefixes, locale_c, ctype_names);
         if parsed.abbreviation_token > 0 {
             let selected = datetime_template_find_prefix(
                 &source,

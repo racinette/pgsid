@@ -90,7 +90,7 @@ pub use range::{
 };
 pub use refcursor::Refcursor;
 pub use server_encoding::CarriesSettings;
-pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IdentifierInput, IntervalStyle, LongBits, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
+pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IdentifierInput, IntervalStyle, LongBits, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, ServerVersion, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
 pub use snapshots::{PgSnapshot, TxidSnapshot};
 pub use std::ops::Bound;
 #[doc(hidden)]

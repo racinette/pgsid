@@ -283,13 +283,14 @@ export function evaluateValueBindExpressionsValuesNexteventid0Hjke3(input0: chec
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
-export function evaluateValueExpressionExpressionsValuesEventlabelHfxa6(input0: checkruntime_values.TextValue, input1: checkruntime_values.TextValue, settingServerUtf8: boolean, settingDefaultCtype: string, settingRegexRanges: string, settingRegexCases: string): checkruntime_values.TextValue {
+export function evaluateValueExpressionExpressionsValuesEventlabelHfxa6(input0: checkruntime_values.TextValue, input1: checkruntime_values.TextValue, settingServerUtf8: boolean, settingDefaultCtype: string, settingServerVersion: number, settingRegexRanges: string, settingRegexCases: string): checkruntime_values.TextValue {
     try {
         settingServerUtf8 = langruntime.checkedBool(settingServerUtf8);
         settingDefaultCtype = langruntime.checkedString(settingDefaultCtype);
+        settingServerVersion = langruntime.checkedI32(settingServerVersion);
         settingRegexRanges = langruntime.checkedString(settingRegexRanges);
         settingRegexCases = langruntime.checkedString(settingRegexCases);
-        const derivedSetting17: number = pg_catalog_ctype.settingCtype(settingDefaultCtype, settingServerUtf8, settingRegexRanges);
+        const derivedSetting17: number = pg_catalog_ctype.settingCtype(settingDefaultCtype, settingServerUtf8, settingRegexRanges, settingServerVersion);
         const expressionValidityStart0: checkruntime_values.BoolValue = checkruntime_values.makeBoolValue(true);
         let expressionValidity1: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(expressionValidityStart0);
         const arrayValueNullness2: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input0);

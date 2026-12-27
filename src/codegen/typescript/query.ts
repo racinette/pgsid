@@ -2645,13 +2645,18 @@ const arrayReading = (
 }
 
 const collationParts = (collation: ColumnCollation): ts.Expression => {
-  const { name, deterministic } =
-    typeof collation === 'string' ? { name: collation, deterministic: true } : collation
+  const { name, deterministic, order } =
+    typeof collation === 'string'
+      ? { name: collation, deterministic: true, order: undefined }
+      : collation
   const boolean = (value: boolean) => (value ? factory.createTrue() : factory.createFalse())
   return factory.createObjectLiteralExpression([
     factory.createPropertyAssignment('name', factory.createStringLiteral(name)),
     factory.createPropertyAssignment('isDefault', boolean(collation === 'default')),
     factory.createPropertyAssignment('deterministic', boolean(deterministic)),
+    ...(order === undefined
+      ? []
+      : [factory.createPropertyAssignment('order', factory.createStringLiteral(order))]),
   ])
 }
 

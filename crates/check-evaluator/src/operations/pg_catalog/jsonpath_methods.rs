@@ -177,7 +177,7 @@ fn jsonpath_temporal_apply(
             context.abbreviations_default,
             context.utf8,
             context.time_locale_c,
-            context.c_collation,
+            setting_ctype_names(context.ctype, context.regex_cases.as_str()),
         );
     };
     let mut precision: i32 = -1;

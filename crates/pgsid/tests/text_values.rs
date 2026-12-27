@@ -132,7 +132,7 @@ fn values_of_one_call() {
 #[test]
 fn a_part_of_a_collation_or_what_is_missing() {
     let c = Collation::C;
-    assert_eq!((order("lt", &c), character_type("upper", &c)), (DefaultCollation::C, &DefaultCtype::C));
+    assert_eq!((order("lt", &c), character_type("upper", &c)), (&DefaultCollation::C, &DefaultCtype::C));
     assert_eq!(Some(regex_character_profile("~", &c)), c.regex_character_profile.as_ref());
     let bare = Text::new(&Settings { server_encoding: Some(ServerEncoding::Utf8), ..Default::default() }, "a").unwrap();
     let (bare, german) = (bare.collation(), &german());

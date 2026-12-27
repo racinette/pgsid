@@ -163,7 +163,7 @@ fn a_text_that_is_no_document_is_sent_as_it_came() {
 #[test]
 fn a_value_carries_what_the_settings_have() {
     let given = Settings { default_collation: Some(DefaultCollation::C), ..settings(ServerEncoding::Latin1) };
-    let order = |value: &Jsonb| pgsid::wrap::jsonb_collation(value).and_then(|collation| collation.order);
+    let order = |value: &Jsonb| pgsid::wrap::jsonb_collation(value).and_then(|collation| collation.order.clone());
     assert_eq!(order(&Jsonb::parse(&given, "1").unwrap()), Some(DefaultCollation::C));
     let mut held = vec![Some(read("1"))];
     assert_eq!(order(held[0].as_ref().unwrap()), None);

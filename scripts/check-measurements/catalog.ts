@@ -501,9 +501,9 @@ export function jsonValueRequirements(item: BuiltinCallable) {
       },
       {
         kind: 'session',
-        setting: 'lc_time / database default collation',
+        setting: 'lc_time / LC_CTYPE',
         requirement:
-          'Translated month/day template fields consume declared C time locale and C default collation through fixed English lists and ASCII case folding. Missing locale/collation facts defer only at a reached translated field; preceding format, literal and date-mode errors remain definite. Plain English fields, Roman months and AM/PM do not require translated locale data.',
+          'Translated month/day template fields consume declared C time locale through fixed English lists, matched as written or by the case mappings of the declared character type. Missing locale facts defer, and a missing character type where no name is matched as written, only at a reached translated field; preceding format, literal and date-mode errors remain definite. Plain English fields, Roman months and AM/PM do not require translated locale data.',
         owner: 'tests/sql-semantics/check-jsonpath-template-locale.test.ts',
       },
       {
@@ -1014,7 +1014,7 @@ export function temporalArithmeticRequirements(item: BuiltinCallable) {
         kind: 'session',
         setting: 'lc_time / input collation / server_encoding',
         requirement:
-          'Translated TM month/day names require declared locale and casing. Fixed-width parsing counts encoded bytes; ordinary ASCII fields and English names retain independent results.',
+          'Translated TM month/day names require declared locale, and casing where the input is in another case than the name. Fixed-width parsing counts encoded bytes; ordinary ASCII fields and English names retain independent results.',
         owner: 'tests/sql-semantics/check-datetime-templates.test.ts',
       },
       {

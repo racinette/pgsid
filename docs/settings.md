@@ -47,38 +47,54 @@ setting names it.
   for a function is made without it.
 - `clientEncoding`: `UTF8`. With `serverEncoding` as `UTF8` it decides text
   beyond ASCII; alone it decides text holding a NUL byte after only ASCII.
-- `defaultCollation`: `C`, the database's default collation, which a column with
-  no collation of its own has. Text comparison and ordering under it are
-  computed as C, as they are under a column's own `C` or `POSIX` without this
-  setting; JSONB ordering also needs `serverEncoding` to be `UTF8`.
+- `defaultCollation`: the database's default collation, which a column with no
+  collation of its own has, by the name of its locale. A name is the C
+  library's, such as `C` or `en_US.UTF-8`; `C.UTF-8 (builtin)` and
+  `PG_UNICODE_FAST (builtin)` are those of PostgreSQL's builtin provider. The
+  order of text is decided where it is that of the characters' code points: under
+  `C` and the builtin provider, under any locale of musl, and under `C.UTF-8` of
+  glibc from `2.35` on, both of which `regexCharacterProfile` tells. It is so
+  under a column's or a `COLLATE` clause's own collation too. JSONB ordering
+  also needs `serverEncoding` to be `UTF8`. Another order, or an ICU one, is a
+  gap.
 - `defaultCtype`: the database's default character type, by the name of its
-  locale, such as `C` or `en_US.UTF-8`. Case mapping, case-insensitive matching
-  and regular expressions read it, as they read a column's or a `COLLATE`
-  clause's own. `C` decides them all. Any other needs `regexCharacterProfile`,
-  without which `C.UTF-8` alone decides a text and a pattern of ASCII, unless
-  the pattern asks for `[[:punct:]]`. Every locale glibc has a UTF-8 form of is
-  decided by its own rules: in Turkish `upper('i')` is `İ`. A regular expression
-  maps an ASCII letter as C does under the database's own locale, and as the
-  locale does under an explicit collation, which is what PostgreSQL does.
-  Nothing is decided under a name glibc has no locale of, or one of an encoding
-  other than UTF-8. An ICU or a builtin character type is a gap.
+  locale, written as that of `defaultCollation` is. Case mapping,
+  case-insensitive matching and regular expressions read it, as they read a
+  column's or a `COLLATE` clause's own. `C` decides them all. A locale of the
+  builtin provider decides them by `serverVersion`, and any other by
+  `regexCharacterProfile`. Without those, `C.UTF-8` and a builtin locale decide a
+  text and a pattern of ASCII, unless under the first the pattern asks for
+  `[[:punct:]]`. Every locale glibc has a UTF-8 form of is decided by its own
+  rules: in Turkish `upper('i')` is `İ`. musl takes any name, and has one
+  character type for all. A regular expression maps an ASCII letter as C does
+  under the database's own locale, and as the locale does under an explicit
+  collation, which is what PostgreSQL does. Nothing is decided under a name
+  glibc has no locale of, or one of an encoding other than UTF-8. An ICU
+  character type is a gap.
+- `serverVersion`: an integer, the server's `server_version_num`, such as
+  `180006`. The builtin provider's character type is that of the server's
+  version. Under a major version whose tables pgsid does not have, ASCII alone
+  is decided.
 - `regexCharacterProfile`: how the server's C library classifies and case-maps
   every code point. `glibc` with its version, such as `glibc 2.41`, gives the
-  tables pgsid has of that version, which are those of the GNU release: `2.26`
-  to `2.43`. `2.31-debian` is the `2.31` of Debian, which has other tables.
-  `glibc` alone is one whose version is not known, or whose tables are others. It
-  decides a text and a pattern of ASCII, by what every version pgsid has makes
-  of them in the locale, and so does a version that lacks the locale. Either
-  decides an explicit collation too, also in a database whose character type is
-  `C`, which needs no profile itself. A profile captured from the server gives
-  the classes and the mappings of the database's own locale: `ranges` is a list
-  of integer triples, of first code point, last code point and class mask,
-  covering every code point contiguously, and `cases` is a list of triples of
-  code point, lower case and upper case, in increasing code point order. A
-  server built for glibc reports `glibc`, with the version where PostgreSQL
-  gives that of a collation; a version pgsid has no tables of, or one that
-  classes a few telling characters otherwise than its tables, is filled in as
-  `glibc`.
+  tables pgsid has of that version, which are those of the GNU release. It has
+  every release from `2.26` on that was out when the tables were packed.
+  `2.31-debian` is the `2.31` of Debian, which has other tables.
+  `musl 1.2` and `musl 1.1` are those of musl's two lines of releases. `glibc`
+  or `musl` alone is one whose version is not known, or whose tables are others.
+  It decides a text and a pattern of ASCII, by what every version pgsid has
+  makes of them in the locale, and so does a version that lacks the locale.
+  Either decides an explicit collation too, also in a database whose character
+  type is `C` or the builtin provider's, which needs no profile itself. A
+  profile captured from the server gives the classes and the mappings of the
+  database's own locale: `ranges` is a list of integer triples, of first code
+  point, last code point and class mask, covering every code point
+  contiguously, and `cases` is a list of triples of code point, lower case and
+  upper case, in increasing code point order. A server built for glibc reports
+  `glibc`, with the version where PostgreSQL gives that of a collation; a
+  version pgsid has no tables of, or one that classes a few telling characters
+  otherwise than its tables, is filled in as `glibc`. One built for musl, as
+  PGlite is, reports the line of releases its characters tell.
 - `maxIdentifierBytes`: an integer from `0` to `2147483647`, the server's
   `max_identifier_length`. Truncation of names and of time zone abbreviations
   uses it. Without it, only names every server keeps alike are decided.
@@ -93,11 +109,12 @@ await connect(db, {
 })
 ```
 
-Go reads the same names with `ParseDefaultCtype` and `ParseRegexCharacterProfile`,
-and Rust with `DefaultCtype::new` and `RegexCharacterProfile::from_str`.
+Go reads the same names with `ParseDefaultCollation`, `ParseDefaultCtype` and
+`ParseRegexCharacterProfile`, and Rust with `DefaultCollation::new`,
+`DefaultCtype::new` and `RegexCharacterProfile::from_str`.
 
-The settings of a character type decide no order: a comparison or a sort of text
-under a locale other than `C` stays undecided. A regular expression whose own
+The settings of a character type decide no order, which `defaultCollation` tells
+apart from it. A regular expression whose own
 reading turns on the character type stays undecided under any but `C`: one in
 expanded syntax that has a character beyond ASCII, or one with such a character
 after `{`. The path of a `jsonpath` needs no setting but `serverEncoding`, and
@@ -134,7 +151,11 @@ is undecided where its `like_regex` is one of these.
 ## Locales
 
 - `timeLocale`: `C`, the session's `lc_time`, for localized month and day names
-  (`TM` templates).
+  (`TM` templates). They are the English ones. A name written in capitals or in
+  small letters, and one read in another case than that of `February`, also needs
+  `defaultCtype`: in Turkish `APRIL` is no month, and `APRİL` is one. A name
+  read with a character beyond ASCII in it, such as that one, is decided where
+  the character type's own tables are known, and not where ASCII alone is.
 - `numericLocale`: `C`, the session's `lc_numeric`, for `to_char` templates
   using `D` or `G`.
 - `moneyLocale`: `C`, the session's `lc_monetary`, for money text and `to_char`

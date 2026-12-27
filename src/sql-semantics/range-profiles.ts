@@ -142,7 +142,7 @@ const nullableTextFields = [
 const jsonCategoryFields = ['jsonConversion', 'multirangeJsonConversion'] as const
 const nullableFlags = [
   'collationDeterministic',
-  'collationIsC',
+  'collationByCodePoint',
   'collationIsDefault',
   'subtypeHashEqualityCompatible',
   'rangeHashEqualityCompatible',
@@ -452,6 +452,7 @@ function projectedRangeDefinition(profile: RangeTypeInfo): RangeTypeInfo {
   const fields: Record<string, unknown> = {}
   for (const key of [...textFields, ...nullableTextFields, ...nullableFlags, ...jsonCategoryFields])
     fields[key] = profile[key]
+  if (profile.collationOrder !== undefined) fields['collationOrder'] = profile.collationOrder
   if (profile.subtypeEnum) fields['subtypeEnum'] = structuredClone(profile.subtypeEnum)
   if (profile.subtypeDefinitions)
     fields['subtypeDefinitions'] = structuredClone(profile.subtypeDefinitions)
@@ -469,9 +470,13 @@ function validRangeDefinition(value: unknown): value is RangeTypeInfo {
     ...nullableTextFields,
     ...nullableFlags,
     ...jsonCategoryFields,
-    ...['subtypeEnum', 'subtypeDefinitions', 'subtypeRanges', 'subtypeCompositeGraph'].filter(
-      (key) => Object.hasOwn(item, key),
-    ),
+    ...[
+      'collationOrder',
+      'subtypeEnum',
+      'subtypeDefinitions',
+      'subtypeRanges',
+      'subtypeCompositeGraph',
+    ].filter((key) => Object.hasOwn(item, key)),
   ]
   if (Object.keys(item).length !== keys.length || keys.some((key) => !Object.hasOwn(item, key)))
     return false
@@ -484,6 +489,7 @@ function validRangeDefinition(value: unknown): value is RangeTypeInfo {
     )
   )
     return false
+  if (Object.hasOwn(item, 'collationOrder') && !validText(item['collationOrder'])) return false
   if (Object.hasOwn(item, 'subtypeEnum') && !validEnumDefinition(item['subtypeEnum'])) return false
   if (Object.hasOwn(item, 'subtypeDefinitions') && !Array.isArray(item['subtypeDefinitions']))
     return false
@@ -556,12 +562,14 @@ function capturedDefinition(type: string): (RangeTypeInfo & { elementType: Range
         : typeof data['elementType'] === 'string' && rangeContainerKind(data['elementType'])
           ? ['subtypeDefinitions']
           : []),
+      ...(Object.hasOwn(data, 'collationOrder') ? ['collationOrder'] : []),
       ...(Object.hasOwn(data, 'subtypeRanges') ? ['subtypeRanges'] : []),
       ...(Object.hasOwn(data, 'subtypeCompositeGraph') ? ['subtypeCompositeGraph'] : []),
     ]
     if (Object.keys(data).length !== keys.length || keys.some((key) => !Object.hasOwn(data, key)))
       return null
     if (textFields.some((key) => !validText(data[key]))) return null
+    if (Object.hasOwn(data, 'collationOrder') && !validText(data['collationOrder'])) return null
     if (nullableTextFields.some((key) => data[key] !== null && !validText(data[key]))) return null
     if (nullableFlags.some((key) => data[key] !== null && typeof data[key] !== 'boolean'))
       return null
@@ -627,6 +635,7 @@ export function capturedRangeType(
   const fields: Record<string, unknown> = { elementType }
   for (const key of [...textFields, ...nullableTextFields, ...nullableFlags, ...jsonCategoryFields])
     fields[key] = profile[key]
+  if (profile.collationOrder !== undefined) fields['collationOrder'] = profile.collationOrder
   if (elementType.startsWith('enum:')) fields['subtypeEnum'] = profile.subtypeEnum
   if (rangeContainerKind(elementType)) fields['subtypeDefinitions'] = profile.subtypeDefinitions
   if (profile.subtypeCompositeGraph) fields['subtypeCompositeGraph'] = profile.subtypeCompositeGraph
@@ -649,7 +658,7 @@ function builtinProfile(profile: RangeTypeMetadata): RangeProfile {
     multirangeSchema: 'pg_catalog',
     multirangeName: profile.multirange.slice(11),
     collationDeterministic: null,
-    collationIsC: null,
+    collationByCodePoint: null,
     collationIsDefault: null,
     output: builtinTypeIO(profile.identity)?.output ?? null,
     multirangeOutput: builtinTypeIO(profile.multirange)?.output ?? null,
@@ -730,8 +739,14 @@ export const firstSettingRangeComparison = 1000
 /** Whether a comparison's code turns on the server's encoding, as jsonb's and tsquery's do. */
 export const readsServerEncoding = (code: number): boolean => [1012, 1048, 1112].includes(code)
 
+/**
+ * How a range's bounds are compared: a code, and with it the locale that orders them where that is
+ * neither the database's default nor known by the catalog to order text by code point.
+ */
+export type RangeComparison = number | { readonly code: number; readonly order: string }
+
 export function rangeProfileSupport(profile: RangeProfile): {
-  comparison: number
+  comparison: RangeComparison
   canonical: number
 } {
   const container = rangeContainerKind(profile.elementType)
@@ -762,16 +777,21 @@ export function rangeProfileSupport(profile: RangeProfile): {
           )?.comparator)
       ? kind
       : 0
-  // Text compares where its collation is known to be C: 1 where the catalog names it, 2 where it
-  // is the database's default, and 0 for any other, which no setting tells.
+  // Text compares where its collation is known to order it by code point: 1 where the catalog tells
+  // it, 2 where it is the database's default or of another locale of the C library, and 0 for any
+  // other, which no setting tells.
   const collated =
     kind !== 8 || comparison !== 8
       ? 0
-      : profile.collationIsC === true
+      : profile.collationByCodePoint === true
         ? 1
-        : profile.collationIsDefault === true
+        : profile.collationIsDefault === true || profile.collationOrder !== undefined
           ? 2
           : 0
+  const settled = (code: number): RangeComparison =>
+    collated === 2 && profile.collationIsDefault !== true
+      ? { code, order: profile.collationOrder! }
+      : code
   const canonical =
     profile.canonical === null
       ? 1
@@ -793,7 +813,7 @@ export function rangeProfileSupport(profile: RangeProfile): {
                 ? 1
                 : 0
   return {
-    comparison:
+    comparison: settled(
       kind === 48 && comparison === 48
         ? 1048
         : kind === 12
@@ -815,6 +835,7 @@ export function rangeProfileSupport(profile: RangeProfile): {
                     : kind === 8
                       ? [0, 8, 1009][collated]!
                       : comparison,
+    ),
     canonical,
   }
 }

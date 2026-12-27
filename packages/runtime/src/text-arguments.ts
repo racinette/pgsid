@@ -5,9 +5,11 @@ import {
   collationDefault,
   collationPosix,
   type Collation,
+  type CollationParts,
 } from './pg/collation.js'
 import type { Bpchar, Name, Text, Varchar } from './pg/text.js'
 import { SqlError } from './queryable.js'
+import { defaultOrderCodepointArgument } from './setting-arguments.js'
 import type { ServerEncoding, Settings } from './settings.js'
 import { UnansweredError, type CollationPart } from './unanswered.js'
 
@@ -56,6 +58,14 @@ const parts = {
   regexCharacterProfile: { name: 'regex character profile', setting: 'regexCharacterProfile' },
 } as const satisfies Record<string, { name: CollationPart; setting: keyof Settings }>
 
+// The order implemented here is that of the characters' code points.
+const ordered = ({ order, regexCharacterProfile }: Collation): boolean =>
+  order !== null &&
+  defaultOrderCodepointArgument({
+    defaultCollation: order,
+    regexCharacterProfile: regexCharacterProfile ?? undefined,
+  })
+
 /** A part of the collation a function reads, or where it is absent, an error naming it. */
 export function collationPart<Part extends keyof typeof parts>(
   name: string,
@@ -63,7 +73,8 @@ export function collationPart<Part extends keyof typeof parts>(
   part: Part,
 ): NonNullable<Collation[Part]> {
   const value = read[part]
-  if (value !== null) return value as NonNullable<Collation[Part]>
+  if (value !== null && (part !== 'order' || ordered(read)))
+    return value as NonNullable<Collation[Part]>
   const missing = parts[part]
   if (read.isDefault)
     throw new UnansweredError(
@@ -76,16 +87,22 @@ export function collationPart<Part extends keyof typeof parts>(
   })
 }
 
-/** The database's default collation takes from the settings the parts it lacks and they have. */
+/**
+ * A collation as a value has it: the database's default takes from the settings the parts it lacks and
+ * they have, and any other with an order the library's profile, which that may turn on.
+ */
 export const databaseCollation = (
   settings: Settings,
   given: Collation = collationDefault,
 ): Collation =>
   collation({
     ...given,
-    order: given.order ?? settings.defaultCollation ?? null,
-    characterType: given.characterType ?? settings.defaultCtype ?? null,
-    regexCharacterProfile: given.regexCharacterProfile ?? settings.regexCharacterProfile ?? null,
+    order: given.order ?? (given.isDefault ? settings.defaultCollation : null) ?? null,
+    characterType: given.characterType ?? (given.isDefault ? settings.defaultCtype : null) ?? null,
+    regexCharacterProfile:
+      given.regexCharacterProfile ??
+      (given.isDefault || given.order ? settings.regexCharacterProfile : null) ??
+      null,
   })
 
 /** What the values of a container of text carry: the settings' encoding, and a collation. */
@@ -96,14 +113,12 @@ export function carriedText(type: string, settings: Settings, given: Collation):
     })
   return {
     encoding: settings.serverEncoding,
-    collation: given.isDefault ? databaseCollation(settings, given) : given,
+    collation: databaseCollation(settings, given),
   }
 }
 
 // A collation a container the server sent came with, with the parts there are of it.
-export const wholeCollation = (
-  given: Pick<Collation, 'name' | 'isDefault' | 'deterministic'> & Partial<Collation>,
-): Collation =>
+export const wholeCollation = (given: CollationParts): Collation =>
   given.isDefault
     ? collation(given)
     : given.name === 'C'

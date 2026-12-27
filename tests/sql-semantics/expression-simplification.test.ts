@@ -690,7 +690,7 @@ async function readParameterColumns(sql: string): Promise<readonly CheckColumn[]
       typeName: type.name,
       typeOid: parameter.dataTypeID,
       typeMod: -1,
-      collationIsC: type.collation?.name === 'C',
+      collationByCodePoint: type.collation?.name === 'C',
       collationIsDefault: type.collation?.name === 'default',
       collationDeterministic: type.deterministic ?? true,
       ...(type.collation ? { collation: type.collation } : {}),

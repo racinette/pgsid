@@ -624,7 +624,7 @@ impl Labels {
 
     /// The collation of public.labels.sorted.
     pub fn sorted_collation() -> ::pgsid::Collation {
-        ::pgsid::Collation::named("en_US.utf8", true)
+        ::pgsid::Collation::ordered_by("en_US.utf8", true, ::pgsid::DefaultCollation::declared("en_US.UTF-8"))
     }
 
     /// The collation of public.labels.slug.
@@ -863,7 +863,7 @@ pub mod row_types {
         }
     }
 
-    ::pgsid::composite_type!(Labels, "public", "labels", held, ordered, settings, [(code, ::pgsid::composite::FieldType::text("code", ::pgsid::element::TextKind::Text, ::pgsid::Collation::C)), (title, ::pgsid::composite::FieldType::text("title", ::pgsid::element::TextKind::Text, ::pgsid::Collation::DEFAULT)), (sorted, ::pgsid::composite::FieldType::text("sorted", ::pgsid::element::TextKind::Varchar, ::pgsid::Collation::named("en_US.utf8", true)).modified(24)), (slug, ::pgsid::composite::FieldType::text("slug", ::pgsid::element::TextKind::Name, ::pgsid::Collation::C)), (aliases, ::pgsid::composite::FieldType::texts("aliases", ::pgsid::element::TextKind::Text, ::pgsid::Collation::C))]);
+    ::pgsid::composite_type!(Labels, "public", "labels", held, ordered, settings, [(code, ::pgsid::composite::FieldType::text("code", ::pgsid::element::TextKind::Text, ::pgsid::Collation::C)), (title, ::pgsid::composite::FieldType::text("title", ::pgsid::element::TextKind::Text, ::pgsid::Collation::DEFAULT)), (sorted, ::pgsid::composite::FieldType::text("sorted", ::pgsid::element::TextKind::Varchar, ::pgsid::Collation::ordered_by("en_US.utf8", true, ::pgsid::DefaultCollation::declared("en_US.UTF-8"))).modified(24)), (slug, ::pgsid::composite::FieldType::text("slug", ::pgsid::element::TextKind::Name, ::pgsid::Collation::C)), (aliases, ::pgsid::composite::FieldType::texts("aliases", ::pgsid::element::TextKind::Text, ::pgsid::Collation::C))]);
 
     /// The row type of public.event_details.
     #[derive(Clone)]

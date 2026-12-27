@@ -105,7 +105,7 @@ fn regex_ctype_rule(pattern: &str, subject: &str, options: RegexOptions, ctype: 
         return 0;
     };
     if ctype >= 8 {
-        if ctype_place_library(ctype) == 0
+        if ctype_versioned(ctype) == false
             && (ascii == false
                 || ctype_covers(subject, ctype) == false
                 || ctype_covers(pattern, ctype) == false)

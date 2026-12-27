@@ -16,11 +16,12 @@ import {
   multirangeTypeProfile,
   rangeProfileSupport,
   rangeContainerKind,
+  type RangeComparison,
   type RangeProfile,
 } from '../../sql-semantics/range-profiles.js'
 
 // The operand giving a range comparison's code under the settings an entry takes.
-export type RangeComparisonOperand = (code: number) => OperandLike
+export type RangeComparisonOperand = (comparison: RangeComparison) => OperandLike
 
 export interface CompositeNodePlan {
   typeName: string

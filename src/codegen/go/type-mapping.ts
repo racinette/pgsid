@@ -665,6 +665,17 @@ export const goCollation = (collation: ColumnCollation): GoExpression => {
     go.composite(member('CollationParts'), [
       go.keyValue('Name', go.string(collation.name)),
       ...(collation.deterministic ? [go.keyValue('Deterministic', go.ident('true'))] : []),
+      ...(collation.order === undefined
+        ? []
+        : [
+            go.keyValue(
+              'Order',
+              go.composite(go.index(member('Null'), member('DefaultCollation')), [
+                go.keyValue('V', go.string(collation.order)),
+                go.keyValue('Valid', go.ident('true')),
+              ]),
+            ),
+          ]),
     ]),
   ])
 }

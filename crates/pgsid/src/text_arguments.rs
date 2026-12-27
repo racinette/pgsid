@@ -63,10 +63,10 @@ fn missing(function: &str, collation: &Collation, part: &str, setting: &str) -> 
 
 /// The order a function reads, or where it is absent, a panic naming it.
 #[track_caller]
-pub fn order(function: &str, collation: &Collation) -> DefaultCollation {
-    match collation.order {
-        Some(order) => order,
-        None => missing(function, collation, "order", "defaultCollation"),
+pub fn order<'a>(function: &str, collation: &'a Collation) -> &'a DefaultCollation {
+    match &collation.order {
+        Some(order) if collation.ordered() => order,
+        _ => missing(function, collation, "order", "defaultCollation"),
     }
 }
 

@@ -3,6 +3,7 @@ package pgsid
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -136,29 +137,34 @@ func settingNames() []string {
 }
 
 func TestAbsentSettingsNamesThoseAskedThatAreNotKnown(t *testing.T) {
-	keys := make([]string, 0, 26)
+	keys := make([]string, 0, 27)
 	for _, setting := range connectionSettings() {
 		keys = append(keys, setting.name)
 	}
 	names := settingNames()
-	if len(names) != 26 || len(keys) != 26 {
+	if len(names) != 27 || len(keys) != 27 {
 		t.Fatal(names, keys)
 	}
-	if got := AbsentSettings(Settings{}, keys...); !reflect.DeepEqual(got, keys) {
+	// The version is last, and tells the character type of the builtin provider alone.
+	if got := AbsentSettings(Settings{}, keys...); !reflect.DeepEqual(got, keys[:26]) {
 		t.Error(got)
 	}
 	if got := AbsentSettings(everySettingGiven(), keys...); got != nil {
 		t.Error(got)
 	}
-	for index, name := range names {
-		if !strings.EqualFold(name, keys[index]) {
-			t.Fatal(name, keys[index])
+	if got := AbsentSettings(Settings{DefaultCtype: givenAs[DefaultCtype]("C.UTF-8 (builtin)")}, "serverVersion"); !reflect.DeepEqual(got, keys[26:]) {
+		t.Error(got)
+	}
+	for _, name := range names {
+		index := slices.IndexFunc(keys, func(key string) bool { return strings.EqualFold(name, key) })
+		if index < 0 {
+			t.Fatal(name)
 		}
 		lacking := everySettingGiven()
 		reflect.ValueOf(&lacking).Elem().FieldByName(name).SetZero()
 		want := []string{keys[index]}
 		// The library says what the trigonometry is, and the locale how many digits money has.
-		if name == "Trigonometry" || name == "MoneyFractionDigits" {
+		if name == "Trigonometry" || name == "MoneyFractionDigits" || name == "ServerVersion" {
 			want = nil
 		}
 		if got := AbsentSettings(lacking, keys...); !reflect.DeepEqual(got, want) {
@@ -177,7 +183,7 @@ func TestSettingsQueryRow(t *testing.T) {
 	settings := connectionSettings()
 	// A value of no form the setting has is a gap, and the version is absent.
 	for _, text := range []string{"", "of another version", "1.5", "99999999999", strings.Repeat("z", 256)} {
-		row := make([]*string, len(settings)+1)
+		row := make([]*string, len(settings))
 		for index := range row {
 			row[index] = &text
 		}
@@ -202,17 +208,17 @@ func TestSettingsQueryRow(t *testing.T) {
 		}
 	}
 	version := "140025"
-	row := make([]*string, len(settings)+1)
+	row := make([]*string, len(settings))
 	if got := knownVersion(row); got.Valid {
 		t.Error(got)
 	}
-	row[len(settings)] = &version
+	row[len(settings)-1] = &version
 	if got, ok := (&Connection{version: knownVersion(row)}).With(nil).ServerVersion(); got != 140025 || !ok {
 		t.Error(got, ok)
 	}
 	_, _, err := knownSettings(row, Settings{Strict: true})
 	var refused *ConnectionSettingsError
-	if !errors.As(err, &refused) || len(refused.Gaps) != len(settings) {
+	if !errors.As(err, &refused) || len(refused.Gaps) != len(settings)-1 {
 		t.Error(err)
 	}
 }
@@ -220,7 +226,7 @@ func TestSettingsQueryRow(t *testing.T) {
 func TestCharacterProfileGivenIsComparedWithTheAnswer(t *testing.T) {
 	settings := connectionSettings()
 	answered := func(server string, given ...RegexCharacterProfile) (Null[RegexCharacterProfile], string) {
-		row := make([]*string, len(settings)+1)
+		row := make([]*string, len(settings))
 		for index, setting := range settings {
 			if setting.name == "regexCharacterProfile" {
 				row[index] = &server
@@ -238,6 +244,7 @@ func TestCharacterProfileGivenIsComparedWithTheAnswer(t *testing.T) {
 		return known.RegexCharacterProfile, ""
 	}
 	named, unversioned := MustParseRegexCharacterProfile("glibc 2.41"), MustParseRegexCharacterProfile("glibc")
+	musl, unversionedMusl := MustParseRegexCharacterProfile("musl 1.2"), MustParseRegexCharacterProfile("musl")
 	captured := MustNewRegexCharacterProfile([]int32{0, 0x10FFFF, 0}, nil)
 	for _, item := range []struct {
 		server  string
@@ -249,7 +256,12 @@ func TestCharacterProfileGivenIsComparedWithTheAnswer(t *testing.T) {
 		{"glibc 2.99", nil, &unversioned, ""},
 		{"glibc 2.41 (changed)", nil, &unversioned, ""},
 		{"glibc", nil, &unversioned, ""},
-		{"musl", nil, nil, ""},
+		{"musl", nil, &unversionedMusl, ""},
+		{"musl 1.2", nil, &musl, ""},
+		{"musl 9.9", nil, &unversionedMusl, ""},
+		{"bionic", nil, nil, ""},
+		{"musl", []RegexCharacterProfile{musl}, &musl, ""},
+		{"musl 1.2", []RegexCharacterProfile{named}, nil, "glibc 2.41"},
 		{"glibc 2.41", []RegexCharacterProfile{named}, &named, ""},
 		{"glibc", []RegexCharacterProfile{named}, &named, ""},
 		{"glibc 2.41", []RegexCharacterProfile{unversioned}, &unversioned, ""},
@@ -267,8 +279,8 @@ func TestCharacterProfileGivenIsComparedWithTheAnswer(t *testing.T) {
 
 func TestALibraryNotToldIsNoGapUnderC(t *testing.T) {
 	settings := connectionSettings()
-	for ctype, want := range map[string]bool{"C": false, "en_US.UTF-8": true} {
-		row := make([]*string, len(settings)+1)
+	for ctype, want := range map[string]bool{"C": false, "C.UTF-8 (builtin)": false, "en_US.UTF-8": true} {
+		row := make([]*string, len(settings))
 		for index, setting := range settings {
 			if setting.name == "defaultCtype" {
 				row[index] = &ctype
@@ -281,6 +293,36 @@ func TestALibraryNotToldIsNoGapUnderC(t *testing.T) {
 		}
 		if err != nil || got != want {
 			t.Error(ctype, gaps, err)
+		}
+	}
+}
+
+func TestADefaultCollationIsHeldWhereItOrdersByCodePoint(t *testing.T) {
+	for _, item := range []struct {
+		order, library string
+		held           bool
+	}{
+		{"C", "", true},
+		{"PG_UNICODE_FAST (builtin)", "", true},
+		{"en_US.UTF-8", "musl 1.2", true},
+		{"C.UTF-8", "glibc 2.35", true},
+		{"C.UTF-8", "glibc 2.34", false},
+		{"en_US.UTF-8", "glibc 2.41", false},
+		{"en_US.UTF-8", "", false},
+		{"en-US (icu)", "musl 1.2", false},
+	} {
+		settings := connectionSettings()
+		row := make([]*string, len(settings))
+		for index, setting := range settings {
+			if setting.name == "defaultCollation" {
+				row[index] = &item.order
+			} else if setting.name == "regexCharacterProfile" && item.library != "" {
+				row[index] = &item.library
+			}
+		}
+		known, gaps, err := knownSettings(row, Settings{})
+		if refused := slices.ContainsFunc(gaps, func(gap SettingGap) bool { return gap.Setting == "defaultCollation" }); err != nil || refused == item.held || known.DefaultCollation.Valid != item.held {
+			t.Error(item, known.DefaultCollation, gaps, err)
 		}
 	}
 }

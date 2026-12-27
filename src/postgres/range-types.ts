@@ -1,7 +1,11 @@
 import { tsqueryContainerTypes } from '../catalog/tsquery-container-constants.js'
 import { tsqueryConstantTypes } from '../catalog/tsquery-constant-storage.js'
 import { arrayStorageContainerTypes } from '../catalog/array-constant-storage.js'
-import { catalogIdentifierSql as identifier, cCollationsSql } from './catalog-identities.js'
+import {
+  catalogIdentifierSql as identifier,
+  collationByCodePointSql,
+  collationOrderSql,
+} from './catalog-identities.js'
 import { readCatalogCompositeTypes } from './composite-types.js'
 import { compositeTypeDependencies } from '../catalog/composite-dependencies.js'
 import { readConstantStorageTypes } from './constant-storage-types.js'
@@ -311,8 +315,9 @@ async function readRangeTypeInfos(
       multirange_array: string
       collation: string | null
       collation_deterministic: boolean | null
-      collation_is_c: boolean | null
+      collation_by_code_point: boolean | null
       collation_is_default: boolean | null
+      collation_order: string | null
       subtype_class: string
       comparator_schema: string | null
       comparator_name: string | null
@@ -368,8 +373,9 @@ async function readRangeTypeInfos(
           FROM pg_collation c JOIN pg_namespace cn ON cn.oid=c.collnamespace
           WHERE c.oid=r.rngcollation) AS collation,
         rco.collisdeterministic AS collation_deterministic,
-        CASE WHEN r.rngcollation=0 THEN NULL ELSE r.rngcollation IN (${cCollationsSql}) END AS collation_is_c,
+        CASE WHEN r.rngcollation=0 THEN NULL ELSE ${collationByCodePointSql('rco')} END AS collation_by_code_point,
         CASE WHEN r.rngcollation=0 THEN NULL ELSE r.rngcollation='pg_catalog."default"'::regcollation END AS collation_is_default,
+        ${collationOrderSql('rco')} AS collation_order,
         ${identifier('onsp.nspname')}||'.'||${identifier('o.opcname')} AS subtype_class,
         pn.nspname AS comparator_schema,p.proname AS comparator_name,
         (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.ord)
@@ -478,8 +484,9 @@ async function readRangeTypeInfos(
     multirangeSchema: row.multirange_schema,
     multirangeName: row.multirange_name,
     collationDeterministic: row.collation_deterministic,
-    collationIsC: row.collation_is_c,
+    collationByCodePoint: row.collation_by_code_point,
     collationIsDefault: row.collation_is_default,
+    ...(row.collation_order === null ? {} : { collationOrder: row.collation_order }),
     identity: row.identity,
     array: row.array,
     subtype: row.subtype,
@@ -581,8 +588,9 @@ export async function readRangeTypes(
       multirangeSchema: _multirangeSchema,
       multirangeName: _multirangeName,
       collationDeterministic: _deterministic,
-      collationIsC: _isC,
+      collationByCodePoint: _isC,
       collationIsDefault: _isDefault,
+      collationOrder: _order,
       output: _output,
       multirangeOutput: _multirangeOutput,
       subtypeOutput: _subtypeOutput,

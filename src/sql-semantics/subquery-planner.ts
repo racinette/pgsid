@@ -970,13 +970,22 @@ function operatorInputCollation(call: Extract<Simplified, { kind: 'call' }>): Co
   )
     return noneCollation
   if (call.call.kind !== 'cast') {
-    // The call knows that its collation is C, and the operands by which of its names; where they
-    // name both, one was written over the other, and which is not told.
+    // The call knows that its collation orders by code point, and the operands which it is: C where
+    // they name none. Where they name both C and POSIX, one was written over the other, and which is
+    // not told.
     if (call.call.collation === 'C') {
       const named = (fact: CollationFact): boolean =>
         sameCollationKey(leftColl, fact) || sameCollationKey(rightColl, fact)
-      if (!named(posixCollation)) return cCollation
-      return named(cCollation) ? null : posixCollation
+      if (named(posixCollation)) return named(cCollation) ? null : posixCollation
+      const other = [leftColl, rightColl].some(
+        (fact) =>
+          fact !== null &&
+          fact.form !== 'none' &&
+          !sameCollationKey(fact, defaultCollation) &&
+          !sameCollationKey(fact, cCollation),
+      )
+      if (!other) return cCollation
+      if (named(cCollation)) return null
     }
     if (call.call.collationDefault === true) return defaultCollation
   }

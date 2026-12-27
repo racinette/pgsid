@@ -83,7 +83,7 @@ const underCollation = (
     return value
   return arrayOfParts(arrayCodec(value), arrayParts(value), {
     encoding: text.encoding,
-    collation: collation.isDefault ? databaseCollation(settings, collation) : collation,
+    collation: databaseCollation(settings, collation),
   })
 }
 

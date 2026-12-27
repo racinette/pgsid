@@ -24,8 +24,9 @@ const readers: Readonly<Record<SettingName, string>> = {
   server_utf8: 'ServerUTF8',
   server_known: 'ServerKnown',
   client_utf8: 'ClientUTF8',
-  default_collation_c: 'DefaultCollationC',
+  default_order_codepoint: 'DefaultOrderCodepoint',
   default_ctype: 'DefaultCtype',
+  server_version: 'ServerVersion',
   regex_ranges: 'RegexRanges',
   regex_cases: 'RegexCases',
   native_byte_order: 'NativeByteOrder',
@@ -96,6 +97,10 @@ const holds = (condition: SettingCondition): GoExpression =>
         .reduce((left, right) => go.and(left, right)),
     )
     .reduce((left, right): GoExpression => ({ kind: 'binary', operator: '||', left, right }))
+
+/** Whether a locale that is not the database's own orders text by its characters' code points. */
+export const goOrdered = (locale: string): GoExpression =>
+  pgsid('CodepointOrderArgument', [goSettings(), go.string(locale)])
 
 /** A check's hint, of the sentences its settings leave to say. */
 export const goHint = (parts: readonly CheckHintPart[]): GoExpression =>

@@ -66,12 +66,11 @@ import {
   isOidAliasType,
 } from '../../sql-semantics/expressions.js'
 import {
-  firstSettingRangeComparison,
   multirangeTypeProfile,
   rangeTypeProfile,
+  type RangeComparison,
 } from '../../sql-semantics/range-profiles.js'
 import {
-  rangeComparisonSettings,
   settingBinding,
   settingNames,
   settingsReadBy,
@@ -81,7 +80,7 @@ import {
 import { settingFields } from '../shared/settings.js'
 import { rustSettingRead, rustSettings, rustSettingsParameter } from './setting-parameter.js'
 import type { EvalExpression } from '../../sql-semantics/eval-expressions.js'
-import { rangeConstruction, rangeSupport } from './check-containers.js'
+import { rangeComparisonCode, rangeConstruction, rangeSupport } from './check-containers.js'
 import { assertDeclaredDimensionTargets, declaredDimensions } from '../shared/array-dimensions.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
@@ -979,19 +978,18 @@ const evaluatorCall = (name: string, ...args: RustExpression[]): RustExpression 
 // A range's comparison under the settings the function is given.
 const comparisonCode =
   (readers: ReaderContext) =>
-  (code: number): RustExpression =>
-    code < firstSettingRangeComparison
-      ? rust.number(code)
-      : evaluatorCall(
-          'checkruntime::setting_range_comparison',
-          rust.number(code),
-          ...rangeComparisonSettings.map(readers.setting),
-        )
+  (comparison: RangeComparison): RustExpression =>
+    rangeComparisonCode(
+      comparison,
+      (name) => rust.expressionPath(...evaluatorPath(rangeEvaluatorModules[name]!, name)),
+      readers.setting,
+    )
 
 // The modules of the evaluator functions and types a range's construction names.
 const rangeEvaluatorModules: Readonly<Record<string, string>> = {
   make_range_support: 'checkruntime',
   setting_range_comparison: 'checkruntime',
+  setting_codepoint_order: 'pg_catalog',
   range_from_typed_bounds: 'checkruntime',
   range_from_defined_bounds: 'checkruntime',
   range_from_profiled_bounds: 'checkruntime',

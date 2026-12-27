@@ -352,8 +352,8 @@ describe('CHECK list and range validators', () => {
     const host = {
       columns: [
         ...table.columns,
-        { name: 'plain', typeName: 'text', collationIsC: false },
-        { name: 'tiny', typeName: 'smallint', collationIsC: false },
+        { name: 'plain', typeName: 'text', collationByCodePoint: false },
+        { name: 'tiny', typeName: 'smallint', collationByCodePoint: false },
       ],
     }
     for (const [sql, expanded] of [
@@ -376,8 +376,8 @@ describe('CHECK list and range validators', () => {
     const host = {
       columns: [
         ...table.columns,
-        { name: 'plain', typeName: 'text', collationIsC: false },
-        { name: 'items', typeName: 'integer[]', collationIsC: false },
+        { name: 'plain', typeName: 'text', collationByCodePoint: false },
+        { name: 'items', typeName: 'integer[]', collationByCodePoint: false },
       ],
     }
     for (const sql of [

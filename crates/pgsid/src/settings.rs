@@ -127,10 +127,6 @@ macro_rules! setting_integer {
 }
 
 setting_enum! {
-    /// The database's default collation.
-    DefaultCollation, "DefaultCollation", "`C`"; C = "C"
-}
-setting_enum! {
     /// The database's encoding.
     ServerEncoding, "ServerEncoding", "`UTF8`, `SQL_ASCII` or `LATIN1`"; Utf8 = "UTF8", SqlAscii = "SQL_ASCII", Latin1 = "LATIN1"
 }
@@ -203,6 +199,10 @@ setting_integer! {
     MaxIdentifierBytes, "MaxIdentifierBytes", 0, 2147483647, "an integer from 0 to 2147483647"
 }
 setting_integer! {
+    /// The server's version, as the number its `server_version_num` is, such as 180006.
+    ServerVersion, "ServerVersion", 0, 2147483647, "an integer from 0 to 2147483647"
+}
+setting_integer! {
     /// The fractional digits of the monetary locale, from 0 to 10.
     MoneyFractionDigits, "MoneyFractionDigits", 0, 10, "an integer from 0 to 10"
 }
@@ -215,109 +215,144 @@ setting_integer! {
     XpathRecursionLimit, "XpathRecursionLimit", 1, 2147483647, "an integer from 1 to 2147483647"
 }
 
-const DEFAULT_CTYPE: SettingError = SettingError {
-    setting: "DefaultCtype",
-    expected: "a locale's name of 1 to 255 ASCII letters, digits and `_`, `.`, `@`, `-`",
-};
-
-/// The database's character type, by the name of its locale, such as `C` or `en_US.UTF-8`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct DefaultCtype(Cow<'static, str>);
-
-impl DefaultCtype {
-    pub const C: Self = Self::declared("C");
-    pub const C_UTF8: Self = Self::declared("C.UTF-8");
-
-    // Whether a name is of the characters a locale's has.
-    const fn accepts(name: &str) -> bool {
-        let bytes = name.as_bytes();
-        let mut index = 0;
-        while index < bytes.len() {
-            if !bytes[index].is_ascii_alphanumeric() && !matches!(bytes[index], b'_' | b'.' | b'@' | b'-') {
-                return false;
-            }
-            index += 1;
-        }
-        index >= 1 && index <= 255
+// Whether a name is of the characters a locale's has, or one of the builtin provider's.
+const fn accepts_locale(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if matches!(bytes, b"C.UTF-8 (builtin)" | b"PG_UNICODE_FAST (builtin)") {
+        return true;
     }
-
-    // Where a name's codeset starts and ends, if it is UTF-8 however spelled.
-    const fn codeset(name: &str) -> Option<(usize, usize)> {
-        let bytes = name.as_bytes();
-        let mut start = 0;
-        while start < bytes.len() {
-            if bytes[start] == b'@' {
-                return None;
-            }
-            if bytes[start] == b'.' {
-                let hyphen = start + 4 < bytes.len() && bytes[start + 4] == b'-';
-                let digit = if hyphen { start + 5 } else { start + 4 };
-                if digit < bytes.len()
-                    && bytes[start + 1].eq_ignore_ascii_case(&b'u')
-                    && bytes[start + 2].eq_ignore_ascii_case(&b't')
-                    && bytes[start + 3].eq_ignore_ascii_case(&b'f')
-                    && bytes[digit] == b'8'
-                    && (digit + 1 == bytes.len() || bytes[digit + 1] == b'@')
-                {
-                    return Some((start, digit + 1));
-                }
-            }
-            start += 1;
+    let mut index = 0;
+    while index < bytes.len() {
+        if !bytes[index].is_ascii_alphanumeric() && !matches!(bytes[index], b'_' | b'.' | b'@' | b'-') {
+            return false;
         }
-        None
+        index += 1;
     }
+    index >= 1 && index <= 255
+}
 
-    /// Refuses a name no locale has. `POSIX` is held as `C`, and the encoding UTF-8 as `.UTF-8`
-    /// whichever way it is spelled.
-    pub fn new(name: impl Into<Cow<'static, str>>) -> Result<Self, SettingError> {
-        let name = name.into();
-        if !Self::accepts(&name) {
-            return Err(DEFAULT_CTYPE);
+// Where a name's codeset starts and ends, if it is UTF-8 however spelled.
+const fn codeset(name: &str) -> Option<(usize, usize)> {
+    let bytes = name.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() {
+        if bytes[start] == b'@' {
+            return None;
         }
-        if name == "POSIX" {
-            return Ok(Self::C);
-        }
-        match Self::codeset(&name) {
-            Some((start, end)) if &name[start..end] != ".UTF-8" => {
-                Ok(Self(Cow::Owned(format!("{}.UTF-8{}", &name[..start], &name[end..]))))
+        if bytes[start] == b'.' {
+            let hyphen = start + 4 < bytes.len() && bytes[start + 4] == b'-';
+            let digit = if hyphen { start + 5 } else { start + 4 };
+            if digit < bytes.len()
+                && bytes[start + 1].eq_ignore_ascii_case(&b'u')
+                && bytes[start + 2].eq_ignore_ascii_case(&b't')
+                && bytes[start + 3].eq_ignore_ascii_case(&b'f')
+                && bytes[digit] == b'8'
+                && (digit + 1 == bytes.len() || bytes[digit + 1] == b'@')
+            {
+                return Some((start, digit + 1));
             }
-            _ => Ok(Self(name)),
         }
+        start += 1;
     }
+    None
+}
 
-    /// The setting of a name in the spelling the setting holds, for a constant: any other panics,
-    /// which in a constant fails the build.
-    pub const fn declared(name: &'static str) -> Self {
-        let bytes = name.as_bytes();
-        let held = match Self::codeset(name) {
+// Whether a name is one a setting holds: in the spelling its constructor gives.
+const fn holds_locale(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    accepts_locale(name)
+        && match codeset(name) {
             Some((start, end)) => {
                 end - start == 6 && bytes[start + 1] == b'U' && bytes[start + 2] == b'T' && bytes[start + 3] == b'F'
             }
             None => !matches!(bytes, b"POSIX"),
-        };
-        if !Self::accepts(name) || !held {
-            panic!("pgsid: DefaultCtype must be a locale's name, such as C or en_US.UTF-8");
         }
-        Self(Cow::Borrowed(name))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
-impl std::str::FromStr for DefaultCtype {
-    type Err = SettingError;
-
-    fn from_str(text: &str) -> Result<Self, SettingError> {
-        Self::new(text.to_owned())
+fn locale(name: Cow<'static, str>) -> Option<Cow<'static, str>> {
+    if !accepts_locale(&name) {
+        return None;
     }
+    if name == "POSIX" {
+        return Some(Cow::Borrowed("C"));
+    }
+    Some(match codeset(&name) {
+        Some((start, end)) if &name[start..end] != ".UTF-8" => {
+            Cow::Owned(format!("{}.UTF-8{}", &name[..start], &name[end..]))
+        }
+        _ => name,
+    })
 }
 
-impl fmt::Display for DefaultCtype {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+// A setting that is a locale, by its name.
+macro_rules! setting_locale {
+    ($(#[$doc:meta])* $name:ident, $setting:literal) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub struct $name(Cow<'static, str>);
+
+        impl $name {
+            pub const C: Self = Self::declared("C");
+            pub const C_UTF8: Self = Self::declared("C.UTF-8");
+            /// PostgreSQL's own `C.UTF-8`.
+            pub const C_UTF8_BUILTIN: Self = Self::declared("C.UTF-8 (builtin)");
+            pub const PG_UNICODE_FAST: Self = Self::declared("PG_UNICODE_FAST (builtin)");
+
+            /// Refuses a name no locale has. `POSIX` is held as `C`, and the encoding UTF-8 as
+            /// `.UTF-8` whichever way it is spelled.
+            pub fn new(name: impl Into<Cow<'static, str>>) -> Result<Self, SettingError> {
+                locale(name.into()).map(Self).ok_or(SettingError {
+                    setting: $setting,
+                    expected: "a locale's name of 1 to 255 ASCII letters, digits and `_`, `.`, `@`, `-`, `C.UTF-8 (builtin)` or `PG_UNICODE_FAST (builtin)`",
+                })
+            }
+
+            /// The setting of a name in the spelling the setting holds, for a constant: any other
+            /// panics, which in a constant fails the build.
+            pub const fn declared(name: &'static str) -> Self {
+                if !holds_locale(name) {
+                    panic!(concat!("pgsid: ", $setting, " must be a locale's name, such as C or en_US.UTF-8"));
+                }
+                Self(Cow::Borrowed(name))
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = SettingError;
+
+            fn from_str(text: &str) -> Result<Self, SettingError> {
+                Self::new(text.to_owned())
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(&self.0)
+            }
+        }
+    };
+}
+
+setting_locale! {
+    /// The order of the database's default collation, by the name of its locale, such as `C` or
+    /// `en_US.UTF-8`. A name is the C library's, and one of PostgreSQL's builtin provider has
+    /// ` (builtin)` after it.
+    DefaultCollation, "DefaultCollation"
+}
+impl DefaultCtype {
+    /// Whether the locale is of the builtin provider.
+    pub(crate) fn is_builtin(&self) -> bool {
+        self.0.ends_with(" (builtin)")
     }
+}
+setting_locale! {
+    /// The database's character type, by the name of its locale, which is written as the order's
+    /// is.
+    DefaultCtype, "DefaultCtype"
 }
 
 const TIME_ZONE: SettingError = SettingError {
@@ -465,7 +500,7 @@ fn decimal_text(values: &[u32]) -> String {
 }
 
 /// The character classes and case mappings of the server's locales: the C library they are those of,
-/// such as `glibc 2.41`, or `glibc` where its version is not known or not held, or the classes and
+/// such as `glibc 2.41` or `musl 1.2`, or its name alone where the version is not known or not held, or the classes and
 /// mappings of the database's own locale themselves, as code points. Those are, for each run of characters, its first, its last and the classes it is in, the runs covering every
 /// code point in order; and for each character with another case, the character, its lower case and
 /// its upper case, in the characters' order.
@@ -710,6 +745,7 @@ pub struct Settings {
     pub client_encoding: Option<ClientEncoding>,
     pub default_collation: Option<DefaultCollation>,
     pub default_ctype: Option<DefaultCtype>,
+    pub server_version: Option<ServerVersion>,
     pub regex_character_profile: Option<RegexCharacterProfile>,
     pub native_byte_order: Option<NativeByteOrder>,
     pub max_identifier_bytes: Option<MaxIdentifierBytes>,

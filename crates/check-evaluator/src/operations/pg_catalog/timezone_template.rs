@@ -404,7 +404,7 @@ fn datetime_template_parse(
     template: &str,
     session: &str,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
     utf8: bool,
     default_profile: bool,
 ) -> DatetimeTemplateParsed {
@@ -476,11 +476,8 @@ fn datetime_template_parse(
                     };
                     date_mode = mode;
                 };
-                if token.translated
-                    && token.kind >= 44
-                    && token.kind <= 47
-                    && (locale_c == false || collation_c == false)
-                {
+                let translated = token.translated && token.kind >= 44 && token.kind <= 47;
+                if translated && locale_c == false {
                     return datetime_template_unknown(1);
                 };
                 let mut variable = token.fill || token.ordinal || index + 1 == program.tokens.len();
@@ -571,7 +568,11 @@ fn datetime_template_parse(
                         };
                     };
                     if token.kind >= 42 && token.kind <= 48 {
-                        read = jsonpath_template_named_read(&source, position, token.kind);
+                        let mut names: i32 = 1;
+                        if translated {
+                            names = ctype_names;
+                        };
+                        read = jsonpath_template_named_read(&source, position, token.kind, names);
                     };
                     if token.kind == 33 {
                         read = datetime_template_number(&source, position, 1, true, utf8);
@@ -849,7 +850,7 @@ fn datetime_template_value(
     template: TextValue,
     session: &str,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
     utf8: bool,
     default_profile: bool,
 ) -> DatetimeTemplateParsed {
@@ -860,7 +861,7 @@ fn datetime_template_value(
                 "",
                 session,
                 locale_c,
-                collation_c,
+                ctype_names,
                 utf8,
                 default_profile,
             );
@@ -871,7 +872,7 @@ fn datetime_template_value(
                 format.as_str(),
                 session,
                 locale_c,
-                collation_c,
+                ctype_names,
                 utf8,
                 default_profile,
             );
@@ -893,7 +894,7 @@ fn datetime_template_value(
                 format.as_str(),
                 session,
                 locale_c,
-                collation_c,
+                ctype_names,
                 utf8,
                 default_profile,
             );
@@ -907,7 +908,7 @@ pub fn sql__pg_catalog__to_date__643t(
     template: TextValue,
     session: &str,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
     utf8: bool,
     default_profile: bool,
 ) -> DateValue {
@@ -935,7 +936,7 @@ pub fn sql__pg_catalog__to_date__643t(
         template,
         session,
         locale_c,
-        collation_c,
+        ctype_names,
         utf8,
         default_profile,
     );
@@ -1042,7 +1043,7 @@ pub fn sql__pg_catalog__to_timestamp__xn0m(
     template: TextValue,
     session: &str,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
     utf8: bool,
     default_profile: bool,
 ) -> TimestamptzValue {
@@ -1070,7 +1071,7 @@ pub fn sql__pg_catalog__to_timestamp__xn0m(
         template,
         session,
         locale_c,
-        collation_c,
+        ctype_names,
         utf8,
         default_profile,
     );

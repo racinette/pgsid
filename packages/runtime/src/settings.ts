@@ -95,26 +95,37 @@ const integer = <Name extends string>(
 const int4Max = 2147483647
 const lastCodePoint = 0x10ffff
 
-export type DefaultCollation = Setting<'defaultCollation', 'C'>
-export const defaultCollation = /* @__PURE__ */ oneOf('defaultCollation', ['C'])
+const locale = <Name extends string>(name: Name): SettingConstructor<Name, string, string> =>
+  constructor(
+    name,
+    'a locale\'s name of 1 to 255 ASCII letters, digits and _ . @ -, "C.UTF-8 (builtin)" or "PG_UNICODE_FAST (builtin)"',
+    (value: string) =>
+      typeof value === 'string' &&
+      (/^[\w.@-]{1,255}$/.test(value) || /^(C\.UTF-8|PG_UNICODE_FAST) \(builtin\)$/.test(value))
+        ? value === 'POSIX'
+          ? 'C'
+          : value.replace(/\.utf-?8(?=@|$)/i, '.UTF-8')
+        : undefined,
+  )
 
 /**
- * The database's character type, by the name of its locale, such as `C` or `en_US.UTF-8`. `POSIX`
- * is held as `C`, and the encoding UTF-8 as `.UTF-8` whichever way it is spelled.
+ * The order of the database's default collation, by the name of its locale, such as `C` or
+ * `en_US.UTF-8`. A name is the C library's, and one of PostgreSQL's builtin provider has
+ * ` (builtin)` after it. `POSIX` is held as `C`, and the encoding UTF-8 as `.UTF-8` whichever way
+ * it is spelled.
  */
-export type DefaultCtype = Setting<'defaultCtype', string>
-export const defaultCtype = /* @__PURE__ */ constructor(
-  'defaultCtype',
-  "a locale's name of 1 to 255 ASCII letters, digits and _ . @ -",
-  (value: string) =>
-    typeof value === 'string' && /^[\w.@-]{1,255}$/.test(value)
-      ? value === 'POSIX'
-        ? 'C'
-        : value.replace(/\.utf-?8(?=@|$)/i, '.UTF-8')
-      : undefined,
-)
+export type DefaultCollation = Setting<'defaultCollation', string>
+export const defaultCollation = /* @__PURE__ */ locale('defaultCollation')
 
-/** glibc, by its version where pgsid holds the character classes and case mappings of that. */
+/** The database's character type, by the name of its locale, which is written as the order's is. */
+export type DefaultCtype = Setting<'defaultCtype', string>
+export const defaultCtype = /* @__PURE__ */ locale('defaultCtype')
+
+/** The server's version, as the number its `server_version_num` is, such as 180006. */
+export type ServerVersion = Setting<'serverVersion', number>
+export const serverVersion = /* @__PURE__ */ integer('serverVersion', 0, int4Max)
+
+/** A C library, by its version where pgsid holds the character classes and case mappings of that. */
 export type CharacterLibrary = (typeof characterLibraries)[number]
 interface CharacterFacts {
   readonly ranges: readonly number[]
@@ -123,7 +134,7 @@ interface CharacterFacts {
 
 /**
  * The character classes and case mappings of the server's locales: the C library they are those of,
- * such as `glibc 2.41`, or `glibc` where its version is not known or not held, or the classes and
+ * such as `glibc 2.41` or `musl 1.2`, or its name alone where the version is not known or not held, or the classes and
  * mappings of the database's own locale themselves, as code points. Those are, for
  * each run of characters, its first, its last and the classes it is in, the runs covering every
  * code point in order; and for each character with another case, the character, its lower case and
@@ -341,6 +352,7 @@ export interface Settings {
   readonly clientEncoding?: ClientEncoding | undefined
   readonly defaultCollation?: DefaultCollation | undefined
   readonly defaultCtype?: DefaultCtype | undefined
+  readonly serverVersion?: ServerVersion | undefined
   readonly regexCharacterProfile?: RegexCharacterProfile | undefined
   readonly nativeByteOrder?: NativeByteOrder | undefined
   readonly maxIdentifierBytes?: MaxIdentifierBytes | undefined

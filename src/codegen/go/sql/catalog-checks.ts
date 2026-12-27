@@ -5,6 +5,7 @@ import {
 import { compositeNodes } from '../../shared/check-composite-types.js'
 import {
   firstSettingRangeComparison,
+  type RangeComparison,
   multirangeTypeProfile,
   rangeTypeProfile,
 } from '../../../sql-semantics/range-profiles.js'
@@ -93,6 +94,7 @@ import {
 import { normalizeGoImports } from '../imports.js'
 import {
   goAbsentSettings,
+  goOrdered,
   goHint,
   goMessageName,
   goSettingArgument,
@@ -719,13 +721,17 @@ export function renderGoSchemaCheckArtifacts(
   // The settings each check is passed those it reads of as arguments.
   const settingReferences = (names: readonly SettingName[]): GoExpression[] =>
     names.map(goSettingArgument)
-  const comparisonCode = (code: number): GoExpression =>
-    code < firstSettingRangeComparison
-      ? go.number(code)
-      : go.call(go.selector(go.ident('checkruntime'), 'SettingRangeComparison'), [
-          go.number(code),
-          ...settingReferences(rangeComparisonSettings),
-        ])
+  const comparisonCode = (comparison: RangeComparison): GoExpression => {
+    const named = typeof comparison !== 'number'
+    const code = named ? comparison.code : comparison
+    if (code < firstSettingRangeComparison) return go.number(code)
+    const [order, encoding] = settingReferences(rangeComparisonSettings)
+    return go.call(go.selector(go.ident('checkruntime'), 'SettingRangeComparison'), [
+      go.number(code),
+      named ? goOrdered(comparison.order) : order!,
+      encoding!,
+    ])
+  }
   const boundProfileNode = (
     node: NonNullable<ReturnType<typeof rangeBoundProfiles>>[number],
   ): GoExpression => {
@@ -741,7 +747,9 @@ export function renderGoSchemaCheckArtifacts(
       ...Object.entries(values).map(([key, value]) =>
         go.keyValue(
           key[0]!.toUpperCase() + key.slice(1),
-          key === 'comparison' ? comparisonCode(node.comparison) : scalar(value),
+          key === 'comparison'
+            ? comparisonCode(node.comparison)
+            : scalar(value as string | number | boolean),
         ),
       ),
       go.keyValue(

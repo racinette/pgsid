@@ -530,7 +530,7 @@ function checkRustElementHj32iob(settings: _CheckSettings, value: unknown, name:
         return read0;
     return _checkRust.arrayElementFromEnum(read0);
 }
-export function checkRustCompositeHh5kdxl(settings: _CheckSettings, value: unknown, name: string): _checkRust.CompositeValue | CheckReadFault {
+export function checkRustCompositeH5gdr26(settings: _CheckSettings, value: unknown, name: string): _checkRust.CompositeValue | CheckReadFault {
     return checkRustPublicComposite(value, name, "public.event_metadata", "public.event_metadata", [(value: unknown, name: string) => checkRustElementH2pi7g1(settings, value, name), checkRustElementH3ns6w0], () => ({ kind: "Value", value: { nodes: [{ typeName: "public.event_metadata", kind: 44, elementType: "", child: 0, fields: [1, 2], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.text", kind: 8, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.text", kind: 8, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }, { typeName: "pg_catalog.\"numeric\"", kind: 10, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.\"numeric\"", kind: 10, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } }), "checkRustElementH2pi7g1 checkRustElementH3ns6w0", settings);
 }
 function checkRustElementH2pi7g1(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {

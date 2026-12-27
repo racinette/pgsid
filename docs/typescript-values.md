@@ -100,9 +100,9 @@ holding, for each text column, each column of a domain over text and each array
 of either, the collation the catalog gives it, to be passed with the string. The
 database's default is exported as the default itself, never as what it was in
 the database the migrations ran in. C and POSIX are exported whole, and any
-other collation by its name and whether it is deterministic, without the parts
-not implemented here, with its schema in the name where that is not the
-catalog's own. A composite column has no collation: each of its text fields has
+other collation by its name and whether it is deterministic, and by its order
+where that is the C library's or the builtin provider's, with its schema in the
+name where that is not the catalog's own. A composite column has no collation: each of its text fields has
 the one its type declares, or the default. The constants are apart from the
 evaluator, and a bundler drops those a program does not name.
 

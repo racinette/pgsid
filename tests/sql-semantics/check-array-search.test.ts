@@ -503,7 +503,7 @@ it('preserves search preparation, nominal compatible types and reached collation
         column.name === 'a' || column.name === 'needle'
           ? {
               ...column,
-              collationIsC: false,
+              collationByCodePoint: false,
               collationDeterministic: false,
               collationIsDefault: false,
             }

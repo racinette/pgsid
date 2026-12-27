@@ -210,7 +210,7 @@ export async function bindExpressionFunction(
     name: `$${number}`,
     typeName: payloadInputs[`$${number}`] ?? 'pg_catalog.text',
     // A parameter's text takes the database's collation, which is never nondeterministic.
-    collationIsC: false,
+    collationByCodePoint: false,
     collationIsDefault: true,
     collationDeterministic: true,
     isRowType: false,
@@ -394,13 +394,13 @@ function parameterColumn(
   const own =
     domain !== undefined
       ? {
-          collationIsC: domain.collationIsC === true,
+          collationByCodePoint: domain.collationByCodePoint === true,
           collationIsDefault: domain.collationIsDefault !== false,
           collationDeterministic: domain.collationDeterministic !== false,
           ...(domain.collation ? { collation: domain.collation } : {}),
         }
       : {
-          collationIsC: named?.[0] === 'pg_catalog' && named[1] === 'C',
+          collationByCodePoint: named?.[0] === 'pg_catalog' && named[1] === 'C',
           collationIsDefault: named === null || named[1] === 'default',
           collationDeterministic: true,
         }
@@ -656,7 +656,7 @@ export async function bindBinaryExpressionFunction(
     name: `$${number}`,
     typeName: parameterTypeName(declaredTypes.get(number)!, types),
     typeOid: declaredTypes.get(number)!.oid,
-    collationIsC: false,
+    collationByCodePoint: false,
     collationIsDefault: true,
     collationDeterministic: true,
     isRowType: type.kind === 'composite',
@@ -759,7 +759,7 @@ export async function bindBinaryExpressionFunction(
         name: '$value',
         typeName: parameterTypeName(base, types),
         typeOid: base.oid,
-        collationIsC: false,
+        collationByCodePoint: false,
         collationIsDefault: true,
         collationDeterministic: true,
         isRowType: base.kind === 'composite',

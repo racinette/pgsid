@@ -59,7 +59,7 @@ it('captures user range and multirange support in snapshots with selected identi
       subtypeDiff: null,
       collation: null,
       collationDeterministic: null,
-      collationIsC: null,
+      collationByCodePoint: null,
       collationIsDefault: null,
       output: 'function:["pg_catalog","range_out"](pg_catalog.anyrange)',
       multirangeOutput: 'function:["pg_catalog","multirange_out"](pg_catalog.anymultirange)',
@@ -93,14 +93,14 @@ it('captures user range and multirange support in snapshots with selected identi
     expect(snapshot.rangeTypes.find((r) => r.name === 'words')).toMatchObject({
       collation: 'pg_catalog."C"',
       collationDeterministic: true,
-      collationIsC: true,
+      collationByCodePoint: true,
       collationIsDefault: false,
       comparator: 'function:["pg_catalog","bttext_pattern_cmp"](pg_catalog.text,pg_catalog.text)',
     })
     expect(snapshot.rangeTypes.find((r) => r.name === 'default_words')).toMatchObject({
       collation: 'pg_catalog."default"',
       collationDeterministic: true,
-      collationIsC: false,
+      collationByCodePoint: false,
       collationIsDefault: true,
     })
     expect(snapshot.rangeTypes.find((r) => r.name === 'positive_ranges')).toMatchObject({

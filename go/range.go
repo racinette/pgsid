@@ -222,7 +222,7 @@ func comparedRanges[B any](function string, lists ...[]rangeOf[B]) comparison {
 			if !known.encoding.Valid() {
 				known.encoding = carried.encoding
 			}
-			if _, ordered := known.collation.Order(); !ordered {
+			if !known.collation.ordered() {
 				known.collation = carried.collation
 			}
 		}

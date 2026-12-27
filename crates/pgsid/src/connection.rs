@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::fmt;
 
+use crate::setting_arguments::codepoint_order;
 use crate::settings::*;
 use crate::{Collation, Settings};
 
@@ -112,8 +113,9 @@ pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, Co
                             });
                         }
                     }
-                    // C asks the library nothing.
-                    (None, None) if $name == "regexCharacterProfile" && settings.default_ctype == Some(DefaultCtype::C) => {}
+                    // C asks the library nothing, and neither does a locale of the builtin provider.
+                    (None, None) if $name == "regexCharacterProfile"
+                        && settings.default_ctype.as_ref().is_some_and(|ctype| *ctype == DefaultCtype::C || ctype.is_builtin()) => {}
                     (None, None) => {
                         gaps.push(SettingGap { setting: $name, reason: "the server does not report it".to_owned() });
                     }
@@ -124,15 +126,23 @@ pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, Co
     take! {
         server_encoding "serverEncoding" parsed, own_text;
         client_encoding "clientEncoding" parsed, own_text;
-        default_collation "defaultCollation" parsed, own_text;
         default_ctype "defaultCtype" parsed, own_text;
         // The server's answer is the name of the library, with its version where that is told, which
         // one whose version is not held is without. It says nothing of a captured profile.
         regex_character_profile "regexCharacterProfile"
-            |text: &str| parsed(text).or_else(|| if text.starts_with("glibc ") { parsed("glibc") } else { None }),
+            |text: &str| parsed(text).or_else(|| parsed(text.split(' ').next()?)),
             |own: &RegexCharacterProfile, server: &str| {
-                own.library().filter(|library| *library != "glibc" && server != "glibc").unwrap_or(server).to_owned()
+                // Whether the second names the library of the first without its version.
+                let of = |version: &str, library: &str| version.split_once(' ').is_some_and(|(name, _)| name == library);
+                own.library().filter(|library| !of(library, server) && !of(server, library)).unwrap_or(server).to_owned()
             };
+        // An order that no setting before this one tells is one not implemented here.
+        default_collation "defaultCollation"
+            |text: &str| {
+                let order = parsed(text);
+                order.filter(|order| codepoint_order(Some(order), settings.regex_character_profile.as_ref()))
+            },
+            own_text;
         native_byte_order "nativeByteOrder" parsed, own_text;
         max_identifier_bytes "maxIdentifierBytes" |text| integer(text, MaxIdentifierBytes::new), |own: &MaxIdentifierBytes, _: &str| own.get().to_string();
         trigonometry "trigonometry" parsed, own_text;
@@ -165,8 +175,9 @@ pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, Co
         xpath_recursion_limit "xpathRecursionLimit" |text| integer(text, XpathRecursionLimit::new), |own: &XpathRecursionLimit, _: &str| own.get().to_string();
         // The server's answer has none.
         xpath_power_of_ten_bits "xpathPowerOfTenBits" |_: &str| None, |_: &XpathPowerOfTenBits, _: &str| "given".to_owned();
+        server_version "serverVersion" |text| integer(text, ServerVersion::new), |own: &ServerVersion, _: &str| own.get().to_string();
     }
-    let server_version = columns.next().flatten().and_then(|text| text.parse().ok());
+    let server_version = row.last().and_then(|text| text.as_ref()?.parse().ok());
     if !contradictions.is_empty() || (settings.strict && !gaps.is_empty()) {
         let gaps = if settings.strict { gaps } else { Vec::new() };
         return Err(ConnectError::Settings { contradictions, gaps });
@@ -224,7 +235,7 @@ mod tests {
             // And one without a space may be a locale's.
             let locale = zone && !text.contains(' ');
             assert_eq!(known.settings.default_ctype.as_ref().map(DefaultCtype::as_str), locale.then_some(text));
-            assert_eq!(known.gaps.len(), COLUMNS - 1 - usize::from(zone) - usize::from(locale), "{:?}", known.gaps);
+            assert_eq!(known.gaps.len(), COLUMNS - usize::from(zone) - usize::from(locale), "{:?}", known.gaps);
             let reason = format!("the server has \"{text}\", which pgsid does not implement");
             assert!(known.gaps.iter().all(|gap| gap.reason == reason));
             assert_eq!(known.server_version, None);
@@ -247,7 +258,7 @@ mod tests {
     fn a_character_profile_given_is_compared_with_what_the_answer_says_of_it() {
         let answered = |server: &str, given: Option<&RegexCharacterProfile>| {
             let mut row = vec![None; COLUMNS];
-            row[4] = Some(server.to_owned());
+            row[3] = Some(server.to_owned());
             match known(&row, Settings { regex_character_profile: given.cloned(), ..Settings::default() }) {
                 Ok(known) => Ok(known.settings.regex_character_profile),
                 Err(ConnectError::Settings { contradictions, .. }) => Err(contradictions[0].given.clone()),
@@ -256,26 +267,33 @@ mod tests {
         };
         let named = RegexCharacterProfile::declared_library("glibc 2.41");
         let unversioned = RegexCharacterProfile::declared_library("glibc");
+        let musl = RegexCharacterProfile::declared_library("musl 1.2");
         let captured = RegexCharacterProfile::declared(&[0, 0x10FFFF, 0], &[]);
         assert_eq!(answered("glibc 2.41", None), Ok(Some(named.clone())));
         assert_eq!(answered("glibc 2.99", None), Ok(Some(unversioned.clone())));
         assert_eq!(answered("glibc", None), Ok(Some(unversioned.clone())));
-        assert_eq!(answered("musl", None), Ok(None));
-        for (server, given) in
-            [("glibc 2.41", &named), ("glibc", &named), ("glibc 2.41", &unversioned), ("glibc 2.41", &captured)]
-        {
+        assert_eq!(answered("musl 1.2", None), Ok(Some(musl.clone())));
+        assert_eq!(answered("musl 9.9", None), Ok(Some(RegexCharacterProfile::declared_library("musl"))));
+        assert_eq!(answered("bionic", None), Ok(None));
+        for (server, given) in [
+            ("glibc 2.41", &named),
+            ("glibc", &named),
+            ("glibc 2.41", &unversioned),
+            ("glibc 2.41", &captured),
+            ("musl", &musl),
+        ] {
             assert_eq!(answered(server, Some(given)), Ok(Some(given.clone())));
         }
-        for server in ["glibc 2.39", "glibc 2.99", "glibc 2.41 (changed)"] {
+        for server in ["glibc 2.39", "glibc 2.99", "glibc 2.41 (changed)", "musl 1.2", "musl"] {
             assert_eq!(answered(server, Some(&named)), Err("glibc 2.41".to_owned()));
         }
     }
 
     #[test]
     fn a_library_not_told_is_no_gap_under_c() {
-        for (ctype, gap) in [("C", false), ("en_US.UTF-8", true)] {
+        for (ctype, gap) in [("C", false), ("C.UTF-8 (builtin)", false), ("en_US.UTF-8", true)] {
             let mut row = vec![None; COLUMNS];
-            row[3] = Some(ctype.to_owned());
+            row[2] = Some(ctype.to_owned());
             let known = known(&row, Settings::default()).unwrap();
             assert_eq!(known.gaps.iter().any(|gap| gap.setting == "regexCharacterProfile"), gap);
         }

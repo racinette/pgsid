@@ -82,7 +82,7 @@ function columnState(c: ColumnInfo): Omit<ColumnInfo, 'typeOid'> {
     // conclude (literal distinctness), so it is a comparable property.
     collationDeterministic: c.collationDeterministic,
     collationIsDefault: c.collationIsDefault,
-    collationIsC: c.collationIsC ?? null,
+    collationByCodePoint: c.collationByCodePoint ?? null,
     collation: c.collation ?? null,
   }
 }
@@ -223,7 +223,7 @@ function domainState(d: DomainInfo): Omit<DomainInfo, 'oid' | 'baseTypeOid' | 'q
     baseTypeName: d.baseTypeName,
     baseTypeMod: d.baseTypeMod ?? -1,
     isRowType: d.isRowType,
-    collationIsC: d.collationIsC ?? null,
+    collationByCodePoint: d.collationByCodePoint ?? null,
     collationDeterministic: d.collationDeterministic ?? null,
     collationIsDefault: d.collationIsDefault ?? null,
     collation: d.collation ?? null,

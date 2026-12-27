@@ -63,9 +63,9 @@ const unimplemented = (value: string) => `the server has "${value}", which pgsid
 const names = [
   'serverEncoding',
   'clientEncoding',
-  'defaultCollation',
   'defaultCtype',
   'regexCharacterProfile',
+  'defaultCollation',
   'nativeByteOrder',
   'maxIdentifierBytes',
   'trigonometry',
@@ -87,6 +87,7 @@ const names = [
   'extraFloatDigits',
   'xpathRecursionLimit',
   'xpathPowerOfTenBits',
+  'serverVersion',
 ] as const satisfies readonly Exclude<keyof Settings, 'strict'>[]
 
 const shown = (known: Settings): Record<string, unknown> =>
@@ -231,6 +232,7 @@ describe('connecting to PGlite', () => {
           clientEncoding: 'UTF8',
           defaultCollation: 'C',
           defaultCtype: 'C.UTF-8',
+          regexCharacterProfile: 'musl 1.2',
           trigonometry: 'fdlibm',
           mathLibrary: 'musl',
           identifierInput: { binaryPrefix: false, bareHexPrefix: true, longBits: 32 },
@@ -238,7 +240,6 @@ describe('connecting to PGlite', () => {
           moneyFractionDigits: 2,
         },
         gaps: [
-          ['regexCharacterProfile', unread],
           ['xpathRecursionLimit', unread],
           ['xpathPowerOfTenBits', unread],
         ],
@@ -286,11 +287,15 @@ describe('connecting to a server that cannot tell a setting', () => {
     try {
       const expected = await typescriptReports(fromPglite(db))
       expect(expected[0]).toMatchObject({
-        settings: { serverEncoding: 'UTF8', moneyFractionDigits: 2, mathLibrary: 'musl' },
+        settings: {
+          serverEncoding: 'UTF8',
+          regexCharacterProfile: 'musl 1.2',
+          moneyFractionDigits: 2,
+          mathLibrary: 'musl',
+        },
         gaps: [
-          ['defaultCollation', unread],
           ['defaultCtype', unread],
-          ['regexCharacterProfile', unread],
+          ['defaultCollation', unread],
           ['identifierInput', unread],
           ['xpathRecursionLimit', unread],
           ['xpathPowerOfTenBits', unread],
@@ -348,21 +353,15 @@ describe('connecting to a server that cannot tell a setting', () => {
         'a provider of its own': await read({ ...libc, datlocprovider: 'x', datlocale: 'C' }),
         'no column': await read({}),
       }).toEqual({
-        // Only C has no gap where the library is not told.
+        // PGlite is linked with musl, which orders text by code point.
         14: ['C', 'C'],
-        '14, another locale': ['C', 'en_US.UTF-8', unread],
-        '15 and 16, ICU': [undefined, undefined, german, german, unread],
+        '14, another locale': ['C', 'en_US.UTF-8'],
+        '15 and 16, ICU': [undefined, undefined, german, german],
         '15 and 16, libc': ['C', 'C'],
-        '17, ICU': [undefined, undefined, german, german, unread],
-        '17, builtin': [
-          undefined,
-          undefined,
-          unimplemented('C.UTF-8 (builtin)'),
-          unimplemented('C.UTF-8 (builtin)'),
-          unread,
-        ],
-        'a provider of its own': [undefined, undefined, unread, unread, unread],
-        'no column': [undefined, undefined, unread, unread, unread],
+        '17, ICU': [undefined, undefined, german, german],
+        '17, builtin': ['C.UTF-8 (builtin)', 'C.UTF-8 (builtin)'],
+        'a provider of its own': [undefined, undefined, unread, unread],
+        'no column': [undefined, undefined, unread, unread],
       })
     } finally {
       await db.close()
@@ -419,6 +418,9 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
     for (const url of Object.values(urls))
       expected[url] = await overPg(url, (client) => typescriptReports(fromPg(client)))
 
+    const version = await overPg(serverUrl!, async (client) =>
+      Number((await client.query('SHOW server_version_num')).rows[0].server_version_num),
+    )
     const filled = {
       serverEncoding: 'UTF8',
       clientEncoding: 'UTF8',
@@ -446,9 +448,10 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
       extraFloatDigits: 1,
       xpathRecursionLimit: null,
       xpathPowerOfTenBits: null,
+      serverVersion: version,
     }
     const gaps: Gap[] = [
-      ['defaultCollation', unimplemented('en_US.utf8')],
+      ['defaultCollation', unimplemented('en_US.UTF-8')],
       ['trigonometry', unread],
       ['mathLibrary', unread],
       ['timeLocale', unimplemented('en_US.utf8')],
@@ -457,9 +460,6 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
       ['xpathRecursionLimit', unread],
       ['xpathPowerOfTenBits', unread],
     ]
-    const version = await overPg(serverUrl!, async (client) =>
-      Number((await client.query('SHOW server_version_num')).rows[0].server_version_num),
-    )
     const contradiction = [['timeZone', 'Pacific/Chatham', 'UTC']]
     const open = (without: string[]) => gaps.filter(([name]) => !without.includes(name))
     expect(expected[urls.plain]).toEqual([

@@ -14,6 +14,7 @@ import {
   multirangeTypeProfile,
   rangeContainerKind,
   firstSettingRangeComparison,
+  type RangeComparison,
   rangeProfileSupport,
   rangeTypeProfile,
 } from '../../sql-semantics/range-profiles.js'
@@ -24,7 +25,7 @@ import {
   type RangeBoundProfilePlan,
 } from '../shared/check-array-types.js'
 import { compositeNodes } from '../shared/check-composite-types.js'
-import { rangeComparisonSettings } from '../shared/check-settings.js'
+import { rangeComparisonSettings, type SettingName } from '../shared/check-settings.js'
 import { checkRustValueTypeOrNull } from '../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import { rust, type RustExpression, type RustItem, type RustType } from './ast.js'
@@ -319,12 +320,8 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     })
   const evaluator = (name: string): RustExpression => rust.ident(name)
   const struct = (name: string): string[] => [name]
-  const comparison = (code: number) =>
-    rangeComparisonCode(
-      code,
-      evaluator,
-      rangeComparisonSettings.map((name) => rustSettingRead(name)),
-    )
+  const comparison = (value: RangeComparison) =>
+    rangeComparisonCode(value, evaluator, rustSettingRead)
   const compositePlan = (type: string): RustExpression | null => {
     const nodes = compositeNodes(type)
     if (!nodes) return null
@@ -525,7 +522,7 @@ type RangeProfile = NonNullable<ReturnType<typeof rangeTypeProfile>>
 /** The evaluator's profile of a range's bounds, from the profile's nodes. */
 function rangeBoundContext(
   nodes: readonly RangeBoundProfilePlan[],
-  comparison: (code: number) => RustExpression,
+  comparison: (value: RangeComparison) => RustExpression,
   struct: (name: string) => string[],
 ): RustExpression {
   const text = (value: string) => rust.method(rust.string(value), 'to_owned')
@@ -567,22 +564,35 @@ function rangeBoundContext(
 }
 
 /**
- * A range comparison from the code the catalog gives it, resolved by the settings it turns on:
- * the operands of rangeComparisonSettings, in that order.
+ * A range comparison from what the catalog tells of it, resolved by the settings it turns on.
  */
 export const rangeComparisonCode = (
-  code: number,
+  comparison: RangeComparison,
   evaluator: (name: string) => RustExpression,
-  settings: readonly RustExpression[],
-): RustExpression =>
-  code < firstSettingRangeComparison
-    ? rust.number(code)
-    : rust.call(evaluator('setting_range_comparison'), rust.number(code), ...settings)
+  setting: (name: SettingName) => RustExpression,
+): RustExpression => {
+  const named = typeof comparison !== 'number'
+  const code = named ? comparison.code : comparison
+  if (code < firstSettingRangeComparison) return rust.number(code)
+  const [order, encoding] = rangeComparisonSettings
+  return rust.call(
+    evaluator('setting_range_comparison'),
+    rust.number(code),
+    named
+      ? rust.call(
+          evaluator('setting_codepoint_order'),
+          rust.string(comparison.order),
+          setting('regex_ranges'),
+        )
+      : setting(order),
+    setting(encoding),
+  )
+}
 
 /** The evaluator's support value for a range's comparison and canonical functions. */
 export function rangeSupport(
   profile: RangeProfile,
-  comparison: (code: number) => RustExpression,
+  comparison: (value: RangeComparison) => RustExpression,
   evaluator: (name: string) => RustExpression,
 ): RustExpression {
   const values_ = rangeProfileSupport(profile)
@@ -601,7 +611,7 @@ export function rangeSupport(
  */
 export function rangeConstruction(
   profile: RangeProfile,
-  comparison: (code: number) => RustExpression,
+  comparison: (value: RangeComparison) => RustExpression,
   evaluator: (name: string) => RustExpression,
   struct: (name: string) => string[],
 ): {

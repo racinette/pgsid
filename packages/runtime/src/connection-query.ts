@@ -5,11 +5,6 @@ SELECT
   pg_catalog.current_setting('server_encoding', true) AS "serverEncoding",
   pg_catalog.current_setting('client_encoding', true) AS "clientEncoding",
   CASE d ->> 'provider'
-    WHEN 'c' THEN CASE WHEN d ->> 'collate' IN ('C', 'POSIX') THEN 'C' ELSE d ->> 'collate' END
-    WHEN 'b' THEN CASE WHEN d ->> 'locale' = 'C' THEN 'C' ELSE (d ->> 'locale') || ' (builtin)' END
-    WHEN 'i' THEN (d ->> 'locale') || ' (icu)'
-  END AS "defaultCollation",
-  CASE d ->> 'provider'
     WHEN 'c' THEN CASE
       WHEN d ->> 'ctype' IN ('C', 'POSIX') THEN 'C'
       ELSE pg_catalog.regexp_replace(d ->> 'ctype', '\\.utf-?8(@|$)', '.UTF-8\\1', 'i')
@@ -18,7 +13,8 @@ SELECT
     WHEN 'i' THEN (d ->> 'locale') || ' (icu)'
   END AS "defaultCtype",
   -- glibc gives its version for each of its locales but C and its like. One version can have other
-  -- tables in another distribution, so what it makes of a few characters is asked as well.
+  -- tables in another distribution, so what it makes of a few characters is asked as well. musl gives
+  -- no version, and is told by such characters alone, under any locale of it but C.
   CASE WHEN pg_catalog.version() LIKE '% on %-linux-gnu%' THEN coalesce(
     CASE WHEN pg_catalog.has_table_privilege('pg_catalog.pg_collation', 'SELECT')
       AND pg_catalog.has_function_privilege(
@@ -32,7 +28,7 @@ SELECT
             ),
             version || CASE WHEN pg_catalog.count(*) > 0 THEN ' (changed)' ELSE '' END
           )
-          FROM pg_catalog.unnest(pg_catalog.string_to_array('2.26=XXXXXXXX 2.27=XXXXXXXX 2.28=XxXXXXXX 2.29=XxXXXXXX 2.30=XxXXXXxX 2.31=XxXXXXxX 2.31-debian=XxXXxXxX 2.32=XxXXxXxX 2.33=XxXXxXxX 2.34=XxXXxXxX 2.35=XxxXxXxX 2.36=XxxXxXxX 2.37=XxxXxxxX 2.38=XxxXxxxX 2.39=XxxXxxxx 2.40=XxxXxxxx 2.41=xxxXxxxx 2.42=xxxXxxxx 2.43=xxxxxxxx' /* releases */, ' ')) AS release
+          FROM pg_catalog.unnest(pg_catalog.string_to_array('2.26=XXXXXXXX 2.27=XXXXXXXX 2.28=XxXXXXXX 2.29=XxXXXXXX 2.30=XxXXXXxX 2.31=XxXXXXxX 2.31-debian=XxXXxXxX 2.32=XxXXxXxX 2.33=XxXXxXxX 2.34=XxXXxXxX 2.35=XxxXxXxX 2.36=XxxXxXxX 2.37=XxxXxxxX 2.38=XxxXxxxX 2.39=XxxXxxxx 2.40=XxxXxxxx 2.41=xxxXxxxx 2.42=xxxXxxxx 2.43=xxxxxxxx 2.44=xxxxxxxx' /* glibc releases */, ' ')) AS release
           WHERE pg_catalog.split_part(pg_catalog.split_part(release, '=', 1), '-', 1) = version
         )])
         FROM (
@@ -43,7 +39,7 @@ SELECT
                   (pg_catalog.chr(point::integer) || 'x') COLLATE pg_catalog.%I
                 ), 1), '' ORDER BY point::integer
               )])
-              FROM pg_catalog.unnest(pg_catalog.string_to_array('867 1376 2160 2191 2238 3076 3718 191472' /* characters */, ' ')) AS point
+              FROM pg_catalog.unnest(pg_catalog.string_to_array('867 1376 2160 2191 2238 3076 3718 191472' /* glibc characters */, ' ')) AS point
             $answer$, collname))
           ) END AS answer
           FROM (
@@ -61,7 +57,44 @@ SELECT
         ) AS library
       $$)
     ) END, 'glibc')
+  WHEN pg_catalog.version() LIKE '% on %-linux-musl%'
+    OR pg_catalog.version() LIKE '% on %-emscripten, %' THEN coalesce((
+      SELECT word FROM pg_catalog.ts_stat(CASE WHEN pg_catalog.getdatabaseencoding() = 'UTF8' THEN
+        pg_catalog.replace($$
+          SELECT pg_catalog.array_to_tsvector(ARRAY['musl ' || pg_catalog.split_part(release, '=', 1)])
+          FROM pg_catalog.unnest(pg_catalog.string_to_array('1.1=X 1.2=x' /* musl releases */, ' ')) AS release
+          WHERE pg_catalog.split_part(release, '=', 2) = (
+            SELECT pg_catalog.string_agg(
+              pg_catalog.right(pg_catalog.initcap(
+                (pg_catalog.chr(point::integer) || 'x') COLLATE musl_collation
+              ), 1), '' ORDER BY point::integer
+            )
+            FROM pg_catalog.unnest(pg_catalog.string_to_array('1376' /* musl characters */, ' ')) AS point
+          )
+        $$, 'musl_collation', CASE
+          WHEN d ->> 'provider' = 'c' AND d ->> 'ctype' NOT IN ('C', 'POSIX')
+            THEN 'pg_catalog."default"'
+          WHEN pg_catalog.has_table_privilege('pg_catalog.pg_collation', 'SELECT') THEN (
+            SELECT word FROM pg_catalog.ts_stat($$
+              SELECT pg_catalog.array_to_tsvector(ARRAY[oid::pg_catalog.regcollation::pg_catalog.text])
+              FROM pg_catalog.pg_collation
+              WHERE collprovider = 'c' AND collctype NOT IN ('C', 'POSIX')
+                AND collencoding IN (-1, pg_catalog.pg_char_to_encoding('UTF8'))
+              LIMIT 1
+            $$)
+          )
+        END)
+      END)
+    ), 'musl')
   END AS "regexCharacterProfile",
+  CASE d ->> 'provider'
+    WHEN 'c' THEN CASE
+      WHEN d ->> 'collate' IN ('C', 'POSIX') THEN 'C'
+      ELSE pg_catalog.regexp_replace(d ->> 'collate', '\\.utf-?8(@|$)', '.UTF-8\\1', 'i')
+    END
+    WHEN 'b' THEN CASE WHEN d ->> 'locale' = 'C' THEN 'C' ELSE (d ->> 'locale') || ' (builtin)' END
+    WHEN 'i' THEN (d ->> 'locale') || ' (icu)'
+  END AS "defaultCollation",
   CASE pg_catalog.hashtext('abcdefgh') WHEN -1960928205 THEN 'little' END AS "nativeByteOrder",
   pg_catalog.current_setting('max_identifier_length', true) AS "maxIdentifierBytes",
   CASE WHEN pg_catalog.version() LIKE '% on %-emscripten, %' THEN 'fdlibm' END AS "trigonometry",

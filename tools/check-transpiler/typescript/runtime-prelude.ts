@@ -491,7 +491,10 @@ function checkedChars(value: string[]): string[] {
 
 function checkedIndices(value: number[]): number[] {
   if (value.length > MAX_SHARED_INDEX) throw new RangeError('vector outside shared numeric range')
-  return Array.from(value, checkedIndex)
+  // A copy, whose numbers a loop checks several times as fast as a mapping function given to it.
+  const copy = value.slice()
+  for (let at = 0; at < copy.length; at++) checkedIndex(copy[at]!)
+  return copy
 }
 
 function checkedStructs<T>(value: T[], copyValue: (entry: T) => T): T[] {

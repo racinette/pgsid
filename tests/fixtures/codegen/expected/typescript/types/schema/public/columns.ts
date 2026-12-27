@@ -11,7 +11,7 @@ export const events = /* @__PURE__ */ (() => ({
 export const labels = /* @__PURE__ */ (() => ({
     "code": { collation: _collationC },
     "title": { collation: _collationDefault },
-    "sorted": { collation: _collation({ name: "en_US.utf8", isDefault: false, deterministic: true }) },
+    "sorted": { collation: _collation({ name: "en_US.utf8", isDefault: false, deterministic: true, order: "en_US.UTF-8" }) },
     "slug": { collation: _collationC },
     "aliases": { collation: _collationC }
 }) as const)();

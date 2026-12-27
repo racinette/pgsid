@@ -1579,11 +1579,21 @@ const collationValue = (collation: ColumnCollation, context: RustTypeContext): R
   const type = [...rustValuesPath(context), 'Collation']
   return typeof collation === 'string'
     ? rust.expressionPath(...type, collation.toUpperCase())
-    : rust.call(
-        rust.expressionPath(...type, 'named'),
-        rust.string(collation.name),
-        rust.bool(collation.deterministic),
-      )
+    : collation.order === undefined
+      ? rust.call(
+          rust.expressionPath(...type, 'named'),
+          rust.string(collation.name),
+          rust.bool(collation.deterministic),
+        )
+      : rust.call(
+          rust.expressionPath(...type, 'ordered_by'),
+          rust.string(collation.name),
+          rust.bool(collation.deterministic),
+          rust.call(
+            rust.expressionPath(...rustValuesPath(context), 'DefaultCollation', 'declared'),
+            rust.string(collation.order),
+          ),
+        )
 }
 
 // The runtime crate's path, where its values are.

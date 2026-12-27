@@ -42,13 +42,18 @@ export type EntityId = string
 export interface CollationName {
   schema: string
   name: string
-  /** The locale of a libc collation's character type; absent under `C` and other providers. */
+  /**
+   * The locale of its character type, as `defaultCtype` names one; absent where that and its order are
+   * both C's, and under ICU.
+   */
   ctype?: string
+  /** The locale of a libc collation's order; absent where that is C's, and under other providers. */
+  order?: string
 }
 
-/** A libc collation whose character type is not `C`. */
+/** A collation of libc or of the builtin provider. */
 export interface LocaleCollation extends CollationName {
-  ctype: string
+  byCodePoint: boolean
   /** Whether no other collation has the name, whatever its schema. */
   sole: boolean
 }
@@ -111,8 +116,8 @@ export interface ColumnInfo {
    * already extends to collation.
    */
   collationIsDefault: boolean | null
-  /** Whether the column's collation is `C`, or `POSIX`, which orders and classifies as `C`. */
-  collationIsC?: boolean | null
+  /** Whether the column's collation is known to order text by its characters' code points, as `C` does. */
+  collationByCodePoint?: boolean | null
   /** The column's collation; null for non-collatable types. */
   collation?: CollationName | null
   /** Identity column: `attidentity` 'a'→always, 'd'→byDefault, ''→null. */
@@ -788,8 +793,8 @@ export interface DomainInfo {
   baseTypeMod?: number
   /** Whether the base type, after unwrapping domains, has row NULL semantics. */
   isRowType?: boolean
-  /** Whether text values of this domain have the collation `C`, or `POSIX`. */
-  collationIsC?: boolean | null
+  /** Whether the domain's collation is known to order text by its characters' code points. */
+  collationByCodePoint?: boolean | null
   collationDeterministic?: boolean | null
   collationIsDefault?: boolean | null
   /** The domain's collation; null for non-collatable types. */
@@ -800,7 +805,7 @@ export interface DomainInfo {
    */
   valueCollation?: Pick<
     ColumnInfo,
-    'collation' | 'collationIsC' | 'collationDeterministic' | 'collationIsDefault'
+    'collation' | 'collationByCodePoint' | 'collationDeterministic' | 'collationIsDefault'
   >
   notNull: boolean
   /** Default expression from `pg_get_expr(typdefaultbin, oid)`, or null. */
@@ -849,8 +854,10 @@ export interface CompositeFieldDefinition {
   typeMod: number
   collation: string | null
   collationDeterministic: boolean | null
-  collationIsC: boolean | null
+  collationByCodePoint: boolean | null
   collationIsDefault: boolean | null
+  /** The locale of a libc collation's order, where that is not C. */
+  collationOrder?: string | null
 }
 
 export interface CompositeTypeDefinition {
@@ -1079,8 +1086,10 @@ export interface RangeTypeInfo extends RangeTypeMetadata {
   multirangeSchema: string
   multirangeName: string
   collationDeterministic: boolean | null
-  collationIsC: boolean | null
+  collationByCodePoint: boolean | null
   collationIsDefault: boolean | null
+  /** The locale of a libc collation's order where that is not C. */
+  collationOrder?: string
   output: string | null
   multirangeOutput: string | null
   subtypeOutput: string | null

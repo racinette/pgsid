@@ -36,6 +36,7 @@ fn settings(s: &Settings) -> Value {
         "moneyFractionDigits": s.money_fraction_digits.map(|value| value.get()),
         "extraFloatDigits": s.extra_float_digits.map(|value| value.get()),
         "xpathRecursionLimit": s.xpath_recursion_limit.map(|value| value.get()),
+        "serverVersion": s.server_version.map(|value| value.get()),
         "xpathPowerOfTenBits": s.xpath_power_of_ten_bits.as_ref().map(|value| value.words().len()),
     })
 }

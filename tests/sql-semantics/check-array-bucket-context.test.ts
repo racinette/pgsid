@@ -36,7 +36,7 @@ it('requires reached ordering context while retaining equality, empty, NULL and 
         column.name === 'words' || column.name === 'query'
           ? {
               ...column,
-              collationIsC: false,
+              collationByCodePoint: false,
               collationDeterministic: true,
               collationIsDefault: true,
             }

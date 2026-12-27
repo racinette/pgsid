@@ -790,13 +790,15 @@ export function checkDatabaseHintParts(expression: EvalBoolExpression): readonly
     )
   if (containsSignature(expression, jsonbOrdering))
     say(
-      'JSONB ordering requires defaultCollation: C and serverEncoding: UTF8.',
-      unknown('default_collation_c', 'server_utf8'),
+      'JSONB ordering requires a defaultCollation that orders text by code point, as C does, and serverEncoding: UTF8.',
+      unknown('default_order_codepoint', 'server_utf8'),
     )
   const collationWaits = textCollationWaits(expression)
   const notOf = (...ctypes: string[]): SettingTest[] =>
     ctypes.map((value) => ({ name: 'default_ctype', value, not: true }))
   const profileAbsent: SettingTest = { name: 'regex_ranges', value: '' }
+  const versionAbsent: SettingTest = { name: 'server_version', value: 0 }
+  const builtinLocales = ['C.UTF-8 (builtin)', 'PG_UNICODE_FAST (builtin)']
   if (collationWaits.has('ctype'))
     say(
       "Case mapping, case-insensitive matching and regular expressions under the database's default collation depend on its character type, which defaultCtype declares.",
@@ -805,17 +807,29 @@ export function checkDatabaseHintParts(expression: EvalBoolExpression): readonly
   if (collationWaits.has('ctype') || collationWaits.has('named'))
     say(
       "Under a character type other than C, characters are classified and mapped as the server's C library does, which regexCharacterProfile declares, and past ASCII as its version does.",
-      [[...(collationWaits.has('named') ? [] : notOf('', 'C')), profileAbsent]],
+      [[...(collationWaits.has('named') ? [] : notOf('', 'C', ...builtinLocales)), profileAbsent]],
+    )
+  if (collationWaits.has('ctype') || collationWaits.has('named-builtin'))
+    say(
+      "PostgreSQL's builtin provider classifies and maps characters past ASCII by the server's version, which serverVersion declares.",
+      collationWaits.has('named-builtin')
+        ? [[versionAbsent]]
+        : builtinLocales.map((value) => [{ name: 'default_ctype', value }, versionAbsent]),
     )
   if (collationWaits.has('ctype') || collationWaits.has('named'))
     say(
       'A locale that the C library has no UTF-8 character type of leaves every character open.',
-      collationWaits.has('named') ? null : [notOf('', 'C', 'C.UTF-8')],
+      collationWaits.has('named') ? null : [notOf('', 'C', 'C.UTF-8', ...builtinLocales)],
     )
   if (collationWaits.has('ordering'))
     say(
-      "Text ordering under the database's default collation depends on that collation, which only defaultCollation: C declares.",
-      unknown('default_collation_c'),
+      "Text ordering under the database's default collation is known where defaultCollation declares one that orders by code point: C, one of the builtin provider, or a locale that the library of regexCharacterProfile orders so.",
+      unknown('default_order_codepoint'),
+    )
+  if (collationWaits.has('named-ordering'))
+    say(
+      'Text ordering under a libc collation is known where the library that regexCharacterProfile declares orders its locale by code point.',
+      [[profileAbsent]],
     )
   if (collationWaits.has('declared'))
     say(

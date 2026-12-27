@@ -43,7 +43,7 @@ struct TimestampFormatFields {
     label: String,
     known: bool,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
 }
 
 fn timestamp_format_iso(calendar: TemporalCalendarFields, julian: i64, kind: i32) -> i64 {
@@ -163,7 +163,7 @@ fn timestamp_format_field(
         return TextValue::Value(output);
     };
     if kind >= 44 && kind <= 47 {
-        if translated && (fields.locale_c == false || fields.collation_c == false) {
+        if translated && (fields.locale_c == false || fields.ctype_names == 0) {
             return text_unresolved(resolution_context(unresolved_flavor));
         };
         let mut name = String::new();
@@ -182,6 +182,20 @@ fn timestamp_format_field(
             name.push(characters[2]);
         };
         if spelling == "MONTH" || spelling == "MON" || spelling == "DAY" || spelling == "DY" {
+            let characters: Vec<char> = name.chars().collect();
+            name = String::new();
+            let mut index: usize = 0;
+            while index < characters.len() {
+                let mut character = characters[index];
+                if translated
+                    && (fields.ctype_names == 3 || fields.ctype_names == 6)
+                    && character == 'i'
+                {
+                    character = '\u{0130}';
+                };
+                name.push(character);
+                index += 1;
+            }
             name = timestamp_format_ascii(name.as_str(), true);
         } else if lower {
             name = timestamp_format_ascii(name.as_str(), false);
@@ -374,7 +388,7 @@ fn timestamp_format_payload(
     label: String,
     known: bool,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
 ) -> TimestampFormatFields {
     let local = value + (seconds as i64) * 1000000i64;
     let mut day = local / 86400000000i64;
@@ -391,7 +405,7 @@ fn timestamp_format_payload(
         label: label,
         known: known,
         locale_c: locale_c,
-        collation_c: collation_c,
+        ctype_names: ctype_names,
     }
 }
 
@@ -399,7 +413,7 @@ pub fn sql__pg_catalog__to_char__m86d(
     input: TimestampValue,
     template: TextValue,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
 ) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let TimestampValue::Unknown = input { unresolved_flavor = 1; };
@@ -431,7 +445,7 @@ pub fn sql__pg_catalog__to_char__m86d(
                 return TextValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
             };
             let fields =
-                timestamp_format_payload(value, 0, String::new(), true, locale_c, collation_c);
+                timestamp_format_payload(value, 0, String::new(), true, locale_c, ctype_names);
             return timestamp_format_render(&fields, format.as_str());
         };
     };

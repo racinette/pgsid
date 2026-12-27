@@ -123,6 +123,7 @@ import {
   multirangeTypeProfile,
   rangeProfileSupport,
   firstSettingRangeComparison,
+  type RangeComparison,
   readsServerEncoding,
   rangeContainerKind,
   rangeNestedProfile,
@@ -213,6 +214,9 @@ import {
   textCallCollation,
   textCallFact,
   type KnownSettings,
+  type SettingFact,
+  orderFact,
+  orderLocale,
 } from './check-text-collation.js'
 import {
   dateFormatCode,
@@ -439,17 +443,22 @@ const settingLiteral = (value: SettingArgument): OperandLike =>
 
 type SqlCall = Extract<EvalExpression, { kind: 'call' }>['call']
 
-// The collation a call is under where the database's default one is or is not known to be C.
-const callCollation = (call: SqlCall, collationC: boolean): string | undefined =>
-  call.kind === 'cast'
-    ? undefined
-    : call.collationDefault && collationC
-      ? 'C'
-      : (call.collation ?? (collationC ? 'C' : undefined))
+// The collation a call is under where what tells its order says it is, or is not, by code point.
+const callCollation = (call: SqlCall, ordered: boolean): string | undefined =>
+  call.kind === 'cast' ? undefined : ordered ? 'C' : call.collation
+
+// The fact that tells the order of a record's field.
+const fieldOrder = (field: { collation: string; order: string | null }): SettingFact | null =>
+  orderFact({ collationDefault: field.collation === 'default', order: field.order })
+
+// The fact about the settings that tells the order of text under a call's collation, or of the elements
+// of an array under it, where the catalog does not.
+const callOrder = (call: SqlCall): ReturnType<typeof orderFact> =>
+  call.kind === 'cast' ? null : orderFact(call)
 
 // The fact about the settings that decides whether the evaluator computes a call at all: null
 // where it computes it under every setting, or under none.
-const callSettingFact = (call: SqlCall): keyof KnownSettings | null => {
+const callSettingFact = (call: SqlCall): SettingFact | null => {
   if (call.signature === null || call.kind === 'cast') return null
   const metadata = builtinMetadata(call.signature)
   const implementation =
@@ -839,8 +848,12 @@ export const isArrayTransform = (item: ReturnType<typeof builtinMetadata>): bool
         item.args[1] === 'pg_catalog.anycompatiblearray')
 
 export type CheckExecutionContext = {
-  defaultCollation?: 'C'
+  // The locales of the database's default collation: a name of the C library's, or one of PostgreSQL's
+  // builtin provider with ` (builtin)` after it.
+  defaultCollation?: string
   defaultCtype?: string
+  // The server's `server_version_num`.
+  serverVersion?: number
   // The library whose character classes and case mappings the server has, or what they are.
   regexCharacterProfile?: RegexCharacterProfileFacts | string
   serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1'
@@ -1163,15 +1176,20 @@ export function emitCheckRustEvaluator(
     }
     return binding.name
   }
-  const rangeComparison = (code: number): OperandLike =>
-    code < firstSettingRangeComparison
+  const rangeComparison = (comparison: RangeComparison): OperandLike => {
+    const named = typeof comparison !== 'number'
+    const code = named ? comparison.code : comparison
+    return code < firstSettingRangeComparison
       ? int(code)
       : derived(
           'setting_range_comparison',
           int(code),
-          setting('default_collation_c'),
+          settingCondition(named ? `order ${comparison.order}` : 'defaultOrder'),
           readsServerEncoding(code) ? setting('server_utf8') : bool(false),
         )
+  }
+  // Whether an enclosing branch established that the order a fact tells is by code point.
+  const byCodePoint = (fact: SettingFact | null): boolean => fact !== null && known[fact] === true
   // Lowers with what a branch's condition established.
   const knowing = <T>(facts: KnownSettings, emit: () => T): T => {
     const outer = known
@@ -1182,21 +1200,22 @@ export function emitCheckRustEvaluator(
       known = outer
     }
   }
-  const settingConditions: Record<keyof KnownSettings, () => OperandLike> = {
-    collationC: () => setting('default_collation_c'),
-    jsonbOrder: () =>
-      derived('setting_both', setting('default_collation_c'), setting('server_utf8')),
-  }
+  const settingCondition = (fact: SettingFact): OperandLike =>
+    fact === 'defaultOrder'
+      ? setting('default_order_codepoint')
+      : fact === 'jsonbOrder'
+        ? derived('setting_both', setting('default_order_codepoint'), setting('server_utf8'))
+        : derived('setting_codepoint_order', str(orderLocale(fact)), setting('regex_ranges'))
   // Lowers what turns on a fact about the settings under it and without it, for the entry to
   // choose between; once, where an enclosing branch already established it.
   const branchOnSetting = (
-    fact: keyof KnownSettings,
+    fact: SettingFact,
     destination: Block,
     emit: (destination: Block) => void,
   ): void => {
     if (known[fact] !== undefined) return emit(destination)
     destination.when(
-      settingConditions[fact](),
+      settingCondition(fact),
       (holds) => knowing({ [fact]: true }, () => emit(holds)),
       (fails) => knowing({ [fact]: false }, () => emit(fails)),
     )
@@ -1208,22 +1227,22 @@ export function emitCheckRustEvaluator(
       setting('default_ctype'),
       setting('server_utf8'),
       setting('regex_ranges'),
+      setting('server_version'),
     )
   const ctypeOf = (call: SqlCall): OperandLike =>
     call.kind === 'cast'
       ? int(0)
-      : call.collation === 'C'
-        ? int(1)
-        : call.collationDefault === true
-          ? defaultCtype()
-          : call.ctype === undefined
-            ? int(0)
-            : derived(
-                'setting_collation_ctype',
-                str(call.ctype),
-                setting('server_utf8'),
-                setting('regex_ranges'),
-              )
+      : call.collationDefault === true
+        ? defaultCtype()
+        : call.ctype === undefined
+          ? int(call.collation === 'C' ? 1 : 0)
+          : derived(
+              'setting_collation_ctype',
+              str(call.ctype),
+              setting('server_utf8'),
+              setting('regex_ranges'),
+              setting('server_version'),
+            )
   // Whether what is computed cannot fail, which may turn on the settings: under some alone the
   // failures a value may have are ruled out.
   const cannotFail = (canFail: (context: ValidityContext) => boolean): OperandLike => {
@@ -1240,7 +1259,7 @@ export function emitCheckRustEvaluator(
     }
     const conditions = [
       ...(needed.serverEncoding ? [setting('server_utf8')] : []),
-      ...(needed.defaultCollation ? [setting('default_collation_c')] : []),
+      ...(needed.defaultCollation ? [setting('default_order_codepoint')] : []),
       ...(needed.maxIdentifierBytes
         ? [derived('setting_fields_whole', setting('identifier_limit'))]
         : []),
@@ -1469,7 +1488,7 @@ export function emitCheckRustEvaluator(
       (call.collation === 'C' ||
         (['texteq', 'textne'].includes(implementation.name) &&
           call.collation === 'deterministic') ||
-        (call.collationDefault === true && known.collationC === true))
+        byCodePoint(callOrder(call)))
     )
   }
   const scalarType = (operand: EvalExpression): string =>
@@ -4725,7 +4744,7 @@ export function emitCheckRustEvaluator(
           implementation.volatility !== 'i',
         )
       const {
-        defaultOrdering: defaultTextOrdering,
+        ordering: textOrdering,
         profiledCtype,
         declared: declaredTextCollation,
         textArgument,
@@ -4736,7 +4755,7 @@ export function emitCheckRustEvaluator(
         !arrayRegex &&
         !xmlCast &&
         !supportsTextCallableCollation(call.signature, textCollation) &&
-        !defaultTextOrdering &&
+        textOrdering === null &&
         !declaredTextCollation
       )
         return unresolvedCall(call.type)
@@ -4904,7 +4923,7 @@ export function emitCheckRustEvaluator(
         return { name, type: call.type }
       }
       if (
-        (defaultTextOrdering || declaredTextCollation) &&
+        (textOrdering !== null || declaredTextCollation) &&
         !arrayRegex &&
         !xmlCast &&
         !supportsTextCallableCollation(call.signature, textCollation)
@@ -5576,7 +5595,7 @@ export function emitCheckRustEvaluator(
                       signature: signature!,
                       type: call.type,
                       collation:
-                        range.collationIsC === true
+                        range.collationByCodePoint === true
                           ? 'C'
                           : range.collationDeterministic === true
                             ? 'deterministic'
@@ -5646,7 +5665,7 @@ export function emitCheckRustEvaluator(
           width = extended ? '64' : '32'
         const selected = extended ? defaults.hashExtended : defaults.hash
         const scalar = selected ? builtinCallable(selected) : null
-        const effectiveCollation = () => callCollation(call, known.collationC === true)
+        const effectiveCollation = () => callCollation(call, byCodePoint(callOrder(call)))
         const hashContext = scalar ? nativeHashContext(scalar) : null
         const portableHash =
           !!scalar &&
@@ -5657,14 +5676,14 @@ export function emitCheckRustEvaluator(
           scalar.result === call.type &&
           checkRustCallableNames().has(scalar.rustName)
         // A text hash that waits only on the collation provider names a database fact.
-        const waitsUnder = (collationC: boolean): boolean =>
+        const waitsUnder = (ordered: boolean): boolean =>
           ['pg_catalog.text', 'pg_catalog.bpchar', 'pg_catalog.name'].includes(
             scalar?.args[0] ?? '',
-          ) && !supportsTextCallableCollation(selected!, callCollation(call, collationC))
-        // Whether the hash waits on the collation, and whether it does so only where the default
-        // one is not known to be C.
-        const contextHash = () => waitsUnder(known.collationC === true)
-        const collationHash = waitsUnder(false) && !waitsUnder(true)
+          ) && !supportsTextCallableCollation(selected!, callCollation(call, ordered))
+        // Whether the hash waits on the collation, and whether it does so only where its order is
+        // not known to be by code point.
+        const contextHash = () => waitsUnder(byCodePoint(callOrder(call)))
+        const collationHash = callOrder(call) !== null && waitsUnder(false) && !waitsUnder(true)
         let leafType = arrayElementBaseType(elementType)
         while (leafType.startsWith('array:')) leafType = arrayElementBaseType(leafType.slice(6))
         let capturedLeaf = arrayHashPlan
@@ -5832,7 +5851,7 @@ export function emitCheckRustEvaluator(
                 ),
               )
           }
-          if (collationHash) branchOnSetting('collationC', required, hashElement)
+          if (collationHash) branchOnSetting(callOrder(call)!, required, hashElement)
           else hashElement(required)
           body.when(invoke(`array_hash_requires_scalar${width}`, hash), required)
           body.assign(
@@ -6031,11 +6050,10 @@ export function emitCheckRustEvaluator(
                     throw new UnsupportedCheckRustExpression('Unimplemented record field hash')
                   const scalar = builtinCallable(field.signature),
                     type = arrayElementBaseType(field.type),
-                    collation =
-                      field.collation === 'default'
-                        ? known.collationC
-                          ? 'C'
-                          : undefined
+                    collation = byCodePoint(fieldOrder(field))
+                      ? 'C'
+                      : field.collation === 'default'
+                        ? undefined
                         : field.collation
                   // A hash support function outside the builtins is defined by the deployment.
                   if (!scalar)
@@ -6131,16 +6149,20 @@ export function emitCheckRustEvaluator(
                   )
                 }
               }
+              const fact = fieldOrder(field)
               if (
-                field.collation === 'default' &&
+                fact !== null &&
                 field.signature &&
                 builtinCallable(field.signature)?.args.some((type) =>
                   ['pg_catalog.text', 'pg_catalog.bpchar', 'pg_catalog.name'].includes(type),
                 ) &&
                 supportsTextCallableCollation(field.signature, 'C') &&
-                !supportsTextCallableCollation(field.signature)
+                !supportsTextCallableCollation(
+                  field.signature,
+                  field.collation === 'default' ? undefined : field.collation,
+                )
               )
-                branchOnSetting('collationC', required, hashField)
+                branchOnSetting(fact, required, hashField)
               else hashField(required)
               fieldLines.when(invoke(`array_hash_requires_scalar${width}`, hash), required)
               fieldLines.assign(totals[i]!, invoke(`array_hash_step${width}`, totals[i]!, hash))
@@ -6269,6 +6291,9 @@ export function emitCheckRustEvaluator(
                 ),
               )
               lines.declare(compared, 'Int4Value', pair)
+              // Fields of two collations are not compared.
+              const order =
+                field.collationIdentity === other.collationIdentity ? fieldOrder(field) : null
               const compareField = (scalarLines: Block): void => {
                 const text = metadata?.args.some((type) =>
                     [
@@ -6280,15 +6305,11 @@ export function emitCheckRustEvaluator(
                   ),
                   invalid = field.collationIdentity !== other.collationIdentity,
                   collation =
-                    field.collation === 'C' && other.collation === 'C'
+                    (field.collation === 'C' && other.collation === 'C') || byCodePoint(order)
                       ? ('C' as const)
-                      : field.collation === 'default' &&
-                          other.collation === 'default' &&
-                          known.collationC === true
-                        ? ('C' as const)
-                        : field.collation !== 'other' && other.collation !== 'other'
-                          ? ('deterministic' as const)
-                          : ('other' as const)
+                      : field.collation !== 'other' && other.collation !== 'other'
+                        ? ('deterministic' as const)
+                        : ('other' as const)
                 if (invalid && text)
                   scalarLines.assign(compared, invoke('record_invalid_collation'))
                 else if (
@@ -6393,13 +6414,12 @@ export function emitCheckRustEvaluator(
               }
               if (
                 selected &&
-                field.collation === 'default' &&
-                other.collation === 'default' &&
+                order !== null &&
                 metadata &&
                 supportsTextCallableCollation(selected, 'C') !==
                   supportsTextCallableCollation(selected, 'deterministic')
               )
-                branchOnSetting('collationC', scalarLines, compareField)
+                branchOnSetting(order, scalarLines, compareField)
               else compareField(scalarLines)
               lines.when(invoke('array_pair_requires_scalar', pair), scalarLines)
               lines.assign(result, compared)
@@ -6495,7 +6515,8 @@ export function emitCheckRustEvaluator(
           const jsonbOrdering =
             !equality && arrayElementBaseType(elementType) === 'pg_catalog.jsonb'
           const comparePair = (scalarLines: Block): void => {
-            const effectiveCollation = callCollation(call, known.collationC === true)
+            const order = callOrder(call)
+            const effectiveCollation = callCollation(call, byCodePoint(order))
             // Ordering that waits only on the collation provider or the jsonb ordering
             // context names a database fact; any other deferral is an implementation gap.
             const contextOrdering =
@@ -6555,8 +6576,12 @@ export function emitCheckRustEvaluator(
                   signature: selected,
                   type: scalar.result,
                   // An element that is a container finds what its own elements' comparison turns on.
-                  ...(known.collationC === undefined && call.kind !== 'cast'
-                    ? { collation: call.collation, collationDefault: call.collationDefault }
+                  ...(order !== null && known[order] === undefined && call.kind !== 'cast'
+                    ? {
+                        collation: call.collation,
+                        collationDefault: call.collationDefault,
+                        order: call.order,
+                      }
                     : { collation: effectiveCollation }),
                 },
                 args,
@@ -6604,10 +6629,11 @@ export function emitCheckRustEvaluator(
           if (jsonbOrdering) branchOnSetting('jsonbOrder', scalarLines, comparePair)
           else if (
             text &&
+            callOrder(call) !== null &&
             !scope.comparisonCollationInvalid &&
             (turnsOnCollation(selected) || turnsOnCollation(defaults.equality))
           )
-            branchOnSetting('collationC', scalarLines, comparePair)
+            branchOnSetting(callOrder(call)!, scalarLines, comparePair)
           else comparePair(scalarLines)
         }
         if (arrayBucket) {
@@ -7650,7 +7676,7 @@ export function emitCheckRustEvaluator(
       )
         arguments_.push(setting('server_utf8'))
       if (jsonpathExecution)
-        arguments_.push(setting('default_collation_c'), setting('server_utf8'), defaultCtype())
+        arguments_.push(setting('default_order_codepoint'), setting('server_utf8'), defaultCtype())
       if (jsonpathExecution)
         arguments_.push(
           setting('time_zone'),
@@ -7673,9 +7699,8 @@ export function emitCheckRustEvaluator(
         arguments_.push(
           setting('time_zone'),
           setting('time_locale_c'),
-          // Translated names match after lowercasing the input by the ctype, so only a C ctype
-          // agrees with C on non-ASCII input.
-          derived('setting_ctype_c', ctypeOf(call)),
+          // The names are those of C, found in the input by the case mappings of the character type.
+          derived('setting_ctype_names', ctypeOf(call), setting('regex_cases')),
           setting('server_utf8'),
           setting('zone_abbreviations'),
         )
@@ -7687,7 +7712,7 @@ export function emitCheckRustEvaluator(
         arguments_.push(
           setting('time_locale_c'),
           // C time-locale names are ASCII, which some character types case as C does not.
-          derived('setting_ctype_ascii', ctypeOf(call)),
+          derived('setting_ctype_names', ctypeOf(call), setting('regex_cases')),
         )
       }
 

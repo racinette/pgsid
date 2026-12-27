@@ -9,6 +9,7 @@ export interface AnonymousRecordField {
   unknown?: true
   collation?: 'C' | 'deterministic' | 'other' | 'default'
   collationIdentity?: string
+  collationOrder?: string
   comparisonContext?: CompositeTypeGraph
   enum?: Pick<EnumDefinition, 'schema' | 'name' | 'values' | 'outputFunction' | 'jsonConversion'>
 }
@@ -70,6 +71,7 @@ export function anonymousRecordProfile(type: string): readonly AnonymousRecordLa
           !['C', 'deterministic', 'other', 'default'].includes(raw.collation)
         )
           return null
+        if (raw.collationOrder !== undefined && typeof raw.collationOrder !== 'string') return null
         if (
           raw.collationIdentity !== undefined &&
           (typeof raw.collationIdentity !== 'string' ||

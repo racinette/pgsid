@@ -37,7 +37,7 @@ const table = {
     typeOid: 23,
     typeName: 'integer',
     isRowType: false,
-    collationIsC: null,
+    collationByCodePoint: null,
     collationIsDefault: null,
     collationDeterministic: null,
   })),

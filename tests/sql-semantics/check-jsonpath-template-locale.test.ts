@@ -32,7 +32,7 @@ it('classifies translated JSONPath names as supplied locale requirements', () =>
   expect(requirements).toContainEqual(
     expect.objectContaining({
       kind: 'session',
-      setting: 'lc_time / database default collation',
+      setting: 'lc_time / LC_CTYPE',
       owner: 'tests/sql-semantics/check-jsonpath-template-locale.test.ts',
     }),
   )
@@ -43,7 +43,7 @@ it('classifies translated JSONPath names as supplied locale requirements', () =>
   ).toBe(false)
 })
 
-it('uses declared C time locale and default collation for reached JSONPath translated fields in every target', async () => {
+it('uses declared C time locale and character type for reached JSONPath translated fields in every target', async () => {
   const pg = await PGlite.create(),
     directory = await mkdtemp(join(tmpdir(), 'pgsid-jsonpath-template-locale-'))
   try {
@@ -80,11 +80,11 @@ it('uses declared C time locale and default collation for reached JSONPath trans
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((t) => t.name === 'locale_paths')!
     const profiles = [
-      { name: 'complete', locale: true, collation: true, zone: 'UTC', definitions: true },
-      { name: 'minimal', locale: true, collation: true, zone: undefined, definitions: false },
-      { name: 'no_locale', locale: false, collation: true, zone: 'UTC', definitions: true },
-      { name: 'no_collation', locale: true, collation: false, zone: 'UTC', definitions: true },
-      { name: 'neither', locale: false, collation: false, zone: 'UTC', definitions: true },
+      { name: 'complete', locale: true, ctype: true, zone: 'UTC', definitions: true },
+      { name: 'minimal', locale: true, ctype: true, zone: undefined, definitions: false },
+      { name: 'no_locale', locale: false, ctype: true, zone: 'UTC', definitions: true },
+      { name: 'no_ctype', locale: true, ctype: false, zone: 'UTC', definitions: true },
+      { name: 'neither', locale: false, ctype: false, zone: 'UTC', definitions: true },
     ]
     const packet = root
     const plans = profiles.map((p) =>
@@ -113,9 +113,9 @@ it('uses declared C time locale and default collation for reached JSONPath trans
     )
     const groups = profiles.map((p, i) =>
       prepareCheckRustGroup(plans[i]!, {
-        ...(p.collation ? { defaultCollation: 'C' as const } : {}),
+        defaultCollation: 'C' as const,
+        ...(p.ctype ? { defaultCtype: 'C.UTF-8' as const } : {}),
         ...(p.locale ? { timeLocale: 'C' as const } : {}),
-        defaultCtype: 'C.UTF-8',
         serverEncoding: 'UTF8',
         ...(p.zone === undefined ? {} : { timeZone: p.zone }),
         ...(p.definitions ? { timeZoneAbbreviations: 'Default' as const } : {}),
@@ -147,18 +147,22 @@ it('uses declared C time locale and default collation for reached JSONPath trans
       input: string
       format: string
       independent?: boolean
+      // The input has no name as it is written in English.
+      folded?: boolean
+      // A character beyond ASCII decides the name, and C.UTF-8 without a library tells of none.
+      beyond?: boolean
       zone?: boolean
       object?: boolean
       path?: string
     }
     const cases: Case[] = [
       { input: '2024-February-29', format: 'YYYY-TMMonth-DD' },
-      { input: '2024-fEbRuArY-29', format: 'YYYY-TMMonth-DD' },
+      { input: '2024-fEbRuArY-29', format: 'YYYY-TMMonth-DD', folded: true },
       { input: '2024-Feb-29', format: 'YYYY-TMMon-DD' },
       { input: '2024-09-Thursday', format: 'IYYY-IW-TMDay' },
       { input: '2024-09-Thu', format: 'IYYY-IW-TMDy' },
       { input: '2024-09-Thu', format: 'iyyy-iw-tmdy' },
-      { input: '2024-Fébruary-29', format: 'YYYY-TMMonth-DD' },
+      { input: '2024-Fébruary-29', format: 'YYYY-TMMonth-DD', beyond: true },
       { input: '2024-February-30', format: 'YYYY-TMMonth-DD' },
       { input: '2023-February-29', format: 'YYYY-TMMonth-DD' },
       { input: 'January January', format: 'TMMonth TMMonth' },
@@ -225,7 +229,11 @@ it('uses declared C time locale and default collation for reached JSONPath trans
               expected = failure((e as { code: string }).code)
             }
             const missing =
-              !item.independent && (!p.locale || !p.collation || (item.zone && !p.definitions))
+              !item.independent &&
+              (!p.locale ||
+                item.beyond ||
+                (!p.ctype && item.folded) ||
+                (item.zone && !p.definitions))
             if (missing) expected = { kind: 'Unknown' }
             const row: Row = {
               document: known(document),

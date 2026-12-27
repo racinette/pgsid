@@ -55,29 +55,27 @@ func mustSetting[T any](value T, err error) T {
 	return value
 }
 
-// DefaultCollation is the database's default collation: "C". The zero value is none of them.
-type DefaultCollation uint8
+// DefaultCollation is the order of the database's default collation, by the name of its locale, such as
+// "C" or "en_US.UTF-8". A name is the C library's, and one of PostgreSQL's builtin provider has
+// " (builtin)" after it.
+type DefaultCollation string
 
 const (
-	DefaultCollationC DefaultCollation = iota + 1
+	DefaultCollationC             DefaultCollation = "C"
+	DefaultCollationCUTF8Builtin  DefaultCollation = "C.UTF-8 (builtin)"
+	DefaultCollationPGUnicodeFast DefaultCollation = "PG_UNICODE_FAST (builtin)"
 )
 
-func defaultCollationTexts() []string { return []string{"C"} }
+// String is the locale's name.
+func (value DefaultCollation) String() string { return string(value) }
 
-// String is the value's text.
-func (value DefaultCollation) String() string {
-	return settingText(uint8(value), defaultCollationTexts())
-}
+// Valid reports whether the value is a name ParseDefaultCollation gives.
+func (value DefaultCollation) Valid() bool { return heldLocale(string(value)) }
 
-// Valid reports whether the value is one of the type's constants.
-func (value DefaultCollation) Valid() bool {
-	return value >= 1 && int(value) <= len(defaultCollationTexts())
-}
-
-// ParseDefaultCollation reads the value from its text.
+// ParseDefaultCollation reads the value from its text, as ParseDefaultCtype does.
 func ParseDefaultCollation(text string) (DefaultCollation, error) {
-	index, err := settingIndex("DefaultCollation", text, defaultCollationTexts())
-	return DefaultCollation(index), err
+	name, err := parseLocale("DefaultCollation", text)
+	return DefaultCollation(name), err
 }
 
 // MustParseDefaultCollation is ParseDefaultCollation for a text known to be a value, and panics on any other.
@@ -85,37 +83,56 @@ func MustParseDefaultCollation(text string) DefaultCollation {
 	return mustSetting(ParseDefaultCollation(text))
 }
 
-// DefaultCtype is the database's character type, by the name of its locale, such as "C" or
-// "en_US.UTF-8".
+// DefaultCtype is the database's character type, by the name of its locale, which is written as
+// DefaultCollation's is.
 type DefaultCtype string
 
 const (
-	DefaultCtypeC     DefaultCtype = "C"
-	DefaultCtypeCUTF8 DefaultCtype = "C.UTF-8"
+	DefaultCtypeC             DefaultCtype = "C"
+	DefaultCtypeCUTF8         DefaultCtype = "C.UTF-8"
+	DefaultCtypeCUTF8Builtin  DefaultCtype = "C.UTF-8 (builtin)"
+	DefaultCtypePGUnicodeFast DefaultCtype = "PG_UNICODE_FAST (builtin)"
 )
 
 // String is the locale's name.
 func (value DefaultCtype) String() string { return string(value) }
 
+// builtin is whether the locale is of the builtin provider.
+func (value DefaultCtype) builtin() bool { return strings.HasSuffix(string(value), " (builtin)") }
+
 // Valid reports whether the value is a name ParseDefaultCtype gives.
-func (value DefaultCtype) Valid() bool {
-	own, err := ParseDefaultCtype(string(value))
-	return err == nil && own == value
-}
+func (value DefaultCtype) Valid() bool { return heldLocale(string(value)) }
 
 // ParseDefaultCtype reads the value from its text: a locale's name of 1 to 255 ASCII letters, digits
-// and _ . @ -. "POSIX" is read as "C", and the encoding UTF-8 as ".UTF-8" whichever way it is spelled.
+// and _ . @ -, or one of the builtin provider's constants. "POSIX" is read as "C", and the encoding
+// UTF-8 as ".UTF-8" whichever way it is spelled.
 func ParseDefaultCtype(text string) (DefaultCtype, error) {
+	name, err := parseLocale("DefaultCtype", text)
+	return DefaultCtype(name), err
+}
+
+// MustParseDefaultCtype is ParseDefaultCtype for a text known to be a value, and panics on any other.
+func MustParseDefaultCtype(text string) DefaultCtype { return mustSetting(ParseDefaultCtype(text)) }
+
+func heldLocale(name string) bool {
+	own, err := parseLocale("", name)
+	return err == nil && own == name
+}
+
+func parseLocale(setting, text string) (string, error) {
+	if text == string(DefaultCtypeCUTF8Builtin) || text == string(DefaultCtypePGUnicodeFast) {
+		return text, nil
+	}
 	accepted := len(text) >= 1 && len(text) <= 255
 	for index := 0; index < len(text); index++ {
 		char := text[index]
 		accepted = accepted && (char >= '0' && char <= '9' || char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z' || strings.IndexByte("_.@-", char) >= 0)
 	}
 	if !accepted {
-		return "", &SettingError{Setting: "DefaultCtype", Expected: "a locale's name of 1 to 255 ASCII letters, digits and _ . @ -"}
+		return "", &SettingError{Setting: setting, Expected: `a locale's name of 1 to 255 ASCII letters, digits and _ . @ -, "C.UTF-8 (builtin)" or "PG_UNICODE_FAST (builtin)"`}
 	}
 	if text == "POSIX" {
-		return DefaultCtypeC, nil
+		return "C", nil
 	}
 	name, modifier, modified := strings.Cut(text, "@")
 	if modified {
@@ -124,7 +141,7 @@ func ParseDefaultCtype(text string) (DefaultCtype, error) {
 	if locale, codeset, ok := cutLast(name, "."); ok && (strings.EqualFold(codeset, "UTF-8") || strings.EqualFold(codeset, "UTF8")) {
 		name = locale + ".UTF-8"
 	}
-	return DefaultCtype(name + modifier), nil
+	return name + modifier, nil
 }
 
 func cutLast(text, separator string) (before, after string, found bool) {
@@ -133,9 +150,6 @@ func cutLast(text, separator string) (before, after string, found bool) {
 	}
 	return text, "", false
 }
-
-// MustParseDefaultCtype is ParseDefaultCtype for a text known to be a value, and panics on any other.
-func MustParseDefaultCtype(text string) DefaultCtype { return mustSetting(ParseDefaultCtype(text)) }
 
 // ServerEncoding is the database's encoding: "UTF8", "SQL_ASCII" or "LATIN1". The zero value is none of them.
 type ServerEncoding uint8
@@ -568,6 +582,23 @@ func MustNewMaxIdentifierBytes(value int32) MaxIdentifierBytes {
 	return mustSetting(NewMaxIdentifierBytes(value))
 }
 
+// ServerVersion is the server's version, as the number its server_version_num is, such as 180006.
+type ServerVersion int32
+
+// Valid reports whether the value is in the setting's range.
+func (value ServerVersion) Valid() bool { return value >= 0 }
+
+// NewServerVersion refuses a value outside the setting's range.
+func NewServerVersion(value int32) (ServerVersion, error) {
+	if !ServerVersion(value).Valid() {
+		return 0, &SettingError{Setting: "ServerVersion", Expected: "an integer from 0 to 2147483647"}
+	}
+	return ServerVersion(value), nil
+}
+
+// MustNewServerVersion is NewServerVersion for a value known to be in range, and panics on any other.
+func MustNewServerVersion(value int32) ServerVersion { return mustSetting(NewServerVersion(value)) }
+
 // MoneyFractionDigits is the fractional digits of the monetary locale, from 0 to 10.
 type MoneyFractionDigits int32
 
@@ -816,6 +847,7 @@ type Settings struct {
 	ClientEncoding        Null[ClientEncoding]
 	DefaultCollation      Null[DefaultCollation]
 	DefaultCtype          Null[DefaultCtype]
+	ServerVersion         Null[ServerVersion]
 	RegexCharacterProfile Null[RegexCharacterProfile]
 	NativeByteOrder       Null[NativeByteOrder]
 	MaxIdentifierBytes    Null[MaxIdentifierBytes]

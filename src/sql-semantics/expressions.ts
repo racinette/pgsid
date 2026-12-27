@@ -728,8 +728,10 @@ export type SqlCallableExpression =
       type: string
       collation?: string
       collationDefault?: boolean
-      // The character type of a libc collation the call is under, which the catalog tells.
+      // The locales the catalog tells of the collation the call is under: of its character type, and of
+      // its order where that is a libc's other than C.
       ctype?: string
+      order?: string
       collationResolved?: boolean
       collationAbsent?: boolean
       collationConflict?: boolean

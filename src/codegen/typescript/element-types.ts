@@ -421,6 +421,9 @@ export function renderTypescriptElementTypes(
           'deterministic',
           given.deterministic ? factory.createTrue() : factory.createFalse(),
         ),
+        ...(given.order === undefined
+          ? []
+          : [factory.createPropertyAssignment('order', string(given.order))]),
       ]),
     ])
   }

@@ -9,6 +9,7 @@ export interface RecordHashField {
   signature: string | null
   availability: number
   collation: 'C' | 'deterministic' | 'other' | 'default'
+  order: string | null
 }
 export interface RecordHashLayout {
   identity: string
@@ -31,6 +32,7 @@ export function recordHashLayouts(type: string, extended: boolean): RecordHashLa
                 signature: field.unknown ? null : support.signature,
                 availability: field.unknown ? 0 : support.availability,
                 collation: field.collation ?? 'default',
+                order: field.collationOrder ?? null,
               }
             }),
           },
@@ -48,13 +50,14 @@ export function recordHashLayouts(type: string, extended: boolean): RecordHashLa
           type: compositeFieldType(profile, field.type),
           signature: support.signature,
           availability: support.availability,
-          collation: field.collationIsC
+          collation: field.collationByCodePoint
             ? 'C'
             : field.collationIsDefault
               ? 'default'
               : field.collationDeterministic
                 ? 'deterministic'
                 : 'other',
+          order: field.collationOrder ?? null,
         }
       }),
     },

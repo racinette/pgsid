@@ -22,7 +22,11 @@ export interface Collation {
   readonly regexCharacterProfile: RegexCharacterProfile | null
 }
 
-/** A collation of the parts given; a part left out is one not implemented here. */
+/** What a collation is made of. */
+export type CollationParts = Pick<Collation, 'name' | 'isDefault' | 'deterministic'> &
+  Partial<Omit<Collation, 'order'>> & { readonly order?: DefaultCollation | string | null }
+
+/** A collation of the parts given, the order by its text too; a part left out is one not implemented here. */
 export const collation = ({
   name,
   isDefault,
@@ -30,12 +34,12 @@ export const collation = ({
   order = null,
   characterType = null,
   regexCharacterProfile: profile = null,
-}: Pick<Collation, 'name' | 'isDefault' | 'deterministic'> & Partial<Collation>): Collation =>
+}: CollationParts): Collation =>
   Object.freeze({
     name,
     isDefault,
     deterministic,
-    order,
+    order: typeof order === 'string' ? must(defaultCollation(order)) : order,
     characterType,
     regexCharacterProfile: profile,
   })

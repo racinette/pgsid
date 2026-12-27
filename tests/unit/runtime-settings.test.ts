@@ -104,7 +104,7 @@ describe("the settings' types", () => {
   const typescript = read('packages/runtime/src/settings.ts')
 
   it('are one for each setting the evaluator reads, in each target', () => {
-    expect(settingFields).toHaveLength(26)
+    expect(settingFields).toHaveLength(27)
     const exported = /^pub use settings::\{([^}]+)\};$/mu.exec(
       read('crates/pgsid/src/values.rs'),
     )![1]!
@@ -163,7 +163,7 @@ describe("the settings' types", () => {
             dateStyleMembers[part],
           ])
     }
-    expect(enumerations).toHaveLength(16)
+    expect(enumerations).toHaveLength(15)
     for (const [name, goType, rustType, members] of enumerations) {
       const values = Object.keys(members)
       // Go: the constants of the type, in the values' order, and the texts they are written by.
@@ -263,8 +263,19 @@ describe("the settings' types", () => {
   })
 
   it.each([
-    ['defaultCollation', 'default', 'en_US'],
-    ['defaultCtype', '', 'en_US.UTF-8 (icu)', 'a b', 'é', 'z'.repeat(256), 1, null],
+    ['defaultCollation', '', 'en-US (icu)', 'C (builtin)', 1],
+    ['serverVersion', -1, 1.5, '180006'],
+    [
+      'defaultCtype',
+      '',
+      'en_US.UTF-8 (icu)',
+      'en_US.UTF-8 (builtin)',
+      'a b',
+      'é',
+      'z'.repeat(256),
+      1,
+      null,
+    ],
     ['serverEncoding', 'WIN1252'],
     ['nativeByteOrder', 'native', 'LE'],
     ['trigonometry', 'native', 'glibc'],
@@ -297,7 +308,8 @@ describe("the settings' types", () => {
       'regexCharacterProfile',
       null,
       'glibc 2.25',
-      'musl',
+      'musl 1.2.5',
+      'postgresql 18.6',
       {},
       { ranges: [], cases: [] },
       { ranges: [0], cases: [] },
@@ -329,8 +341,12 @@ describe("the settings' types", () => {
       'de_DE.UTF-8@euro',
       'en_US.ISO-8859-1',
       'en_US',
+      'C.UTF-8 (builtin)',
+      'PG_UNICODE_FAST (builtin)',
     ],
-    ['regexCharacterProfile', 'glibc', 'glibc 2.28', 'glibc 2.41'],
+    ['defaultCollation', 'C', 'en_US.UTF-8', 'PG_UNICODE_FAST (builtin)'],
+    ['serverVersion', 0, 140025, 180006],
+    ['regexCharacterProfile', 'glibc', 'glibc 2.28', 'glibc 2.41', 'musl', 'musl 1.2'],
     ['arrayNulls', true, false],
     ['quoteAllIdentifiers', true, false],
   ] as const)('accept as %s each value it can be', (name, ...values) => {
@@ -349,6 +365,7 @@ describe("the settings' types", () => {
     ['en_US.utf88', 'en_US.utf88'],
   ])('hold the locale %s as %s', (name, held) => {
     expect(must(runtimeSettings.defaultCtype(name)).value).toBe(held)
+    expect(must(runtimeSettings.defaultCollation(name)).value).toBe(held)
   })
 })
 
@@ -410,7 +427,9 @@ describe('generated code', () => {
       ...(Object.fromEntries(
         Object.entries(settingMembers).map(([name, members]) => [name, Object.keys(members)[0]]),
       ) as DeclaredSettings),
+      defaultCollation: 'C',
       defaultCtype: 'en_US.UTF-8',
+      serverVersion: 180006,
       dateStyle: { format: 'ISO', order: 'MDY' },
       identifierInput: { binaryPrefix: true, bareHexPrefix: false, longBits: 64 },
       regexCharacterProfile: { ranges: [0, 0x10ffff, 0], cases: [] },
@@ -465,7 +484,11 @@ describe('generated code', () => {
     expect(files.filter(({ path }) => /(?:^|\/)settings(?:\/|\.)/u.test(path))).toEqual([])
     expect(
       files.flatMap(({ path, kind, content }) =>
-        content.split('\n').flatMap((line) => (stating(kind, line) ? [`${path}: ${line}`] : [])),
+        // The order of a named collation is the catalog's to state.
+        content
+          .replaceAll('DefaultCollation::declared', '')
+          .split('\n')
+          .flatMap((line) => (stating(kind, line) ? [`${path}: ${line}`] : [])),
       ),
     ).toEqual([])
     // The checks of the table read the time zone, in each target from the settings given.

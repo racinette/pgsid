@@ -592,7 +592,7 @@ func (value LabelsRowType) Fields() LabelsRowTypeFields {
 	return LabelsRowTypeFields{Code: value.Code(), Title: value.Title(), Sorted: value.Sorted(), Slug: value.Slug(), Aliases: value.Aliases()}
 }
 func (LabelsRowType) Composite_type() pgsid.CompositeType {
-	return pgsid.CompositeTypeOf("public", "labels", pgsid.FieldOf[string]("code").Text("text", pgsid.CollationC()), pgsid.FieldOf[string]("title").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[string]("sorted").Text("varchar", pgsid.MustNewCollation(pgsid.CollationParts{Name: "en_US.utf8", Deterministic: true})).Modified(24), pgsid.FieldOf[string]("slug").Text("name", pgsid.CollationC()), pgsid.FieldOf[pgsid.Array1[string]]("aliases").Text("text", pgsid.CollationC()))
+	return pgsid.CompositeTypeOf("public", "labels", pgsid.FieldOf[string]("code").Text("text", pgsid.CollationC()), pgsid.FieldOf[string]("title").Text("text", pgsid.CollationDefault()), pgsid.FieldOf[string]("sorted").Text("varchar", pgsid.MustNewCollation(pgsid.CollationParts{Name: "en_US.utf8", Deterministic: true, Order: pgsid.Null[pgsid.DefaultCollation]{V: "en_US.UTF-8", Valid: true}})).Modified(24), pgsid.FieldOf[string]("slug").Text("name", pgsid.CollationC()), pgsid.FieldOf[pgsid.Array1[string]]("aliases").Text("text", pgsid.CollationC()))
 }
 
 // LabelsRowTypeString is PostgreSQL's record syntax over each field's own text, nothing for NULL. No setting of a session changes it.
@@ -668,7 +668,7 @@ func Labels_TitleCollation() pgsid.Collation {
 
 // Labels_SortedCollation is the collation of public.labels.sorted.
 func Labels_SortedCollation() pgsid.Collation {
-	return pgsid.MustNewCollation(pgsid.CollationParts{Name: "en_US.utf8", Deterministic: true})
+	return pgsid.MustNewCollation(pgsid.CollationParts{Name: "en_US.utf8", Deterministic: true, Order: pgsid.Null[pgsid.DefaultCollation]{V: "en_US.UTF-8", Valid: true}})
 }
 
 // Labels_SlugCollation is the collation of public.labels.slug.

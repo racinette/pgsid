@@ -93,11 +93,11 @@ const rangeCollation = (range: RangeTypeInfo): ColumnCollation | null => {
   if (range.collation === null) return null
   if (range.collationIsDefault) return 'default'
   const { schema, name } = identityName(range.collation)
-  // One a project makes of the C locale orders as C does.
-  if (range.collationIsC) return name === 'POSIX' ? 'POSIX' : 'C'
+  if (schema === 'pg_catalog' && (name === 'C' || name === 'POSIX')) return name
   return {
     name: schema === 'pg_catalog' ? name : `${quotedIdentifier(schema)}.${quotedIdentifier(name)}`,
     deterministic: range.collationDeterministic === true,
+    ...(range.collationByCodePoint ? { order: 'C' } : {}),
   }
 }
 
@@ -137,7 +137,9 @@ const unordered = (type: string, catalog: Catalog, seen: ReadonlySet<string>): s
     for (const field of composite) {
       const reason =
         unordered(field.type, catalog, seen) ??
-        (field.collation !== null && typeof field.collation !== 'string'
+        (field.collation !== null &&
+        typeof field.collation !== 'string' &&
+        field.collation.order !== 'C'
           ? `the order of the collation ${field.collation.name} is not implemented`
           : null)
       if (reason) return reason
@@ -163,9 +165,9 @@ const uncheckedReason = (
   if (canonical === 0) return 'its canonical function is not implemented'
   const order = unordered(subtype, catalog, seen)
   if (order) return order
-  if (collation !== null && typeof collation !== 'string')
+  if (collation !== null && typeof collation !== 'string' && collation.order !== 'C')
     return `the order of the collation ${collation.name} is not implemented`
-  return [0, 100, 200].includes(comparison)
+  return typeof comparison === 'number' && [0, 100, 200].includes(comparison)
     ? 'its operator class is not the default one of its subtype'
     : null
 }

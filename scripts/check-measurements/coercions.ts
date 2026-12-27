@@ -49,10 +49,7 @@ import {
   xid8InputForms,
   xid8ServerForms,
 } from '../../tests/sql-semantics/check-system-identifiers-input-forms.js'
-import {
-  oidInputForms,
-  oidServerForms,
-} from '../../tests/sql-semantics/check-oid-input-forms.js'
+import { oidInputForms, oidServerForms } from '../../tests/sql-semantics/check-oid-input-forms.js'
 import {
   moneyInputForms,
   deferredMoneyContextForms,
@@ -695,7 +692,7 @@ export async function measureCoercions(pg: PGlite) {
         typeName: source,
         ...(collationTypes.has(source)
           ? {
-              collationIsC: true,
+              collationByCodePoint: true,
               collationDeterministic: true,
               collationIsDefault: false,
             }

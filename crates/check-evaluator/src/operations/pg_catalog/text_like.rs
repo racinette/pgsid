@@ -208,8 +208,8 @@ fn text_like_lowered(
         return text_like(input, pattern, true, negate);
     };
     text_like(
-        text_case_mapped(input, false, ctype, profile_ranges, profile_cases),
-        text_case_mapped(pattern, false, ctype, profile_ranges, profile_cases),
+        text_case_mapped(input, 0, ctype, profile_ranges, profile_cases),
+        text_case_mapped(pattern, 0, ctype, profile_ranges, profile_cases),
         false,
         negate,
     )

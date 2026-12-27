@@ -45,6 +45,7 @@ const sets = {
   every: {
     defaultCollation: 'C',
     defaultCtype: 'C.UTF-8',
+    serverVersion: 180006,
     regexCharacterProfile: { ranges: [0, 64, 0, 65, 90, 3, 91, 0x10ffff, 0], cases: [65, 97, 65] },
     serverEncoding: 'UTF8',
     nativeByteOrder: 'little',
@@ -392,6 +393,7 @@ func main() {
 		"every": map[string]any{
 			"defaultCollation":      every.DefaultCollation.String(),
 			"defaultCtype":          every.DefaultCtype.String(),
+			"serverVersion":         int32(every.ServerVersion),
 			"regexCharacterProfile": fmt.Sprintf("%d %d %d", len(ranges), len(profile.Cases()), ranges[len(ranges)-2]),
 			"serverEncoding":        every.ServerEncoding.String(),
 			"nativeByteOrder":       every.NativeByteOrder.String(),
@@ -665,6 +667,7 @@ fn main() {
         "every": {
             "defaultCollation": e::DEFAULT_COLLATION.as_str(),
             "defaultCtype": e::DEFAULT_CTYPE.as_str(),
+            "serverVersion": e::SERVER_VERSION.get(),
             "regexCharacterProfile": format!("{} {} {}", ranges.len(), e::REGEX_CHARACTER_PROFILE.cases().len(), ranges[ranges.len() - 2]),
             "serverEncoding": e::SERVER_ENCODING.as_str(),
             "nativeByteOrder": e::NATIVE_BYTE_ORDER.as_str(),

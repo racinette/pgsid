@@ -60,7 +60,7 @@ type Connection struct {
 // *SettingError. The codecs of a pgx connection or transaction are given the settings, which the
 // text of money depends on; those of a pool's connections are not.
 func Connect(ctx context.Context, db DBTX, given Settings) (*Connection, error) {
-	row := make([]*string, len(connectionSettings())+1)
+	row := make([]*string, len(connectionSettings()))
 	targets := make([]any, len(row))
 	for index := range row {
 		targets[index] = &row[index]
@@ -217,14 +217,17 @@ func readIdentifierInput(text string) (IdentifierInput, error) {
 // version is not held is without. It says nothing of a captured profile.
 func readRegexProfile(text string) (RegexCharacterProfile, error) {
 	profile, err := ParseRegexCharacterProfile(text)
-	if err != nil && strings.HasPrefix(text, "glibc ") {
-		return ParseRegexCharacterProfile("glibc")
+	if err != nil {
+		library, _, _ := strings.Cut(text, " ")
+		return ParseRegexCharacterProfile(library)
 	}
 	return profile, err
 }
 
 func regexProfileText(value RegexCharacterProfile, server string) string {
-	if value.library == "" || value.library == "glibc" || server == "glibc" {
+	own, _, versioned := strings.Cut(value.library, " ")
+	answered, _, told := strings.Cut(server, " ")
+	if own == "" || own == answered && !(versioned && told) {
 		return server
 	}
 	return value.library
@@ -240,14 +243,28 @@ func regexProfileSetting() connectionSetting {
 	return setting
 }
 
+// An order that no setting before this one tells is one not implemented here.
+func orderSetting() connectionSetting {
+	setting := readSetting("defaultCollation", func(s *Settings) *Null[DefaultCollation] { return &s.DefaultCollation }, ParseDefaultCollation, DefaultCollation.String)
+	take := setting.take
+	setting.take = func(settings *Settings, server string) bool {
+		taken := take(settings, server) && DefaultOrderCodepointArgument(*settings)
+		if !taken {
+			settings.DefaultCollation = Null[DefaultCollation]{}
+		}
+		return taken
+	}
+	return setting
+}
+
 // Each setting, in the order of the query's columns.
 func connectionSettings() []connectionSetting {
 	return []connectionSetting{
 		readSetting("serverEncoding", func(s *Settings) *Null[ServerEncoding] { return &s.ServerEncoding }, ParseServerEncoding, ServerEncoding.String),
 		readSetting("clientEncoding", func(s *Settings) *Null[ClientEncoding] { return &s.ClientEncoding }, ParseClientEncoding, ClientEncoding.String),
-		readSetting("defaultCollation", func(s *Settings) *Null[DefaultCollation] { return &s.DefaultCollation }, ParseDefaultCollation, DefaultCollation.String),
 		readSetting("defaultCtype", func(s *Settings) *Null[DefaultCtype] { return &s.DefaultCtype }, ParseDefaultCtype, DefaultCtype.String),
 		regexProfileSetting(),
+		orderSetting(),
 		readSetting("nativeByteOrder", func(s *Settings) *Null[NativeByteOrder] { return &s.NativeByteOrder }, ParseNativeByteOrder, NativeByteOrder.String),
 		readSetting("maxIdentifierBytes", func(s *Settings) *Null[MaxIdentifierBytes] { return &s.MaxIdentifierBytes }, readInteger(NewMaxIdentifierBytes), integerText[MaxIdentifierBytes]),
 		readSetting("trigonometry", func(s *Settings) *Null[Trigonometry] { return &s.Trigonometry }, ParseTrigonometry, Trigonometry.String),
@@ -274,12 +291,13 @@ func connectionSettings() []connectionSetting {
 		readSetting("xpathPowerOfTenBits", func(s *Settings) *Null[XPathPowerOfTenBits] { return &s.XPathPowerOfTenBits }, func(string) (XPathPowerOfTenBits, error) {
 			return XPathPowerOfTenBits{}, &SettingError{Setting: "XPathPowerOfTenBits", Expected: "given"}
 		}, func(XPathPowerOfTenBits) string { return "given" }),
+		readSetting("serverVersion", func(s *Settings) *Null[ServerVersion] { return &s.ServerVersion }, readInteger(NewServerVersion), integerText[ServerVersion]),
 	}
 }
 
-// The server's version, which the settings query's row has after the settings.
+// The server's version, which the settings query's row has last.
 func knownVersion(row []*string) Null[int] {
-	text := row[len(connectionSettings())]
+	text := row[len(connectionSettings())-1]
 	if text == nil {
 		return Null[int]{}
 	}
@@ -288,6 +306,12 @@ func knownVersion(row []*string) Null[int] {
 		return Null[int]{}
 	}
 	return Null[int]{V: int(version), Valid: true}
+}
+
+// asksNoLibrary is whether a character type is C, which asks the C library nothing, or a locale of the
+// builtin provider, which does not either.
+func asksNoLibrary(ctype Null[DefaultCtype]) bool {
+	return ctype.Valid && (ctype.V == DefaultCtypeC || ctype.V.builtin())
 }
 
 // What the settings query's row and the settings given come to.
@@ -308,8 +332,7 @@ func knownSettings(row []*string, settings Settings) (Settings, []SettingGap, er
 			if server != nil && given != *server {
 				refused.Contradictions = append(refused.Contradictions, SettingContradiction{setting.name, given, *server})
 			}
-		case server == nil && setting.name == "regexCharacterProfile" && settings.DefaultCtype == Null[DefaultCtype]{V: DefaultCtypeC, Valid: true}:
-			// C asks the library nothing.
+		case server == nil && setting.name == "regexCharacterProfile" && asksNoLibrary(settings.DefaultCtype):
 		case server == nil:
 			gaps = append(gaps, SettingGap{setting.name, "the server does not report it"})
 		case !setting.take(&settings, *server):

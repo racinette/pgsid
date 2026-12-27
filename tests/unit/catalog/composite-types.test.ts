@@ -105,7 +105,7 @@ it('captures table, view and standalone composite roots with closed field depend
     expect(leaf.fields[2]).toMatchObject({
       typeMod: 10,
       collation: 'pg_catalog."C"',
-      collationIsC: true,
+      collationByCodePoint: true,
       collationIsDefault: false,
       collationDeterministic: true,
     })

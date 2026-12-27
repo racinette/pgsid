@@ -55,7 +55,7 @@ pub(crate) fn checked_text<T: Element>(
 pub(crate) fn carried_part(settings: &Settings) -> Box<Settings> {
     Box::new(Settings {
         server_encoding: settings.server_encoding,
-        default_collation: settings.default_collation,
+        default_collation: settings.default_collation.clone(),
         default_ctype: settings.default_ctype.clone(),
         regex_character_profile: settings.regex_character_profile.clone(),
         max_identifier_bytes: settings.max_identifier_bytes,

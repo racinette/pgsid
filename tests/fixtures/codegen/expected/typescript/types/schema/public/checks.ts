@@ -32,7 +32,7 @@ function evaluatePublicEventsChecksFilled(settings: _CheckSettings, row: PublicE
         ["states", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "states", () => _pgsidCheck.checkRustArrayColumn(row, "states", (value: unknown, name: string) => _pgsidCheck.checkRustArrayH628hzc(settings, value, name)))],
         ["payload", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "payload", () => _pgsidCheck.checkRustJsonb(row, "payload", _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings)))],
         ["audit", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "audit", () => _pgsidCheck.checkRustJsonb(row, "audit", _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings)))],
-        ["metadata", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "metadata", () => _pgsidCheck.checkRustCompositeColumn(row, "metadata", (value: unknown, name: string) => _pgsidCheck.checkRustCompositeHh5kdxl(settings, value, name)))],
+        ["metadata", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "metadata", () => _pgsidCheck.checkRustCompositeColumn(row, "metadata", (value: unknown, name: string) => _pgsidCheck.checkRustCompositeH5gdr26(settings, value, name)))],
         ["note", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "note", () => _pgsidCheck.checkRustText(row, "note", _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings)))],
         ["created_at", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "created_at", () => _pgsidCheck.checkRustTimestamptz(row, "created_at"))]
     ], _pgsidCheck.checkEvaluations([

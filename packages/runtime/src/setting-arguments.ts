@@ -1,3 +1,4 @@
+import { settingCodepointOrder } from './evaluator/pg_catalog/ctype.js'
 import type { Settings } from './settings.js'
 
 // Each setting as the evaluator takes it: one that is absent as the value that stands for a setting
@@ -39,11 +40,24 @@ export function serverKnownArgument(settings: Settings): boolean {
 export function clientUtf8Argument(settings: Settings): boolean {
   return settings.clientEncoding?.value === 'UTF8'
 }
-export function defaultCollationCArgument(settings: Settings): boolean {
-  return settings.defaultCollation?.value === 'C'
+// Whether the database's default collation orders text by its characters' code points.
+export function defaultOrderCodepointArgument(settings: Settings): boolean {
+  return settingCodepointOrder(
+    settings.defaultCollation?.value ?? '',
+    typeof settings.regexCharacterProfile?.value === 'string'
+      ? settings.regexCharacterProfile.value
+      : '',
+  )
+}
+/** Whether a locale that is not the database's own orders text so. */
+export function codepointOrderArgument(settings: Settings, locale: string): boolean {
+  return settingCodepointOrder(locale, regexRangesArgument(settings))
 }
 export function defaultCtypeArgument(settings: Settings): string {
   return settings.defaultCtype?.value ?? ''
+}
+export function serverVersionArgument(settings: Settings): number {
+  return settings.serverVersion?.value ?? 0
 }
 export function regexRangesArgument(settings: Settings): string {
   return rangesText(settings.regexCharacterProfile)
@@ -154,7 +168,8 @@ export function checkHint(sentences: readonly (string | false)[]): string {
 }
 /**
  * Those of the settings named that are not known. The server's trigonometry is also known from its
- * mathematics library, and its money's fractional digits from its locale.
+ * mathematics library, and its money's fractional digits from its locale; its version tells nothing
+ * unless its character type is of the builtin provider.
  */
 export function absentSettings(
   settings: Settings,
@@ -164,6 +179,7 @@ export function absentSettings(
     (name) =>
       settings[name] === undefined &&
       !(name === 'trigonometry' && fdlibmArgument(settings)) &&
-      !(name === 'moneyFractionDigits' && settings.moneyLocale !== undefined),
+      !(name === 'moneyFractionDigits' && settings.moneyLocale !== undefined) &&
+      !(name === 'serverVersion' && !settings.defaultCtype?.value.endsWith(' (builtin)')),
   )
 }

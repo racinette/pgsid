@@ -184,7 +184,7 @@ describe('Rust CHECK character comparisons', () => {
                 ? 'char_deterministic'
                 : column.name === 'other_det_c'
                   ? 'other_deterministic'
-                  : column.collationIsC
+                  : column.collationByCodePoint
                     ? 'pg_catalog."C"'
                     : null
             return `$${index}::${column.typeName}${collation ? ' COLLATE ' + collation : ''} AS ${column.name}`

@@ -354,7 +354,7 @@ it('prepares immutable containment errors and defers unavailable equality only f
         column.name === 'a' || column.name === 'b'
           ? {
               ...column,
-              collationIsC: false,
+              collationByCodePoint: false,
               collationDeterministic: false,
               collationIsDefault: false,
             }

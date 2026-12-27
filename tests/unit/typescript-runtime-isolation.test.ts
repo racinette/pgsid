@@ -224,12 +224,13 @@ describe('the modules of the package that need no evaluation', () => {
 
 const groups = ['boolean', 'integers', 'floats', 'text', 'bytes', 'identifiers']
 // What a text value is made with: the conversion to the server's encoding, the settings that give
-// it and the collation, whose parts are settings known to be valid, and the error of one that is
-// missing.
+// it and the collation, whose parts are settings known to be valid, whether its order is implemented,
+// and the error of one that is missing.
 const textOwn = [
   'character-libraries.js',
   'pg/collation.js',
   'pg/must.js',
+  'setting-arguments.js',
   'settings.js',
   'text-arguments.js',
   'text-encoding.js',

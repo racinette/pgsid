@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/racinette/pgsid/go/pg_catalog"
 )
 
 // Each Argument function gives a setting as the evaluator takes it: one that is absent, or holds
@@ -20,11 +22,22 @@ func ServerKnownArgument(settings Settings) bool {
 func ClientUTF8Argument(settings Settings) bool {
 	return knownSetting(settings.ClientEncoding) == ClientEncodingUTF8
 }
-func DefaultCollationCArgument(settings Settings) bool {
-	return knownSetting(settings.DefaultCollation) == DefaultCollationC
+
+// DefaultOrderCodepointArgument is whether the database's default collation orders text by its
+// characters' code points.
+func DefaultOrderCodepointArgument(settings Settings) bool {
+	return pg_catalog.SettingCodepointOrder(string(knownSetting(settings.DefaultCollation)), knownSetting(settings.RegexCharacterProfile).library)
+}
+
+// CodepointOrderArgument is whether a locale that is not the database's own orders text so.
+func CodepointOrderArgument(settings Settings, locale string) bool {
+	return pg_catalog.SettingCodepointOrder(locale, RegexRangesArgument(settings))
 }
 func DefaultCtypeArgument(settings Settings) string {
 	return string(knownSetting(settings.DefaultCtype))
+}
+func ServerVersionArgument(settings Settings) int {
+	return int(knownSetting(settings.ServerVersion))
 }
 func RegexRangesArgument(settings Settings) string {
 	return knownSetting(settings.RegexCharacterProfile).rangesText
@@ -168,15 +181,18 @@ func XPathPowerBitsArgument(settings Settings) string {
 
 // AbsentSettings gives those of the settings named, by the names an UnansweredError gives them,
 // that are not known. The server's trigonometry is also known from its mathematics library, and its
-// money's fractional digits from its locale.
+// money's fractional digits from its locale; its version tells nothing unless its character type is of
+// the builtin provider.
 func AbsentSettings(settings Settings, names ...string) []string {
 	var absent []string
-	for _, setting := range connectionSettings() {
-		if !slices.Contains(names, setting.name) ||
-			setting.name == "trigonometry" && FdlibmArgument(settings) ||
-			setting.name == "moneyFractionDigits" && knownSetting(settings.MoneyLocale).Valid() {
+	known := connectionSettings()
+	for _, name := range names {
+		if name == "trigonometry" && FdlibmArgument(settings) ||
+			name == "moneyFractionDigits" && knownSetting(settings.MoneyLocale).Valid() ||
+			name == "serverVersion" && !settings.DefaultCtype.V.builtin() {
 			continue
 		}
+		setting := known[slices.IndexFunc(known, func(item connectionSetting) bool { return item.name == name })]
 		if _, valid, given := setting.given(&settings, ""); !given || !valid {
 			absent = append(absent, setting.name)
 		}

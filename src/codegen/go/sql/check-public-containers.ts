@@ -14,6 +14,7 @@ import {
   multirangeTypeProfile,
   rangeContainerKind,
   rangeProfileSupport,
+  type RangeComparison,
   rangeTypeProfile,
 } from '../../../sql-semantics/range-profiles.js'
 import {
@@ -118,7 +119,7 @@ const adaptedFamilies: Readonly<Record<string, string>> = {
 
 export interface GoCheckPublicContainerOptions {
   // A range's comparison, from the code the catalog gives it.
-  comparisonCode: (code: number) => GoExpression
+  comparisonCode: (comparison: RangeComparison) => GoExpression
   domains: readonly DomainInfo[]
   enums: readonly EnumInfo[]
   boundContext: (type: string) => GoExpression

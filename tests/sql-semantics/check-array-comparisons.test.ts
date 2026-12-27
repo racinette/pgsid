@@ -425,7 +425,7 @@ it('retains default and explicit array collations and resolves context-independe
     expect(
       captured.columns
         .filter((column) => column.name !== 'bypass')
-        .every((column) => column.collationIsC),
+        .every((column) => column.collationByCodePoint),
     ).toBe(true)
     const unknownDefault = {
       ...original,
@@ -433,7 +433,7 @@ it('retains default and explicit array collations and resolves context-independe
         column.name === 'a' || column.name === 'b'
           ? {
               ...column,
-              collationIsC: false,
+              collationByCodePoint: false,
               collationDeterministic: true,
               collationIsDefault: true,
             }

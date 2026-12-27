@@ -56,7 +56,15 @@ func derivedCollation(purpose string, collations ...Collation) (derived Collatio
 // CollationOrder is the order a function reads. It panics where the collation lacks it, naming it.
 // It is for generated code, as are CollationCharacterType and CollationRegexCharacterProfile.
 func CollationOrder(function string, collation Collation) DefaultCollation {
-	return collationPart(function, collation, collation.parts.Order, "order", "defaultCollation")
+	order := collation.parts.Order
+	order.Valid = order.Valid && collation.ordered()
+	return collationPart(function, collation, order, "order", "defaultCollation")
+}
+
+// ordered is whether the collation's order is the one implemented here, that of the characters' code
+// points.
+func (c Collation) ordered() bool {
+	return DefaultOrderCodepointArgument(Settings{DefaultCollation: c.parts.Order, RegexCharacterProfile: c.parts.RegexCharacterProfile})
 }
 
 // CollationCharacterType is the character type a function reads.
@@ -80,11 +88,13 @@ func collationPart[T interface{ Valid() bool }](function string, collation Colla
 }
 
 // within is the collation as a value has it: the database's default takes from the settings the
-// parts it lacks and they have.
+// parts it lacks and they have, and any other with an order the library's profile, which that may turn on.
 func (c Collation) within(settings Settings) Collation {
 	if c.parts.Default {
 		c.parts.Order = partOrSetting(c.parts.Order, settings.DefaultCollation)
 		c.parts.CharacterType = partOrSetting(c.parts.CharacterType, settings.DefaultCtype)
+	}
+	if c.parts.Default || c.parts.Order.Valid {
 		c.parts.RegexCharacterProfile = partOrSetting(c.parts.RegexCharacterProfile, settings.RegexCharacterProfile)
 	}
 	return c

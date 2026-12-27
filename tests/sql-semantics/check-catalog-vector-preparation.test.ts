@@ -22,8 +22,8 @@ it('preserves vector literal preparation, constant pruning and reached input/out
       value === null ? { kind: 'Null' } : { kind: 'Value', value }
     const table = {
       columns: [
-        { name: 'input_text', typeName: 'text', collationIsC: true },
-        { name: 'expected', typeName: 'text', collationIsC: true },
+        { name: 'input_text', typeName: 'text', collationByCodePoint: true },
+        { name: 'expected', typeName: 'text', collationByCodePoint: true },
         { name: 'bypass', typeName: 'boolean' },
       ],
     }

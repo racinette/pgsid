@@ -290,7 +290,7 @@ fn compared_under<'a, B: 'a>(
         same(function, encoding, text.encoding);
         encoding = encoding.or(text.encoding);
         if let Some(collation) = &text.collation {
-            if found.is_none_or(|(_, known)| known.order.is_none()) {
+            if found.is_none_or(|(_, known)| !known.ordered()) {
                 found = Some((text, collation));
             }
         }

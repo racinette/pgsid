@@ -3,7 +3,7 @@ pub fn sql__pg_catalog__to_char__ly1v(
     template: TextValue,
     session: &str,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
 ) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let TimestamptzValue::Unknown = input { unresolved_flavor = 1; };
@@ -38,7 +38,7 @@ pub fn sql__pg_catalog__to_char__ly1v(
                 profile.label,
                 profile.valid,
                 locale_c,
-                collation_c,
+                ctype_names,
             );
             return timestamp_format_render(&fields, format.as_str());
         };

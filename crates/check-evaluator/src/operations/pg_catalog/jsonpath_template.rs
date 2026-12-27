@@ -337,7 +337,7 @@ fn jsonpath_template_conflicting_field(field: &str) -> JsonpathTemporalValue {
 
 fn jsonpath_template_parse(input: TextValue, template: TextValue) -> JsonpathTemporalValue {
     let prefixes: Vec<usize> = Vec::new();
-    jsonpath_template_parse_prefixes(input, template, prefixes, false, false)
+    jsonpath_template_parse_prefixes(input, template, prefixes, false, 0)
 }
 
 fn jsonpath_template_parse_prefixes(
@@ -345,7 +345,7 @@ fn jsonpath_template_parse_prefixes(
     template: TextValue,
     prefixes: Vec<usize>,
     locale_c: bool,
-    collation_c: bool,
+    ctype_names: i32,
 ) -> JsonpathTemporalValue {
     let mut input_flavor: i32 = 0;
     if let TextValue::Unknown = input { input_flavor = 1; };
@@ -428,11 +428,8 @@ fn jsonpath_template_parse_prefixes(
                         };
                         date_mode = mode;
                     };
-                    if token.translated
-                        && token.kind >= 44
-                        && token.kind <= 47
-                        && (locale_c == false || collation_c == false)
-                    {
+                    let translated = token.translated && token.kind >= 44 && token.kind <= 47;
+                    if translated && locale_c == false {
                         return jsonpath_temporal_state(0, 0i64, 0, true, false, 1);
                     };
                     let mut variable =
@@ -527,7 +524,15 @@ fn jsonpath_template_parse_prefixes(
                             };
                         };
                         if token.kind >= 42 && token.kind <= 48 {
-                            read = jsonpath_template_named_read(&source, position, token.kind);
+                            let mut names: i32 = 1;
+                            if translated {
+                                names = ctype_names;
+                            };
+                            read =
+                                jsonpath_template_named_read(&source, position, token.kind, names);
+                            if read.error == JSONPATH_TEMPLATE_READ_CONTEXT {
+                                return jsonpath_temporal_state(0, 0i64, 0, true, false, 1);
+                            };
                         };
                         if token.kind == 33 {
                             read = jsonpath_template_read_integer(&source, position, 1, true);

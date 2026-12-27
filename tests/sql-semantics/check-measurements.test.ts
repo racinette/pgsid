@@ -1655,7 +1655,12 @@ describe('CHECK measurement boundaries', () => {
     const captured = lowerTableCheck(
       {
         columns: [
-          { name: 'value', typeName: 'pg_catalog.pg_enum', isRowType: true, collationIsC: true },
+          {
+            name: 'value',
+            typeName: 'pg_catalog.pg_enum',
+            isRowType: true,
+            collationByCodePoint: true,
+          },
         ],
       },
       { name: 'captured', type: 'check', definition: "CHECK((value).enumlabel='known')" },

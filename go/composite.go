@@ -203,7 +203,7 @@ func (f FieldType[T]) under(function string, left, right carriedSettings) compar
 	}
 	collation := f.collation
 	if collation.IsDefault() {
-		if collation = left.defaultCollation(); !collation.parts.Order.Valid {
+		if collation = left.defaultCollation(); !collation.ordered() {
 			collation = right.defaultCollation()
 		}
 	}

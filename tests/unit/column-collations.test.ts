@@ -9,7 +9,11 @@ import { columnCollation } from '../../src/codegen/shared/column-collations.js'
 import { renderTypescriptSchemaArtifacts } from '../../src/codegen/typescript/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 
-const other = (name: string, deterministic = true) => ({ name, deterministic })
+const other = (name: string, order: string, deterministic = true) => ({
+  name,
+  deterministic,
+  order,
+})
 
 // Each column's type and the collation exported for it; null where none is.
 const columns: Record<string, [string, ReturnType<typeof columnCollation>]> = {
@@ -18,16 +22,16 @@ const columns: Record<string, [string, ReturnType<typeof columnCollation>]> = {
   fixed: ['char(4) COLLATE "POSIX"', 'POSIX'],
   named: ['name', 'C'],
   named_default: ['name COLLATE "default"', 'default'],
-  sorted: ['text COLLATE "en_US.utf8"', other('en_US.utf8')],
-  builtin: ['text COLLATE ucs_basic', other('ucs_basic')],
-  own: ['text COLLATE app.words', other('app.words')],
+  sorted: ['text COLLATE "en_US.utf8"', other('en_US.utf8', 'en_US.UTF-8')],
+  builtin: ['text COLLATE ucs_basic', other('ucs_basic', 'C')],
+  own: ['text COLLATE app.words', other('app.words', 'C')],
   // A collation of the project's own that takes a built-in's name is another collation.
-  own_c: ['text COLLATE app."C"', other('app."C"')],
-  own_quoted: ['text COLLATE app."a ""b"""', other('app."a ""b"""')],
+  own_c: ['text COLLATE app."C"', other('app."C"', 'C')],
+  own_quoted: ['text COLLATE app."a ""b"""', other('app."a ""b"""', 'C')],
   domain: ['code', 'C'],
   derived: ['long_code', 'C'],
   domain_default: ['label', 'default'],
-  domain_override: ['code COLLATE "en_US.utf8"', other('en_US.utf8')],
+  domain_override: ['code COLLATE "en_US.utf8"', other('en_US.utf8', 'en_US.UTF-8')],
   domain_to_default: ['code COLLATE "default"', 'default'],
   list: ['text[] COLLATE "C"', 'C'],
   grid: ['varchar(3)[][]', 'default'],
@@ -82,7 +86,7 @@ describe('the collation exported for a column', () => {
     ).toEqual(Object.fromEntries(Object.entries(columns).map(([name, [, given]]) => [name, given])))
     const plain = table.columns.find((column) => column.name === 'sorted')!
     expect(columnCollation({ ...plain, collationDeterministic: false }, catalog)).toEqual(
-      other('en_US.utf8', false),
+      other('en_US.utf8', 'en_US.UTF-8', false),
     )
   })
 

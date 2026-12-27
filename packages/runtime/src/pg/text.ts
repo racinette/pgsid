@@ -72,11 +72,12 @@ function textValue<Value extends Typed<string, string> & Carried>(
   if ('error' in held) return { ok: false, error: held.error }
   const carried = {
     encoding: settings.serverEncoding!,
-    collation: given.isDefault
-      ? databaseCollation(settings, given)
-      : Object.isFrozen(given)
-        ? given
-        : collation(given),
+    collation:
+      given.isDefault || (given.order && !given.regexCharacterProfile)
+        ? databaseCollation(settings, given)
+        : Object.isFrozen(given)
+          ? given
+          : collation(given),
   }
   return { ok: true, value: make(held.value, carried) as Value }
 }

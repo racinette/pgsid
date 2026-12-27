@@ -43,6 +43,11 @@ const collationValue = (collation: ColumnCollation): ts.Expression => {
       factory.createPropertyAssignment('name', factory.createStringLiteral(collation.name)),
       factory.createPropertyAssignment('isDefault', boolean(false)),
       factory.createPropertyAssignment('deterministic', boolean(collation.deterministic)),
+      ...(collation.order === undefined
+        ? []
+        : [
+            factory.createPropertyAssignment('order', factory.createStringLiteral(collation.order)),
+          ]),
     ]),
   ])
 }

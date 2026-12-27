@@ -236,7 +236,7 @@ it('retains sorting shape, exact duplicate payloads, ambiguous tied cells, nomin
         column.name === 'a'
           ? {
               ...column,
-              collationIsC: false,
+              collationByCodePoint: false,
               collationDeterministic: false,
               collationIsDefault: false,
             }

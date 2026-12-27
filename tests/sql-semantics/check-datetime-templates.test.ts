@@ -39,8 +39,6 @@ const full: CheckExecutionContext = {
   timeZoneAbbreviations: 'Default',
   timeLocale: 'C',
   defaultCollation: 'C',
-  // PGlite's database ctype; translated name parsing lowercases input by the ctype, so only a C
-  // ctype decides default-collation forms.
   defaultCtype: 'C.UTF-8',
   serverEncoding: 'UTF8',
 }
@@ -65,6 +63,7 @@ const cases = [
   { input: 'February 29 2024', template: 'Month DD YYYY' },
   { input: 'February 29 2024', template: 'TMMonth DD YYYY', locale: true },
   { input: '2024 February 29', template: 'YYYY TMMonth DD', locale: true },
+  { input: '2024 FEBRUARY 29', template: 'YYYY TMMonth DD', locale: true, folded: true },
   { input: ' é', template: 'FXMM"1"', encoding: true },
   { input: '2024-02-30 +99', template: 'YYYY-MM-DD TZH', numeric: true },
   { input: '2024-02-29 +99', template: 'YYYY-MM-DD TZH', numeric: true },
@@ -102,7 +101,7 @@ const known = (value: string | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const error = (state: string): Outcome => ({ kind: 'Error', value: { state: parseInt(state, 36) } })
 // Generated pairs carry no locale flags; translated name fields read the time locale and ctype
-// once any input remains.
+// once any input remains, the ctype where the input has no name as it is written in English.
 const translatedName = (template: string | null) =>
   template !== null &&
   /TM(?:FM)?(?:MONTH|Month|month|MON|Mon|mon|DAY|Day|day|DY|Dy|dy)/u.test(template)
@@ -219,8 +218,12 @@ it('matches SQL datetime templates, native input grammar, calendars, zone prefix
             (!nullInput &&
               ((needsLocale &&
                 (profile.context.timeLocale === undefined ||
-                  form.other ||
-                  (!form.explicit && profile.context.defaultCtype !== 'C'))) ||
+                  // C.UTF-8 without a library tells of no character beyond ASCII.
+                  (!form.explicit && /^\s*[^\x00-\x7f]/u.test(input.input!)) ||
+                  ('folded' in settings &&
+                    settings.folded &&
+                    (form.other ||
+                      (!form.explicit && profile.context.defaultCtype === undefined))))) ||
                 (needsLookup && profile.context.timeZone === undefined) ||
                 (needsEncoding && profile.context.serverEncoding === undefined) ||
                 (needsRegistry && profile.context.timeZoneAbbreviations === undefined) ||

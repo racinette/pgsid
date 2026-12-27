@@ -21,7 +21,6 @@ const utf8 = one('UTF8', 'Utf8')
 
 /** Each setting that is one of a few values, with those values. */
 export const settingMembers: Readonly<Partial<Record<Name, SettingMembers>>> = {
-  defaultCollation: c,
   serverEncoding: {
     UTF8: utf8,
     SQL_ASCII: one('SQLASCII', 'SqlAscii'),

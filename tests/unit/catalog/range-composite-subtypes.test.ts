@@ -82,7 +82,7 @@ it('captures closed composite range subtype fields across domains, arrays and ne
       expect(nodes.get(leaf)!.fields[1]).toMatchObject({
         typeMod: 7,
         collation: 'pg_catalog."C"',
-        collationIsC: true,
+        collationByCodePoint: true,
       })
       expect(nodes.get('"Inner.Types".phase')!.enumLabels).toEqual(['z', 'mid', 'a'])
       expect(nodes.get('"Inner.Types".positive')).toMatchObject({

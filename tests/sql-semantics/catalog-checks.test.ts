@@ -585,7 +585,7 @@ func TestMixedChecks(t *testing.T) {
       ],
     })
     const domain = catalog.domains.find((item) => item.name === 'handle')!
-    expect(domain.collationIsC).toBe(true)
+    expect(domain.collationByCodePoint).toBe(true)
     expect(lowerDomainCheck(domain, domain.checks[0]!)?.expression).toMatchObject({
       kind: 'eval-scalar',
       expression: {

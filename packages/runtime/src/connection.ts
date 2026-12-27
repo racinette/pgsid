@@ -7,8 +7,9 @@ import {
   type Result,
   type SqlError,
 } from './queryable.js'
+import { defaultOrderCodepointArgument } from './setting-arguments.js'
 import * as settings from './settings.js'
-import type { Settings } from './settings.js'
+import type { DefaultCollation, Settings } from './settings.js'
 import { databaseCollation } from './text-arguments.js'
 
 type SettingName = Exclude<keyof Settings, 'strict'>
@@ -109,7 +110,7 @@ export async function connect(
   const answer = await queryResult(db, connectionSettingsQuery, [])
   if (!answer.ok) return answer
   const row = answer.value.rows[0]
-  if (answer.value.rows.length !== 1 || row?.length !== settingNames.length + 1)
+  if (answer.value.rows.length !== 1 || row?.length !== settingNames.length)
     throw new Error('The server did not answer the settings query with one row of its columns')
   const read = connectionSettings(row, given)
   return read.ok ? { ok: true, value: new Connection(made, db, read.value) } : read
@@ -146,18 +147,21 @@ const toggle = <Name extends string>(make: settings.SettingConstructor<Name, boo
 const readers: { readonly [Name in SettingName]: Reader<Name> } = {
   serverEncoding: reader(settings.serverEncoding),
   clientEncoding: reader(settings.clientEncoding),
-  defaultCollation: reader(settings.defaultCollation),
   defaultCtype: reader(settings.defaultCtype),
   // The server's answer is the name of the library, with its version where that is told, which one
   // whose version is not held is without. It says nothing of a captured profile.
   regexCharacterProfile: {
     read: (text) => {
       const { read } = reader(settings.regexCharacterProfile)
-      return read(text) ?? (text.startsWith('glibc ') ? read('glibc') : undefined)
+      return read(text) ?? read(text.split(' ')[0]!)
     },
-    text: ({ value }, server) =>
-      typeof value !== 'string' || value === 'glibc' || server === 'glibc' ? server : value,
+    text: ({ value }, server) => {
+      if (typeof value !== 'string') return server
+      const [own, answered] = [value.split(' '), server.split(' ')]
+      return own[0] === answered[0] && (own.length === 1 || answered.length === 1) ? server : value
+    },
   },
+  defaultCollation: reader(settings.defaultCollation),
   nativeByteOrder: reader(settings.nativeByteOrder),
   maxIdentifierBytes: integer(settings.maxIdentifierBytes),
   trigonometry: reader(settings.trigonometry),
@@ -197,6 +201,7 @@ const readers: { readonly [Name in SettingName]: Reader<Name> } = {
   xpathRecursionLimit: integer(settings.xpathRecursionLimit),
   // The server's answer has none.
   xpathPowerOfTenBits: { read: () => undefined, text: () => 'given' },
+  serverVersion: integer(settings.serverVersion),
 }
 const settingNames = Object.keys(readers) as readonly SettingName[]
 
@@ -221,9 +226,17 @@ export function connectionSettings(
       return
     }
     const filled = server === null ? undefined : read(server)
-    if (filled !== undefined) known[setting] = filled
-    // C asks the library nothing.
-    else if (setting === 'regexCharacterProfile' && known.defaultCtype?.value === 'C') return
+    // An order that no setting before this one tells is one not implemented here.
+    const implemented =
+      setting !== 'defaultCollation' ||
+      defaultOrderCodepointArgument({ ...known, defaultCollation: filled as DefaultCollation })
+    if (filled !== undefined && implemented) known[setting] = filled
+    // C asks the library nothing, and neither does a locale of the builtin provider.
+    else if (
+      setting === 'regexCharacterProfile' &&
+      /^C$| \(builtin\)$/.test(known.defaultCtype?.value ?? '')
+    )
+      return
     else
       gaps.push({
         setting,
@@ -234,8 +247,7 @@ export function connectionSettings(
       })
   }
   settingNames.forEach((setting, index) => take(setting, row[index] ?? null))
-  const version = row[settingNames.length] ?? ''
-  const serverVersion = /^[0-9]{1,9}$/u.test(version) ? Number(version) : undefined
+  const serverVersion = readers.serverVersion.read(row.at(-1) ?? '')?.value
   return contradictions.length || (given.strict === true && gaps.length)
     ? {
         ok: false,

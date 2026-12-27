@@ -32,6 +32,7 @@ const contexts: CheckExecutionContext[] = [
     clientEncoding: 'UTF8',
     defaultCollation: 'C',
     defaultCtype: 'C.UTF-8',
+    serverVersion: 180006,
     regexCharacterProfile: { ranges: [0, 64, 0, 65, 0x10ffff, 1], cases: [65, 97, 65] },
     nativeByteOrder: 'little',
     maxIdentifierBytes: 63,
@@ -76,6 +77,8 @@ const contexts: CheckExecutionContext[] = [
   },
   {
     serverEncoding: 'SQL_ASCII',
+    defaultCollation: 'en_US.UTF-8',
+    regexCharacterProfile: 'musl 1.2',
     trigonometry: 'fdlibm',
     identifierInput: { binaryPrefix: true, bareHexPrefix: true, longBits: 32 },
     intervalStyle: 'sql_standard',
@@ -212,10 +215,14 @@ fn main() {
 it('names the settings asked that are absent, in TypeScript', () => {
   const names = settingsWaitedOn(settingNames)
   expect([...names].sort()).toEqual(settingFields.map((field) => field.name).sort())
-  expect(readers.absentSettings({}, names)).toEqual(names)
+  // The version tells the character type of the builtin provider alone.
+  const told = names.filter((name) => name !== 'serverVersion')
+  expect(readers.absentSettings({}, names)).toEqual(told)
+  const builtin = settingsOf({ defaultCtype: 'C.UTF-8 (builtin)' })
+  expect(readers.absentSettings(builtin, ['serverVersion'])).toEqual(['serverVersion'])
   const every = settingsOf(contexts[1])
   expect(readers.absentSettings(every, names)).toEqual([])
-  for (const name of names)
+  for (const name of told)
     expect(readers.absentSettings({ ...every, [name]: undefined }, names), name).toEqual(
       // The library says what the trigonometry is, and the locale how many digits money has.
       name === 'trigonometry' || name === 'moneyFractionDigits' ? [] : [name],

@@ -11,6 +11,7 @@ import {
   multirangeTypeProfile,
   rangeContainerKind,
   firstSettingRangeComparison,
+  type RangeComparison,
   rangeProfileSupport,
   rangeTypeProfile,
 } from '../../../sql-semantics/range-profiles.js'
@@ -351,13 +352,17 @@ export function renderTypescriptSchemaCheckArtifacts(
       message(domainMessageName(domain, true)),
     )
   }
-  const comparisonCode = (code: number): ts.Expression =>
-    code < firstSettingRangeComparison
-      ? numberLiteral(code)
-      : runtimeCall('settingRangeComparison', [
-          numberLiteral(code),
-          ...settingReferences(rangeComparisonSettings),
-        ])
+  const comparisonCode = (comparison: RangeComparison): ts.Expression => {
+    const named = typeof comparison !== 'number'
+    const code = named ? comparison.code : comparison
+    if (code < firstSettingRangeComparison) return numberLiteral(code)
+    const [order, encoding] = settingReferences(rangeComparisonSettings)
+    return runtimeCall('settingRangeComparison', [
+      numberLiteral(code),
+      named ? checksSettingReaders.ordered(comparison.order) : order!,
+      encoding!,
+    ])
+  }
   const row = identifier('row')
   const inputHelpers = new Set<string>()
   const rustInputAdapters = new Set<string>()
@@ -1064,7 +1069,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         Object.entries(value).map(([key, item]) =>
           factory.createPropertyAssignment(
             key,
-            key === 'comparison' ? comparisonCode(item as number) : literal(item),
+            key === 'comparison' ? comparisonCode(item as RangeComparison) : literal(item),
           ),
         ),
       )

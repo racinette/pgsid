@@ -48,7 +48,7 @@ function callableProbe(item: BuiltinCallable) {
   const columns = item.args.map((type, index) => ({
     name: `arg_${index}`,
     typeName: type === 'pg_catalog.anyenum' ? enumName : type,
-    collationIsC: true,
+    collationByCodePoint: true,
     collationDeterministic: true,
     collationIsDefault: false,
   }))
@@ -276,7 +276,7 @@ export async function measureSurface(pg: PGlite) {
     { name: 'a', typeName: 'integer' },
     { name: 'b', typeName: 'integer' },
     { name: 'stage', typeName: enumName },
-    { name: 'label', typeName: 'text', collationIsC: true },
+    { name: 'label', typeName: 'text', collationByCodePoint: true },
   ]
   const expressionEnums = (await snapshotCatalog(pg)).enums
   await pg.exec(

@@ -123,15 +123,15 @@ describe('CHECK text collation', () => {
     expect(columns['plain']).toMatchObject({
       collationDeterministic: true,
       collationIsDefault: true,
-      collationIsC: false,
+      collationByCodePoint: false,
     })
     expect(columns['det']).toMatchObject({
       collationDeterministic: true,
       collationIsDefault: false,
-      collationIsC: false,
+      collationByCodePoint: false,
     })
     expect(columns['ci']).toMatchObject({ collationDeterministic: false })
-    expect(columns['note']).toMatchObject({ collationIsC: true })
+    expect(columns['note']).toMatchObject({ collationByCodePoint: true })
     expect(columns['det']!.collation).toEqual(columns['det_peer']!.collation)
     expect(columns['det']!.collation).not.toEqual(columns['other_det']!.collation)
     for (const group of catalogCheckGroups([], catalog.domains))

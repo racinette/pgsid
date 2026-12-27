@@ -59,6 +59,7 @@ func settings(s pgsid.Settings) map[string]any {
 		"moneyFractionDigits":   plain(s.MoneyFractionDigits, s.MoneyFractionDigits.V),
 		"extraFloatDigits":      plain(s.ExtraFloatDigits, s.ExtraFloatDigits.V),
 		"xpathRecursionLimit":   plain(s.XPathRecursionLimit, s.XPathRecursionLimit.V),
+		"serverVersion":         plain(s.ServerVersion, s.ServerVersion.V),
 		"xpathPowerOfTenBits":   plain(s.XPathPowerOfTenBits, len(s.XPathPowerOfTenBits.V.Words())),
 	}
 }

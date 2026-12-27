@@ -218,7 +218,7 @@ describe('subquery planner rules', () => {
   it('plans runtime-column subqueries with One-Time Filter and planning-time failures matching PostgreSQL 18.6', async () => {
     const engine = createEvaluatorEngine(context)
     const columns = [
-      { name: 'col', typeName: 'pg_catalog.int4', collationIsC: false, isRowType: false },
+      { name: 'col', typeName: 'pg_catalog.int4', collationByCodePoint: false, isRowType: false },
     ]
 
     await pg.exec(

@@ -8,11 +8,12 @@ import * as _checkRustOperations_binary_receive from "@pgsid/runtime/internal/ev
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 import * as _pgsidExpression from "@pgsid/runtime/internal/expression";
 import * as _pgsidSettingArguments from "@pgsid/runtime/internal/setting-arguments";
-/** Reads the settings serverEncoding, clientEncoding, defaultCtype, regexCharacterProfile. */
+/** Reads the settings serverEncoding, clientEncoding, defaultCtype, serverVersion, regexCharacterProfile. */
 export function eventLabel(settings: pgsidSettings.Settings, params: EventLabelParams): pgsid.Result<EventLabelValue, EventLabelError> {
     const settingServerUtf8 = _pgsidSettingArguments.serverUtf8Argument(settings);
     const settingClientUtf8 = _pgsidSettingArguments.clientUtf8Argument(settings);
     const settingDefaultCtype = _pgsidSettingArguments.defaultCtypeArgument(settings);
+    const settingServerVersion = _pgsidSettingArguments.serverVersionArgument(settings);
     const settingRegexRanges = _pgsidSettingArguments.regexRangesArgument(settings);
     const settingRegexCases = _pgsidSettingArguments.regexCasesArgument(settings);
     const input1 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeText(params["state"], "state"));
@@ -29,7 +30,7 @@ export function eventLabel(settings: pgsidSettings.Settings, params: EventLabelP
     const read2 = _pgsidExpression.expressionText("EventLabel", _checkRust.evaluateValueBindExpressionsValuesEventlabel1H4gmf(received2), undefined, () => _pgsidSettingArguments.absentSettings(settings, ["serverEncoding", "clientEncoding"]));
     if (!read2.ok)
         return { ok: false, error: declaredFailure(read2.error) };
-    const text = _pgsidExpression.expressionText("EventLabel", _checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2, settingServerUtf8, settingDefaultCtype, settingRegexRanges, settingRegexCases), undefined, () => _pgsidSettingArguments.absentSettings(settings, ["serverEncoding", "clientEncoding", "defaultCtype", "regexCharacterProfile"]));
+    const text = _pgsidExpression.expressionText("EventLabel", _checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2, settingServerUtf8, settingDefaultCtype, settingServerVersion, settingRegexRanges, settingRegexCases), undefined, () => _pgsidSettingArguments.absentSettings(settings, ["serverEncoding", "clientEncoding", "defaultCtype", "serverVersion", "regexCharacterProfile"]));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
     const result = _pgsidExpression.expressionValue<EventLabelValue>(text.value, value => _pgsidCodecs.decodeText(value), "nullable");

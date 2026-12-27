@@ -488,7 +488,7 @@ it('preserves qualified enum rendering, strict states, preparation and reached c
           ? column
           : {
               ...column,
-              collationIsC: false,
+              collationByCodePoint: false,
               collationDeterministic: false,
               collationIsDefault: false,
             },

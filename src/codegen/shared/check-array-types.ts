@@ -19,6 +19,7 @@ import {
   rangeTypeProfile,
   multirangeTypeProfile,
   firstSettingRangeComparison,
+  type RangeComparison,
   rangeProfileSupport,
   rangeContainerKind,
   rangeNestedProfile,
@@ -124,7 +125,7 @@ export function arrayElementFamily(type: string): number | null {
 export interface RangeBoundProfilePlan {
   typeName: string
   kind: number
-  comparison: number
+  comparison: RangeComparison
   canonical: number
   missingComparison: boolean
   elementType: string
@@ -192,7 +193,7 @@ export function rangeBoundProfiles(profile: RangeProfile): RangeBoundProfilePlan
     identity: string,
     type: string,
     owner: RangeProfile,
-    override?: { comparison: number; missing: boolean },
+    override?: { comparison: RangeComparison; missing: boolean },
   ): boolean => {
     const selected = definitions.get(identity)
     if (!selected) return false
@@ -281,8 +282,9 @@ export function rangeBoundProfiles(profile: RangeProfile): RangeBoundProfilePlan
         const fieldOwner = {
           ...owner,
           collation: field.collation,
-          collationIsC: field.collationIsC,
+          collationByCodePoint: field.collationByCodePoint,
           collationIsDefault: field.collationIsDefault,
+          collationOrder: field.collationOrder ?? undefined,
           collationDeterministic: field.collationDeterministic,
         }
         if (!append(field.type, logical ?? field.type, fieldOwner)) return false
@@ -336,8 +338,10 @@ export function arrayMultirangeProfile(type: string) {
 
 // A comparison that turns on a setting, as one no setting is known for: only the database orders
 // those bounds, except that tsquery's order holds under any encoding for all but its text.
-const unsettledComparison = (code: number): number =>
-  code < firstSettingRangeComparison ? code : ({ 1048: 48, 1209: 200 }[code] ?? 0)
+const unsettledComparison = (comparison: RangeComparison): number => {
+  const code = typeof comparison === 'number' ? comparison : comparison.code
+  return code < firstSettingRangeComparison ? code : ({ 1048: 48, 1209: 200 }[code] ?? 0)
+}
 
 export function arrayInputPlan(type: string): string[] {
   const plan = arrayIdentityPlan(type)

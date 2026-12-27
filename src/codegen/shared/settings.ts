@@ -5,6 +5,7 @@ import type { Setting } from './check-settings.js'
 const goTypes = {
   defaultCollation: 'DefaultCollation',
   defaultCtype: 'DefaultCtype',
+  serverVersion: 'ServerVersion',
   regexCharacterProfile: 'RegexCharacterProfile',
   serverEncoding: 'ServerEncoding',
   nativeByteOrder: 'NativeByteOrder',
