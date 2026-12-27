@@ -75,7 +75,7 @@ const analyzeTable = (table: TableInfo, catalog: CheckCaseCatalog): SchemaRelati
     kind: 'table',
     columns: table.columns.map((column) => ({
       name: column.name,
-      notNull: column.notNull,
+      notNull: column.notNullTree,
       value: null,
     })),
     outputPresenceGroups: [],

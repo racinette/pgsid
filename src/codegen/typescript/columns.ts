@@ -131,3 +131,42 @@ export function renderTypescriptColumns(
       ])
     : ''
 }
+
+/**
+ * Where a column holds no NULL: in a row read, which may be of any relation of the inheritance tree;
+ * in one written to the table itself, or wherever in the tree it is stored; and in one that meets
+ * the column's domain alone. The domain checks each value a caller writes, and no row read is held
+ * to it, since a value that was of the domain already is stored unchecked, NULL included.
+ */
+export interface ColumnNullability {
+  read: boolean
+  written: boolean
+  writtenTree: boolean
+  domain: boolean
+  hasDefault: boolean
+}
+
+export const typescriptColumnNullability = (
+  column: ColumnInfo,
+  catalog: CatalogSnapshot,
+): ColumnNullability => {
+  let domainNotNull = false
+  let hasDefault = column.hasDefault
+  let oid = column.typeOid
+  const seen = new Set<number>()
+  while (!seen.has(oid)) {
+    seen.add(oid)
+    const domain = catalog.domains.find((item) => item.oid === oid)
+    if (!domain) break
+    domainNotNull ||= domain.notNull
+    hasDefault ||= domain.default !== null
+    oid = domain.baseTypeOid
+  }
+  return {
+    read: column.notNullTree,
+    written: column.notNullWritten || domainNotNull,
+    writtenTree: column.notNullWrittenTree || domainNotNull,
+    domain: domainNotNull,
+    hasDefault,
+  }
+}

@@ -1,13 +1,12 @@
 -- @null-groups none
 -- @param-rejections none
 -- LANGUAGE plpgsql function returning a NOT NULL domain.
--- Priority 1 (NOT NULL domain return) is language-agnostic and wins over
--- everything. Even with a nullable argument, the domain constraint is
--- enforced at the call boundary, guaranteeing a non-null result.
--- Compare with always_text (LANGUAGE sql, same domain return).
+-- The domain checks a value of another type as it is converted, and none that
+-- is of the domain already: the function returns NULL. Compare with
+-- always_text (LANGUAGE sql, same domain return), whose body is read.
 SELECT
-  plpgsql_domain_fn(p.name)       AS plpgsql_nn,    -- @notNull
-  plpgsql_domain_fn(p.deleted_at::text) AS plpgsql_nullarg, -- @notNull
+  plpgsql_domain_fn(p.name)       AS plpgsql_nn,    -- @nullable
+  plpgsql_domain_fn(p.deleted_at::text) AS plpgsql_nullarg, -- @nullable
   always_text(p.name)             AS sql_nn,        -- @notNull
   lower_strict(p.name)            AS strict_nn,     -- @notNull
   lower_strict(p.deleted_at::text)      AS strict_null   -- @nullable

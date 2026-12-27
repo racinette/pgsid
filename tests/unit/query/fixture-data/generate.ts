@@ -193,10 +193,14 @@ class Generation {
     }
     const statements: string[] = []
     const rowCounts: Record<string, number> = {}
+    const domains = new Set(this.snapshot.domains.map(({ oid }) => oid))
     for (const [key, { table, rows }] of this.done) {
       rowCounts[key] = rows.length
       if (rows.length === 0) continue
-      statements.push(renderInsert(table, rows))
+      const ofDomain = new Set(
+        table.columns.filter((c) => domains.has(c.typeOid)).map(({ name }) => name),
+      )
+      statements.push(renderInsert(table, rows, ofDomain))
     }
     // A materialized view holds its OWN rows, taken when it is refreshed — so
     // one created with the schema is empty however much data lands afterwards,
@@ -262,9 +266,7 @@ class Generation {
       // which of its cells are NULL, and touches no other column at all.
       const nullRand = makeRand(hashSeed(`${columnKey}#null`, this.seed))
       const generator = this.resolve(table, column)
-      const nullPolicy = this.columnRefusesNull(table, column)
-        ? null
-        : this.resolveNullPolicy(table, column)
+      const nullPolicy = column.notNull ? null : this.resolveNullPolicy(table, column)
 
       for (let row = 0; row < rowCount; row++) {
         const ctx = this.context(table, column, rows, row, rowCount, valueRand)
@@ -372,22 +374,6 @@ class Generation {
   }
 
   /** Column-specific → by type → the run's default. */
-  /**
-   * A column refuses NULL through its own constraint (`attnotnull`) or
-   * through its TYPE: a NOT NULL domain rejects the value at coercion, and
-   * `attnotnull` does not reflect that. Generating a NULL into such a column
-   * does not produce a nullable witness — it makes the whole state fail to
-   * load. Same schema-defaulting as `typeGenerator`: an unqualified type
-   * name is a built-in, which is never a domain.
-   */
-  private columnRefusesNull(table: TableInfo, column: ColumnInfo): boolean {
-    if (column.notNull) return true
-    const { schema: typeSchema, name } = splitQualifiedName(column.typeName)
-    const schema = typeSchema ?? table.schema
-    const domain = this.snapshot.domains.find((d) => d.schema === schema && d.name === name)
-    return domain?.notNull ?? false
-  }
-
   private resolveNullPolicy(table: TableInfo, column: ColumnInfo): NullPolicy {
     const policies = this.registry.nullPolicies
     return (
@@ -545,13 +531,18 @@ function dedupe(table: TableInfo, rows: Row[]): Row[] {
  * its WASM linear memory (rule 6 in the workspace `AGENTS.md`); the same rows
  * as one statement do not.
  */
-function renderInsert(table: TableInfo, rows: Row[]): string {
+function renderInsert(table: TableInfo, rows: Row[], ofDomain: ReadonlySet<string>): string {
   const columns = [...rows[0]!.keys()]
-  const tuples = rows.map(
-    (row) => `  (${columns.map((c) => renderLiteral(row.get(c))).join(', ')})`,
-  )
+  const relation = `${quoteIdent(table.schema)}.${quoteIdent(table.name)}`
+  // A NOT NULL domain refuses the NULL of a literal and takes one that is of the domain already,
+  // as a subquery without a row gives.
+  const cell = (row: Row, column: string) =>
+    ofDomain.has(column) && row.get(column) === null
+      ? `(SELECT ${quoteIdent(column)} FROM ${relation} WHERE false)`
+      : renderLiteral(row.get(column))
+  const tuples = rows.map((row) => `  (${columns.map((c) => cell(row, c)).join(', ')})`)
   return (
-    `INSERT INTO ${quoteIdent(table.schema)}.${quoteIdent(table.name)} ` +
+    `INSERT INTO ${relation} ` +
     `(${columns.map(quoteIdent).join(', ')}) VALUES\n${tuples.join(',\n')};`
   )
 }

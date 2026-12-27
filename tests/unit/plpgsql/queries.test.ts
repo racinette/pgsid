@@ -26,6 +26,10 @@ const SCHEMA = `
   CREATE FUNCTION null_row(p int) RETURNS t LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';
   CREATE FUNCTION strict_row(p int) RETURNS t LANGUAGE plpgsql STRICT AS
     'DECLARE r t; BEGIN SELECT * INTO STRICT r FROM t WHERE id = 1; RETURN r; END';
+  CREATE FUNCTION either(p int) RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';
+  CREATE FUNCTION either(p text) RETURNS int LANGUAGE sql AS 'SELECT 2';
+  CREATE FUNCTION strict_either(p int) RETURNS int LANGUAGE plpgsql STRICT AS 'BEGIN RETURN 1; END';
+  CREATE FUNCTION strict_either(p text) RETURNS int LANGUAGE sql STRICT AS 'SELECT 2';
   CREATE FUNCTION wide(p int) RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';
   CREATE FUNCTION wide(p text) RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';
   CREATE FUNCTION by_sql(p int) RETURNS int LANGUAGE sql AS 'SELECT zero(p)';
@@ -56,7 +60,14 @@ const CASES: readonly (readonly [what: string, sql: string, notNull: readonly bo
     [true, false],
   ],
   ['a set in FROM', 'SELECT m FROM many(2) AS m', [true]],
-  ['a set among the expressions', 'SELECT many(id) FROM t', [false]],
+  ['a set among the expressions', 'SELECT many(id) FROM t', [true]],
+  ['a set without a row in a subquery', 'SELECT (SELECT many(0)) FROM t', [false]],
+  ['a set padded beside a longer one', 'SELECT many(1), many(2)', [false, false]],
+  [
+    'overloads in two languages, whichever runs',
+    'SELECT either(NULL), strict_either(NULL), f.v FROM either(NULL) AS f (v)',
+    [true, false, true],
+  ],
   ['a table function', 'SELECT * FROM report(1)', [true, false, false]],
   [
     'a table function on the side of an outer join',

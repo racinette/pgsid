@@ -16,5 +16,4 @@ RETURNING *
 -- @notNull    (id)
 -- @nullable   (name: witnessed by sparse's NULL-named ck row)
 -- @notNull    (val: written 9 by the sole arm)
--- @notNull    (tag: nn_text, a NOT NULL domain — attnotnull stays false
---              for one, which is why this read nullable until it was closed)
+-- @nullable   (tag: nn_text, a NOT NULL domain, of which sparse stores a NULL)

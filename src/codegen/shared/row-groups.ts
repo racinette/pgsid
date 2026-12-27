@@ -21,6 +21,7 @@ export type RowGroupTest =
   | { kind: 'value'; column: number; value: string; literal: CheckCaseLiteralKind }
   | { kind: 'null'; column: number }
   | { kind: 'other'; column: number }
+  /** Columns that are set and columns that are NULL; the member's others may be either. */
   | { kind: 'set'; set: readonly number[]; unset: readonly number[] }
 
 export interface RowGroupField {
@@ -231,10 +232,20 @@ function caseMembers(
         return { name: 'Null', test: { kind: 'null', column: discriminant! }, fields, groups: [] }
       case 'set': {
         // The label names table columns; the member's cases say the same of the output's.
-        const set = group.columns.filter((_, index) => !member.cases[index]!.null)
+        const { set, unset } = nullness(group, member)
+        // A member that leaves columns open is named by the set ones where they are its alone.
+        const shared = group.members.some(
+          (other) => other !== member && sameColumns(nullness(group, other).set, set),
+        )
+        const alone =
+          set.length + unset.length === group.columns.length || (set.length > 0 && !shared)
+        const named = (columns: readonly number[]) =>
+          columns.map((column) => input.names[column]!).join(' ')
         return {
-          name: set.length ? set.map((column) => input.names[column]!).join(' ') : 'None',
-          test: { kind: 'set', set, unset: group.columns.filter((c) => !set.includes(c)) },
+          name: alone
+            ? named(set) || 'None'
+            : [named(set), 'without', named(unset)].filter((part) => part !== '').join(' '),
+          test: { kind: 'set', set, unset },
           fields,
           groups: [],
         }
@@ -242,6 +253,23 @@ function caseMembers(
     }
   })
 }
+
+/** The columns set in every row of a member and those NULL in every one; others may be either. */
+function nullness(
+  group: CaseGroupInput,
+  member: CaseGroupInput['members'][number],
+): { set: readonly number[]; unset: readonly number[] } {
+  return {
+    set: group.columns.filter((_, index) => !member.cases[index]!.null),
+    unset: group.columns.filter((_, index) => {
+      const item = member.cases[index]!
+      return item.null && item.values?.length === 0
+    }),
+  }
+}
+
+const sameColumns = (left: readonly number[], right: readonly number[]): boolean =>
+  left.length === right.length && left.every((column, index) => column === right[index])
 
 interface TargetNode {
   ResTarget?: {

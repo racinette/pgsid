@@ -154,10 +154,13 @@ interface Flow {
 // The largest share of the walk's work one function has, and of steps through its statements.
 const MAXIMUM_READS = 4000
 const MAXIMUM_STATEMENTS = 20_000
-const MAXIMUM_OUTCOMES = 12
+const MAXIMUM_OUTCOMES = 64
 const LOOP_ROUNDS_IN_FULL = 5
 
-/** Concludes what a function returns, or null where its analysis is given up. */
+/**
+ * Concludes what a function returns, or null where its body is not followed. Throws
+ * `BudgetExceeded` where that takes more work than one function has.
+ */
 export function analyseFunction(
   read: ReadFunction,
   options: {
@@ -170,7 +173,7 @@ export function analyseFunction(
   try {
     return new Analysis(read, options).run()
   } catch (error) {
-    if (error instanceof BudgetExceeded || error instanceof UnreadTree) return null
+    if (error instanceof UnreadTree) return null
     throw error
   }
 }
@@ -449,7 +452,14 @@ class Analysis {
 
   private condition(expression: Expression, item: Case): Node | null {
     const bound = this.bind(expression, item, true)
-    return bound && soleValue(bound.statement)
+    return bound && this.soleRow(bound.statement, item)
+  }
+
+  // The one value of a statement that gives one row: a set-returning call gives any number, and an
+  // expression of no row is NULL.
+  private soleRow(statement: Node, item: Case): Node | null {
+    const node = soleValue(statement)
+    return node && this.reader.givesRow(statement, item) ? node : null
   }
 
   private whenTrue(expression: Expression, state: State): State {
@@ -644,7 +654,7 @@ class Analysis {
   private assignRecord(item: Case, slot: number, value: Expression): State {
     const type = this.slotTypes[slot]!
     const bound = this.bind(value, item, true)
-    const node = bound && soleValue(bound.statement)
+    const node = bound && this.soleRow(bound.statement, item)
     const row = node && this.recordOf(node, item, type.kind === 'row' && type.fields !== null)
     if (!row) return [this.put(item, slot, this.anyValue(type, ANY_SCALAR))]
     if (type.kind === 'row' && type.fields)
@@ -1157,7 +1167,7 @@ class Analysis {
       }
       if (value) {
         const bound = this.bind(value, item, true)
-        const node = bound && soleValue(bound.statement)
+        const node = bound && this.soleRow(bound.statement, item)
         const rows = node && this.recordOf(node, item, true)
         if (!rows) this.returnColumns(item, null)
         else

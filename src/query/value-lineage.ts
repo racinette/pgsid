@@ -174,9 +174,7 @@ export interface ValueLineageCatalog extends FunctionColumnsCatalog {
 export const VALUE_LINEAGE_CATALOG_ONLY = [
   'resolveFunctionIdentity',
   'resolveOperatorIdentity',
-  'resolveBaseTypeName',
   'resolveCallTypeName',
-  'resolveColumnDefaultExpr',
   'snapshotTypeName',
 ] as const satisfies readonly (keyof ValueLineageCatalog)[]
 

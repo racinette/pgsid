@@ -1,5 +1,6 @@
 import { SqlError, type Node } from 'libpg-query'
 import { plpgsqlConclusions } from '../plpgsql/index.js'
+import type { NullTestKind } from './null-tests.js'
 import type { CatalogSnapshot } from '../catalog/types.js'
 import type {
   BuiltinFunctionSignature,
@@ -21,7 +22,7 @@ import type {
 } from './value-lineage.js'
 import { parseSql } from '../ast.js'
 import { domainCheckFacts } from './domain-check-facts.js'
-import { splitQualifiedName } from '../catalog/qualified-name.js'
+import { sameTypeName, splitQualifiedName } from '../catalog/qualified-name.js'
 import {
   deploymentTypeHolder,
   qualifiedTypeNameTree,
@@ -73,13 +74,18 @@ type SnapshotCatalog = NullabilityCatalog &
 
 export async function buildNullabilityCatalog(
   snapshot: CatalogSnapshot,
-  options?: { searchPath?: readonly string[] },
+  options?: {
+    searchPath?: readonly string[]
+    /** Told of each PL/pgSQL function asked about that takes too much work to follow to its end. */
+    pastLimit?: (fn: FunctionInfo) => void
+  },
 ): Promise<SnapshotCatalog> {
   const catalog = await catalogUnderPath(snapshot, options)
   const resolvePlpgsqlConclusions = await plpgsqlConclusions(
     snapshot,
     options?.searchPath ?? ['public'],
-    (read, path) => catalogUnderPath(read, { searchPath: path }),
+    (searchPath) => catalogUnderPath(snapshot, { searchPath }),
+    options?.pastLimit ?? (() => {}),
   )
   return { ...catalog, resolvePlpgsqlConclusions }
 }
@@ -140,6 +146,8 @@ async function catalogUnderPath(
       columns: string[]
       notNullCols: Set<string>
       notNullTreeCols: Set<string>
+      writtenNotNullCols: Set<string>
+      writtenNotNullTreeCols: Set<string>
       colTypeOids: Map<string, number>
       colTypeNames: Map<string, string>
       colDistinctnessSound: Set<string>
@@ -177,41 +185,22 @@ async function catalogUnderPath(
         )
         .map((c) => c.name),
     )
-  // A column whose TYPE is a NOT NULL domain is non-null in every stored
-  // row, and `attnotnull` does not say so — it stays FALSE for a
-  // domain-constrained column (measured), which left the engine reading such
-  // columns nullable. Every route to a stored NULL is closed by PostgreSQL
-  // itself: an INSERT omitting the column, an UPDATE to NULL, ADD COLUMN on
-  // a non-empty table, ALTER COLUMN TYPE over existing NULLs, and
-  // `ALTER DOMAIN … SET NOT NULL` while a column holds one are all rejected
-  // — and unlike a CHECK, `SET NOT NULL` on a domain has no NOT VALID form
-  // to bypass the validation with (syntax error — measured). That absence is
-  // what makes the fact usable rather than merely usual.
-  //
-  // TABLES only. A VIEW column can carry the domain as its type and still be
-  // NULL, because a LEFT JOIN inside the definition null-extends it after
-  // the domain has had its say (measured, matviews too) — the view path
-  // analyses the definition and gets that right on its own.
-  //
-  // Tree-wide by construction: a child cannot retype an inherited column
-  // (`cannot alter inherited column` — measured), so the domain fact needs
-  // no per-child conjunction the way `attnotnull` does.
-  const notNullDomainOids = new Set(snapshot.domains.filter((d) => d.notNull).map((d) => d.oid))
-  const domainForcedNotNull = (c: { typeOid: number }): boolean => notNullDomainOids.has(c.typeOid)
-
+  // A column's own NOT NULL is what its rows are held to. That of its type is not: a value of a NOT
+  // NULL domain that is NULL already is stored unchecked, as a subquery without a row and an outer
+  // join make one (measured).
   for (const t of snapshot.tables) {
     const columns = t.columns.map((c) => c.name)
-    const notNullCols = new Set(
-      t.columns.filter((c) => c.notNull || domainForcedNotNull(c)).map((c) => c.name),
-    )
+    const notNullCols = new Set(t.columns.filter((c) => c.notNull).map((c) => c.name))
     tableMap.set(`${t.schema}.${t.name}`, {
       kind: 'table',
       schema: t.schema,
       name: t.name,
       columns,
       notNullCols,
-      notNullTreeCols: new Set(
-        t.columns.filter((c) => c.notNullTree || domainForcedNotNull(c)).map((c) => c.name),
+      notNullTreeCols: new Set(t.columns.filter((c) => c.notNullTree).map((c) => c.name)),
+      writtenNotNullCols: new Set(t.columns.filter((c) => c.notNullWritten).map((c) => c.name)),
+      writtenNotNullTreeCols: new Set(
+        t.columns.filter((c) => c.notNullWrittenTree).map((c) => c.name),
       ),
       colTypeOids: new Map(t.columns.map((c) => [c.name, c.typeOid])),
       colTypeNames: new Map(t.columns.map((c) => [c.name, c.typeName])),
@@ -234,6 +223,8 @@ async function catalogUnderPath(
         columns,
         notNullCols,
         notNullTreeCols: notNullCols,
+        writtenNotNullCols: notNullCols,
+        writtenNotNullTreeCols: notNullCols,
         colTypeOids: new Map(v.columns.map((c) => [c.name, c.typeOid])),
         colTypeNames: new Map(v.columns.map((c) => [c.name, c.typeName])),
         colDistinctnessSound: distinctnessSound(v.columns),
@@ -726,6 +717,16 @@ async function catalogUnderPath(
     return t.notNullCols.has(column)
   }
 
+  const resolveWrittenColumnNotNull = (
+    schema: string,
+    table: string,
+    column: string,
+    tree: boolean,
+  ): boolean => {
+    const t = tableMap.get(`${schema}.${table}`)
+    return !!t && (tree ? t.writtenNotNullTreeCols : t.writtenNotNullCols).has(column)
+  }
+
   // The relation-SET answer: attnotnull held across the whole inheritance
   // subtree. `FROM p` scans the tree and a child may lack the parent's
   // constraint (`ALTER TABLE ONLY … SET NOT NULL` — measured), so this is
@@ -1149,6 +1150,15 @@ async function catalogUnderPath(
     if (existing) existing.push(sig)
     else builtinOpSigsByName.set(sig.name, [sig])
   }
+  // No built-in operator returns a type a schema declares: their polymorphic results are arrays and
+  // ranges alone.
+  const operatorMayReturn = (name: string, type: string): boolean =>
+    snapshot.operators.some(
+      (operator) =>
+        operator.name === name &&
+        (sameTypeName(operator.resultType, type) || operator.resultType.startsWith('any')),
+    )
+
   const resolveBuiltinOperatorSignatures = (
     schema: string | undefined,
     name: string,
@@ -1460,6 +1470,15 @@ async function catalogUnderPath(
   // An array of a domain is a type of its own, whose base is itself.
   const resolveBaseTypeName = (typeName: string): string =>
     typeName.endsWith('[]') ? typeName : resolveCanonicalTypeName(typeName)
+
+  const nullTestKind = (typeName: string): NullTestKind => {
+    const base = resolveBaseTypeName(typeName.replace(/\(.*?\)/, ''))
+    if (base.endsWith('[]')) return 'value'
+    const fields = tableMap.get(base)?.columns ?? compositeTypes.get(base)?.fields
+    if (fields) return fields.length > 0 ? 'fields' : 'either'
+    const kind = kindOfRendered(base)
+    return kind === null || kind === 'c' || base === 'record' ? 'either' : 'value'
+  }
 
   // The element type of an array, and the type of a range's or a multirange's bounds.
   const elementTypeOf = (typeName: string, family: 'array' | 'range'): string | null => {
@@ -2362,6 +2381,7 @@ async function catalogUnderPath(
     resolveBuiltinFunctionShape,
     resolveColumnNotNull,
     resolveColumnNotNullTree,
+    resolveWrittenColumnNotNull,
     resolveWriteReachesForeign,
     resolveWriteRewrites,
     resolveWriteRewritesTree,
@@ -2386,10 +2406,12 @@ async function catalogUnderPath(
     resolveUserFunctionTyped,
     resolveBuiltinFunctionSignatures,
     resolveBuiltinOperatorSignatures,
+    operatorMayReturn,
     resolveFunctionIdentity,
     resolveOperatorIdentity,
     resolveCanonicalTypeName,
     resolveBaseTypeName,
+    nullTestKind,
     resolveCallTypeName,
     snapshotTypeName: (printed: string) => snapshotTypeName(printed, searchPath, typeHolder),
     qualifyTypeNames: <T>(tree: T): T => writtenTypeNameTree(tree, searchPath, typeHolder),

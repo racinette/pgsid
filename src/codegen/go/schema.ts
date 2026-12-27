@@ -10,6 +10,7 @@ import type {
 } from '../../catalog/types.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
+import { unreadCasesCode, unreadCasesMessages } from '../shared/unread-cases.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { checkRustParses, goDeclaredNames } from '../shared/check-rust-transpile.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
@@ -122,7 +123,6 @@ import {
   goSchemaCompositeNames,
   goTypeIsMapped,
   nullableGoType,
-  storedGoColumnNotNull,
   addGoNullImport,
   resolveGoColumnType,
   resolveGoDomainBase,
@@ -790,6 +790,7 @@ export interface GoSchemaArtifacts {
       | 'generated-name-collision'
       | 'invalid-type-mapping'
       | 'check-before-trigger'
+      | typeof unreadCasesCode
       | 'unchecked-range-type'
       | 'unchecked-domain'
     severity: 'error' | 'warning' | 'info'
@@ -1024,6 +1025,8 @@ export function renderGoSchemaArtifacts(
       const message = checkTriggerWarning(table)
       if (message) diagnostics.push({ code: 'check-before-trigger', severity: 'warning', message })
     }
+    for (const message of unreadCasesMessages(relations))
+      diagnostics.push({ code: unreadCasesCode, severity: 'warning', message })
     for (const { schema, name } of goProjectRanges(catalog)) {
       const { range, unchecked } = goRangeSupport(schema, name, config, catalog)!
       if (unchecked !== null)
@@ -1083,12 +1086,9 @@ const tableFields = (
   return table.columns.map((column) => {
     const resolved = resolveGoColumnType(table.schema, table.name, column, catalog, config, context)
     imports.push(...resolved.imports)
-    addGoNullImport(
-      imports,
-      context,
-      nullableGoType(resolved.type, storedGoColumnNotNull(column, catalog)),
-    )
-    return field(column, resolved, storedGoColumnNotNull(column, catalog))
+    addGoNullImport(imports, context, nullableGoType(resolved.type, column.notNullTree))
+    // A read of the table reads every row of its inheritance tree.
+    return field(column, resolved, column.notNullTree)
   })
 }
 

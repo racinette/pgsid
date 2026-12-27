@@ -27,6 +27,8 @@ function col(partial: Partial<ColumnInfo> & { name: string }): ColumnInfo {
     // The tree conjunction equals the plain flag for a childless relation,
     // which is what a hand-built column means unless it says otherwise.
     notNullTree: partial.notNull ?? false,
+    notNullWritten: partial.notNull ?? false,
+    notNullWrittenTree: partial.notNull ?? false,
     hasDefault: false,
     defaultExpr: null,
     generated: 'none',

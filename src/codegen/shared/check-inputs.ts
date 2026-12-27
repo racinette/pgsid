@@ -1,6 +1,9 @@
 import {
   columnLiterals,
-  projectCases,
+  checkCases,
+  outputGroups,
+  unreadCases,
+  type UnreadCases,
   tableCheckCases,
   type OutputCaseGroup,
   type OutputCheckCases,
@@ -480,7 +483,7 @@ export function notNullColumns(
   written: TableInfo = table,
 ): NotNullColumn[] {
   if (table.relkind === 'f' || table.relkind === 'p') return []
-  const columns = table.columns.filter((column) => column.notNull)
+  const columns = table.columns.filter((column) => column.notNullWritten)
   return [
     ...columns.filter((column) => column.generated !== 'virtual'),
     ...columns.filter((column) => column.generated === 'virtual'),
@@ -1221,6 +1224,7 @@ export function checkInputCases(
 ): OutputCheckCases | undefined {
   const restrictions = new Map<number, OutputLiterals[]>()
   const groups: OutputCaseGroup[] = []
+  const unread: UnreadCases[] = []
   for (const plan of plans) {
     const cases = tableCheckCases(catalog, plan.table.schema, plan.table.name, 'written')
     for (const { name, parameter } of plan.columns) {
@@ -1230,26 +1234,24 @@ export function checkInputCases(
       list.push(admitted)
       restrictions.set(parameter - 1, list)
     }
-    for (const group of cases.groups) {
-      const selected = plan.columns.flatMap(({ name, parameter }) => {
-        const position = group.columns.indexOf(name)
-        return position < 0 ? [] : [{ index: parameter - 1, position }]
-      })
-      const indices = new Set(selected.map(({ index }) => index))
-      if (selected.length < 2 || indices.size < selected.length) continue
-      selected.sort((left, right) => left.index - right.index)
-      const merged = projectCases(
-        group,
-        selected.map(({ position }) => position),
+    // The unions say nothing of a parameter written to two columns of the row.
+    const once = plan.columns.filter(
+      ({ parameter }) => plan.columns.filter((item) => item.parameter === parameter).length === 1,
+    )
+    unread.push(
+      ...unreadCases(
+        { schema: plan.table.schema, table: plan.table.name },
         cases,
-      )
-      if (merged.length < 2) continue
-      groups.push({
-        columns: selected.map(({ index }) => index),
-        kinds: selected.map(({ position }) => cases.columns.get(group.columns[position]!)!.kind),
-        cases: merged,
-      })
-    }
+        once.map(({ name }) => name),
+      ),
+    )
+    groups.push(
+      ...outputGroups(
+        cases,
+        once.map(({ name, parameter }) => ({ name, index: parameter - 1 })),
+        { written: true },
+      ),
+    )
   }
   // A parameter written to several columns must pass each one's CHECKs.
   const literals = Array.from({ length: parameterCount }, (_, index): OutputLiterals | null => {
@@ -1267,6 +1269,5 @@ export function checkInputCases(
       written: list[0]!.written.filter((value) => values.includes(value)),
     }
   })
-  if (groups.length === 0 && literals.every((item) => item === null)) return undefined
-  return { literals, groups }
+  return checkCases(literals, groups, unread)
 }

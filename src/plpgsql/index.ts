@@ -4,6 +4,7 @@ import type { NullabilityCatalog } from '../query/types.js'
 import { routineSettings } from '../sql-semantics/sql-function-bodies.js'
 import { analyseFunction, isAnalysed, readFunction, type ReadFunction } from './analysis.js'
 import type { FunctionConclusions } from './conclusions.js'
+import { BudgetExceeded } from './expressions.js'
 import type { CreatedRelations } from './names.js'
 import { plpgsqlParser } from './parser.js'
 import { TypeReader } from './types.js'
@@ -30,15 +31,14 @@ const keyOf = (fn: FunctionInfo): string => `${fn.schema}.${fn.name}(${fn.argTyp
 
 /**
  * What each PL/pgSQL function of a snapshot returns, asked by function. `catalogOf` gives the
- * catalog of a snapshot in which names are read under a search path.
+ * catalog in which names are read under a search path. `pastLimit` is told of each function that is
+ * not followed to its end because that takes more work than one is given.
  */
 export async function plpgsqlConclusions(
   snapshot: CatalogSnapshot,
   searchPath: readonly string[],
-  catalogOf: (
-    snapshot: CatalogSnapshot,
-    searchPath: readonly string[],
-  ) => Promise<NullabilityCatalog>,
+  catalogOf: (searchPath: readonly string[]) => Promise<NullabilityCatalog>,
+  pastLimit: (fn: FunctionInfo) => void,
 ): Promise<(fn: FunctionInfo) => FunctionConclusions | null> {
   const analysed = snapshot.functions.filter(isAnalysed)
   if (analysed.length === 0) return () => null
@@ -58,8 +58,12 @@ export async function plpgsqlConclusions(
     const known = answers.get(key)
     if (known !== undefined) return known
     const entry = prepared.get(key)
-    if (!entry || depth >= MAXIMUM_CALLS) return null
+    if (!entry) return null
     const { read, catalog, types } = entry
+    if (depth >= MAXIMUM_CALLS) {
+      pastLimit(read.fn)
+      return null
+    }
     const analyse = () => analyseFunction(read, { snapshot, catalog, types, created })
     // A call the function makes to itself returns what the calls that end returned: none at first,
     // then what is concluded with that, until no more comes. A call back to it from another
@@ -78,7 +82,12 @@ export async function plpgsqlConclusions(
         if (JSON.stringify(conclusions) === JSON.stringify(own.returns)) break
         own.returns = conclusions
         conclusions = null
+        if (round === MAXIMUM_ROUNDS - 1) pastLimit(read.fn)
       }
+    } catch (error) {
+      if (!(error instanceof BudgetExceeded)) throw error
+      conclusions = null
+      pastLimit(read.fn)
     } finally {
       depth--
       running = outer
@@ -97,19 +106,12 @@ export async function plpgsqlConclusions(
     return conclude(keyOf(fn))
   }
 
-  // A value of a NOT NULL domain is checked where another type is converted to it. One that is of the
-  // domain already is not, and an outer join, a query without a row or an output column never
-  // assigned makes it NULL, which a table then stores.
-  const withoutPromises: CatalogSnapshot = {
-    ...snapshot,
-    domains: snapshot.domains.map((domain) => ({ ...domain, notNull: false })),
-  }
   const catalogs = new Map<string, { catalog: NullabilityCatalog; types: TypeReader }>()
   const under = async (path: readonly string[]) => {
     const key = JSON.stringify(path)
     const known = catalogs.get(key)
     if (known) return known
-    const base = await catalogOf(withoutPromises, path)
+    const base = await catalogOf(path)
     const catalog = Object.assign(Object.create(base) as NullabilityCatalog, {
       resolvePlpgsqlConclusions: resolve,
     })

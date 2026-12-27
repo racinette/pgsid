@@ -1,5 +1,5 @@
 import type { Node } from 'libpg-query'
-import { splitQualifiedName } from '../catalog/qualified-name.js'
+import { sameTypeName, splitQualifiedName } from '../catalog/qualified-name.js'
 import { parsedTypeName } from '../catalog/type-lookup.js'
 import type { CatalogSnapshot } from '../catalog/types.js'
 import {
@@ -61,7 +61,7 @@ export type Truth = 'true' | 'false' | 'null'
 // The most conditions of a value of which each is tried as one it does without.
 const MAXIMUM_TRIED = 6
 
-/** A function whose analysis asks more than its share is not followed. */
+/** The analysis of a function asks more work than its share. */
 export class BudgetExceeded extends Error {}
 
 const isObject = (value: unknown): value is Fields => !!value && typeof value === 'object'
@@ -231,9 +231,13 @@ export class ExpressionReader {
     kindOf: (column: string) => 'never' | 'always' | 'unknown',
   ): EmbeddedStatement | null {
     const columns = this.columnsIn(statement)
-    const facts = columns.map(
-      (column) => [column, kindOf(column), this.columnType(item, column)] as const,
-    )
+    const facts = columns.map((column) => {
+      const type = this.columnType(item, column)
+      const kind = kindOf(column)
+      // No constant is a NULL of a NOT NULL domain: the cast that would make it one refuses it.
+      const writable = kind !== 'always' || type === null || !this.isNotNullDomain(type)
+      return [column, writable ? kind : 'unknown', type] as const
+    })
     const key = JSON.stringify(facts)
     let answers = this.answers.get(statement)
     if (!answers) this.answers.set(statement, (answers = new Map()))
@@ -528,9 +532,26 @@ export class ExpressionReader {
   assigned(value: Scalar, source: string | null, target: VariableType): Scalar {
     if (value.nullness.kind === 'always') return NULL_SCALAR
     return {
-      nullness: this.castMayAnswerNull(source, target.name) ? UNKNOWN : value.nullness,
+      nullness: this.refusesNull(source, target.name)
+        ? NEVER
+        : this.castMayAnswerNull(source, target.name)
+          ? UNKNOWN
+          : value.nullness,
       literals: value.literals && this.types.fitted(value.literals, target),
     }
+  }
+
+  // A NOT NULL domain is checked where a value of another type is converted to it. One of the domain
+  // itself is not checked again, and may be NULL.
+  private refusesNull(source: string | null, target: string | null): boolean {
+    if (source === null || target === null || !this.isNotNullDomain(target)) return false
+    const from = this.types.printed(source).name
+    return from !== null && !sameTypeName(from, target)
+  }
+
+  private isNotNullDomain(type: string): boolean {
+    const { schema, name } = splitQualifiedName(type)
+    return !type.endsWith('[]') && this.catalog.isNotNullDomainByName(schema, name)
   }
 
   private castMayAnswerNull(source: string | null, target: string | null): boolean {
@@ -624,6 +645,11 @@ export class ExpressionReader {
     return this.walkedRows(statement, item)
   }
 
+  /** Whether a statement gives a row whatever the variables hold. */
+  givesRow(statement: Node, item: Case): boolean {
+    return this.ask(statement, item, () => 'unknown')?.returnsRow === true
+  }
+
   // A SELECT of expressions over the variables alone: one row, or none where its WHERE says so.
   private bareRow(
     select: Fields,
@@ -640,7 +666,7 @@ export class ExpressionReader {
       return { SelectStmt: rest } as unknown as Node
     })
     // A set-returning call gives any number of rows, and pads beside another.
-    if (this.ask(statement, item, () => 'unknown')?.returnsRow !== true) return null
+    if (!this.givesRow(statement, item)) return null
     let cases: { item: Case; columns: OutputColumn[] }[] = (
       where ? this.refine(where, item, 'true') : [item]
     ).map((from) => ({ item: from, columns: [] }))

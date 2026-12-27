@@ -10,7 +10,8 @@ import type { DescribeQueryResult, PGlite } from '@electric-sql/pglite'
 import { syncProjectOutputs } from './artifact-writer.js'
 import { snapshotCatalog } from './catalog/snapshot.js'
 import { describeThrough, type DescribedShape, type DescribedType } from './contract-gate.js'
-import type { CatalogSnapshot } from './catalog/types.js'
+import { printQualifiedName } from './catalog/qualified-name.js'
+import type { CatalogSnapshot, FunctionInfo } from './catalog/types.js'
 import { assertRuntimeVersions } from './codegen/runtime-version.js'
 import { createCodegenTargets } from './codegen/registry.js'
 import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
@@ -98,6 +99,8 @@ interface SchemaGeneration {
   diagnostics: readonly ProjectSchemaDiagnostic[]
   catalogKey?: string
   catalog?: QueryAnalysisCatalog & CheckCaseCatalog
+  /** The functions the catalog has met that take too much work to follow. */
+  pastLimit: Set<FunctionInfo>
   relationAnalysisKey?: string
   relationAnalyses?: SchemaRelationAnalyses
   typeNames: Map<number, string>
@@ -267,8 +270,11 @@ export class ProjectRuntime {
     if (generation.catalogKey !== catalogKey) {
       // The server's messages print a domain as the project's search path shows it.
       await namePrintedDomains(generation)
+      const pastLimit = new Set<FunctionInfo>()
+      generation.pastLimit = pastLimit
       generation.catalog = await buildNullabilityCatalog(generation.snapshot, {
         searchPath: config.sql.searchPath,
+        pastLimit: (fn) => pastLimit.add(fn),
       })
       generation.catalogKey = catalogKey
       // A type is named as the search path reaches it.
@@ -325,7 +331,10 @@ export class ProjectRuntime {
       options: {
         targets,
         strict: this.#strict,
-        schemaDiagnostics: generation.diagnostics,
+        schemaDiagnostics: () => [
+          ...generation.diagnostics,
+          ...[...generation.pastLimit].map(pastLimitDiagnostic),
+        ],
         schema: targets.some((target) => target.renderSchema)
           ? {
               catalog: generation.snapshot,
@@ -615,6 +624,7 @@ const buildGeneration = async (
       pg,
       snapshot: await snapshotCatalog(pg),
       diagnostics,
+      pastLimit: new Set(),
       typeNames: new Map(),
       types: new Map(),
       delegateCounter: 0,
@@ -624,6 +634,19 @@ const buildGeneration = async (
     throw error
   }
 }
+
+const pastLimitDiagnostic = (fn: FunctionInfo): ProjectSchemaDiagnostic => ({
+  path: null,
+  diagnostic: {
+    message: `function ${printQualifiedName([fn.schema, fn.name])}(${fn.argTypes}) takes more work to follow than one function is given, so what its body says of NULL is not all in the types of its results`,
+    code: undefined,
+    severity: 'warning',
+    hint: undefined,
+    detail: undefined,
+    range: null,
+    original: { source: 'internal', error: new Error('a body past the limit of the analysis') },
+  },
+})
 
 const describedShape = async (
   generation: SchemaGeneration,

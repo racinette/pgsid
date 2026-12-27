@@ -8,12 +8,8 @@
 -- weak guard, made real. The soundness suite's ordered name comparison is
 -- the oracle here; sparse's ck row 1 matches and witnesses snote.
 -- `RETURNING ck.*` resolves through the alias and is unaffected either way.
--- `tag` is nn_text, a NOT NULL DOMAIN: `attnotnull` stays false for a
--- domain-constrained column, so the engine read it nullable and the claim
--- carried an @unwitnessable reason instead of a witness. Closed — every
--- route to a stored NULL is rejected by PostgreSQL, and unlike a CHECK
--- there is no NOT VALID form of `ALTER DOMAIN … SET NOT NULL` to bypass
--- the validation with (measured).
+-- `tag` is nn_text, a NOT NULL DOMAIN, which checks what is converted to it
+-- and not a value that is of it already: sparse stores a NULL there.
 MERGE INTO ck USING (SELECT 1 AS sid, NULL::text AS snote) AS s ON ck.id = s.sid
 WHEN MATCHED THEN UPDATE SET name = 'z'
 RETURNING *
@@ -24,4 +20,4 @@ RETURNING *
 -- @notNull    (id)
 -- @notNull    (name: written 'z' by the sole arm)
 -- @notNull    (val)
--- @notNull    (tag: nn_text, a NOT NULL domain)
+-- @nullable   (tag: nn_text, a NOT NULL domain)

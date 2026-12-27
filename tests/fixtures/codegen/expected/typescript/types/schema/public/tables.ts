@@ -11,7 +11,7 @@ export type Accounts = helpers.TableTypes<{
 }>;
 export type Events = helpers.TableTypes<{
     "id": import("./domains.js").EventId;
-    "default_id": import("./domains.js").DefaultEventId;
+    "default_id": import("./domains.js").DefaultEventId | null;
     "account_id": _PgsidPg.Int8 | null;
     "state": import("./enums.js").EventState;
     "states": _PgsidPg.PgArray<import("./enums.js").EventState, 1> | null;

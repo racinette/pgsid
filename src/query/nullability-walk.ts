@@ -1,8 +1,13 @@
 import { figureColumnName } from './column-names.js'
 import type { Node } from 'libpg-query'
 import type { FunctionInfo } from '../catalog/types.js'
-import { splitQualifiedName } from '../catalog/qualified-name.js'
-import { callShape, functionOutputColumns, rowTypeColumns } from './function-columns.js'
+import { printQualifiedName, sameTypeName, splitQualifiedName } from '../catalog/qualified-name.js'
+import {
+  callShape,
+  functionOutputColumns,
+  rowTypeColumns,
+  type DeclaredColumn,
+} from './function-columns.js'
 import {
   checkConstraintsProveNotNull,
   checkConstraintsProveNull,
@@ -10,6 +15,7 @@ import {
   comparisonKey,
   type Lit,
 } from './check-entailment.js'
+import { isDistinctFromNull, nullTestOf, type NullTestKind } from './null-tests.js'
 import { collectComparisonQuestions, evaluateComparisonQuestions } from './comparison-groundings.js'
 import { collectClosedTruthQuestions, evaluateClosedTruths, truthKey } from './closed-truths.js'
 import {
@@ -472,6 +478,14 @@ export async function inferQueryContract(
       : {}),
     ...(outputCases ? { outputCases } : {}),
   }
+}
+
+/**
+ * Whether assigning or casting `expr` to the NOT NULL domain `type` raises where the expression is
+ * NULL, which it does for one of any other type. A column of an enclosing scope has an unknown one.
+ */
+export function domainRefusesNull(catalog: NullabilityCatalog, expr: Node, type: string): boolean {
+  return new NullabilityEngine(catalog, false).refusesNull(expr, type)
 }
 
 /**
@@ -1157,6 +1171,8 @@ interface Scope {
    * in neither map far more often than it is in either.
    */
   dmlWrittenNullColumns?: { alias: string; columns: ReadonlyMap<string, boolean> }
+  /** Whether the scope reads the row as it was before the statement wrote it. */
+  oldImage?: boolean
   /**
    * DML RETURNING: target columns written as one identical literal on every
    * row-producing path. These are NEW-row facts used by CHECK, generated-
@@ -1620,12 +1636,18 @@ class NullabilityEngine {
    * An entry carrying NO set-returning call REPEATS rather than pads
    * (measured) and takes no part in the comparison at all: it is neither
    * padded nor a source of rows anyone else is padded against.
+   *
+   * An ORDER BY or DISTINCT ON expression that is not in the target list is
+   * an entry of it that is not returned, and expands with the others.
    */
-  private srfPaddedTargets(targetList: Node[], depth: number): boolean[] | null {
-    const calls = targetList.map((t) => {
-      const val = this.unwrapResTarget(t).val
-      return val ? this.setReturningCallsIn(val) : []
-    })
+  private srfPaddedTargets(select: SelectStmt, depth: number): boolean[] | null {
+    const values = (select.targetList ?? []).map((t) => this.unwrapResTarget(t).val)
+    const unreturned = [...(select.sortClause ?? []), ...(select.distinctClause ?? [])]
+      .map((term) => (term as { SortBy?: { node?: Node } }).SortBy?.node ?? term)
+      .filter((term) => !values.some((value) => value && this.sameExpression(value, term)))
+    const calls = [...values, ...unreturned].map((val) =>
+      val ? this.setReturningCallsIn(val) : [],
+    )
     const total = calls.reduce((a, c) => a + c.length, 0)
     if (total < 2) return null
     // Two SRFs in ONE entry (`f(generate_series(...))`) expand against each
@@ -1662,6 +1684,19 @@ class NullabilityEngine {
       }
     }
     return found
+  }
+
+  /**
+   * Whether a set-returning call outside FROM decides how many rows a SELECT has, down to none:
+   * one in its target list, ORDER BY, GROUP BY or DISTINCT ON.
+   */
+  private setReturningOutsideFrom(select: SelectStmt): boolean {
+    return [
+      ...(select.targetList ?? []),
+      ...(select.sortClause ?? []),
+      ...(select.groupClause ?? []),
+      ...(select.distinctClause ?? []),
+    ].some((term) => this.setReturningCallsIn(term).length > 0)
   }
 
   /**
@@ -2052,9 +2087,7 @@ class NullabilityEngine {
     if (!strictSrf) return
 
     for (const arg of args) {
-      scope.impliedQuals.push({
-        NullTest: { arg, nulltesttype: 'IS_NOT_NULL' },
-      } as unknown as Node)
+      scope.impliedQuals.push(isDistinctFromNull(arg))
     }
   }
 
@@ -2540,7 +2573,7 @@ class NullabilityEngine {
         const producers: ({ entry: RelationEntry; column: string; ordinal?: number } | null)[] = []
         const results: OutputNullabilityTraced[] = []
         const tracedTargets = sel.targetList ?? []
-        const srfPadded = this.srfPaddedTargets(tracedTargets, depth)
+        const srfPadded = this.srfPaddedTargets(sel, depth)
         for (const [targetIndex, target] of tracedTargets.entries()) {
           const rt = this.unwrapResTarget(target)
           const val = rt.val
@@ -2837,6 +2870,7 @@ class NullabilityEngine {
   private oldImageScope(scope: Scope): Scope {
     return {
       ...scope,
+      oldImage: true,
       dmlSetColumns: undefined,
       dmlWrittenColumns: undefined,
       dmlWrittenNullColumns: undefined,
@@ -2967,7 +3001,7 @@ class NullabilityEngine {
       const producers: ({ entry: RelationEntry; column: string; ordinal?: number } | null)[] = []
       const results: OutputNullability[] = []
       const targetList = stmt.targetList ?? []
-      const srfPadded = this.srfPaddedTargets(targetList, depth)
+      const srfPadded = this.srfPaddedTargets(stmt, depth)
       for (const [targetIndex, target] of targetList.entries()) {
         const rt = this.unwrapResTarget(target)
         const val = rt.val
@@ -4863,14 +4897,23 @@ class NullabilityEngine {
     const writtenNull = new Map<string, boolean>()
     const valuesLists = select['valuesLists'] as Node[] | undefined
     if (valuesLists?.length) {
+      const rows = valuesLists.map(
+        (row) => (row as { List?: { items?: Node[] } }).List?.items ?? [],
+      )
+      const padded = rows.map((items) =>
+        this.srfPaddedTargets({ targetList: items.map((val) => ({ ResTarget: { val } })) }, depth),
+      )
       columns.forEach((col, i) => {
         if (!col) return
-        const cells = valuesLists.map(
-          (row) => ((row as { List?: { items?: Node[] } }).List?.items ?? [])[i],
-        )
+        const cells = rows.map((items) => items[i])
         written.set(
           col,
-          cells.every((cell) => !!cell && this.walkExpr(cell, this.emptyScope(scope), depth + 1)),
+          cells.every((cell, row) => {
+            if (!cell || padded[row]?.[i]) return false
+            if ('SetToDefault' in (cell as Record<string, unknown>))
+              return this.omittedColumnNotNull(entry.table!, col, depth)
+            return this.storesNonNull(cell, entry.table!, col, this.emptyScope(scope), depth)
+          }),
         )
         writtenNull.set(
           col,
@@ -4883,12 +4926,28 @@ class NullabilityEngine {
       const innerResults = this.analyzeStatement(stmt.selectStmt!, scope, depth + 1)
       columns.forEach((col, i) => {
         if (!col) return
-        written.set(col, innerResults[i]?.notNull === true)
+        const type = this.columnTypeOf(entry.table!, col)
+        written.set(
+          col,
+          innerResults[i]?.notNull === true ||
+            (type !== null &&
+              this.isNotNullDomain(type) &&
+              !this.selectColumnMayBeOfType(
+                select as unknown as SelectStmt,
+                i,
+                type,
+                scope,
+                depth + 1,
+              )),
+        )
         writtenNull.set(col, innerResults[i]?.alwaysNull === true)
       })
     } else {
       return
     }
+    for (const col of entry.table.columns)
+      if (!columns.includes(col) && this.omittedColumnNotNull(entry.table, col, depth))
+        written.set(col, true)
 
     const conflict = stmt.onConflictClause as
       { action?: string; targetList?: Node[]; whereClause?: Node } | undefined
@@ -4911,7 +4970,7 @@ class NullabilityEngine {
             rt.name,
             excluded?.alias === 'excluded'
               ? written.get(excluded.column) === true
-              : this.walkExpr(selected, scope, depth + 1),
+              : this.storesNonNull(selected, entry.table, rt.name, scope, depth),
           )
         }
       } finally {
@@ -4936,6 +4995,39 @@ class NullabilityEngine {
     if (constants.size > 0) {
       scope.dmlWrittenConstants = { alias: entry.alias, columns: constants }
     }
+  }
+
+  private columnTypeOf(table: ResolvedTable, column: string): string | null {
+    return this.catalog.resolveColumnTypeName(table.schema, table.name, column)
+  }
+
+  /**
+   * Whether a column holds no NULL once `expr` is written to it: the value is none, or the column's
+   * NOT NULL domain refuses one.
+   */
+  private storesNonNull(
+    expr: Node,
+    table: ResolvedTable,
+    column: string,
+    scope: Scope,
+    depth: number,
+  ): boolean {
+    const type = this.columnTypeOf(table, column)
+    return (
+      this.walkExpr(expr, scope, depth + 1) ||
+      (type !== null && this.domainRefusesNull(expr, type, scope, depth))
+    )
+  }
+
+  /**
+   * Whether a column of a NOT NULL domain holds no NULL where an INSERT leaves it to its default:
+   * the domain refuses the NULL of an absent default (measured), and a default is assigned to it.
+   */
+  private omittedColumnNotNull(table: ResolvedTable, column: string, depth: number): boolean {
+    const type = this.columnTypeOf(table, column)
+    if (type === null || !this.isNotNullDomain(type)) return false
+    const expr = this.catalog.resolveColumnDefaultExpr(table.schema, table.name, column)
+    return expr === null || this.storesNonNull(expr, table, column, this.emptyScope(null), depth)
   }
 
   private analyzeUpdate(
@@ -5030,7 +5122,12 @@ class NullabilityEngine {
           if (!rt?.name || !rt.val) continue
           if ('MultiAssignRef' in (rt.val as Record<string, unknown>)) continue
           const selected = rowSelectedSetValue(rt.val, stmt.whereClause, this.catalog, target)
-          written.set(rt.name, this.walkExpr(selected, scope, depth + 1))
+          written.set(
+            rt.name,
+            targetEntry?.table
+              ? this.storesNonNull(selected, targetEntry.table, rt.name, scope, depth)
+              : this.walkExpr(selected, scope, depth + 1),
+          )
           // The mirror: an UPDATE has ONE producing path, so a SET
           // expression that is always NULL is the returned value outright —
           // simpler than the INSERT case, which has to intersect over VALUES
@@ -5319,7 +5416,12 @@ class NullabilityEngine {
                 if (!rt?.name || !rt.val) continue
                 if ('MultiAssignRef' in (rt.val as Record<string, unknown>)) continue
                 const selected = rowSelectedSetValue(rt.val, a.condition, this.catalog, targetW)
-                nn.set(rt.name, this.walkExpr(selected, scope, depth + 1))
+                nn.set(
+                  rt.name,
+                  targetEntryW?.table
+                    ? this.storesNonNull(selected, targetEntryW.table, rt.name, scope, depth)
+                    : this.walkExpr(selected, scope, depth + 1),
+                )
                 an.set(rt.name, this.alwaysNullExpr(selected, scope, depth + 1))
               }
             } finally {
@@ -5332,9 +5434,18 @@ class NullabilityEngine {
             ;(a.values ?? []).forEach((val, i) => {
               const col = columns[i]
               if (!col) return
-              nn.set(col, this.walkExpr(val, scope, depth + 1))
+              if ('SetToDefault' in val) return
+              nn.set(
+                col,
+                targetEntryW?.table
+                  ? this.storesNonNull(val, targetEntryW.table, col, scope, depth)
+                  : this.walkExpr(val, scope, depth + 1),
+              )
               an.set(col, this.alwaysNullExpr(val, scope, depth + 1))
             })
+            for (const col of targetEntryW?.table?.columns ?? [])
+              if (!nn.has(col) && this.omittedColumnNotNull(targetEntryW!.table!, col, depth))
+                nn.set(col, true)
           }
           return { nn, an }
         },
@@ -5954,10 +6065,7 @@ class NullabilityEngine {
         const name = this.funcName(fc)
         const meta = this.catalog.resolveFunctionMetadata(this.funcSchema(fc), name)
         if (meta) {
-          const declared = functionOutputColumns(this.catalog, meta, name).map((c) => ({
-            name: c.name,
-            notNull: false,
-          }))
+          const declared = functionOutputColumns(this.catalog, meta, name)
           // The BODY is what can put a constraint back, exactly as it does
           // for the same call in FROM position — `(get_order_items(1)).*`
           // and `SELECT * FROM get_order_items(1)` expand the same rows, and
@@ -5985,22 +6093,15 @@ class NullabilityEngine {
           // is recorded in the register, with the shape a future control
           // would need.
           //
-          // The declared flags stay stripped either way. A NULL composite
-          // expands to a NULL in every field, NOT NULL domain fields
-          // included (measured), so the return TYPE can never speak here —
-          // only the body, which refuses whenever it cannot match the shape
-          // column for column.
-          //
-          // A PL/pgSQL body's reading has the NULL composite among what the
-          // body returns, so it speaks for a scalar call too.
+          // A NULL composite expands to a NULL in every field, NOT NULL
+          // domain fields included (measured), so the return TYPE can never
+          // speak here — only the body, which refuses whenever it cannot
+          // match the shape column for column. A PL/pgSQL body's reading has
+          // the NULL composite among what the body returns, so it speaks for a
+          // scalar call too.
           return meta.returnsSet || meta.language === 'plpgsql'
-            ? this.refineColumnsFromBody(
-                declared,
-                meta,
-                depth,
-                meta.language === 'plpgsql' ? this.bodyArguments(fc, meta, scope) : null,
-              )
-            : declared
+            ? this.refineColumnsFromBody(declared, meta, depth, this.bodyArguments(fc, meta, scope))
+            : declared.map(({ name: column }) => ({ name: column, notNull: false }))
         }
       }
       // `(ROW(a, b)).*` — the arity is countable at parse time and
@@ -6468,9 +6569,11 @@ class NullabilityEngine {
    * return a row of all NULLs without error. So every column of a composite
    * result is nullable, however the underlying table is declared.
    *
-   * Two things do survive, because both are properties of the *type*:
-   *   - a domain's NOT NULL, which is still enforced on function output;
-   *   - `WITH ORDINALITY`, a generated bigint counter that is always present.
+   * Nor does a NOT NULL domain among the declared types say anything: a value
+   * already of that domain is returned unchecked, NULL included, and an OUT
+   * parameter never assigned, a NULL composite and a body without a row are
+   * NULL under it (measured). Only `WITH ORDINALITY`'s generated bigint
+   * counter is always present.
    *
    * Resolving the columns matters even where they are all nullable: without it
    * `SELECT * FROM f()` expands to nothing and the statement's output shape is
@@ -6543,9 +6646,7 @@ class NullabilityEngine {
       //
       // THE PADDING (sweep-4 finding 1). Beside a LONGER arm this item's
       // columns are NULL on every row after it has returned, so no reading of
-      // it survives: not the body reading, and not the DECLARED one — a NOT
-      // NULL domain return, or a NOT NULL domain among the OUT/TABLE
-      // parameters — which was pushed unclipped on all three arms. This is
+      // it survives. This is
       // also why the clearance sits BEFORE the presence groups are assembled:
       // a surviving flag makes the column a group DISCRIMINANT, and the group
       // then says "the unit is absent" on rows where a longer arm is still
@@ -6579,10 +6680,15 @@ class NullabilityEngine {
         (list?.items?.[1] as { List?: { items?: Node[] } } | undefined)?.List?.items ??
         (loneArm ? rf?.coldeflist : undefined)
       if (coldeflist?.length) {
-        const declared: { name: string; notNull: boolean }[] = []
+        const declared: DeclaredColumn[] = []
         for (const cd of coldeflist) {
-          const colname = (cd as { ColumnDef?: { colname?: string } }).ColumnDef?.colname
-          if (colname) declared.push({ name: colname, notNull: false })
+          const { colname, typeName } =
+            (cd as { ColumnDef?: { colname?: string; typeName?: unknown } }).ColumnDef ?? {}
+          if (colname)
+            declared.push({
+              name: colname,
+              type: this.renderedTypeOfExpr({ TypeCast: { typeName } } as unknown as Node, null),
+            })
         }
         // A record's FIELDS carry no constraints, and the column definition
         // list is types and names only — but the body that produced the record
@@ -6600,7 +6706,7 @@ class NullabilityEngine {
                 0,
                 this.bodyArguments(fc, recMeta, scope),
               )
-            : declared,
+            : declared.map(({ name: column }) => ({ name: column, notNull: false })),
         )
         continue
       }
@@ -6720,7 +6826,23 @@ class NullabilityEngine {
         // three, and `vp(VARIADIC text[])` beside `vp(integer)`, both `SETOF
         // sku_pair`, one column against two.
         if (shape.kind === 'overloads') {
-          push(shape.columns)
+          // A column is not NULL where every candidate's body proves it.
+          const named = (fc.args ?? []).some((a) => 'NamedArgExpr' in a)
+          const bodies = (
+            (!named &&
+              this.catalog.resolveFunctionCandidates(
+                this.funcSchema(fc),
+                name,
+                (fc.args ?? []).length,
+              )) ||
+            []
+          ).map((candidate) => this.refineColumnsFromBody(shape.columns, candidate, 0))
+          push(
+            shape.columns.map((c, index) => ({
+              name: c.name,
+              notNull: bodies.length > 0 && bodies.every((body) => body[index]!.notNull),
+            })),
+          )
           continue
         }
         // A FROM item that contributes the WRONG columns is worse than one
@@ -6736,12 +6858,7 @@ class NullabilityEngine {
           // SQL NULL is not — no catalog flag says so, and it is curated
           // (NON_NULL_BUILTIN_TABLE_COLUMNS), each entry measured.
           const nonNull = NON_NULL_BUILTIN_TABLE_COLUMNS.get(name)
-          const shaped = shape.columns
-          push(
-            nonNull
-              ? shaped.map((c) => ({ ...c, notNull: c.notNull || nonNull.has(c.name) }))
-              : shaped,
-          )
+          push(shape.columns.map((c) => ({ name: c.name, notNull: nonNull?.has(c.name) ?? false })))
           continue
         }
         // Everything else — generate_series and the other scalar SRFs —
@@ -6774,22 +6891,15 @@ class NullabilityEngine {
         continue
       }
       // The declared shape is the column list; the body is what can put a
-      // constraint back on it. Only here, at the SINGLE-candidate site: the
-      // consensus loop above must hold whichever overload runs, and one
-      // candidate's body proves nothing about the others. (The bodies are
-      // individually READABLE now — the map is keyed by signature — which is
-      // what lets the padding bound ask them ALL and take the weakest answer.
-      // A flag is not a question consensus can answer that way.)
-      const declared = shape.columns
+      // constraint back on it. The padding beside a longer arm takes it away
+      // again, in `push`.
       push(
-        loneArm
-          ? this.refineColumnsFromBody(
-              declared,
-              shape.meta,
-              0,
-              this.bodyArguments(fc, shape.meta, scope),
-            )
-          : declared,
+        this.refineColumnsFromBody(
+          shape.columns,
+          shape.meta,
+          0,
+          this.bodyArguments(fc, shape.meta, scope),
+        ),
       )
     }
     closeArm()
@@ -7846,7 +7956,7 @@ class NullabilityEngine {
         .map((n) => this.stringVal(n))
         .filter((p) => !!p && p !== 'pg_catalog')
       if (!parts.length) return null
-      return parts.join('.') + (tc.typeName?.arrayBounds?.length ? '[]' : '')
+      return printQualifiedName(parts) + (tc.typeName?.arrayBounds?.length ? '[]' : '')
     }
     const resolved = this.columnRefOwner(expr, scope)
     if (!resolved || !scope) return null
@@ -8282,18 +8392,31 @@ class NullabilityEngine {
       if (v.entry !== entry) continue
       const catalogCol = this.entryCatalogColumn(entry, v.name)
       if (catalogCol === undefined || !this.entryColumnNotNull(entry, catalogCol)) continue
-      out.push({
-        NullTest: {
-          arg: {
-            ColumnRef: {
-              fields: [{ String: { sval: entry.alias } }, { String: { sval: v.name } }],
-            },
-          },
-          nulltesttype: 'IS_NOT_NULL',
-        },
-      } as unknown as Node)
+      const fields = [entry.alias, v.name].map((sval) => ({ String: { sval } }))
+      out.push(isDistinctFromNull({ ColumnRef: { fields } } as Node))
     }
     return out
+  }
+
+  /**
+   * Whether a column of the row a RETURNING reads was held to a NOT NULL as it was written, which
+   * one not yet validated does while rows of before may be NULL.
+   */
+  private writtenRowNotNull(entry: RelationEntry, col: string, scope: Scope): boolean {
+    const { target, new: image } = this.retOldNew ?? {}
+    return (
+      !!entry.table &&
+      target === entry &&
+      !!image?.canPresent &&
+      !image.canBeAbsent &&
+      !scope.oldImage &&
+      this.catalog.resolveWrittenColumnNotNull(
+        entry.table.schema,
+        entry.table.name,
+        col,
+        entry.scanInh !== false,
+      )
+    )
   }
 
   private entryColumnNotNull(entry: RelationEntry, col: string): boolean {
@@ -8370,6 +8493,7 @@ class NullabilityEngine {
         }
         return owner
       },
+      columnKind: (alias: string, col: string) => this.kernelColumnKind(alias, col, scope),
       columnTypeName: (a: string, col: string) => {
         const e = scope.aliases.get(a)
         const cat = e ? this.entryCatalogColumn(e, col) : undefined
@@ -8441,9 +8565,8 @@ class NullabilityEngine {
     if (!expr) return undefined
     const evaluated = this.evaluatedGuardTruth(expr)
     if (evaluated !== undefined) return evaluated
-    const nullTest = (expr as Record<string, unknown>)['NullTest'] as
-      { arg?: Node; nulltesttype?: string } | undefined
-    if (nullTest?.arg) {
+    const nullTest = nullTestOf(expr)
+    if (nullTest) {
       const ref = this.columnRefOwner(nullTest.arg, scope)
       const groupedAway =
         !!ref &&
@@ -8460,8 +8583,10 @@ class NullabilityEngine {
         ref &&
         (writtenNotNull || this.checkWhereGuarantee(ref.owner.alias, ref.colName, scope))
       ) {
-        if (nullTest.nulltesttype === 'IS_NULL') return false
-        if (nullTest.nulltesttype === 'IS_NOT_NULL') return true
+        // The value is not NULL, which decides a test of the value alone.
+        const ofValue =
+          nullTest.ofValue || this.kernelColumnKind(ref.owner.alias, ref.colName, scope) === 'value'
+        if (ofValue) return nullTest.isNotNull
       }
     }
     return this.guardTruthFromChecks(expr, scope)
@@ -8682,7 +8807,10 @@ class NullabilityEngine {
     // notNull rather than riding in on this.
     return this.exprStrictlyForces(
       expr,
-      (leaf) => this.isNullLiteral(leaf) || this.columnIsAlwaysNull(leaf, scope, depth),
+      (leaf) =>
+        this.isNullLiteral(leaf) ||
+        this.columnIsAlwaysNull(leaf, scope, depth) ||
+        this.fieldNullness(leaf, scope) === false,
       scope,
     )
   }
@@ -8698,6 +8826,17 @@ class NullabilityEngine {
     return e?.table && cat !== undefined
       ? this.catalog.resolveColumnTypeName(e.table.schema, e.table.name, cat)
       : null
+  }
+
+  /** What a NullTest of a value of one of `types` asks. */
+  private nullTestKind(types: readonly (string | null)[] | null): NullTestKind {
+    const kinds = new Set((types ?? [null]).map((type) => type && this.catalog.nullTestKind(type)))
+    return (kinds.size === 1 && [...kinds][0]) || 'either'
+  }
+
+  private kernelColumnKind(alias: string, col: string, scope: Scope): NullTestKind {
+    const fields = [alias, col].map((sval) => ({ String: { sval } }))
+    return this.nullTestKind(this.operandTypeSet({ ColumnRef: { fields } } as Node, scope, 0))
   }
 
   /** Companion to `kernelColumnTypeName` — the collation-gated relaxation. */
@@ -9060,6 +9199,7 @@ class NullabilityEngine {
         return owner
       },
       columnTypeName: (alias, col) => this.kernelColumnTypeName(alias, col, scope),
+      columnKind: (alias, col) => this.kernelColumnKind(alias, col, scope),
       comparisonEvaluable: (alias, col, op) => {
         const e = scope.aliases.get(alias)
         const cat = e ? this.entryCatalogColumn(e, col) : undefined
@@ -9238,27 +9378,14 @@ class NullabilityEngine {
 
     if ('TypeCast' in node) {
       const tc = node['TypeCast'] as { arg: Node; typeName?: { names?: Node[] } }
-      if (tc.typeName?.names) {
-        const typeNames = tc.typeName.names.map((n) => this.stringVal(n))
-        if (typeNames.length >= 2) {
-          const schema = typeNames[typeNames.length - 2]!
-          const name = typeNames[typeNames.length - 1]!
-          const isNnDomain = this.catalog.isNotNullDomainByName(schema, name)
-          trace.addFact('targetType', `${schema}.${name}`)
-          trace.addFact('isNotNullDomain', String(isNnDomain))
-          if (isNnDomain) {
-            trace.conclude(true, 'cast to NOT NULL domain → never NULL (throws instead)')
-            return true
-          }
-        } else if (typeNames.length === 1) {
-          const name = typeNames[0]!
-          const isNnDomain = this.catalog.isNotNullDomainByName(undefined, name)
-          trace.addFact('targetType', name)
-          trace.addFact('isNotNullDomain', String(isNnDomain))
-          if (isNnDomain) {
-            trace.conclude(true, 'cast to NOT NULL domain → never NULL (throws instead)')
-            return true
-          }
+      const castType = this.renderedTypeOfExpr(node as Node, null)
+      if (castType !== null) {
+        const refusesNull = this.domainRefusesNull(tc.arg, castType, scope, depth)
+        trace.addFact('targetType', castType)
+        trace.addFact('refusesNull', String(refusesNull))
+        if (refusesNull) {
+          trace.conclude(true, 'the cast to a NOT NULL domain checks its operand → raises on NULL')
+          return true
         }
       }
       // A cast does NOT simply preserve its argument's nullability, and the
@@ -9564,6 +9691,10 @@ class NullabilityEngine {
           )
           return result
         }
+      }
+      if (this.fieldNullness(expr, scope) === true) {
+        trace.conclude(true, 'a predicate that holds here proves the field non-null → notNull')
+        return true
       }
       trace.conclude(
         false,
@@ -10536,7 +10667,9 @@ class NullabilityEngine {
         trace.conclude(false, `'${colName}' is not a column of ${entry.alias}`)
         return false
       }
-      const catalogNotNull = this.entryColumnNotNull(entry, catalogCol)
+      const catalogNotNull =
+        this.entryColumnNotNull(entry, catalogCol) ||
+        this.writtenRowNotNull(entry, catalogCol, scope)
       trace.addFact('catalog.notNull', String(catalogNotNull))
       trace.addFact('table', `${entry.table.schema}.${entry.table.name}`)
       // DML RETURNING: a column whose WRITTEN value is provably non-null on
@@ -10713,6 +10846,7 @@ class NullabilityEngine {
               // the catalog sees them. Only the CASE arm-exclusion path calls
               // them, which is why a plain `OR` CHECK survived a rename and
               // one written as a CASE did not.
+              columnKind: (alias, col) => this.kernelColumnKind(alias, col, scope),
               columnTypeName: (alias, col) => {
                 const e = scope.aliases.get(alias)
                 const cat = e ? this.entryCatalogColumn(e, col) : undefined
@@ -11045,6 +11179,12 @@ class NullabilityEngine {
         }
         return owner
       },
+      columnKind: (alias, col) =>
+        alias === entry.alias
+          ? this.nullTestKind([
+              this.catalog.resolveColumnTypeName(goalOrigin.schema, goalOrigin.table, col),
+            ])
+          : this.kernelColumnKind(alias, col, scope),
       columnTypeName: (alias, col) => {
         if (alias === entry.alias) {
           return this.catalog.resolveColumnTypeName(goalOrigin.schema, goalOrigin.table, col)
@@ -11301,7 +11441,7 @@ class NullabilityEngine {
     for (const g of this.guards) {
       if (g.scope !== scope) continue
       if (g.taken && this.whereImpliesAliasNotNull(g.predicate, alias, scope)) return true
-      if (!g.taken && this.falsityPromotesAlias(g.predicate, alias)) return true
+      if (!g.taken && this.falsityPromotesAlias(g.predicate, alias, scope)) return true
     }
     return false
   }
@@ -11362,13 +11502,13 @@ class NullabilityEngine {
    * Whether `predicate` failing to be TRUE proves some column of `alias` is
    * non-null — and therefore that the alias's row exists.
    */
-  private falsityPromotesAlias(predicate: Node, alias: string): boolean {
+  private falsityPromotesAlias(predicate: Node, alias: string, scope: Scope): boolean {
     const node = predicate as Record<string, unknown>
 
     if ('NullTest' in node) {
       const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
       if (nt.nulltesttype === 'IS_NULL' && nt.arg) {
-        return this.columnRefMatchesAlias(nt.arg, alias)
+        return this.columnRefMatchesAlias(nt.arg, alias, scope)
       }
       return false
     }
@@ -11377,7 +11517,7 @@ class NullabilityEngine {
       const be = node['BoolExpr'] as { boolop?: string; args?: Node[] }
       if (be.boolop === 'OR_EXPR') {
         for (const arg of be.args ?? []) {
-          if (this.falsityPromotesAlias(arg, alias)) return true
+          if (this.falsityPromotesAlias(arg, alias, scope)) return true
         }
       }
       return false
@@ -11484,7 +11624,7 @@ class NullabilityEngine {
    * failing says nothing (see `falsityImpliesNotNull`). The one shape that
    * does say something is the one that cannot be NULL — `X IS NULL` is TRUE
    * or FALSE and never NULL, so reaching the ELSE proves it was FALSE, i.e.
-   * `X IS NOT NULL`. Flipping the polarity turns that into a real conjunct
+   * the value of X is not NULL. Writing it so turns that into a real conjunct
    * and gives the ELSE channel the fixpoint's full reach rather than the
    * narrow reading `falsityPromotesAlias` has. An OR of such tests is
    * likewise total, and an OR that is not TRUE has NO true disjunct, so
@@ -11497,7 +11637,7 @@ class NullabilityEngine {
       if ('NullTest' in node) {
         const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
         if (nt.nulltesttype === 'IS_NULL' && nt.arg) {
-          preds.push({ NullTest: { arg: nt.arg, nulltesttype: 'IS_NOT_NULL' } } as Node)
+          preds.push(isDistinctFromNull(nt.arg))
         }
         return
       }
@@ -11580,17 +11720,19 @@ class NullabilityEngine {
   ): boolean {
     return this.predicateProvesNonNull(
       whereClause,
-      (n) => this.exprStrictlyForces(n, (leaf) => this.columnRefMatchesAlias(leaf, alias), scope),
+      (n) =>
+        this.exprStrictlyForces(n, (leaf) => this.columnRefMatchesAlias(leaf, alias, scope), scope),
       scope,
     )
   }
 
   /**
    * Check whether an expression node is a qualified ColumnRef whose alias
-   * matches `alias` (e.g., `alias.col` or `schema.alias.col`).
-   * Unqualified ColumnRefs return false (can't determine alias ownership).
+   * matches `alias` (e.g., `alias.col` or `schema.alias.col`), or the
+   * whole row of it, which is NULL where the row is absent.
+   * Other unqualified ColumnRefs return false (can't determine alias ownership).
    */
-  private columnRefMatchesAlias(expr: Node, alias: string): boolean {
+  private columnRefMatchesAlias(expr: Node, alias: string, scope: Scope | null): boolean {
     const node = expr as Record<string, unknown>
     if (!('ColumnRef' in node)) return false
     const cr = node['ColumnRef'] as ColumnRef
@@ -11598,7 +11740,7 @@ class NullabilityEngine {
     const parts = fields.map((f) => this.stringVal(f))
     if (parts.length === 2) return parts[0] === alias
     if (parts.length === 3) return parts[1] === alias
-    return false
+    return scope !== null && this.wholeRowAlias(expr, scope) === alias
   }
 
   /**
@@ -11686,6 +11828,105 @@ class NullabilityEngine {
   }
 
   /**
+   * The values `IS NOT NULL` of a row is TRUE of only where none is NULL: the members of a ROW
+   * constructor, the columns of a relation's whole row, the fields of a composite column.
+   */
+  private rowMembers(row: Node, scope: Scope | null): Node[] {
+    const args = ((row as Record<string, unknown>)['RowExpr'] as { args?: Node[] } | undefined)
+      ?.args
+    if (args) return args
+    if (!scope) return []
+    const alias = this.wholeRowAlias(row, scope)
+    if (alias !== null) {
+      return scope.visible
+        .filter((column) => column.entry?.alias === alias)
+        .map((column) => {
+          const fields = [alias, column.name].map((sval) => ({ String: { sval } }))
+          return { ColumnRef: { fields } } as Node
+        })
+    }
+    return this.fieldsOf(row, scope).map(
+      (field) =>
+        ({
+          A_Indirection: { arg: row, indirection: [{ String: { sval: field.name } }] },
+        }) as unknown as Node,
+    )
+  }
+
+  /** The fields of a column of a row type. */
+  private fieldsOf(column: Node, scope: Scope): DeclaredColumn[] {
+    const type = this.columnRefOwner(column, scope) && this.renderedTypeOfExpr(column, scope)
+    return (type && rowTypeColumns(this.catalog, this.catalog.resolveBaseTypeName(type))) || []
+  }
+
+  private fieldType(column: Node, name: string, scope: Scope): string | null {
+    return this.fieldsOf(column, scope).find((field) => field.name === name)?.type ?? null
+  }
+
+  /** The alias whose whole row a reference is: one name, of a relation and of no column in scope. */
+  private wholeRowAlias(expr: Node, scope: Scope): string | null {
+    const fields = ((expr as Record<string, unknown>)['ColumnRef'] as ColumnRef | undefined)?.fields
+    const name = fields?.length === 1 ? this.stringVal(fields[0]!) : undefined
+    return name && scope.aliases.has(name) && !scope.visible.some((column) => column.name === name)
+      ? name
+      : null
+  }
+
+  /** The field a reference such as `(t.c).f` reads, or null. */
+  private fieldRef(
+    expr: Node,
+    scope: Scope,
+  ): { owner: RelationEntry; colName: string; field: string; column: Node } | null {
+    const selection = (expr as Record<string, unknown>)['A_Indirection'] as
+      { arg?: Node; indirection?: Node[] } | undefined
+    if (!selection?.arg || selection.indirection?.length !== 1) return null
+    const field = (selection.indirection[0] as { String?: { sval?: string } }).String?.sval
+    const ref = this.columnRefOwner(selection.arg, scope)
+    return field && ref ? { ...ref, field, column: selection.arg } : null
+  }
+
+  /**
+   * What the predicates that hold here say of a field of a composite column: true where they prove
+   * it not NULL, false where they prove it NULL, else null.
+   */
+  private fieldNullness(expr: Node, scope: Scope): boolean | null {
+    const target = this.fieldRef(expr, scope)
+    if (!target || scope.groupingSetColumns.size > 0) return null
+    const same = (leaf: Node): boolean => {
+      const ref = this.fieldRef(leaf, scope)
+      return (
+        ref?.owner === target.owner && ref.colName === target.colName && ref.field === target.field
+      )
+    }
+    const forces = (operand: Node): boolean => this.exprStrictlyForces(operand, same, scope)
+    const setColumns = scope.dmlSetColumns
+    const held =
+      setColumns?.alias === target.owner.alias && setColumns.columns.has(target.colName)
+        ? []
+        : [
+            ...(scope.whereClause ? [scope.whereClause] : []),
+            ...(scope.havingClause ? [scope.havingClause] : []),
+            ...scope.impliedQuals,
+          ]
+    const saysNull = (pred: Node): boolean => {
+      const both = (pred as { BoolExpr?: { boolop?: string; args?: Node[] } }).BoolExpr
+      if (both) return both.boolop === 'AND_EXPR' && (both.args ?? []).some(saysNull)
+      const test = nullTestOf(pred)
+      if (!test || test.isNotNull) return false
+      const ref = this.columnRefOwner(test.arg, scope)
+      if (ref?.owner === target.owner && ref.colName === target.colName) return true
+      return (
+        same(test.arg) &&
+        (test.ofValue ||
+          this.nullTestKind([this.fieldType(target.column, target.field, scope)]) === 'value')
+      )
+    }
+    const holding = [...held, ...this.guardPredicates(scope)]
+    if (holding.some((pred) => this.predicateProvesNonNull(pred, forces, scope))) return true
+    return holding.some(saysNull) ? false : null
+  }
+
+  /**
    * Whether `pred` being TRUE proves the target non-null, where `forces`
    * answers the strict-dependence question for one operand: "is this
    * expression NULL whenever the target is NULL?" — the contrapositive of
@@ -11699,7 +11940,8 @@ class NullabilityEngine {
    *     it could not have been TRUE with the target NULL. The optional-filter
    *     idiom `col = $1 OR $1 IS NULL` proves nothing, because the IS NULL
    *     arm proves nothing — the intersection is what keeps it legal.
-   *   - IS NOT NULL over a forcing expression.
+   *   - IS NOT NULL over a forcing expression, or a row with a forcing member: it is TRUE only
+   *     where no member is NULL. IS DISTINCT FROM NULL over a forcing expression alone.
    *   - Strict comparisons (the shared total+strict operator set — accepting
    *     ANY operator was the engine's first measured unsoundness): both
    *     operands for OP/ANY/ALL (`x = ANY(arr)` is NULL when either the
@@ -11741,9 +11983,13 @@ class NullabilityEngine {
       return false
     }
 
-    if ('NullTest' in node) {
-      const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
-      return nt.nulltesttype === 'IS_NOT_NULL' && !!nt.arg && forces(nt.arg)
+    const nullTest = nullTestOf(pred)
+    if (nullTest) {
+      if (!nullTest.isNotNull) return false
+      return (
+        forces(nullTest.arg) ||
+        (!nullTest.ofValue && this.rowMembers(nullTest.arg, scope).some((member) => forces(member)))
+      )
     }
 
     if ('A_Expr' in node) {
@@ -11822,6 +12068,12 @@ class NullabilityEngine {
     // `columnRefMatchesAlias`) reject a non-ColumnRef node outright; the
     // always-null caller is the one that says yes.
     if ('A_Const' in node) return leaf(expr)
+
+    // A field, an element or a slice of a NULL container is NULL.
+    if ('A_Indirection' in node) {
+      const arg = (node['A_Indirection'] as { arg?: Node }).arg
+      return leaf(expr) || (!!arg && this.exprStrictlyForces(arg, leaf, scope))
+    }
 
     if ('TypeCast' in node) {
       const arg = (node['TypeCast'] as { arg?: Node }).arg
@@ -12095,6 +12347,10 @@ class NullabilityEngine {
       return false
     }
 
+    if (this.setReturningOutsideFrom(select)) {
+      trace.conclude(false, 'a set-returning call outside FROM can return no row -> nullable')
+      return false
+    }
     const singleRow = this.guaranteesSingleRow(select)
 
     trace.addFact('noFrom', String(!select.fromClause || select.fromClause.length === 0))
@@ -12738,61 +12994,25 @@ class NullabilityEngine {
     // Reorder named arguments to match function definition order, then fill
     // the positions the call left to their DEFAULTS — what the function
     // actually receives, which is what every rule below reasons about.
-    const reordered = this.maybeReorderNamedArgs(fc.args ?? [], argResults, meta)
+    const reordered = this.maybeReorderNamedArgs(
+      fc.args ?? [],
+      meta ? this.passedArguments(meta, fc.args ?? [], argResults, scope, depth) : argResults,
+      meta,
+    )
     const orderedArgs = meta
       ? this.bindDefaultArguments(meta, reordered.ordered, reordered.supplied, depth, trace)
       : reordered.ordered
 
-    // Priority 1: NOT NULL domain return — for a call that RUNS. Two calls
-    // never reach the domain at all, and each returns NULL past it:
-    //
-    //   - a STRICT function handed a NULL argument, which returns without
-    //     entering the body, so there is no returned value for the domain to
-    //     be enforced on (measured, `LANGUAGE sql` and plpgsql alike);
-    //   - an AGGREGATE over zero input rows, which is NULL whatever its
-    //     declared return type (measured) — they continue to the aggregate
-    //     rule, which owns the empty-input question.
-    //
-    // The strict call falls through to priority 4, which concludes nullable
-    // for it; the domain is the only rule that would have preempted that.
-    const shortCircuits = !!meta && this.callCanShortCircuit(meta, orderedArgs)
-    if (shortCircuits) trace.addFact('shortCircuits', 'true')
-    if (meta && !meta.isAggregate && !shortCircuits && this.funcReturnsNotNullDomain(meta)) {
-      trace.addFact('priority', '1 (NOT NULL domain return)')
-      trace.conclude(true, 'returns NOT NULL domain -> PG enforces at call boundary')
-      return true
-    }
-
     // Overload consensus: with no single resolution, a property EVERY
     // arity-compatible candidate shares holds for whichever overload
     // PostgreSQL picks — the same quantification the builtin strictness
-    // capture rests on. Named notation reorders positions and defeats it;
-    // body inlining needs the actual body and stays single-candidate.
+    // capture rests on. Named notation reorders positions and defeats it.
     const consensus =
       !meta && !(fc.args ?? []).some((a) => 'NamedArgExpr' in (a as Record<string, unknown>))
         ? this.catalog.resolveFunctionCandidates(schema, name, (fc.args ?? []).length)
         : null
     if (consensus && consensus.length > 0) {
       trace.addFact('overloadConsensus', `${consensus.length} arity-compatible candidates`)
-      // The domain claim needs the same short-circuit clearance the resolved
-      // case needs, and by consensus that means NO candidate may short-circuit
-      // — whichever one PostgreSQL picks has to be one that runs.
-      const suppliedPositions = argResults.map(() => true)
-      const noneShortCircuits = consensus.every(
-        (c) =>
-          !this.callCanShortCircuit(
-            c,
-            this.bindDefaultArguments(c, argResults, suppliedPositions, depth, NOOP),
-          ),
-      )
-      if (
-        noneShortCircuits &&
-        consensus.every((c) => !c.isAggregate && this.funcReturnsNotNullDomain(c))
-      ) {
-        trace.addFact('priority', '1 (NOT NULL domain return, by consensus)')
-        trace.conclude(true, 'every candidate returns a NOT NULL domain → notNull whichever runs')
-        return true
-      }
     }
 
     // Priority 2b: window functions. Checked before the aggregate rule because
@@ -12971,10 +13191,41 @@ class NullabilityEngine {
       return false
     }
 
-    // Priority 5: LANGUAGE sql user function — recurse into body.
-    if (meta && meta.language === 'sql' && !meta.isAggregate) {
-      trace.addFact('priority', '5 (LANGUAGE sql body recursion)')
-      return this.resolveSqlFunctionBodyTraced(meta, orderedArgs, scope, depth, trace)
+    // Priority 5: what the body returns, of a function in SQL or PL/pgSQL.
+    const isRead = (fn: FunctionInfo): boolean =>
+      (fn.language === 'sql' || fn.language === 'plpgsql') && !fn.isAggregate
+    if (meta && isRead(meta)) {
+      trace.addFact('priority', `5 (LANGUAGE ${meta.language} body)`)
+      return this.resolveFunctionBodyTraced(meta, orderedArgs, scope, depth, trace)
+    }
+
+    // The same of every overload that may run, each body read with nullable arguments. One that is
+    // strict runs only where no argument is NULL.
+    if (
+      consensus &&
+      consensus.length > 0 &&
+      consensus.every(isRead) &&
+      (argResults.every((r) => r) || !consensus.some((c) => c.strict))
+    ) {
+      trace.addFact('priority', '5 (bodies, by consensus)')
+      const nullable = argResults.map(() => false)
+      const proved = consensus.map((c, i) =>
+        this.resolveFunctionBodyTraced(
+          c,
+          c.strict ? argResults : nullable,
+          scope,
+          depth,
+          trace.addChild(`candidate[${i}]`),
+        ),
+      )
+      const result = proved.every((r) => r)
+      trace.conclude(
+        result,
+        result
+          ? 'every candidate body proves a value → notNull whichever runs'
+          : 'a candidate body may give NULL → nullable',
+      )
+      return result
     }
 
     // Priority 6b: pg_catalog built-in. Reachable when the user catalog has
@@ -13185,20 +13436,8 @@ class NullabilityEngine {
       }
     }
 
-    // Priority 5b: LANGUAGE plpgsql, from what its body is seen to return. A set-returning call can
-    // give no row at all, which a scalar position reads as NULL, and a row type's value is not one
-    // of its columns.
-    if (meta && !meta.returnsSet && !this.functionReturnIsRowType(meta)) {
-      const body = this.catalog.resolvePlpgsqlConclusions(meta)
-      if (body?.columns.length === 1 && columnsNotNull(body, orderedArgs)[0]) {
-        trace.addFact('priority', '5b (LANGUAGE plpgsql body)')
-        trace.conclude(true, 'no way through the body returns NULL')
-        return true
-      }
-    }
-
-    // Priority 6 & 7: Non-strict scalar / LANGUAGE plpgsql / unknown.
-    trace.addFact('priority', meta ? '6 (non-strict/plpgsql)' : '7 (unknown function)')
+    // Priority 6 & 7: a body in another language / unknown.
+    trace.addFact('priority', meta ? '6 (body not read)' : '7 (unknown function)')
     trace.conclude(false, 'conservative nullable')
     return false
   }
@@ -13643,8 +13882,34 @@ class NullabilityEngine {
         throw e
       }
     })
-    const { ordered, supplied } = this.maybeReorderNamedArgs(args, walked, meta)
+    const passed = this.passedArguments(meta, args, walked, argScope, depth)
+    const { ordered, supplied } = this.maybeReorderNamedArgs(args, passed, meta)
     return this.bindDefaultArguments(meta, ordered, supplied, depth, NOOP)
+  }
+
+  /**
+   * Which arguments reach `meta` non-NULL: those that are, and those a parameter of a NOT NULL
+   * domain refuses otherwise, being of another type.
+   */
+  private passedArguments(
+    meta: FunctionInfo,
+    args: readonly Node[],
+    results: readonly boolean[],
+    scope: Scope,
+    depth: number,
+  ): boolean[] {
+    const inputs = meta.args.filter((a) => a.mode === 'in' || a.mode === 'inout')
+    let position = 0
+    return args.map((arg, index) => {
+      const named = (arg as Record<string, unknown>)['NamedArgExpr'] as
+        { name: string; arg?: Node } | undefined
+      const input = named ? inputs.find((a) => a.name === named.name) : inputs[position++]
+      const value = named ? named.arg : arg
+      return (
+        results[index]! ||
+        (!!input && !!value && this.domainRefusesNull(value, input.typeName, scope, depth))
+      )
+    })
   }
 
   private isAggregateByName(name: string, schema: string | undefined): boolean {
@@ -13652,13 +13917,32 @@ class NullabilityEngine {
     return meta?.isAggregate ?? this.catalog.isAggregateBuiltin(name)
   }
 
-  private funcReturnsNotNullDomain(meta: FunctionInfo): boolean {
-    return this.catalog.isNotNullDomain(meta.returnTypeOid)
-  }
-
   // -------------------------------------------------------------------------
   // LANGUAGE sql function body recursion (synchronous — AST from fnBodyAsts)
   // -------------------------------------------------------------------------
+
+  /** Whether each value a call gives is not NULL, by what the function's body returns. */
+  private resolveFunctionBodyTraced(
+    meta: FunctionInfo,
+    argResults: boolean[],
+    scope: Scope,
+    depth: number,
+    trace: ITrace,
+  ): boolean {
+    if (meta.language === 'sql')
+      return this.resolveSqlFunctionBodyTraced(meta, argResults, scope, depth, trace)
+    const body = this.catalog.resolvePlpgsqlConclusions(meta)
+    // The value of a row type is not one of its columns.
+    const result =
+      body?.columns.length === 1 &&
+      !this.functionReturnIsRowType(meta) &&
+      columnsNotNull(body, argResults)[0]!
+    trace.conclude(
+      result,
+      result ? 'no way through the body returns NULL' : 'the body may return NULL → nullable',
+    )
+    return result
+  }
 
   private resolveSqlFunctionBodyTraced(
     meta: FunctionInfo,
@@ -13703,12 +13987,15 @@ class NullabilityEngine {
     }
     this.fnParamNames = meta.args.map((a) => a.name)
     try {
-      return this.analyzeSqlFunctionReturnTraced(
-        bodyAst,
-        scope,
-        depth,
-        trace,
-        this.catalog.fnBodyPreludeAsts.get(fnKey) ?? [],
+      return this.withOwnMemos(() =>
+        this.analyzeSqlFunctionReturnTraced(
+          bodyAst,
+          scope,
+          depth,
+          trace,
+          this.catalog.fnBodyPreludeAsts.get(fnKey) ?? [],
+          meta,
+        ),
       )
     } finally {
       this.fnCtx = prevCtx
@@ -13904,37 +14191,32 @@ class NullabilityEngine {
     scope: Scope,
     depth: number,
     trace: ITrace,
-    prelude: Node[] = [],
+    prelude: Node[],
+    meta: FunctionInfo,
   ): boolean {
     const fnScope = this.emptyScope(scope.outer)
+    const declared = meta.returnType.replace(/^setof\s+/i, '').trim()
 
     const node = stmt as Record<string, unknown>
     if ('SelectStmt' in node) {
       const sel = node['SelectStmt'] as SelectStmt
-      // VALUES in function body.
-      if (sel.valuesLists && sel.valuesLists.length > 0) {
-        trace.addFact('bodyType', 'VALUES')
-        const results = this.analyzeValuesSelect(sel.valuesLists, fnScope, depth + 1)
-        const result = results[0]?.notNull ?? false
-        trace.conclude(result, `VALUES first column: ${result ? 'notNull' : 'nullable'}`)
-        return result
-      }
-      // Normal SELECT — check row-count before analyzing output.
-      trace.addFact('bodyType', 'SELECT')
+      trace.addFact('bodyType', sel.valuesLists?.length ? 'VALUES' : 'SELECT')
       const singleRow = this.guaranteesSingleRow(sel)
       trace.addFact('noFrom', String(!sel.fromClause || sel.fromClause.length === 0))
       trace.addFact('hasAggregate', String(this.targetListHasAggregate(sel.targetList)))
       trace.addFact('singleRow', String(singleRow))
       const preludeInsert = singleRow ? false : this.preludeInsertEntailsRow(sel, prelude)
       trace.addFact('preludeInsertEntailsRow', String(preludeInsert))
-      if (!singleRow && !preludeInsert) {
+      // A set-returning function's value stands on a row of its body.
+      const nonEmpty =
+        singleRow || preludeInsert || meta.returnsSet || this.unionArmEntailsNonEmpty(sel)
+      if (!nonEmpty) {
         trace.conclude(false, 'body can return zero rows -> nullable')
         return false
       }
 
-      const results = this.analyzeSelectWithFnScope(sel, fnScope, depth)
-      const result = results[0]?.notNull ?? false
-      trace.conclude(result, `SELECT first column: ${result ? 'notNull' : 'nullable'}`)
+      const result = this.bodyColumns(sel, [declared], fnScope, depth)[0]?.notNull ?? false
+      trace.conclude(result, `first column: ${result ? 'notNull' : 'nullable'}`)
       return result
     }
 
@@ -13955,6 +14237,12 @@ class NullabilityEngine {
       if (ins.onConflictClause) {
         trace.addFact('onConflict', 'true')
         trace.conclude(false, 'INSERT ... ON CONFLICT can return zero rows -> nullable')
+        return false
+      }
+      // A trigger before the row can leave it out.
+      const hooks = this.targetWriteRewrites(ins.relation)
+      if (hooks.beforeRow.has('insert') || hooks.insteadOf.has('insert')) {
+        trace.conclude(false, 'a trigger can suppress the inserted row -> nullable')
         return false
       }
       const singleRowValues = sel?.valuesLists && sel.valuesLists.length === 1
@@ -13982,7 +14270,14 @@ class NullabilityEngine {
         throw e
       }
       const retResults = this.analyzeReturning(ins.returningClause, dmlScope, depth)
-      const result = retResults[0]?.notNull ?? false
+      const returned = this.unwrapResTarget(
+        (ins.returningClause as { exprs?: Node[] }).exprs?.[0] ?? ({} as Node),
+      ).val
+      const result =
+        (retResults[0]?.notNull ?? false) ||
+        (!!returned &&
+          !this.isStarColumn(returned) &&
+          this.domainRefusesNull(returned, declared, dmlScope, depth))
       trace.conclude(result, `INSERT RETURNING first column: ${result ? 'notNull' : 'nullable'}`)
       return result
     }
@@ -14024,9 +14319,8 @@ class NullabilityEngine {
    *     2026-08-22 the key is the full signature, so the single-candidate
    *     bound here is about which BODY may speak for a call, not about which
    *     body the map can find.
-   *   - A SELECT or VALUES body only. A set operation contributes an empty
-   *     target list here and a DML body is not read at all, so both fall to
-   *     no upgrade.
+   *   - A SELECT, a VALUES or a set operation of them only. A DML body is not
+   *     read at all, so it falls to no upgrade.
    *   - A body's PARAMETERS read nullable. Threading the call's argument
    *     nullability in the way the scalar path does would close one more claim
    *     (`out_pair`'s `lo` returns its own argument) and would have to be
@@ -14047,10 +14341,11 @@ class NullabilityEngine {
    * constructor is never itself NULL while any other expression of composite
    * type may be, and a NULL value nulls every field.
    */
-  private sqlFunctionBodyShape(
+  private functionBodyShape(
     meta: FunctionInfo,
     depth: number,
-    argNotNull: boolean[] | null = null,
+    argNotNull: boolean[] | null,
+    declared: readonly DeclaredColumn[],
   ): { columns: boolean[]; rowFields: boolean[] | null } | null {
     if (meta.language === 'plpgsql') {
       const body = this.catalog.resolvePlpgsqlConclusions(meta)
@@ -14088,19 +14383,20 @@ class NullabilityEngine {
     }
     this.fnParamNames = meta.args.map((a) => a.name)
     try {
-      const fnScope = this.emptyScope(null)
-      if (sel.valuesLists && sel.valuesLists.length > 0) {
-        const results = this.analyzeValuesSelect(sel.valuesLists, fnScope, depth + 1)
-        return { columns: results.map((r) => r.notNull), rowFields: null }
-      }
-      if (!meta.returnsSet && !this.guaranteesSingleRow(sel)) return null
-
-      const scope = this.buildScope(sel, fnScope, depth)
-      const results = this.analyzeSelectTargets(sel, scope, depth)
-      return {
-        columns: results.map((r) => r.notNull),
-        rowFields: this.rowConstructorFields(sel, scope, depth),
-      }
+      const nonEmpty =
+        meta.returnsSet || this.guaranteesSingleRow(sel) || this.unionArmEntailsNonEmpty(sel)
+      if (!nonEmpty) return null
+      const types = declared.map(({ type }) => type)
+      return this.withOwnMemos(() => {
+        const fnScope = this.emptyScope(null)
+        return {
+          columns: this.bodyColumns(sel, types, fnScope, depth).map((column) => column.notNull),
+          rowFields:
+            sel.targetList?.length === 1
+              ? this.rowConstructorFields(sel, this.buildScope(sel, fnScope, depth), depth, types)
+              : null,
+        }
+      })
     } catch (e) {
       // An inlined body is an optimization: a body the walk refuses costs the
       // CALL its precision, not the statement its analysis — the rule the
@@ -14119,7 +14415,12 @@ class NullabilityEngine {
    * back a composite VALUE where the function's output is that composite's
    * fields. Null for every other shape.
    */
-  private rowConstructorFields(sel: SelectStmt, scope: Scope, depth: number): boolean[] | null {
+  private rowConstructorFields(
+    sel: SelectStmt,
+    scope: Scope,
+    depth: number,
+    types: readonly (string | null)[],
+  ): boolean[] | null {
     if ((sel.targetList?.length ?? 0) !== 1) return null
     let val = this.unwrapResTarget(sel.targetList![0]!).val as Record<string, unknown> | undefined
     // `ROW(…)::composite` is the shape a body needs to satisfy the declared
@@ -14130,7 +14431,244 @@ class NullabilityEngine {
     }
     const row = val?.['RowExpr'] as { args?: Node[] } | undefined
     if (!row?.args) return null
-    return row.args.map((a) => this.walkExpr(a, scope, depth + 1))
+    // The cast assigns each field its declared type, as an assignment to a column does.
+    return row.args.map((a, i) => {
+      const type = types[i]
+      return (
+        this.walkExpr(a, scope, depth + 1) ||
+        (!!type && this.domainRefusesNull(a, type, scope, depth))
+      )
+    })
+  }
+
+  /**
+   * The columns of a function's SELECT body, each as the function returns it under its declared
+   * type: PostgreSQL casts a column of another type, and a cast to a NOT NULL domain raises on
+   * NULL. `mayBe` says whether a column may have its declared domain already, and so pass
+   * unchecked; a set operation's column has it only where every branch's has.
+   */
+  private bodyColumns(
+    sel: SelectStmt,
+    types: readonly (string | null)[],
+    outerScope: Scope,
+    depth: number,
+  ): { notNull: boolean }[] {
+    const read = (
+      select: SelectStmt,
+      outer: Scope,
+      level: number,
+    ): { notNull: boolean; mayBe: boolean }[] => {
+      this.checkDepth(level)
+      if (select.op && select.op !== 'SETOP_NONE' && select.larg && select.rarg) {
+        const scope = this.emptyScope(outer)
+        this.registerCtes(select.withClause, scope)
+        const left = read(select.larg, scope, level + 1)
+        const right = read(select.rarg, scope, level + 1)
+        return left.map((column, index) => ({
+          notNull:
+            select.op === 'SETOP_EXCEPT'
+              ? column.notNull
+              : select.op === 'SETOP_INTERSECT'
+                ? column.notNull || (right[index]?.notNull ?? false)
+                : column.notNull && (right[index]?.notNull ?? false),
+          mayBe: column.mayBe && (right[index]?.mayBe ?? true),
+        }))
+      }
+      if (select.valuesLists?.length) {
+        const scope = this.emptyScope(outer)
+        const rows = select.valuesLists.map(
+          (row) =>
+            ((row as Record<string, unknown>)['List'] as { items?: Node[] } | undefined)?.items ??
+            [],
+        )
+        return this.analyzeValuesSelect(select.valuesLists, outer, level + 1).map(
+          ({ notNull }, index) => ({
+            notNull,
+            mayBe: rows.every((row) => mayBe(row[index], index, scope, level)),
+          }),
+        )
+      }
+      const scope = this.buildScope(select, outer, level)
+      const exprs: (Node | ColumnOrigin | null)[] = []
+      const results = this.analyzeSelectTargets(select, scope, level, exprs)
+      return results.map(({ notNull }, index) => ({
+        notNull,
+        mayBe: mayBe(exprs[index], index, scope, level),
+      }))
+    }
+    const mayBe = (
+      expr: Node | ColumnOrigin | null | undefined,
+      index: number,
+      scope: Scope,
+      level: number,
+    ): boolean => {
+      const type = types[index]
+      if (!type || !expr) return true
+      if (!('table' in expr)) return this.mayBeOfType(expr, type, scope, level)
+      const { schema, table, column } = expr as ColumnOrigin
+      const stored = this.catalog.resolveColumnTypeName(schema, table, column)
+      return stored === null || sameTypeName(stored, type)
+    }
+    return read(sel, outerScope, depth).map((column, index) => ({
+      notNull:
+        column.notNull || (!column.mayBe && !!types[index] && this.isNotNullDomain(types[index]!)),
+    }))
+  }
+
+  /** `domainRefusesNull` of an expression of no statement's own scope. */
+  refusesNull(expr: Node, type: string): boolean {
+    return this.domainRefusesNull(expr, type, null, 0)
+  }
+
+  private isNotNullDomain(type: string): boolean {
+    if (type.endsWith('[]')) return false
+    const { schema, name } = splitQualifiedName(type)
+    return this.catalog.isNotNullDomainByName(schema, name)
+  }
+
+  /**
+   * Whether an expression assigned or cast to `type` raises where it is NULL: the type is a NOT
+   * NULL domain and the expression is of another type, so that PostgreSQL checks it. A value of
+   * that very domain passes unchecked, NULL included, as a subquery without a row or an outer
+   * join makes one (measured); one of the domain's base type, of a domain over it or of one it is
+   * over is checked.
+   */
+  private domainRefusesNull(expr: Node, type: string, scope: Scope | null, depth: number): boolean {
+    return this.isNotNullDomain(type) && !this.mayBeOfType(expr, type, scope, depth)
+  }
+
+  /**
+   * Whether an expression may have the type `type`, a domain. False only on evidence.
+   *
+   * PostgreSQL's common type is a domain only where every member is of it, an untyped literal and
+   * a CASE's absent ELSE being none (measured).
+   */
+  private mayBeOfType(expr: Node, type: string, scope: Scope | null, depth: number): boolean {
+    this.checkDepth(depth)
+    const rec = expr as Record<string, unknown>
+    const every = (members: readonly (Node | undefined)[]): boolean =>
+      members.every((member) => !!member && this.mayBeOfType(member, type, scope, depth + 1))
+    const constructed = [
+      'BoolExpr',
+      'NullTest',
+      'BooleanTest',
+      'A_ArrayExpr',
+      'RowExpr',
+      'SQLValueFunction',
+      'GroupingFunc',
+      'XmlExpr',
+      'A_Const',
+    ]
+    if (constructed.some((kind) => kind in rec)) return false
+    // Its input function refuses a NULL sent for a parameter of the domain.
+    if ('ParamRef' in rec && !this.fnCtx) return false
+    if ('CaseExpr' in rec) {
+      const ce = rec['CaseExpr'] as { args?: { CaseWhen?: { result?: Node } }[]; defresult?: Node }
+      return every([...(ce.args ?? []).map((arm) => arm.CaseWhen?.result), ce.defresult])
+    }
+    if ('CoalesceExpr' in rec) return every((rec['CoalesceExpr'] as { args?: Node[] }).args ?? [])
+    if ('MinMaxExpr' in rec) return every((rec['MinMaxExpr'] as { args?: Node[] }).args ?? [])
+    if ('A_Expr' in rec) {
+      const ae = rec['A_Expr'] as AExpr
+      // NULLIF has its left operand's type, as `=` takes it.
+      if (ae.kind === 'AEXPR_NULLIF') return every([ae.lexpr])
+      if (ae.kind !== undefined && ae.kind !== 'AEXPR_OP') return false
+      const names = (ae.name ?? []).map((n) => this.stringVal(n))
+      if (!this.catalog.operatorMayReturn(names[names.length - 1] ?? '', type)) return false
+    }
+    if ('SubLink' in rec) {
+      const sl = rec['SubLink'] as SubLink
+      const select = (sl.subselect as Record<string, unknown> | undefined)?.['SelectStmt'] as
+        SelectStmt | undefined
+      if (sl.subLinkType !== 'EXPR_SUBLINK') return false
+      return !select || this.selectColumnMayBeOfType(select, 0, type, scope, depth + 1)
+    }
+    if ('FuncCall' in rec) {
+      const fc = rec['FuncCall'] as FuncCall
+      const [schema, name] = [this.funcSchema(fc), this.funcName(fc)]
+      const candidates = this.catalog.resolveFunctionShapes(schema, name)
+      if (
+        candidates.some((candidate) => {
+          const returned = candidate.returnType.replace(/^setof\s+/i, '').trim()
+          return UNRESOLVED_POLYMORPHIC.has(returned) || sameTypeName(returned, type)
+        })
+      )
+        return true
+      if (
+        candidates.length === 0 &&
+        !this.catalog.isBuiltinFunction(name) &&
+        !this.catalog.isAggregateBuiltin(name)
+      )
+        return true
+      // A polymorphic built-in returns the type of an argument, its element's or an array of it.
+      return (
+        this.catalog.isPolymorphicBuiltin(name) &&
+        (fc.args ?? []).some((arg) => {
+          if (this.isContextTypedNode(arg)) return false
+          if (this.mayBeOfType(arg, type, scope, depth + 1)) return true
+          const types = this.operandTypeSet(arg, scope, depth + 1)
+          return types === null || types.some((item) => sameTypeName(item, `${type}[]`))
+        })
+      )
+    }
+    const types = this.operandTypeSet(expr, scope, depth + 1)
+    return (
+      types === null ||
+      types.some((item) => UNRESOLVED_POLYMORPHIC.has(item) || sameTypeName(item, type))
+    )
+  }
+
+  /** `mayBeOfType` of a SELECT's output column, in the scope of its own FROM. */
+  private selectColumnMayBeOfType(
+    select: SelectStmt,
+    index: number,
+    type: string,
+    outerScope: Scope | null,
+    depth: number,
+  ): boolean {
+    this.checkDepth(depth)
+    if (select.op && select.op !== 'SETOP_NONE')
+      return [select.larg, select.rarg].every(
+        (branch) =>
+          !branch || this.selectColumnMayBeOfType(branch, index, type, outerScope, depth + 1),
+      )
+    if (select.valuesLists?.length)
+      return select.valuesLists.every((row) => {
+        const list = (row as Record<string, unknown>)['List'] as { items?: Node[] } | undefined
+        const item = list?.items?.[index]
+        return !item || this.mayBeOfType(item, type, outerScope, depth + 1)
+      })
+    const value = this.unwrapResTarget(select.targetList?.[index] ?? ({} as Node)).val
+    if (!value || (select.targetList ?? []).some((t) => this.isStarTarget(t))) return true
+    try {
+      return this.mayBeOfType(value, type, this.buildScope(select, outerScope, depth), depth)
+    } catch (e) {
+      if (e instanceof UnsupportedNodeError) return true
+      throw e
+    }
+  }
+
+  private isStarTarget(target: Node): boolean {
+    const { val } = this.unwrapResTarget(target)
+    return !!val && (this.isStarColumn(val) || 'A_Indirection' in (val as object))
+  }
+
+  /**
+   * Runs `read` with memos of its own. A statement's analysis is memoized by its tree, and a
+   * function's body has one tree for every call while its parameters differ from call to call.
+   */
+  private withOwnMemos<T>(read: () => T): T {
+    const { scopeCache, groupCache, fixpointJournal } = this
+    this.scopeCache = new WeakMap()
+    this.groupCache = new WeakMap()
+    this.fixpointJournal = null
+    try {
+      return read()
+    } finally {
+      this.scopeCache = scopeCache
+      this.groupCache = groupCache
+      this.fixpointJournal = fixpointJournal
+    }
   }
 
   /**
@@ -14155,8 +14693,7 @@ class NullabilityEngine {
 
   /**
    * A declared FROM-position column list, refined by what the function's body
-   * proves. Upgrades only — a domain's NOT NULL is enforced on output and
-   * keeps its claim whatever the body says.
+   * proves.
    *
    * `declared` and the body agree column-for-column, or the body delivers the
    * whole row as one ROW constructor; anything else leaves the list alone. The
@@ -14246,13 +14783,14 @@ class NullabilityEngine {
   }
 
   private refineColumnsFromBody(
-    declared: { name: string; notNull: boolean }[],
+    columns: readonly DeclaredColumn[],
     meta: FunctionInfo,
     depth: number,
     argNotNull: boolean[] | null = null,
   ): { name: string; notNull: boolean }[] {
+    const declared = columns.map(({ name }) => ({ name, notNull: false }))
     if (declared.length === 0) return declared
-    const shape = this.sqlFunctionBodyShape(meta, depth, argNotNull)
+    const shape = this.functionBodyShape(meta, depth, argNotNull, columns)
     if (!shape) return declared
 
     let flags: boolean[] | null = null
@@ -14262,46 +14800,49 @@ class NullabilityEngine {
       flags = shape.rowFields
     }
     if (!flags) return declared
-    return declared.map((c, i) => ({ name: c.name, notNull: c.notNull || flags![i]! }))
-  }
-
-  private analyzeSelectWithFnScope(
-    sel: SelectStmt,
-    fnScope: Scope,
-    depth: number,
-  ): OutputNullability[] {
-    // Build a real scope from the SELECT's FROM clause, with fnScope as outer.
-    const scope = this.buildScope(sel, fnScope, depth)
-    return this.analyzeSelectTargets(sel, scope, depth)
+    return declared.map((c, i) => ({ name: c.name, notNull: flags![i]! }))
   }
 
   /**
-   * A SELECT's output columns against a scope already built for it. Split out
-   * so a caller that needs the SCOPE as well — the body-shape reading, which
-   * walks a single ROW constructor's elements — does not build it twice.
+   * A SELECT's output columns against a scope already built for it, and into `producers` what
+   * gives each: its expression, or the stored column a star expands to where there is one.
    */
-  private analyzeSelectTargets(sel: SelectStmt, scope: Scope, depth: number): OutputNullability[] {
+  private analyzeSelectTargets(
+    sel: SelectStmt,
+    scope: Scope,
+    depth: number,
+    producers: (Node | ColumnOrigin | null)[],
+  ): OutputNullability[] {
     const results: OutputNullability[] = []
-    for (const target of sel.targetList ?? []) {
+    const targets = sel.targetList ?? []
+    const padded = this.srfPaddedTargets(sel, depth)
+    for (const [index, target] of targets.entries()) {
       const rt = this.unwrapResTarget(target)
       const val = rt.val
       const name = rt.name
       if (!val) {
         results.push({ name: name ?? '', notNull: false })
+        producers.push(null)
         continue
       }
       if (this.isStarColumn(val)) {
-        const expanded = this.expandStar(val, scope, depth)
-        for (const e of expanded) results.push(e)
+        for (const e of this.expandStar(val, scope, depth, true)) {
+          results.push(e)
+          producers.push(e.origins?.length === 1 ? (e.origins[0] ?? null) : null)
+        }
         continue
       }
       const compositeStar = this.expandCompositeStar(val, scope, depth)
       if (compositeStar) {
-        for (const e of compositeStar) results.push(e)
+        for (const e of compositeStar) {
+          results.push(e)
+          producers.push(null)
+        }
         continue
       }
-      const notNull = this.walkExpr(val, scope, depth + 1)
+      const notNull = !padded?.[index] && this.walkExpr(val, scope, depth + 1)
       results.push({ name: name ?? this.inferName(val), notNull })
+      producers.push(val)
     }
     return results
   }
@@ -14403,23 +14944,9 @@ class NullabilityEngine {
             })
           : [],
       presenceGroups: this.groupsOfStatement(stmt),
-      returnsRow: !!select && this.givesRow(select),
+      returnsRow:
+        !!select && (this.guaranteesSingleRow(select) || this.unionArmEntailsNonEmpty(select)),
     }
-  }
-
-  // At least one row, as `guaranteesSingleRow` has it for a SELECT; a VALUES list has a row for
-  // each it is written with.
-  private givesRow(select: SelectStmt): boolean {
-    if (select.limitCount || select.limitOffset) return false
-    if (select.op === 'SETOP_UNION')
-      return [select.larg, select.rarg].some((arm) => !!arm && this.givesRow(arm))
-    if (select.valuesLists?.length) return true
-    return this.guaranteesSingleRow(select)
-  }
-
-  // A set-returning call among the outputs can give no row at all.
-  private targetsReturnSets(select: SelectStmt): boolean {
-    return (select.targetList ?? []).some((target) => this.setReturningCallsIn(target).length > 0)
   }
 
   /**
@@ -14439,6 +14966,7 @@ class NullabilityEngine {
    * Rejected in both shapes:
    *   - `HAVING` — filters the single aggregate row away.
    *   - `LIMIT` / `OFFSET` — either can leave zero rows.
+   *   - A set-returning call outside FROM, which can return none.
    *   - Set operations — `op` is set and the row count is unconstrained;
    *     a set-op node also carries no `fromClause`, so it would otherwise
    *     be mistaken for the FROM-less shape.
@@ -14451,9 +14979,9 @@ class NullabilityEngine {
     if (select.limitCount || select.limitOffset) return false
     // HAVING filters whole groups, including the single ungrouped-aggregate row.
     if (select.havingClause) return false
+    if (this.setReturningOutsideFrom(select)) return false
 
     const noFrom = !select.fromClause || select.fromClause.length === 0
-    if (this.embedded && this.targetsReturnSets(select)) return false
     // A FROM-less SELECT is one row only when nothing can filter it out.
     if (noFrom) return !select.whereClause
 

@@ -21,9 +21,11 @@ takes the place of its first column.
   shared CHECK analysis names them: each value the CHECKs mention, one member
   for the values they never mention, which carries the discriminant, and one
   for NULL. Where no column's value decides, which columns are set may, and
-  each pattern is a member. A value member leaves its discriminant out, since
-  the member says it, and every member leaves out a column its rows always hold
-  NULL. A group whose members would be merged combinations is no group.
+  each pattern is a member; where the patterns are many, a member is several of
+  them, and a column that may be NULL in some has its nullable type. A value
+  member leaves its discriminant out, since the member says it, and every member
+  leaves out a column its rows always hold NULL. A group whose members would
+  overlap is no group.
 - **Both together**: an outer-joined relation holding one CHECK group is that
   group with an absent member added, so one field tells absence and case
   apart. Holding several, or an outer join nested in it, its present member
@@ -36,7 +38,8 @@ qualifies its columns, or after its table. Two CHECK groups of one table, and
 CHECK groups inside a present member, are named after their discriminant
 columns. A name a remaining column already uses takes a suffix. A member is
 named after its value, a number together with its column so that it is a name,
-and members whose names meet are numbered.
+or after the columns it sets, and members whose names meet are named after the
+columns they leave out as well.
 
 ## Reading rows
 

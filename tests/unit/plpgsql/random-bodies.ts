@@ -8,6 +8,9 @@ export const RANDOM_SCHEMA = `
   INSERT INTO holds SELECT 1, h.f FROM (VALUES (1)) AS v (i) LEFT JOIN holds h ON h.id = v.i;
   CREATE FUNCTION leaves_out(OUT o filled) LANGUAGE plpgsql AS 'BEGIN END';
   CREATE FUNCTION none_of() RETURNS filled LANGUAGE sql AS 'SELECT f FROM holds WHERE false';
+  CREATE FUNCTION fills(p text) RETURNS filled LANGUAGE plpgsql AS 'BEGIN RETURN p; END';
+  CREATE FUNCTION rows_of(p integer) RETURNS SETOF integer LANGUAGE plpgsql AS
+    'BEGIN IF p > 1 THEN RETURN NEXT 1; END IF; END';
   CREATE TABLE t (id integer PRIMARY KEY, n integer, s text NOT NULL, m mood, j jsonb NOT NULL DEFAULT 'null');
   CREATE TABLE u (id integer PRIMARY KEY, t_id integer, k text NOT NULL, w text);
   CREATE TABLE q (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, v text NOT NULL UNIQUE, z integer);
@@ -103,7 +106,7 @@ export class RandomBodies {
     ]
     const own = this.variables.slice(args.length, this.variables.length - this.outs.length)
     const spelled = (type: Type) =>
-      type === 'text' ? this.pick(['text', 'tag', 'u.w%TYPE', 'varchar(3)']) : type
+      type === 'text' ? this.pick(['text', 'tag', 'u.w%TYPE', 'varchar(3)', 'filled']) : type
     const declared = own.map((variable, index) => {
       const notNull = this.chance(8)
       const initial =
@@ -195,6 +198,8 @@ export class RandomBodies {
           `(${again('mood')})::text`,
           `concat(${again('text')}, ${again('integer')})`,
           `inner_or(${again('text')})`,
+          `fills(${again('text')})`,
+          `(${again('text')})::filled`,
           'leaves_out()::text',
           'none_of()::text',
           '(SELECT h.f::filled FROM t LEFT JOIN holds h ON h.id = t.n LIMIT 1)',
@@ -243,6 +248,7 @@ export class RandomBodies {
             'FOUND',
             'NOT FOUND',
             'FOUND',
+            `rows_of(${this.variable('integer', from) ?? '1'}) IS NOT NULL`,
             'r IS NULL',
             'w IS NOT NULL',
             'w IS NULL',
@@ -290,6 +296,7 @@ export class RandomBodies {
           `SELECT ${this.expression('integer', 1)} INTO ${n} WHERE ${this.condition()};`,
           `SELECT k INTO ${s} FROM u WHERE id = ${n};`,
           `SELECT 1, 'a' INTO ${n};`,
+          `${n} := rows_of(${this.expression('integer', 1)});`,
           `SELECT 1 INTO ${n}, ${s};`,
         ])
       }

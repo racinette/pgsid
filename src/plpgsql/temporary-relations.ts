@@ -43,21 +43,21 @@ const ROUTINES = `
   ORDER BY p.oid`
 
 /**
- * Runs the check of a PL/pgSQL body with the temporary tables, views and sequences in place that
- * the body creates, and those that the functions it calls create, which are there when they
- * return. They are gone after it. The function is the one with the oid, null for a body of none.
+ * Creates the temporary tables, views and sequences that a PL/pgSQL body creates, and those that the
+ * functions it calls create, which are there when they return, for the check of the body. The
+ * function is the one with the oid, null for a body of none. The transaction is the caller's, and so
+ * is the savepoint that undoes them.
  */
-export async function withTemporaryRelations<T>(
+export async function createTemporaryRelations(
   pg: Connection,
   target: { readonly oid: number | null; readonly body: string },
-  check: () => Promise<T>,
-): Promise<T> {
+): Promise<void> {
   const { rows } = await pg.query<Routine & { oid: number }>(ROUTINES, [
     target.oid ?? 0,
     target.body,
   ])
   const mentions = /\btemp(orary)?\b/iu
-  if (!mentions.test(target.body) && !rows.some((row) => mentions.test(row.body))) return check()
+  if (!mentions.test(target.body) && !rows.some((row) => mentions.test(row.body))) return
 
   const parser = await plpgsqlParser()
   const own = rows.find((row) => row.oid === target.oid) ?? {
@@ -68,34 +68,8 @@ export async function withTemporaryRelations<T>(
     argumentNames: null,
     argumentTypes: [],
   }
-  const statements = creations(parser, own, rows)
-  if (statements.length === 0) return check()
-
-  const nested = await opensSavepoint(pg)
-  try {
-    for (const { statement, path } of statements) await attempt(pg, statement, path)
-    return await check()
-  } finally {
-    await pg.exec(
-      nested
-        ? 'ROLLBACK TO SAVEPOINT pgsid_temporary; RELEASE SAVEPOINT pgsid_temporary'
-        : 'ROLLBACK',
-    )
-  }
+  for (const { statement, path } of creations(parser, own, rows)) await attempt(pg, statement, path)
 }
-
-// A transaction of its own where none is open.
-async function opensSavepoint(pg: Connection): Promise<boolean> {
-  try {
-    await pg.exec('SAVEPOINT pgsid_temporary')
-    return true
-  } catch (error) {
-    if ((error as { code?: string }).code !== NO_ACTIVE_TRANSACTION) throw error
-    await pg.exec('BEGIN')
-    return false
-  }
-}
-const NO_ACTIVE_TRANSACTION = '25P01'
 
 // A relation that cannot be made here, such as one made twice, is left for the check to miss.
 async function attempt(pg: Connection, statement: string, path: string | null): Promise<void> {

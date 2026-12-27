@@ -53,7 +53,6 @@ export interface Case {
 
 export type State = readonly Case[]
 
-const MAX_LITERALS = 12
 export const MAX_CASES = 8
 
 const sameList = <T>(left: readonly T[], right: readonly T[]): boolean =>
@@ -82,8 +81,7 @@ export function joinLiterals(
   right: readonly string[] | null,
 ): readonly string[] | null {
   if (!left || !right) return null
-  const joined = union(left, right)
-  return joined.length > MAX_LITERALS ? null : joined
+  return union(left, right)
 }
 
 export const joinScalars = (left: Scalar, right: Scalar): Scalar => ({

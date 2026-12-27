@@ -179,14 +179,14 @@ export const FEATURES: Record<string, Feature> = {
   },
   'domain-not-null': {
     category: 'handled',
-    reads: 'resolveColumnNotNull',
-    why: 'notNullDomainOids in the adapter: a column TYPED by a NOT NULL domain is non-null in every stored row while attnotnull stays false',
+    reads: 'isNotNullDomainByName',
+    why: 'a cast to a NOT NULL domain refuses a NULL of another type and passes one that is of the domain already, so what is converted is not NULL and a column typed by the domain may be (null-claims.test.ts)',
     detect: (s) => s.domains.some((d) => d.notNull),
   },
   'domain-nullable': {
     category: 'handled',
-    reads: 'resolveColumnNotNull',
-    why: 'the control for the above — a domain without NOT NULL must not upgrade its column',
+    reads: 'isNotNullDomainByName',
+    why: 'the control for the above — a domain without NOT NULL refuses no NULL',
     detect: (s) => s.domains.some((d) => !d.notNull),
   },
   'domain-with-check': {

@@ -1,3 +1,4 @@
+import { unreadCasesCode, unreadCasesMessages } from '../shared/unread-cases.js'
 import { domainSet } from '../shared/literal-sets.js'
 import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
@@ -153,6 +154,12 @@ export function createRustCodegenTarget(
               return {
                 artifacts: artifacts.map((artifact) => ({ ...artifact, kind: 'schema' })),
                 diagnostics: [
+                  ...unreadCasesMessages(input.relations ?? {}).map((message) => ({
+                    code: unreadCasesCode,
+                    severity: 'warning' as const,
+                    queryId: '<schema>',
+                    message,
+                  })),
                   ...uncheckedRangeTypes(input.catalog).map((range) => ({
                     code: 'unchecked-range-type',
                     severity: 'info' as const,

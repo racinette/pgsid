@@ -163,6 +163,36 @@ const caseType = (
     ...(item.null ? [factory.createLiteralTypeNode(factory.createNull())] : []),
   ])
 
+// TypeScript distributes an intersection of unions into the union of its combinations, and refuses
+// one of a hundred thousand; the time and the memory it takes grow with them well before.
+const maximumCombinations = 32_768
+
+/**
+ * The groups whose unions one row type may intersect, beside unions of `others` combinations. The
+ * widest are left out first, until the rest is within what TypeScript takes, and reported.
+ */
+export function intersectableGroups(
+  typeName: string,
+  names: readonly string[],
+  groups: OutputCheckCases['groups'],
+  others: number,
+  report: (message: string) => void,
+): OutputCheckCases['groups'] {
+  let kept = [...groups]
+  for (;;) {
+    const combinations = kept.reduce((product, group) => product * group.cases.length, others)
+    if (combinations <= maximumCombinations || kept.length === 0) return kept
+    const widest = kept.reduce((left, right) =>
+      right.cases.length > left.cases.length ? right : left,
+    )
+    kept = kept.filter((group) => group !== widest)
+    const columns = widest.columns.map((index) => names[index]!).join(', ')
+    report(
+      `The unions of ${typeName} have more combinations than TypeScript takes. It leaves out the one over ${columns}, each of which has its own nullability alone.`,
+    )
+  }
+}
+
 /**
  * One union per CHECK case group over the named columns, each member an
  * object of the group's columns; `types` are the columns' non-NULL types.

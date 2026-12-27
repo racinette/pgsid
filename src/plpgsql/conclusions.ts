@@ -168,8 +168,11 @@ function conditionsOf(
     if (certain) together.set(absence, index)
     return [index]
   })
+  const patterns = patternsOf(outcomes, alone, names)
+  if (patterns.condition !== null) conditions.push(patterns.condition)
   alone.forEach((left, place) => {
     for (const right of alone.slice(place + 1)) {
+      if (patterns.whole.includes(left) && patterns.whole.includes(right)) continue
       const possible = (leftNull: boolean, rightNull: boolean) =>
         outcomes.some(
           (outcome) =>
@@ -189,21 +192,48 @@ function conditionsOf(
     }
   })
 
-  // A column of known values that tells whether another is NULL.
-  columns.forEach((column, tag) => {
-    if (!outcomes.every((outcome) => at(outcome, tag).null.kind === 'never')) return
+  // A column of known values that tells whether another is NULL, or which values it has.
+  const valuesAt = (of: readonly Outcome[], index: number): readonly string[] | null => {
     const values = new Set<string>()
-    for (const outcome of outcomes) {
-      const { literals } = at(outcome, tag)
-      if (!literals) return
+    for (const outcome of of) {
+      const { null: nullness, literals } = at(outcome, index)
+      if (nullness.kind === 'always') continue
+      if (!literals) return null
       for (const value of literals) values.add(value)
     }
-    if (values.size < 2) return
+    return [...values].sort()
+  }
+  const tags = columns.map((_, index) =>
+    outcomes.every((outcome) => at(outcome, index).null.kind === 'never')
+      ? (valuesAt(outcomes, index) ?? [])
+      : [],
+  )
+  columns.forEach((column, tag) => {
+    const all = tags[tag]!
+    if (all.length < 2) return
+    const having = (value: string) =>
+      outcomes.filter((outcome) => at(outcome, tag).literals!.includes(value))
+    columns.forEach((other, index) => {
+      // Of two such columns the first tells of the second all that the second tells of it.
+      if (index === tag || (index < tag && tags[index]!.length > 1)) return
+      const known = valuesAt(outcomes, index)
+      const alike = new Map<string, { of: string[]; values: readonly string[] }>()
+      for (const value of all) {
+        const values = valuesAt(having(value), index)
+        if (!values || values.length === 0 || values.length === known?.length) continue
+        if (other.type === 'boolean' && values.length > 1) continue
+        const key = JSON.stringify(values)
+        const same = alike.get(key)
+        if (same) same.of.push(value)
+        else alike.set(key, { of: [value], values })
+      }
+      for (const { of, values } of alike.values())
+        conditions.push(
+          `NOT (${isIn(names[tag]!, of, column.type, literal)}) OR ${isIn(names[index]!, values, other.type, literal)}`,
+        )
+    })
     columns.forEach((_, index) => {
       if (index === tag || settled[index]) return
-      const having = (value: string) =>
-        outcomes.filter((outcome) => at(outcome, tag).literals!.includes(value))
-      const all = [...values].sort()
       const nullFor = all.filter((value) =>
         having(value).every((outcome) => at(outcome, index).null.kind === 'always'),
       )
@@ -221,6 +251,60 @@ function conditionsOf(
     })
   })
   return conditions
+}
+
+const MAXIMUM_ENUMERATED = 10
+
+/**
+ * Which of three and more columns are NULL together, where the columns two by two do not say it:
+ * the condition, and the columns of which it says all.
+ */
+function patternsOf(
+  outcomes: readonly Outcome[],
+  alone: readonly number[],
+  names: readonly string[],
+): { condition: string | null; whole: readonly number[] } {
+  const nothing = { condition: null, whole: [] }
+  const columns = alone.filter((index) =>
+    outcomes.every((outcome) => ['never', 'always'].includes(outcome.columns[index]!.null.kind)),
+  )
+  const width = columns.length
+  if (width < 3) return nothing
+  const present = new Map(
+    outcomes.map((outcome) => {
+      const pattern = columns.map((index) => outcome.columns[index]!.null.kind === 'never')
+      return [pattern.map(Number).join(''), pattern] as const
+    }),
+  )
+  const patterns = [...present.values()]
+  const inPairs = (pattern: readonly boolean[]) =>
+    pattern.every((left, i) =>
+      pattern.every((right, j) => patterns.some((each) => each[i] === left && each[j] === right)),
+    )
+  if (width <= MAXIMUM_ENUMERATED) {
+    let admitted = 0
+    for (let bits = 0; bits < 2 ** width; bits++)
+      if (inPairs(columns.map((_, index) => (bits & (1 << index)) !== 0))) admitted++
+    if (admitted === patterns.length) return nothing
+  }
+  const counts = [...new Set(patterns.map((pattern) => pattern.filter(Boolean).length))].sort(
+    (left, right) => left - right,
+  )
+  const choose = (of: number): number => (of === 0 ? 1 : (choose(of - 1) * (width - of + 1)) / of)
+  if (counts.reduce((sum, count) => sum + choose(count), 0) === patterns.length) {
+    const count = `num_nonnulls(${columns.map((index) => names[index]!).join(', ')})`
+    return {
+      condition:
+        counts.length === 1 ? `${count} = ${counts[0]!}` : `${count} IN (${counts.join(', ')})`,
+      whole: columns,
+    }
+  }
+  const written = patterns.map((pattern) =>
+    pattern
+      .map((there, at) => `${names[columns[at]!]!} IS ${there ? 'NOT NULL' : 'NULL'}`)
+      .join(' AND '),
+  )
+  return { condition: written.map((each) => `(${each})`).join(' OR '), whole: columns }
 }
 
 const isIn = (

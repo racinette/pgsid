@@ -52,8 +52,10 @@ depends on arguments is NOT NULL where the call's arguments are. Columns that ar
 NULL together are a presence group where the function is the only one of its
 `FROM` item. The other conditions are concluded and not yet used by queries.
 
-A set-returning call among the expressions stays nullable, because a set without
-rows is a NULL there. So does a composite result used as one value.
+A call of an overloaded function that may be any of several is NOT NULL where the
+body of each is. A set-returning call among the expressions has what its rows
+have, and a subquery or an expression of a body without a row is NULL. A
+composite result used as one value stays nullable.
 
 ## How a body is read
 
@@ -74,7 +76,7 @@ that finds no row sets them to NULL, unless it is `STRICT`, always has a row, or
 `FOUND` was tested. An `INSERT … RETURNING` has its row unless a conflict clause,
 a trigger or a rule can take it away.
 
-A call of another PL/pgSQL function gives what that function's body concludes. A
+A call of another PL/pgSQL function is NULL where that function's body says. A
 function that calls itself is read again with its own conclusions until they stay
 the same.
 
@@ -88,7 +90,8 @@ Nothing is concluded of these functions:
 - functions with a polymorphic result, whose type each call decides;
 - bodies that mention `search_path`, since the names in them can change meaning.
   A `search_path` set on the function itself is followed;
-- bodies that take more work than is allowed for one function.
+- bodies that take more work than is allowed for one function. Generation reports
+  a warning that names each, once a query asks about any function.
 
 These values are unknown:
 
@@ -101,14 +104,18 @@ These values are unknown:
   itself creates under the name of a permanent one is not seen;
 - a name that is both a variable and a column where no directive decides, which
   PostgreSQL refuses;
-- a call of an overloaded function whose candidates cannot be told apart.
+- a call of an overloaded function whose candidates cannot be told apart, unless
+  the body of each gives a value that is not NULL.
 
-`ASSERT` proves nothing, because the server can be set to skip it. A NOT NULL
-domain proves nothing, in a variable, a result, a cast or a stored column.
-PostgreSQL checks the domain where another type is converted to it. A value that
-is of the domain already passes unchecked, and an outer join or a query without a
-row makes it NULL. A `NOT NULL` of the variable or the table column does count.
-That two unknown values are equal is not remembered.
+`ASSERT` proves nothing, because the server can be set to skip it. That two
+unknown values are equal is not remembered.
+
+A NOT NULL domain by itself proves nothing, in a variable, a result, a cast or a
+stored column. PostgreSQL checks it where a value of another type is converted to
+it, by an assignment, a cast or a `RETURN`, and the value is not NULL after that.
+A value that is of the domain already passes unchecked, and an outer join or a
+query without a row makes it NULL. A `NOT NULL` of the variable or the table
+column does count.
 
 ## Temporary tables in the check of a body
 

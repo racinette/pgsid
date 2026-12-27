@@ -19,6 +19,9 @@ const SCHEMA = `
   INSERT INTO holds SELECT 1, h.f FROM (VALUES (1)) AS v (i) LEFT JOIN holds h ON h.id = v.i;
   CREATE FUNCTION leaves_out(OUT o filled) LANGUAGE plpgsql AS 'BEGIN END';
   CREATE FUNCTION none_of() RETURNS filled LANGUAGE sql AS 'SELECT f FROM holds WHERE false';
+  CREATE TYPE held AS (f filled, n int);
+  CREATE FUNCTION fills(p text) RETURNS filled LANGUAGE plpgsql AS 'BEGIN RETURN p; END';
+  CREATE FUNCTION no_rows() RETURNS SETOF int LANGUAGE plpgsql AS 'BEGIN IF false THEN RETURN NEXT 1; END IF; END';
   CREATE SCHEMA other;
   CREATE TABLE other.t (id integer, s text, n integer);
   CREATE PROCEDURE gives(INOUT x integer) LANGUAGE plpgsql AS 'BEGIN x := NULL; END';
@@ -65,7 +68,7 @@ const CASES: Record<string, readonly Entry[]> = {
       'a NOT NULL domain',
       '(p text) RETURNS text',
       "DECLARE v filled := 'x'; BEGIN v := p; RETURN v; END",
-      ['(VALUE IS NULL) = (p IS NULL)'],
+      PRESENT,
     ],
     ['%TYPE', '() RETURNS text', 'DECLARE v t.s%TYPE; BEGIN RETURN v; END', ['VALUE IS NULL']],
     [
@@ -326,6 +329,31 @@ const CASES: Record<string, readonly Entry[]> = {
     ],
     ['one never assigned', '(OUT x filled)', 'BEGIN END', ['x IS NULL']],
     [
+      'one never assigned, cast to its own domain',
+      '(OUT x filled, OUT y text)',
+      'BEGIN y := x::filled; END',
+      ['x IS NULL'],
+    ],
+    [
+      'a record of no row, into fields of a NOT NULL domain',
+      '() RETURNS held',
+      "DECLARE v held; BEGIN SELECT 'a'::text, 1 INTO v WHERE false; RETURN v; END",
+      ['f IS NULL', 'n IS NULL'],
+    ],
+    [
+      'a condition of an empty set',
+      '() RETURNS int',
+      'BEGIN IF generate_series(1, 0) IS NOT NULL THEN RETURN 1; END IF; RETURN NULL; END',
+      ['VALUE = 1'],
+    ],
+    [
+      'a condition of a function that returns an empty set',
+      '() RETURNS int',
+      'BEGIN IF no_rows() IS NOT NULL THEN RETURN 1; END IF; RETURN NULL; END',
+      ['VALUE = 1'],
+    ],
+    ['a function that returns an empty set', '() RETURNS int', 'BEGIN RETURN no_rows(); END', []],
+    [
       'one that is assigned',
       '() RETURNS filled',
       "BEGIN RETURN 'x'; END",
@@ -337,6 +365,65 @@ const CASES: Record<string, readonly Entry[]> = {
       'BEGIN RETURN abs((SELECT generate_series(1, 0))); END',
       [],
     ],
+  ],
+  'columns that go together': [
+    [
+      'one of three',
+      '(p int, OUT a int, OUT b int, OUT c int)',
+      'BEGIN IF p = 1 THEN a := p; ELSIF p = 2 THEN b := p; ELSE c := 3; END IF; END',
+      ['a = 1', 'b = 2', 'c = 3', 'num_nonnulls(a, b, c) = 1'],
+    ],
+    [
+      'three in ways that no count tells',
+      '(p int, OUT a int, OUT b int, OUT c int)',
+      'BEGIN IF p = 1 THEN a := p; ELSIF p = 2 THEN b := p; ELSIF p = 3 THEN c := p; ELSE a := 0; b := 0; END IF; END',
+      [
+        'a IN (0, 1)',
+        'b IN (0, 2)',
+        'c = 3',
+        '(a IS NOT NULL AND b IS NULL AND c IS NULL) OR (a IS NULL AND b IS NOT NULL AND c IS NULL) OR (a IS NULL AND b IS NULL AND c IS NOT NULL) OR (a IS NOT NULL AND b IS NOT NULL AND c IS NULL)',
+      ],
+    ],
+    [
+      'the values of one by those of another',
+      '(p int, OUT kind text, OUT code int)',
+      "BEGIN IF p = 1 THEN kind := 'a'; code := 1; ELSIF p = 2 THEN kind := 'b'; code := 2; ELSE kind := 'c'; code := 2; END IF; END",
+      [
+        'kind IS NOT NULL',
+        "kind IN ('a', 'b', 'c')",
+        'code IS NOT NULL',
+        'code IN (1, 2)',
+        "NOT (kind = 'a') OR code = 1",
+        "NOT (kind IN ('b', 'c')) OR code = 2",
+      ],
+    ],
+    [
+      'every value of many',
+      '(p int) RETURNS int',
+      `BEGIN ${Array.from({ length: 30 }, (_, at) => `IF p = ${at} THEN RETURN ${at + 100}; END IF;`).join(' ')} RETURN 0; END`,
+      [
+        ...PRESENT,
+        `VALUE IN (${['0', ...Array.from({ length: 30 }, (_, at) => String(at + 100))].join(', ')})`,
+      ],
+    ],
+  ],
+  'values that a NOT NULL domain checks': [
+    ['an argument returned', '(p text) RETURNS filled', 'BEGIN RETURN p; END', PRESENT],
+    ['an argument cast', '(p text) RETURNS text', 'BEGIN RETURN p::filled; END', PRESENT],
+    [
+      'output columns of a query',
+      '(p text, OUT x filled, OUT y int)',
+      'BEGIN SELECT p, 1 INTO x, y; END',
+      ['x IS NOT NULL', 'y IS NOT NULL', 'y = 1'],
+    ],
+    [
+      'a field of a composite value',
+      '(p text) RETURNS held',
+      'DECLARE v held; BEGIN v := ROW(p, 1); RETURN v; END',
+      ['f IS NOT NULL', 'n IS NOT NULL', 'n = 1'],
+    ],
+    ['each of a set', '(p text) RETURNS SETOF filled', 'BEGIN RETURN NEXT p; END', PRESENT],
+    ['a function that returns one', '(p text) RETURNS text', 'BEGIN RETURN fills(p); END', PRESENT],
   ],
   loops: [
     [
@@ -557,6 +644,22 @@ describe('what a body is seen to return', () => {
     }
   })
   afterAll(() => pg.close())
+
+  it('names a function that takes more work than one is given', async () => {
+    const statements = Array.from({ length: 5000 }, (_, at) => `v := v + ${at};`).join('\n')
+    await pg.exec(
+      `CREATE SCHEMA long; CREATE FUNCTION long.sum(v int) RETURNS int LANGUAGE plpgsql AS 'BEGIN ${statements} RETURN 1; END'`,
+    )
+    const snapshot = await snapshotCatalog(pg)
+    const named: string[] = []
+    const catalog = await buildNullabilityCatalog(snapshot, {
+      pastLimit: ({ schema, name }) => named.push(`${schema}.${name}`),
+    })
+    const fn = snapshot.functions.find(({ schema }) => schema === 'long')!
+    expect(catalog.resolvePlpgsqlConclusions(fn)).toBeNull()
+    expect(named).toEqual(['long.sum'])
+    await pg.exec('DROP SCHEMA long CASCADE')
+  })
 
   for (const [group, entries] of Object.entries(CASES))
     describe(group, () => {
