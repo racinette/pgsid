@@ -484,7 +484,7 @@ export function getFunctionBody(stmt: Node): string | undefined {
  * Used to construct the regprocedure text for plpgsql_check_function_tb.
  *
  * Only *input* arguments are included (IN, INOUT, VARIADIC) — OUT-only
- * parameters are not part of a function's regprocedure signature, and
+ * parameters and the columns of RETURNS TABLE are not part of a function's regprocedure signature, and
  * plpgsql_check_function_tb rejects a regprocedure with extra args.
  */
 export function getFunctionArgTypes(stmt: Node): string[] {
@@ -494,8 +494,8 @@ export function getFunctionArgTypes(stmt: Node): string[] {
     .filter((p) => {
       const mode = p?.FunctionParameter?.mode
       // mode is undefined for plain IN args in some PG versions; treat
-      // absence as IN. Exclude OUT-only.
-      return mode !== 'FUNC_PARAM_OUT'
+      // absence as IN. The columns of RETURNS TABLE are parameters of a mode of their own.
+      return mode !== 'FUNC_PARAM_OUT' && mode !== 'FUNC_PARAM_TABLE'
     })
     .map((p) => {
       const names = p?.FunctionParameter?.argType?.names ?? []

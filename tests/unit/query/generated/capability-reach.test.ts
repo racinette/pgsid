@@ -108,6 +108,10 @@ const FLOOR: string[] = [
   'isStrictBuiltin',
   // every statement: each walk entry qualifies the statement's own type names before reading them
   'qualifyTypeNames',
+  // what a null test asks of the value a WHERE clause or a CHECK tests: itself or its fields
+  'nullTestKind',
+  // an operator's result converted to a domain: whether it may be of the domain already
+  'operatorMayReturn',
   // the `unnest(...)` structures' json_each_text item: a pg_catalog SRF in
   // FROM position, whose named output columns the fallback would get wrong
   'resolveBuiltinFunctionShape',
@@ -115,6 +119,9 @@ const FLOOR: string[] = [
   'resolveCheckConstraintsTree',
   'resolveColumnNotNull',
   'resolveColumnNotNullTree',
+  // what a DML statement's RETURNING gives of a column written, or left to its default
+  'resolveWrittenColumnNotNull',
+  'resolveColumnDefaultExpr',
   // the `unnest(ARRAY[t.name])` item: an ARRAY constructor with no cast types
   // itself from its MEMBERS, so the walk asks the catalog for the column's
   'resolveColumnTypeName',
@@ -123,6 +130,8 @@ const FLOOR: string[] = [
   // the `unnest(ARRAY[ROW(...)::gfn_pair])` item: the element type is read
   // from the cast's target name, which must be followed through any domain
   'resolveDomainBaseTypeName',
+  // the fields a null test of a composite column asks of, through a domain over the composite
+  'resolveBaseTypeName',
   // the `only(...)` structures and the update-only/delete-only DML: `ONLY u`
   // is what puts the key entailment's referencing side on the non-tree accessor
   'resolveForeignKey',

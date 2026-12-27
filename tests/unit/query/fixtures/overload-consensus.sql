@@ -5,7 +5,7 @@
 -- Consensus strictness now licenses only the NULLABLE direction (a strict
 -- function says nothing about non-null input), and the plpgsql bodies are
 -- not analysable, so cl stays conservative. tag_of's candidates both
--- return the NOT NULL domain, so tg is notNull whichever runs. The #=#
+-- return the NOT NULL domain, which lets a NULL of its own type through. The #=#
 -- operator's candidates agree on strictness (the predicate side), but its
 -- RESULT keeps no single body to dispatch, so `same` stays conservative —
 -- and with both operands proven non-null the strict NULL can never
@@ -16,7 +16,7 @@
 --   is unanalysable, so the claim stays conservative; the strict NULL cannot
 --   occur here anyway, both operands being proven non-null by the WHERE
 SELECT
-  tag_of(c.id) AS tg,             -- @notNull
+  tag_of(c.id) AS tg,             -- @nullable
   clean2(c.name) AS cl,           -- @nullable
   (c.name #=# 'Alice') AS same,   -- @nullable
   c.name AS nm                    -- @notNull

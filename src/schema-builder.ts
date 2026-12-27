@@ -139,6 +139,20 @@ class StmtDiagnosticsError extends Error {
 // ---------------------------------------------------------------------------
 
 /**
+ * What `read` answers, with what it did to the database undone. PostgreSQL takes no command after
+ * an error until the transaction, or a savepoint in it, is rolled back.
+ */
+async function undone<T>(pg: PGlite, read: () => Promise<T>): Promise<T> {
+  await pg.query('SAVEPOINT pgsid_check')
+  try {
+    return await read()
+  } finally {
+    await pg.query('ROLLBACK TO SAVEPOINT pgsid_check')
+    await pg.query('RELEASE SAVEPOINT pgsid_check')
+  }
+}
+
+/**
  * Manages schema state across multiple migration files and validates
  * surviving functions after all migrations are applied.
  *
@@ -491,9 +505,6 @@ export class SchemaBuilder {
     await pg.query('BEGIN')
     try {
       // Query surviving user functions (exclude aggregates — no body to validate).
-      // Also query the schema name for constructing a fully-qualified signature
-      // (prov.signature may be unqualified if the function was created via
-      // SET search_path + unqualified CREATE FUNCTION).
       const surviving = await pg.query<{
         oid: number
         proname: string
@@ -544,19 +555,8 @@ export class SchemaBuilder {
           continue
         }
 
-        // Construct a fully-qualified signature for plpgsql_check_function_tb.
-        // prov.signature may be unqualified (from formatFunctionRef on an
-        // unqualified CREATE FUNCTION). Use the pg_proc row's schema + name
-        // + identity arguments to build a qualified regprocedure text.
-        const qualifiedSignature = `"${row.nspname}"."${row.proname}"(${prov.signature.match(/\(([^)]*)\)/)?.[1] ?? ''})`
-
         if (row.lanname === 'plpgsql' && this.checkPlpgsql) {
-          const diags = await this.validatePlpgsqlFunction(
-            pg,
-            row.oid,
-            { ...prov, signature: qualifiedSignature },
-            row.is_trigger,
-          )
+          const diags = await this.validatePlpgsqlFunction(pg, row.oid, prov, row.is_trigger)
           allDiagnostics.push(
             ...diags.map((diagnostic) => ({
               ...diagnostic,
@@ -564,10 +564,7 @@ export class SchemaBuilder {
             })),
           )
         } else if (row.lanname === 'sql') {
-          const diags = await this.validateSqlFunction(pg, row.oid, {
-            ...prov,
-            signature: qualifiedSignature,
-          })
+          const diags = await this.validateSqlFunction(pg, row.oid, prov)
           allDiagnostics.push(
             ...diags.map((diagnostic) => ({
               ...diagnostic,
@@ -912,7 +909,7 @@ export class SchemaBuilder {
    *
    * Creates a `pg_temp` function with the same body, runs
    * `plpgsql_check_function_tb` on it, and throws `StmtDiagnosticsError`
-   * if the check finds errors. The temp function is always dropped.
+   * if the check finds errors. The temp function is always undone.
    *
    * If the temp function CREATE fails (syntax error in the body), falls
    * back to letting the executor run the DO block directly — PG will
@@ -923,39 +920,23 @@ export class SchemaBuilder {
     const bodyText = getDoBlockBody(ctx.stmt) ?? ''
     const tempName = `pg_temp.pgsid_do_check_${this.doBlockCounter++}`
 
-    // Create temp function with the same body.
-    try {
-      await ctx.pg.exec(
-        `CREATE FUNCTION ${tempName}() RETURNS void LANGUAGE plpgsql AS $$${bodyText}$$;`,
-      )
-    } catch {
-      // Temp CREATE failed — body has a syntax error. Let the executor
-      // run the DO block; PG will report the error with a position.
-      return
-    }
-
-    // Run plpgsql_check on the temp function.
+    let quote = '$pgsid$'
+    while (bodyText.includes(quote)) quote = `$${quote.slice(1, -1)}_$`
     let checkRows: PlpgsqlCheckRow[]
     try {
-      const res = await ctx.pg.query<PlpgsqlCheckRow>(
-        `SELECT * FROM public.plpgsql_check_function_tb('${tempName}()');`,
-      )
-      checkRows = res.rows
+      checkRows = await undone(ctx.pg, async () => {
+        await ctx.pg.exec(
+          `CREATE FUNCTION ${tempName}() RETURNS void LANGUAGE plpgsql AS ${quote}${bodyText}${quote};`,
+        )
+        const checked = await ctx.pg.query<PlpgsqlCheckRow>(
+          `SELECT * FROM public.plpgsql_check_function_tb('${tempName}()');`,
+        )
+        return checked.rows
+      })
     } catch {
-      // plpgsql_check itself failed — drop temp and let executor run.
-      try {
-        await ctx.pg.exec(`DROP FUNCTION ${tempName}();`)
-      } catch {
-        /* ignore */
-      }
+      // The body is no function's, or the check itself failed: the executor runs the DO block, and
+      // PostgreSQL reports an error there with its position.
       return
-    }
-
-    // Drop temp function.
-    try {
-      await ctx.pg.exec(`DROP FUNCTION ${tempName}();`)
-    } catch {
-      /* ignore */
     }
 
     if (checkRows.length === 0) return // clean — let executor run the DO block.
@@ -1047,7 +1028,7 @@ export class SchemaBuilder {
 
     // For trigger functions, query pg_trigger for all trigger bindings.
     let triggerBindings: {
-      relation: string
+      relation: number
       newTable: string | null
       oldTable: string | null
       triggerOid: number
@@ -1055,13 +1036,12 @@ export class SchemaBuilder {
     if (isTrigger) {
       const trgRes = await pg.query<{
         oid: number
-        relation: string
+        relation: number
         tgnewtable: string | null
         tgoldtable: string | null
       }>(
         `
-        SELECT t.oid, t.tgrelid::regclass::text AS relation,
-               t.tgnewtable, t.tgoldtable
+        SELECT t.oid, t.tgrelid AS relation, t.tgnewtable, t.tgoldtable
         FROM pg_trigger t
         WHERE t.tgfoid = $1 AND NOT t.tgisinternal;
       `,
@@ -1078,23 +1058,24 @@ export class SchemaBuilder {
 
     const allDiagnostics: SqlDiagnostic[] = []
 
-    const checkCalls = isTrigger
-      ? triggerBindings.map((b) => ({
-          query: `SELECT * FROM public.plpgsql_check_function_tb('${prov.signature.replace(/'/g, "''")}', '${b.relation.replace(/'/g, "''")}'${b.newTable ? `, newtable := '${b.newTable.replace(/'/g, "''")}'` : ''}${b.oldTable ? `, oldtable := '${b.oldTable.replace(/'/g, "''")}'` : ''});`,
-          triggerOid: b.triggerOid,
-        }))
-      : [
-          {
-            query: `SELECT * FROM public.plpgsql_check_function_tb('${prov.signature.replace(/'/g, "''")}');`,
-            triggerOid: null as number | null,
-          },
-        ]
+    // By OID, which names a function whatever its signature.
+    const name = (value: string) => `'${value.replace(/'/g, "''")}'`
+    const checkCalls: { query: string; triggerOid: number | null }[] = (
+      isTrigger ? triggerBindings : [null]
+    ).map((binding) => ({
+      query: `SELECT * FROM public.plpgsql_check_function_tb(${[
+        `${oid}::oid::regprocedure`,
+        ...(binding ? [`${binding.relation}::oid::regclass`] : []),
+        ...(binding?.newTable ? [`newtable := ${name(binding.newTable)}`] : []),
+        ...(binding?.oldTable ? [`oldtable := ${name(binding.oldTable)}`] : []),
+      ].join(', ')});`,
+      triggerOid: binding?.triggerOid ?? null,
+    }))
 
     for (const { query, triggerOid } of checkCalls) {
       let checkRows: PlpgsqlCheckRow[]
       try {
-        const res = await pg.query<PlpgsqlCheckRow>(query)
-        checkRows = res.rows
+        checkRows = await undone(pg, async () => (await pg.query<PlpgsqlCheckRow>(query)).rows)
       } catch (err) {
         // plpgsql_check itself failed for this function/binding.
         // Emit a warning diagnostic so the user knows validation was skipped.

@@ -118,19 +118,17 @@ describe('fixture data generation', () => {
     expect(columns).toContain('country')
   })
 
-  it('never writes NULL into a NOT NULL domain column, constraint or no constraint', () => {
-    // parent.weight has no attnotnull — its refusal of NULL lives in the pct
-    // domain, which the column flag does not reflect. A generated NULL there
-    // is not a nullable witness; it makes the whole state fail to load when
-    // the domain rejects the coercion.
+  it('writes the NULL of a NOT NULL domain column as a value of the domain', () => {
+    // parent.weight has no attnotnull: the pct domain refuses a NULL literal, and takes one that
+    // is of the domain already.
     const { columns, rows } = parseInserts(
       generateFixtureData(snapshot, { registry: baseRegistry() }).sql,
     ).get('public.parent')!
     const weight = columns.indexOf('weight')
     expect(weight).toBeGreaterThanOrEqual(0)
-    for (const row of rows) {
-      expect(row[weight], 'NULL generated into a NOT NULL domain column').not.toBe('NULL')
-    }
+    const cells = rows.map((row) => row[weight])
+    expect(cells).not.toContain('NULL')
+    expect(cells).toContain('(SELECT "weight" FROM "public"."parent" WHERE false)')
   })
 
   it('is accepted by PostgreSQL', async () => {

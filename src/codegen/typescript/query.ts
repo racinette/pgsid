@@ -29,6 +29,8 @@ import {
   type DomainNull,
 } from '../shared/domain-constructors.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
+import { unreadCasesMessage } from '../../query/check-cases.js'
+import { unreadCasesCode } from '../shared/unread-cases.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import { typescriptParameterParts, type TypescriptParameterParts } from './parameter-parts.js'
@@ -73,6 +75,7 @@ import {
 } from './ast.js'
 import {
   checkCaseRefinements,
+  intersectableGroups,
   checkLiteralType,
   type CheckNarrowedType,
 } from './check-case-types.js'
@@ -107,6 +110,7 @@ export type TypescriptQueryDiagnosticCode =
   | 'parameter-type-shape'
   | 'json-schema-input-unsupported'
   | 'check-before-trigger'
+  | typeof unreadCasesCode
   | 'expression-unsupported'
   | 'money-locale'
   | typeof externalTypeCode
@@ -892,6 +896,13 @@ const renderQuery = (
   const parameterCases = options.checkCases
     ? checkInputCases(checkInputs, options.checkCases, analysis.contract.params.length)
     : undefined
+  for (const cases of parameterCases?.unread ?? [])
+    diagnostics.push({
+      code: unreadCasesCode,
+      severity: 'warning',
+      queryId: analysis.query.id,
+      message: unreadCasesMessage(cases),
+    })
   const parameterBases: CheckNarrowedType[] = []
   // The parameters that take a typed value, by number.
   const typedParameters = new Set<number>()
@@ -1079,11 +1090,39 @@ const renderQuery = (
       }
     }
   const sqlName = `${functionName}Sql`
+  const reportLeftOut = (message: string) =>
+    diagnostics.push({
+      code: unreadCasesCode,
+      severity: 'warning',
+      queryId: analysis.query.id,
+      message,
+    })
+  const parameterNames = new Map(
+    analysis.query.definition.parameters.map(({ index, name }) => [index, name]),
+  )
+  const parameterGroups = intersectableGroups(
+    `${queryName}Params`,
+    paramTypes.map((_, index) => parameterNames.get(index + 1) ?? `$${index + 1}`),
+    parameterCases?.groups ?? [],
+    analysis.contract.paramRejectionSets.reduce((product, set) => product * set.length, 1),
+    reportLeftOut,
+  )
+  const outputCaseGroups = intersectableGroups(
+    `${queryName}Row`,
+    outputNames,
+    analysis.contract.outputCases?.groups ?? [],
+    2 ** analysis.contract.outputPresenceGroups.length,
+    reportLeftOut,
+  )
   const typeDeclarations: ts.Statement[] = [
-    renderParams(queryName, analysis, paramTypes, parameterBases, parameterCases?.groups ?? []),
-    renderRow(queryName, outputNames, rowTypes, analysis.contract.outputPresenceGroups, [
-      ...checkCaseRefinements(outputNames, baseTypes, analysis.contract.outputCases?.groups ?? []),
-    ]),
+    renderParams(queryName, analysis, paramTypes, parameterBases, parameterGroups),
+    renderRow(
+      queryName,
+      outputNames,
+      rowTypes,
+      analysis.contract.outputPresenceGroups,
+      checkCaseRefinements(outputNames, baseTypes, outputCaseGroups),
+    ),
   ]
   // The values of a field, an enum's labels and a domain's own literals too, which zod takes as its literals.
   const fieldLiterals = (

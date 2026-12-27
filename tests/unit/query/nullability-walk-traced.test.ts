@@ -134,16 +134,18 @@ describe('nullability-walk-traced', () => {
     expect(trace.reason).toContain('at least one arg nullable')
   })
 
-  it('traces NOT NULL domain function return', async () => {
+  it('traces a function returning a NOT NULL domain through its body', async () => {
     const sql = 'SELECT always_text(deleted_at) AS c1 FROM products p'
     const parsed = await parseSql(sql)
     const results = await inferNullabilityTraced(parsed.stmts![0]!.stmt!, catalog)
     const trace = results[0]!.trace!
     expect(trace.decision).toBe(true)
     expect(
-      trace.facts.some((f) => f.name === 'priority' && f.value === '1 (NOT NULL domain return)'),
+      trace.facts.some(
+        (f) => f.name === 'priority' && f.value === '5 (LANGUAGE sql body recursion)',
+      ),
     ).toBe(true)
-    expect(trace.reason).toContain('NOT NULL domain')
+    expect(trace.reason).toContain('first column: notNull')
   })
 
   it('traces scalar subquery with count(*)', async () => {
@@ -188,7 +190,7 @@ describe('nullability-walk-traced', () => {
     const results = await inferNullabilityTraced(parsed.stmts![0]!.stmt!, catalog)
     const trace = results[0]!.trace!
     expect(trace.decision).toBe(true)
-    expect(trace.facts.some((f) => f.name === 'isNotNullDomain' && f.value === 'true')).toBe(true)
+    expect(trace.facts.some((f) => f.name === 'refusesNull' && f.value === 'true')).toBe(true)
     expect(trace.reason).toContain('NOT NULL domain')
   })
 

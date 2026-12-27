@@ -10,6 +10,7 @@ import { exportModifier, factory, globalType, identifier, printUsedFile, unionTy
 import { encodeExpression } from './query.js'
 import { typescriptArrayDimensions, typescriptCodec } from './sql/codecs.js'
 import { literalType } from './check-case-types.js'
+import { typescriptColumnNullability, type ColumnNullability } from './columns.js'
 import { typeName } from './type-mapping.js'
 import { withSharedRuntimeHelpers } from './runtime-helpers.js'
 import { typescriptSettingsImport, typescriptSettingsType } from './setting-parameter.js'
@@ -108,13 +109,8 @@ const underSettings = (evaluator: string, settings: ts.Expression): ts.Expressio
   )
 }
 
-interface Column {
+interface Column extends ColumnNullability {
   column: ColumnInfo
-  notNull: boolean
-  // Whether every relation of the inheritance tree holds the column NOT NULL.
-  notNullTree: boolean
-  // Whether its domain does, which binds a row a foreign-data wrapper writes too.
-  notNullDomain: boolean
   defaulted: boolean
 }
 
@@ -132,7 +128,6 @@ export function renderTypescriptZodSchemas(input: {
     // The settings the evaluator reads, which it then takes first.
     settings: readonly string[]
   }[]
-  storedSemantics: (column: ColumnInfo) => { notNull: boolean; hasDefault: boolean }
 }): string {
   if (input.tables.length === 0) return ''
   const mappings = input.config.sql.codegen?.typescript?.mappings.column ?? {}
@@ -156,13 +151,11 @@ export function renderTypescriptZodSchemas(input: {
     // INSERT never writes, the caller says which write the row is.
     const writeKinds = inherited || (table.relkind === 'p' && table.foreignInTree)
     const columns: Column[] = table.columns.map((column) => {
-      const semantics = input.storedSemantics(column)
+      const nullability = typescriptColumnNullability(column, input.catalog)
       return {
         column,
-        notNull: semantics.notNull,
-        notNullTree: input.storedSemantics({ ...column, notNull: column.notNullTree }).notNull,
-        notNullDomain: input.storedSemantics({ ...column, notNull: false }).notNull,
-        defaulted: semantics.hasDefault || column.identity === 'byDefault',
+        ...nullability,
+        defaulted: nullability.hasDefault || column.identity === 'byDefault',
       }
     })
     const field = (
@@ -309,13 +302,15 @@ export function renderTypescriptZodSchemas(input: {
         )
           return []
         let schema = field(item, index, cases, operation)
-        // A read of the table reads every row of its inheritance tree.
+        // The domain binds a row a foreign-data wrapper writes too.
         const notNull =
-          operation !== 'select' && foreign[operation]
-            ? item.notNullDomain
-            : operation === 'select' || tree
-              ? item.notNullTree
-              : item.notNull
+          operation === 'select'
+            ? item.read
+            : foreign[operation]
+              ? item.domain
+              : tree
+                ? item.writtenTree
+                : item.written
         if (!notNull) schema = method(schema, 'nullable')
         if (operation === 'update' || (operation === 'insert' && (item.defaulted || !notNull)))
           schema = method(schema, 'optional')

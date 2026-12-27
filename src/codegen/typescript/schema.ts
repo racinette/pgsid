@@ -9,6 +9,7 @@ import type {
 } from '../../catalog/types.js'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
+import { unreadCasesCode, unreadCasesMessages } from '../shared/unread-cases.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
@@ -32,7 +33,7 @@ import {
   unionType,
 } from './ast.js'
 import type { OutputCheckCases } from '../../query/check-cases.js'
-import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
+import { checkCaseRefinements, checkLiteralType, intersectableGroups } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
 import { renderTypescriptColumns } from './columns.js'
 import { domainSet, tableSets } from '../shared/literal-sets.js'
@@ -54,6 +55,7 @@ import {
   uncheckedRangeMessage,
   uncheckedRangeTypes,
 } from '../shared/range-support.js'
+import { typescriptColumnNullability } from './columns.js'
 import { renderTypescriptZodSchemas } from './zod.js'
 import { shareSchemaCheckHelpers } from './schema-check-helpers.js'
 import {
@@ -82,6 +84,7 @@ export interface TypescriptSchemaDiagnostic {
     | 'generated-name-collision'
     | 'invalid-type-mapping'
     | 'check-before-trigger'
+    | typeof unreadCasesCode
     | 'unchecked-range-type'
     | 'unchecked-domain'
   severity: 'error' | 'warning' | 'info'
@@ -160,6 +163,8 @@ export function renderTypescriptSchemaArtifacts(
     const message = checkTriggerWarning(table)
     if (message) diagnostics.push({ code: 'check-before-trigger', severity: 'warning', message })
   }
+  for (const message of unreadCasesMessages(options.relations ?? {}))
+    diagnostics.push({ code: unreadCasesCode, severity: 'warning', message })
   for (const range of uncheckedRangeTypes(catalog))
     diagnostics.push({
       code: 'unchecked-range-type',
@@ -306,6 +311,7 @@ export function renderTypescriptSchemaArtifacts(
           ...context,
           nativeModuleSpecifier: nativeModuleOf(schema),
         },
+        (message) => diagnostics.push({ code: unreadCasesCode, severity: 'warning', message }),
       )
       const enumFile = printFile(
         enums.sort(byName).flatMap((item) => enumDeclaration(item, typeName(item.name))),
@@ -353,7 +359,6 @@ export function renderTypescriptSchemaArtifacts(
             config,
             relations: options.relations ?? {},
             evaluated: checks.evaluated ?? [],
-            storedSemantics: (column) => storedColumnSemantics(column, catalog),
           })
         : ''
       // A relation's name is the only one its row type has in its module.
@@ -574,11 +579,13 @@ const renderRelations = (
   schemas: Readonly<Record<string, JsonSchemaDocument>>,
   analyses: SchemaRelationAnalyses,
   context: TypescriptTypeContext,
+  report: (message: string) => void,
 ): string => {
   const imports: TypeImport[] = []
   const references = new Map<string, Set<string>>()
   const declarations: ts.Statement[] = []
   for (const relation of [...tables].sort(byName)) {
+    const type = { name: `${schema}.${relation.name}`, report }
     const columns = relation.columns.map((column) => ({
       column,
       resolved: resolveTypescriptColumnType(
@@ -591,7 +598,7 @@ const renderRelations = (
         context,
       ),
       alwaysNull: false,
-      ...storedColumnSemantics(column, catalog),
+      ...typescriptColumnNullability(column, catalog),
     }))
     collectTypeDependencies(
       schema,
@@ -599,13 +606,8 @@ const renderRelations = (
       imports,
       references,
     )
-    // A read of the table reads every row of its inheritance tree, which holds a column NOT NULL
-    // only where every relation of the tree does.
-    const tree = columns.map((item) => ({
-      ...item,
-      notNull: storedColumnSemantics({ ...item.column, notNull: item.column.notNullTree }, catalog)
-        .notNull,
-    }))
+    const held = (hold: 'read' | 'written' | 'writtenTree' | 'domain') =>
+      columns.map((item) => ({ ...item, notNull: item[hold] }))
     const analysis = analyses[`${schema}.${relation.name}`]
     // An UPDATE through a table with inheritance children may change a row a child stores, which
     // meets only what every relation of the tree holds, and no CHECK where a foreign table of the
@@ -615,10 +617,6 @@ const renderRelations = (
     // domain's, which holds as the value is coerced: an INSERT may hand it to one through a foreign
     // table or a partitioned table with a foreign partition, an UPDATE wherever a foreign table of
     // the tree may store the row.
-    const unconstrained = columns.map((item) => ({
-      ...item,
-      notNull: storedColumnSemantics({ ...item.column, notNull: false }, catalog).notNull,
-    }))
     const foreignInsert =
       relation.relkind === 'f' || (relation.relkind === 'p' && relation.foreignInTree)
     declarations.push(
@@ -627,16 +625,18 @@ const renderRelations = (
         typeName(relation.name),
         undefined,
         factory.createTypeReferenceNode(helperType('TableTypes'), [
-          rowType(tree, 'select', analysis?.outputCases),
-          rowType(foreignInsert ? unconstrained : columns, 'insert', analysis?.writeCases),
+          rowType(type, held('read'), 'select', analysis?.outputCases),
+          rowType(type, held(foreignInsert ? 'domain' : 'written'), 'insert', analysis?.writeCases),
           inherited
             ? rowType(
-                relation.foreignInTree ? unconstrained : tree,
+                type,
+                held(relation.foreignInTree ? 'domain' : 'writtenTree'),
                 'update',
                 relation.foreignInTree ? undefined : analysis?.outputCases,
               )
             : rowType(
-                relation.foreignInTree ? unconstrained : columns,
+                type,
+                held(relation.foreignInTree ? 'domain' : 'written'),
                 'update',
                 analysis?.writeCases,
               ),
@@ -690,7 +690,12 @@ const renderRelations = (
         typeName(relation.name),
         undefined,
         factory.createTypeReferenceNode(helperType('TableTypes'), [
-          viewRowType(columns, analysis?.outputPresenceGroups ?? [], analysis?.outputCases),
+          viewRowType(
+            { name: `${schema}.${relation.name}`, report },
+            columns,
+            analysis?.outputPresenceGroups ?? [],
+            analysis?.outputCases,
+          ),
           factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
           factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
         ]),
@@ -720,7 +725,14 @@ const helpersNamespace = 'helpers'
 const helperType = (name: string): ts.EntityName =>
   factory.createQualifiedName(factory.createIdentifier(helpersNamespace), name)
 
+interface NamedType {
+  name: string
+  /** Told what the type leaves out. */
+  report: (message: string) => void
+}
+
 const rowType = (
+  type: NamedType,
   columns: readonly {
     column: ColumnInfo
     resolved: ResolvedTypescriptType
@@ -731,6 +743,8 @@ const rowType = (
   operation: 'select' | 'insert' | 'update',
   // What CHECKs say about the rows read, or the rows a write stores.
   cases?: OutputCheckCases,
+  // The combinations of the unions the type is intersected with besides.
+  others = 1,
 ): ts.TypeNode => {
   const members: ts.TypeElement[] = []
   const excluded = columns.map(
@@ -759,7 +773,13 @@ const rowType = (
   const flat = factory.createTypeLiteralNode(members)
   // An update writes some columns only, so the rest come from the stored row.
   if (!cases || operation === 'update') return flat
-  const groups = cases.groups.filter((group) => group.columns.every((index) => !excluded[index]))
+  const groups = intersectableGroups(
+    `the ${operation} type of ${type.name}`,
+    columns.map(({ column }) => column.name),
+    cases.groups.filter((group) => group.columns.every((index) => !excluded[index])),
+    others,
+    type.report,
+  )
   return intersectionType([
     flat,
     ...checkCaseRefinements(
@@ -774,6 +794,7 @@ const rowType = (
 }
 
 const viewRowType = (
+  type: NamedType,
   columns: readonly {
     column: ColumnInfo
     resolved: ResolvedTypescriptType
@@ -784,7 +805,7 @@ const viewRowType = (
   groups: readonly { columns: number[]; discriminants: number[] }[],
   cases?: OutputCheckCases,
 ): ts.TypeNode => {
-  const flat = rowType(columns, 'select', cases)
+  const flat = rowType(type, columns, 'select', cases, 2 ** groups.length)
   const refinements = groups.map((group) => {
     const present = factory.createTypeLiteralNode(
       group.columns.map((index) => {
@@ -855,25 +876,6 @@ const collectTypeDependencies = (
     names.add(typeName(resolved.reference.name))
     references.set(module, names)
   }
-}
-
-const storedColumnSemantics = (
-  column: ColumnInfo,
-  catalog: CatalogSnapshot,
-): { notNull: boolean; hasDefault: boolean } => {
-  let notNull = column.notNull
-  let hasDefault = column.hasDefault
-  let oid = column.typeOid
-  const seen = new Set<number>()
-  while (!seen.has(oid)) {
-    seen.add(oid)
-    const domain = catalog.domains.find((item) => item.oid === oid)
-    if (!domain) break
-    notNull ||= domain.notNull
-    hasDefault ||= domain.default !== null
-    oid = domain.baseTypeOid
-  }
-  return { notNull, hasDefault }
 }
 
 const referenceImports = (

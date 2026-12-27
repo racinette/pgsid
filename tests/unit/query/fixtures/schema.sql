@@ -134,7 +134,7 @@ CREATE FUNCTION clean2(x integer) RETURNS text
 
 CREATE FUNCTION tag_of(x integer) RETURNS nn_text
   LANGUAGE plpgsql
-  AS $$ BEGIN RETURN 'i'; END $$;
+  AS $$ BEGIN RETURN (SELECT 'i'::nn_text WHERE x < 0); END $$;
 CREATE FUNCTION tag_of(x text) RETURNS nn_text
   LANGUAGE plpgsql
   AS $$ BEGIN RETURN 't'; END $$;
@@ -160,12 +160,11 @@ CREATE FUNCTION same_tt(a text, b text) RETURNS boolean
 CREATE OPERATOR #=# (LEFTARG = integer, RIGHTARG = integer, FUNCTION = same_ii);
 CREATE OPERATOR #=# (LEFTARG = text, RIGHTARG = text, FUNCTION = same_tt);
 
--- Overloads whose VERDICTS diverge, for the typed selection: the integer
--- row returns a NOT NULL domain, the text row can return NULL. plpgsql on
--- purpose — no body read, so the name-keyed body map is never consulted
--- and the selection is observable through priority 1 alone.
+-- Overloads in PL/pgSQL, whose bodies are not read: the integer row returns
+-- a NOT NULL domain, and returns NULL all the same, since a value that is of
+-- the domain already is not checked again.
 CREATE FUNCTION pick(a integer) RETURNS nn_text
-  LANGUAGE plpgsql AS $$ BEGIN RETURN 'i'; END $$;
+  LANGUAGE plpgsql AS $$ BEGIN RETURN (SELECT 'i'::nn_text WHERE a < 0); END $$;
 CREATE FUNCTION pick(a text) RETURNS text
   LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
 
@@ -704,11 +703,11 @@ CREATE FUNCTION ms_ctl_having(x text) RETURNS text LANGUAGE sql
         GROUP BY val HAVING count(*) > 5 $$;
 
 -- LANGUAGE plpgsql function returning a NOT NULL domain.
--- Priority 1 (NOT NULL domain return) wins over the language dispatch,
--- so even though we can't analyze plpgsql bodies, the result is non-null.
+-- The body is not read, and it returns NULL: the domain checks a value of
+-- another type and not one of its own.
 CREATE FUNCTION plpgsql_domain_fn(x text) RETURNS nn_text
   LANGUAGE plpgsql
-  AS $$ BEGIN RETURN 'hello'; END; $$;
+  AS $$ BEGIN RETURN (SELECT 'hello'::nn_text WHERE false); END; $$;
 
 -- Table with JSONB columns for JSONB operator/function testing.
 CREATE TABLE events (
@@ -741,16 +740,28 @@ CREATE FUNCTION insert_tag_upsert(p_id integer, p_name text) RETURNS integer
   LANGUAGE sql
   AS $$ INSERT INTO tags (id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id $$;
 
--- Set-returning function with an explicit column list. A domain's NOT NULL is
--- part of the type and IS enforced on function output; a plain column
--- constraint is not (see get_order_items and the fixture that covers it).
+-- A scalar function whose one target is a set, which may have no row: the
+-- function is NULL then.
+CREATE FUNCTION first_of_series(n integer) RETURNS integer
+  LANGUAGE sql
+  AS $$ SELECT generate_series(1, n) $$;
+
+-- Overloads of which one body may give no row.
+CREATE FUNCTION maybe_tag(a text) RETURNS nn_text
+  LANGUAGE sql AS $$ SELECT 'tag' $$;
+CREATE FUNCTION maybe_tag(a integer) RETURNS nn_text
+  LANGUAGE sql AS $$ SELECT 'tag' WHERE a > 1 $$;
+
+-- Set-returning function with an explicit column list. A domain's NOT NULL
+-- checks what is converted to it, as the text of `label` is here; a plain column
+-- constraint checks nothing (see get_order_items and the fixture that covers it).
 CREATE FUNCTION order_lines(p_order_id integer)
   RETURNS TABLE(line_id integer, label nn_text, qty integer)
   LANGUAGE sql
   AS $$ SELECT oi.id, oi.id::text, oi.quantity FROM order_items oi WHERE oi.order_id = $1 $$;
 
--- Set-returning function over a NOT NULL domain: the element type carries the
--- constraint, so the single output column is non-null.
+-- Set-returning function over a NOT NULL domain: the body's text is converted
+-- to it, so the single output column is non-null.
 CREATE FUNCTION active_skus() RETURNS SETOF non_empty_text
   LANGUAGE sql
   AS $$ SELECT p.sku FROM products p WHERE p.deleted_at IS NULL $$;
@@ -1927,6 +1938,11 @@ CREATE TABLE sw4_r (
 -- merges nothing and is a CROSS JOIN in disguise.
 CREATE TABLE sw4_none (zz integer);
 
+-- A scalar function returning a nullable column of the row it inserts.
+CREATE FUNCTION insert_none(x integer) RETURNS integer
+  LANGUAGE sql
+  AS $$ INSERT INTO sw4_none (zz) VALUES ($1) RETURNING zz $$;
+
 -- A non-strict function returning a NOT NULL DOMAIN whose body is
 -- NULL-PRESERVING. Every other such function here returns a CONSTANT, which
 -- is why the class went unreached: `dom_lenient` proves nothing about its
@@ -2033,9 +2049,9 @@ CREATE TABLE "line" (x integer);
 -- consensus branches sat dark exactly the way the name-level operator
 -- claims did before the path columns existed.
 --
--- `fb_tag` — every overload returns the same NOT NULL domain and neither is
--- STRICT, so the domain-by-consensus claim holds whichever row PostgreSQL
--- picks and no call can short-circuit past the domain.
+-- `fb_tag` — every overload's body converts a text to a NOT NULL domain and
+-- neither is STRICT, so the consensus of the bodies holds whichever row
+-- PostgreSQL picks and no call can short-circuit past them.
 -- `fb_req` — every overload is STRICT, so the strict-by-consensus refusal
 -- and mechanism C's consensus attribution both quantify truthfully.
 -- ====================================================================
