@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { runRule } from 'espalier'
 import { createParser, parserWasm } from './addons.mjs'
-import * as rule from '../../../tests/fixtures/sql-semantics/projects/espalier/evaluators.rs.mjs'
+import * as rule from '../../../espalier/tests/fixtures/sql-semantics/projects/evaluators.rs.mjs'
 
 // The evaluator dialect rule's findings for one generated evaluator module.
 export function evaluatorDialectIssues(source, parse) {

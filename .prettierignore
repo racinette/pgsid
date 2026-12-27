@@ -4,7 +4,6 @@ pnpm-lock.yaml
 # Printer output is compared byte-for-byte against these trees.
 tests/fixtures/codegen/**/*expected/
 tests/fixtures/sql-semantics/projects/*
-!tests/fixtures/sql-semantics/projects/espalier/
 
 # Generators write these files and check them themselves.
 **/*.generated.ts
@@ -22,5 +21,5 @@ tests/fixtures/locale-ctype/
 src/codegen/go/assets/typescript-runtime-helpers.json
 
 # Espalier owns the byte-for-byte form of its generated guidance.
-crates/AGENTS.md
-crates/espalier/AGENTS.MD
+AGENTS.md
+espalier/AGENTS.MD

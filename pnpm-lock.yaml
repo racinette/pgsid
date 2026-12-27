@@ -70,8 +70,8 @@ importers:
         specifier: ^9.20.0
         version: 9.39.5(supports-color@7.2.0)
       espalier:
-        specifier: 0.11.2
-        version: 0.11.2
+        specifier: 0.18.0
+        version: 0.18.0
       pg:
         specifier: 8.23.1
         version: 8.23.1
@@ -930,8 +930,8 @@ packages:
       jiti:
         optional: true
 
-  espalier@0.11.2:
-    resolution: {integrity: sha512-0y56LINlrUzDFzmOFVJmLTAYzSQZGaXw+y3+0ISuAb+XK1cYw8m0q2RfECe5cgPbI5UZ49yBadVh/yy4FdeEZQ==}
+  espalier@0.18.0:
+    resolution: {integrity: sha512-SEQjpIk3TEeVrOwSQ3v4YOc16C6ke/xFi350E5DTb1EzqZOSpZQbzbG1u+p0u7x43LJPsNt6GgJh3rLrr+VGbA==}
     engines: {node: '>=24'}
     hasBin: true
 
@@ -2302,7 +2302,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  espalier@0.11.2:
+  espalier@0.18.0:
     dependencies:
       acorn: 8.19.0
       es-module-lexer: 3.0.4

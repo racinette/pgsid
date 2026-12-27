@@ -11,7 +11,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { parseSync } from 'libpg-query'
 // @ts-expect-error -- Espalier input policy is a runtime JavaScript rule.
-import { constantInput } from './query/espalier/worlds/[world]/check-seed.sql.mjs'
+import { constantInput } from '../../espalier/tests/unit/query/worlds/[world]/check-seed.sql.mjs'
 
 it('binds captured composite fields and typed plans through nested records, arrays, enums and ranges', async () => {
   const pg = await PGlite.create()

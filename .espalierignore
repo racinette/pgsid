@@ -1,0 +1,26 @@
+# Version control. Tracked on purpose, and shaped by the tool that reads them.
+.git
+.gitignore
+
+# Continuous integration: `ci.yml` runs on a push, `full.yml` runs everything at
+# night, `assets.yml` builds what both need.
+.github/
+
+# Formatting. A generated file is named in the ignore file, not formatted.
+.prettierrc.json
+.prettierignore
+
+# Written by the package manager.
+pnpm-lock.yaml
+
+# Licences.
+/LICENSE
+/LICENSE-*
+
+# Data copied from PostgreSQL or measured from released C libraries. Only the
+# scripts named in `vendor/README.MD` write it.
+vendor/*/
+
+# Code generated from the projects beside it, compared byte for byte.
+# `pnpm codegen-goldens:update` writes it; its layout is what a user gets.
+tests/fixtures/codegen/**/*expected/

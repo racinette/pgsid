@@ -107,7 +107,7 @@ import {
   rangeBoundCell,
 } from './check-range-fixtures.js'
 // @ts-expect-error -- Espalier input policy is a runtime JavaScript rule.
-import { constantInput } from '../unit/query/espalier/worlds/[world]/check-seed.sql.mjs'
+import { constantInput } from '../../espalier/tests/unit/query/worlds/[world]/check-seed.sql.mjs'
 import type { CheckResult } from '../support/check-server-results.js'
 import { zoneFilesDecide } from './check-declared-temporal-input.js'
 import { evaluating } from './check-evaluations.js'

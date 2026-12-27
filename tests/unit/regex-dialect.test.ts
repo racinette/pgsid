@@ -6,7 +6,7 @@ import { checkRustAsset } from '../../src/codegen/shared/check-rust-assets.js'
 // @ts-expect-error -- this in-repository .mjs module intentionally has no declaration file
 import { createParser } from '../../tools/check-transpiler/dialects/addons.mjs'
 // @ts-expect-error -- this in-repository .mjs rule intentionally has no declaration file
-import * as rule from '../../crates/espalier/regex-engine/src/[...path]/regex-dialect.rs.mjs'
+import * as rule from '../../espalier/crates/regex-engine/src/[...path]/regex-dialect.rs.mjs'
 
 type Parse = (graph: unknown) => { document?: unknown; error?: string }
 
@@ -17,14 +17,12 @@ const cases = JSON.parse(
 ) as { source: string; accepted: boolean }[]
 
 const parse = (createParser as (wasm: Buffer) => Parse)(checkRustAsset('check-rust-parser.wasm'))
-const path = 'regex-engine/src/lib.rs'
+const path = 'crates/regex-engine/src/lib.rs'
 
 async function verdict(source: string) {
   const linked = parse({
     schemaVersion: 1,
-    modules: [
-      { name: 'regex_engine', dependencies: [], files: [{ path: `crates/${path}`, source }] },
-    ],
+    modules: [{ name: 'regex_engine', dependencies: [], files: [{ path, source }] }],
   })
   const issues = await runRule(rule, { path, tree: { [path]: source }, addons: { parse } })
   return { accepted: linked.error === undefined && issues.length === 0, issues }
@@ -44,7 +42,7 @@ describe('regex engine dialect', () => {
   })
 
   it('accepts the engine as written', async () => {
-    const source = readFileSync(new URL(`../../crates/${path}`, import.meta.url), 'utf8')
+    const source = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')
     expect((await verdict(source)).issues).toEqual([])
   })
 })
