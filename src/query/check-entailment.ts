@@ -45,8 +45,7 @@ import { nullTestOf, type NullTest, type NullTestKind } from './null-tests.js'
 // TRUE fact falsifies its negation AND a FALSE fact certifies it, since a
 // strict comparison that evaluated FALSE had non-null operands. The walk
 // feeds the kernel per-channel evidence lists (OLD row / NEW row / the read
-// row of a SET expression) with the SET mask applied per source; see the
-// call site in nullability-walk.ts for the row-consistency argument.
+// row of a SET expression) with the SET mask applied per source.
 //
 // Literal casts: pg_get_constraintdef annotates literals with the type the
 // comparison resolved at (`'housed'::text`) while a user's WHERE usually
