@@ -1,3 +1,4 @@
+import { unreadCasesMessage } from './query/check-cases.js'
 import { createHash } from 'node:crypto'
 import {
   compareShapes,
@@ -36,6 +37,7 @@ import {
 export type QueryAnalysisCatalog = NullabilityCatalog & DepCatalog & ValueLineageCatalog
 
 export type QueryAnalysisDiagnosticCode =
+  | 'check-cases-unread'
   | 'contract-shape'
   | 'describe-error'
   | 'expression-unsupported'
@@ -198,6 +200,12 @@ const analyzeQuery = async (
         code: 'planning-fails',
         severity: 'warning',
         message: `PostgreSQL fails while planning a part of this statement (${message}), so every execution whose plan keeps that part fails`,
+      })
+    for (const cases of inferred.outputCases?.unread ?? [])
+      diagnostics.push({
+        code: 'check-cases-unread',
+        severity: 'warning',
+        message: unreadCasesMessage(cases),
       })
     const gated = gateContract(inferred, described)
     contractGate = gated.gate

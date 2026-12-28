@@ -14,6 +14,11 @@ import {
   type ProjectRuntime,
   type WatchProjectOptions,
 } from './project-runtime.js'
+import {
+  argumentWithoutPassword,
+  runStubCommand,
+  type StubCommandOptions,
+} from './extensions/stub-command.js'
 
 export interface CliEnvironment {
   cwd?: string
@@ -22,10 +27,13 @@ export interface CliEnvironment {
   build?: typeof buildProject
   watch?: (options: WatchProjectOptions) => Promise<ProjectRuntime>
   waitForShutdown?: () => Promise<void>
+  stub?: (options: StubCommandOptions) => Promise<string>
 }
 
 interface CliArguments {
-  command: 'generate' | 'check' | 'watch'
+  command: 'generate' | 'check' | 'watch' | 'stub'
+  /** What the stub command is given. */
+  stub?: { name: string; from: string; force: boolean }
   configPath?: string
   strict: boolean
   help: boolean
@@ -35,16 +43,21 @@ interface CliArguments {
 class CliUsageError extends Error {}
 
 const usage = `Usage: pgsid [generate|check|watch] [options]
+       pgsid stub EXTENSION --from URL [--force]
 
 Commands:
   generate          Build once, write the generated code and remove what it
                     no longer generates (default)
   check             Build once and report, writing nothing
   watch             Generate, and again whenever an input changes
+  stub              Write stubs/EXTENSION.sql, which stands for an extension
+                    pgsid does not have, from a database that has it
 
 Options:
   -c, --config PATH Use a specific pgsid.yaml file
   --strict          Treat analysis warnings as errors
+  --from URL        Read the stub from this database, changing nothing in it
+  --force           Replace a stub that is there already
   -h, --help        Show this help
   -v, --version     Show the version
 `
@@ -69,6 +82,16 @@ export async function runCli(
   if (args.version) {
     writeOutput(`pgsid ${await packageVersion()}\n`)
     return 0
+  }
+  if (args.stub) {
+    try {
+      const run = environment.stub ?? runStubCommand
+      writeOutput(await run({ ...args.stub, cwd: environment.cwd ?? process.cwd() }))
+      return 0
+    } catch (error) {
+      writeError(`pgsid: ${errorMessage(error)}\n`)
+      return 1
+    }
   }
   const writes = args.command !== 'check'
   // Diagnostics go to standard output, also those of a migration that stops the build; a failure
@@ -126,10 +149,20 @@ const parseArguments = (argv: readonly string[], cwd: string): CliArguments => {
   let strict = false
   let help = false
   let version = false
+  let extension: string | undefined
+  let from: string | undefined
+  let force = false
 
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index]!
-    if (argument === 'generate' || argument === 'check' || argument === 'watch') {
+    if (command === 'stub' && extension === undefined && !argument.startsWith('-')) {
+      extension = argument
+    } else if (
+      argument === 'generate' ||
+      argument === 'check' ||
+      argument === 'watch' ||
+      argument === 'stub'
+    ) {
       if (commandSeen) throw new CliUsageError(`Unexpected command ${JSON.stringify(argument)}`)
       command = argument
       commandSeen = true
@@ -151,11 +184,30 @@ const parseArguments = (argv: readonly string[], cwd: string): CliArguments => {
       if (!value) throw new CliUsageError('--config requires a path')
       if (configPath) throw new CliUsageError('The config path was specified more than once')
       configPath = resolve(cwd, value)
+    } else if (argument === '--force') {
+      force = true
+    } else if (argument === '--from' || argument.startsWith('--from=')) {
+      const value = argument === '--from' ? argv[++index] : argument.slice('--from='.length)
+      if (!value || value.startsWith('-')) throw new CliUsageError('--from requires a URL')
+      if (from !== undefined) throw new CliUsageError('--from was specified more than once')
+      from = value
     } else {
-      throw new CliUsageError(`Unknown argument ${JSON.stringify(argument)}`)
+      throw new CliUsageError(
+        `Unknown argument ${JSON.stringify(argumentWithoutPassword(argument))}`,
+      )
     }
   }
-  return { command, configPath, strict, help, version }
+  if (help || version) return { command, strict, help, version }
+  if (command !== 'stub') {
+    if (from !== undefined || force)
+      throw new CliUsageError(`${force ? '--force' : '--from'} is an option of the stub command`)
+    return { command, configPath, strict, help, version }
+  }
+  if (configPath !== undefined || strict)
+    throw new CliUsageError(`${strict ? '--strict' : '--config'} is no option of the stub command`)
+  if (extension === undefined) throw new CliUsageError('stub requires the name of an extension')
+  if (from === undefined) throw new CliUsageError('stub requires --from, the URL of a database')
+  return { command, stub: { name: extension, from, force }, strict, help, version }
 }
 
 // The source module and the bundle each sit one directory below the package root. A manifest

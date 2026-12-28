@@ -274,6 +274,40 @@ describe('PgsidLanguageServer', () => {
     await languageServer.client.waitForDiagnostics(configUri, loadFailure)
   }, 20_000)
 
+  it('builds from the unsaved text of an open extension stub, and tells of its faults there', async () => {
+    const root = await project({
+      'pgsid.yaml': `${config('queries/*.sql')}stubs: { extensions: { thing: stubs/thing.sql } }\n`,
+      'migrations/001.sql': 'CREATE EXTENSION thing;',
+      'queries/fine.sql': '-- name: Fine :one\nSELECT value FROM things;',
+      'stubs/thing.sql': 'CREATE TABLE things (value integer);',
+    })
+    const stubUri = pathToFileURL(join(root, 'stubs/thing.sql')).href
+    const languageServer = await start(root)
+    await languageServer.server.drain()
+
+    languageServer.client.notify('textDocument/didOpen', {
+      textDocument: {
+        uri: stubUri,
+        languageId: 'sql',
+        version: 1,
+        text: '-- é\nCREATE TABLE things (value odd);',
+      },
+    })
+    const faulty = await languageServer.client.waitForDiagnostics(
+      stubUri,
+      (published) => published.diagnostics.length > 0,
+    )
+    expect(diagnosticParams(faulty).diagnostics).toMatchObject([
+      { message: 'type "odd" does not exist', range: { start: { line: 1, character: 27 } } },
+    ])
+
+    languageServer.client.notify('textDocument/didClose', { textDocument: { uri: stubUri } })
+    await languageServer.client.waitForDiagnostics(
+      stubUri,
+      (published) => published.diagnostics.length === 0,
+    )
+  }, 20_000)
+
   it('applies incremental UTF-16 edits and versions diagnostics from the analyzed buffer', async () => {
     const root = await project({
       'pgsid.yaml': config('queries/*.sql'),

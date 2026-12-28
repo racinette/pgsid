@@ -21,18 +21,37 @@ go would reject a schema that is entirely correct once complete.
 Each file is parsed with byte offsets. A parse error is a diagnostic and halts
 the chain.
 
-**One preprocessing step, and only one:** the concurrency modifier is stripped
-from index statements so the file can run inside a transaction. Nothing else
-is removed. The removals are recorded so that an error position in the
-stripped text maps back to an offset in the file the author wrote.
+**Two things are taken out of a statement, and no others.** The concurrency
+modifier is stripped from index statements so the file can run inside a
+transaction. The removals are recorded so that an error position in the
+stripped text maps back to an offset in the file the author wrote. And a storage
+option that only a stubbed extension knows is overwritten with spaces as its
+statement comes to run, so that every position in the statement stays its own.
+Which options those are is asked of the catalog at that moment: whether the
+extension is there, and whether the method or the operator class is one of its
+members. No option is known by its name, so one that nothing declares is refused
+by the server. Each one taken out is a diagnostic.
 
-An extension a migration creates must be one the embedded database is shipped
-with, which are the server's own contributed modules: those a migration names are
-loaded before the first statement runs. Any other, such as a third party's
-vector or geography types, fails the statement that creates it, and the diagnostic
-says that the analysis has not got it. The analysis needs the extension itself, not
-only its name: without its functions and operators no query over its types can be
-prepared.
+An extension a migration creates is one the embedded database is shipped with,
+which are the server's own contributed modules, or one the project has a stub of.
+The analysis needs more than the extension's name: without its functions and
+operators no query over its types can be prepared. Those a migration names are
+loaded before the first statement runs. Any other fails the statement that creates
+it, and the diagnostic says how to declare it.
+
+A stub is made a real extension rather than imitated. Its text is put where the
+server keeps the scripts of extensions, with a control file, and the server then
+runs it, owns its objects, moves, updates and drops it by its own rules. The stub
+of an extension the database is shipped with takes the shipped one's place.
+
+**What a stub's functions and views say is no fact.** They have bodies because the
+server wants them, and the real ones do something else. Which objects came of a stub
+is recorded as each statement ends, before a later one can take an object out of the
+extension, and the captured catalog has their declarations alone: a function reads
+like one written in a language nothing here reads, and a view like one with no
+definition. So no rule of the analysis has to know of stubs. Nothing evaluates them
+either, since the embedded database runs the migrations and describes queries, and
+expressions are decided elsewhere.
 
 Statements execute one at a time, and the outcome of a failure depends on what
 failed. A statement error poisons the transaction and halts immediately. A

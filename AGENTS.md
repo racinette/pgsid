@@ -36,14 +36,16 @@ and a runtime package imports nothing of the compiler.
 
 | Task | Begins in | Then |
 | --- | --- | --- |
-| the semantics of a builtin | `crates/` | `crates/check-evaluator/`, its suites in `tests/sql-semantics/` |
+| the semantics of a builtin | `crates/` | `crates/check-evaluator/` and its `families/`, the suites in `tests/sql-semantics/` |
 | a value type | `crates/` | `crates/pgsid/`, `go/`, `packages/runtime/`, the targets in `src/codegen/` |
 | a diagnostic | `src/` | the stage that finds the fault |
 | generated code | `src/codegen/` | its targets, then the goldens |
-| a nullability rule | `src/query/` | a fixture under `tests/unit/query/` first |
+| what can be NULL, claimed wrongly or not at all | `src/query/` | a case under `tests/unit/query/` first |
+| what a PL/pgSQL function returns | `src/plpgsql/` | `tests/unit/plpgsql/` |
+| what a stub of an extension declares | `src/extensions/` | `docs/extension-stubs.md`, and its two suites |
 | a source or a version of character types | `docs/character-types.md` | `tools/character-types/` |
 | a migration tool | `src/` | `src/config/schema.ts`, `src/migration-discovery.ts` |
-| a config key | `src/config/schema.ts` | its page in `docs/` |
+| a config key | `src/config/schema.ts`, whose rules are in the document of `src/` | its page in `docs/` |
 
 ## Generated files
 

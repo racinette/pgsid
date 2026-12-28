@@ -27,15 +27,24 @@ const layers = [
     {
       name: 'text and configuration',
       holds:
-        /^src\/((ast|errors|libpg-query-scanner-module\.d|logger|query-file|sql-parser|sql-scanner)\.ts$|config\/)/,
+        /^src\/((ast|errors|extensions\/extension-name|libpg-query-scanner-module\.d|logger|query-file|sql-parser|sql-scanner)\.ts$|config\/)/,
     },
   ],
+  [{ name: 'src/extensions', holds: /^src\/extensions\// }],
   // Part of the shipped compiler, although it lies among the tools.
   [{ name: 'the transpiler', holds: /^tools\/check-transpiler\/typescript\// }],
   [{ name: 'src/postgres', holds: /^src\/postgres\// }],
   [{ name: 'src/catalog', holds: /^src\/catalog\// }],
   [{ name: 'src/sql-semantics', holds: /^src\/sql-semantics\// }],
+  // What a body concludes is a form the queries read; how it is concluded takes the queries' analysis.
+  [
+    {
+      name: 'the conclusions of a PL/pgSQL body',
+      holds: /^src\/plpgsql\/(conclusions|values)\.ts$/,
+    },
+  ],
   [{ name: 'src/query', holds: /^src\/query\// }],
+  [{ name: 'src/plpgsql', holds: /^src\/plpgsql\// }],
   [
     {
       name: 'analysis',

@@ -17,6 +17,7 @@ export type { FunctionInfo } from '../catalog/types.js'
 export type { BuiltinFunctionSignature, BuiltinOperatorSignature } from '../catalog/types.js'
 
 // Import types needed for the NullabilityCatalog interface.
+import type { NullTestKind } from './null-tests.js'
 import type { DomainCheckFacts } from './domain-check-facts.js'
 import type {
   BuiltinFunctionSignature,
@@ -28,6 +29,7 @@ import type {
   FunctionInfo,
   RangeTypeInfo,
 } from '../catalog/types.js'
+import type { FunctionConclusions } from '../plpgsql/conclusions.js'
 import type { Node } from 'libpg-query'
 
 /**
@@ -326,8 +328,9 @@ export interface CheckCaseCatalog
       | 'resolveCheckConstraintsTree'
       | 'resolveColumnTypeName'
       | 'resolveLiteralDistinctnessSound'
-      | 'resolveColumnNotNull'
       | 'resolveColumnNotNullTree'
+      | 'resolveWrittenColumnNotNull'
+      | 'nullTestKind'
     >,
     Pick<SubtreeEvaluationCatalog, 'resolveEnforcedCheckConstraints'> {
   /**
@@ -447,13 +450,24 @@ export interface NullabilityCatalog {
   resolveBuiltinFunctionShape(schema: string | undefined, name: string): string | null
 
   /**
-   * Intrinsic column nullability: whether `schema.table.column` has a NOT NULL
-   * constraint in the catalog (pg_attribute.attnotnull). This is the column's
+   * Intrinsic column nullability: whether `schema.table.column` has a validated
+   * NOT NULL constraint in the catalog. This is the column's
    * nullability *before* join structure and WHERE guarantees are considered —
    * and it is the NAMED relation's flag, which is the right question only for
    * a scan that stays there (`FROM ONLY p`, an INSERT target).
    */
   resolveColumnNotNull(schema: string, table: string, column: string): boolean
+
+  /**
+   * Whether each row written is held to a NOT NULL of the column, one that is NOT VALID included:
+   * PostgreSQL refuses a NULL written under it while a row stored before may hold one (measured).
+   * With `tree`, whether every relation of the subtree refuses it, as an UPDATE through a parent
+   * changes a row in whichever stores it.
+   */
+  resolveWrittenColumnNotNull(schema: string, table: string, column: string, tree: boolean): boolean
+
+  /** The expression an INSERT leaving the column out assigns, or null where it has none. */
+  resolveColumnDefaultExpr(schema: string, table: string, column: string): Node | null
 
   /**
    * The relation-SET answer: attnotnull held across the relation's entire
@@ -562,6 +576,12 @@ export interface NullabilityCatalog {
   ): { fields: { name: string; typeOid: number; typeName: string }[] } | null
 
   /**
+   * What a NullTest of a value of the type asks: its fields for a row type, which is a composite, a
+   * relation's rows or a domain over one, and else the value.
+   */
+  nullTestKind(typeName: string): NullTestKind
+
+  /**
    * Function metadata (for FuncCall dispatch).
    *
    * Resolves by (schema, name) only — arg types are NOT available to the walk
@@ -607,6 +627,9 @@ export interface NullabilityCatalog {
     leftTypes?: readonly string[] | null,
     rightTypes?: readonly string[] | null,
   ): OperatorMetadata | null
+
+  /** Whether an operator of the name, in any schema, may have the type: that of its result, or a polymorphic one. */
+  operatorMayReturn(name: string, type: string): boolean
 
   /**
    * Type-aware totality for a BINARY operator expression. Each operand is a
@@ -905,6 +928,9 @@ export interface NullabilityCatalog {
    */
   resolveDomainBaseTypeName(schema: string | undefined, typeName: string): string | null
 
+  /** The type beneath every domain a type is of: itself for any other, an array of a domain included. */
+  resolveBaseTypeName(typeName: string): string
+
   /**
    * Whether `name` is a pg_catalog function name. PostgreSQL searches
    * pg_catalog implicitly and FIRST unless the path names it, so a builtin
@@ -961,6 +987,12 @@ export interface NullabilityCatalog {
    * the last statement from the sql_body before storing it here.
    */
   fnBodyAsts: Map<string, Node>
+
+  /**
+   * What the body of a `LANGUAGE plpgsql` function lets one say of the rows it returns, or null for
+   * a body that is not followed and for any other function.
+   */
+  resolvePlpgsqlConclusions(meta: FunctionInfo): FunctionConclusions | null
 
   /**
    * The statements BEFORE the last one in a multi-statement `LANGUAGE sql`

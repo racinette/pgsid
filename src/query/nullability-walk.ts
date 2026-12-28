@@ -1,15 +1,22 @@
-import { figureColumnName } from './column-names.js'
 import type { Node } from 'libpg-query'
 import type { FunctionInfo } from '../catalog/types.js'
-import { splitQualifiedName } from '../catalog/qualified-name.js'
-import { callShape, functionOutputColumns, rowTypeColumns } from './function-columns.js'
+import { printQualifiedName, sameTypeName, splitQualifiedName } from '../catalog/qualified-name.js'
+import {
+  callShape,
+  functionOutputColumns,
+  rowTypeColumns,
+  type DeclaredColumn,
+} from './function-columns.js'
 import {
   checkConstraintsProveNotNull,
   checkConstraintsProveNull,
   checkConstraintsGuardTruth,
   comparisonKey,
+  type CheckEntailmentInput,
+  type EvidencePred,
   type Lit,
 } from './check-entailment.js'
+import { isDistinctFromNull, nullTestOf, type NullTestKind } from './null-tests.js'
 import { collectComparisonQuestions, evaluateComparisonQuestions } from './comparison-groundings.js'
 import { collectClosedTruthQuestions, evaluateClosedTruths, truthKey } from './closed-truths.js'
 import {
@@ -45,7 +52,9 @@ import {
   groundEnforcedChecks,
   groundedCheckClaims,
 } from './check-grounder.js'
+import type { ValueLineageCatalog } from './value-lineage.js'
 import { outputCheckCases, type OutputCheckCases } from './check-cases.js'
+import { columnsNotNull, presenceGroupsOf } from '../plpgsql/conclusions.js'
 import type {
   CheckCaseCatalog,
   ColumnOrigin,
@@ -59,7 +68,103 @@ import type {
   ResolvedTable,
   TraceNode,
 } from './types.js'
+import {
+  foreignKeyEntailedAlias,
+  joinCannotExtendSide,
+  rowWitnessEntailedAlias,
+  sameRestrictionEntailedAlias,
+  unextendableLateralAlias,
+} from './relation-keys.js'
+import {
+  armRowBounds,
+  existsWitnessEntailsSubquery,
+  groupingGuaranteesNonEmptyGroups,
+  guaranteesSingleRow,
+  isAggregateByName,
+  preludeInsertEntailsRow,
+  rangeFunctionGuaranteesRow,
+  selectEmitsRowsWithoutInput,
+  setReturningOutsideFrom,
+  srfPaddedTargets,
+  strictSrfIgnoresArgumentNullness,
+  subqueryKeyEntailedNonEmpty,
+  tableSampleKeepsEveryRow,
+  targetListHasAggregate,
+  unionArmEntailsNonEmpty,
+  unpaddedParticipants,
+} from './row-counts.js'
+import {
+  EMPTY_STRING_SET,
+  type JoinPredicate,
+  type JoinState,
+  type MergedColumn,
+  NOT_FOUND,
+  OPTIONAL,
+  REQUIRED,
+  type RelationEntry,
+  type Scope,
+  type VisibleColumn,
+  columnMatches,
+  columnRefMatchesAlias,
+  columnRefOwner,
+  emptyScope,
+  entryCatalogColumn,
+  entryColumnNames,
+  falsityPromotesAlias,
+  findCte,
+  innerIndexOf,
+  joinAliasColumns,
+  joinStateName,
+  joinWithin,
+  mergeJoinColumns,
+  oldImageScope,
+  qualifyColumnRefs,
+  registerCtes,
+  resolveAlias,
+  resolveStarRelation,
+  rewriteRefsToOrigin,
+  wholeRowAlias,
+} from './scope.js'
+import {
+  type AExpr,
+  type ColumnRef,
+  type DeleteStmt,
+  type FuncCall,
+  type InsertStmt,
+  type JoinExpr,
+  type JsonTable,
+  type MergeStmt,
+  type RangeFunction,
+  type RangeSubselect,
+  type RangeTableFunc,
+  type RangeVar,
+  type SelectStmt,
+  type SubLink,
+  type UpdateStmt,
+  collectGroupingSetTermKeys,
+  collectJsonTableColumns,
+  constantIntegerValue,
+  equalityColumnRefs,
+  expressionReadsColumns,
+  funcName,
+  funcSchema,
+  inferName,
+  isNullLiteral,
+  isStarColumn,
+  leftmostBranch,
+  nodeTag,
+  qualifiedColumnRef,
+  sameColumnRef,
+  starQualifier,
+  stringVal,
+  stripCasts,
+  syntheticEquality,
+  unwrapResTarget,
+} from './statement-nodes.js'
+import { UnsupportedNodeError, checkDepth } from './walk-errors.js'
+import { STRICT_TOTAL_BUILTINS } from './builtin-totality-tables.js'
 
+export { NestingTooDeepError, UnsupportedNodeError } from './walk-errors.js'
 export type { ParamNullability } from './param-nullability.js'
 export type { OutputPresenceGroup } from './types.js'
 
@@ -76,8 +181,6 @@ export type { OutputPresenceGroup } from './types.js'
 // prevented by cycle detection on CTE/subquery memoization and on LANGUAGE
 // sql function body recursion.
 // ---------------------------------------------------------------------------
-
-const MAX_DEPTH = 200
 
 /**
  * Declared spellings that are NOT types: a polymorphic parameter or return
@@ -100,12 +203,6 @@ const UNRESOLVED_POLYMORPHIC = new Set([
   'anymultirange',
   'anycompatiblemultirange',
 ])
-
-/** Set-operation branches to descend when looking for the leftmost SELECT,
- *  whose target list names a set operation's result columns. A bound rather
- *  than a recursion because the tree is left-linear and any query needing
- *  more than this is answered conservatively, not raised over. */
-const MAX_SETOP_DEPTH = 64
 
 /**
  * The walk's optional inputs. `paramTypes` is tier 0 (see the engine field's
@@ -473,10 +570,15 @@ export async function inferQueryContract(
 }
 
 /**
- * The presence groups alone, from either entry point. The traced and
- * untraced walks share the scope builders and the assembly recording, so
- * the two must agree — the parity test in nullability-walk-traced.test.ts
- * holds it, which is why the traced form exists at all.
+ * Whether assigning or casting `expr` to the NOT NULL domain `type` raises where the expression is
+ * NULL, which it does for one of any other type. A column of an enclosing scope has an unknown one.
+ */
+export function domainRefusesNull(catalog: NullabilityCatalog, expr: Node, type: string): boolean {
+  return new NullabilityEngine(catalog, false).refusesNull(expr, type)
+}
+
+/**
+ * The presence groups alone. `traced` gives the walk with tracing on, which must find the same.
  */
 export function inferPresenceGroups(
   stmt: Node,
@@ -496,9 +598,36 @@ export function inferPresenceGroups(
     undefined,
     options?.materializedViews,
   )
-  if (traced) engine.runTraced(stmt)
-  else engine.run(stmt)
+  engine.run(stmt)
   return engine.presenceGroups()
+}
+
+// From the narrowest to the widest.
+const NUMERIC_TYPES = ['smallint', 'integer', 'bigint', 'numeric', 'real', 'double precision']
+
+/** What one run of a statement of a function body gives. */
+export interface EmbeddedStatement {
+  outputs: OutputNullability[]
+  /**
+   * Each output's type where one is known; empty where a star stands in the target list, or the
+   * outputs are a RETURNING list's.
+   */
+  types: (string | null)[]
+  presenceGroups: OutputPresenceGroup[]
+  /** Whether a SELECT or VALUES gives at least one row whatever the tables hold. */
+  returnsRow: boolean
+}
+
+/**
+ * A statement run inside a function body, whose variables are the columns of a relation outside
+ * it: the one FROM item of `variables`, which the catalog holds.
+ */
+export function inferEmbeddedStatement(
+  stmt: Node,
+  variables: Node,
+  catalog: NullabilityCatalog,
+): EmbeddedStatement {
+  return new NullabilityEngine(catalog).runEmbedded(stmt, variables)
 }
 
 /**
@@ -534,7 +663,7 @@ export async function inferNullabilityTraced(
     truths,
     options?.materializedViews,
   )
-  return engine.runTraced(stmt)
+  return engine.run(stmt)
 }
 
 /**
@@ -550,55 +679,6 @@ export type UnhandledNodeObserver = (
   site: 'expression' | 'from-item' | 'statement',
   nodeType: string,
 ) => void
-
-/**
- * Thrown when the walk meets a construct it has no branch for *and* silence
- * would corrupt the result rather than merely blunt it.
- *
- * The three dispatch sites fail differently, so only two of them raise:
- *
- * - An unrecognised **expression** is contained. Whatever it is, it occupies
- *   exactly one target-list entry, so the column list is still right and the
- *   column is reported nullable. Safe; no exception.
- * - An unrecognised **FROM item** contributes no columns, so `SELECT *`
- *   silently loses them.
- * - An unrecognised **statement** yields no columns at all.
- *
- * The last two shift every subsequent column, which makes a positional
- * nullability array actively wrong rather than pessimistic — and wrong in a
- * way that reads as authoritative. Since the caller holds PostgreSQL's own
- * RowDescription (it runs PREPARE for types), it always has a correct escape:
- * catch this and treat every column as nullable.
- */
-export class UnsupportedNodeError extends Error {
-  constructor(
-    readonly site: 'from-item' | 'statement' | 'composite-star' | 'star',
-    readonly nodeType: string,
-  ) {
-    super(
-      `Nullability analysis does not support the ${site} node type '${nodeType}'. ` +
-        `Unlike an unknown expression, this changes the output column list, so ` +
-        `the result would be misaligned rather than merely conservative. ` +
-        `Treat every column of this statement as nullable.`,
-    )
-    this.name = 'UnsupportedNodeError'
-  }
-}
-
-/**
- * A statement nested deeper than the walk descends. PostgreSQL accepts such a statement, so this
- * is a limit of the analysis the user can reach, not a defect: the caller treats every column of
- * the statement as nullable, as for an unsupported node.
- */
-export class NestingTooDeepError extends Error {
-  constructor() {
-    super(
-      `Nullability analysis does not descend more than ${MAX_DEPTH} levels into a statement. ` +
-        `Treat every column of this statement as nullable.`,
-    )
-    this.name = 'NestingTooDeepError'
-  }
-}
 
 // ---------------------------------------------------------------------------
 // TraceNode builder — a mutable helper that collects facts and children
@@ -652,16 +732,6 @@ const NOOP = new NoopTrace()
 // Join nullability state (three-state per the design spec).
 // ---------------------------------------------------------------------------
 
-const REQUIRED = 0
-const OPTIONAL = 1
-const NOT_FOUND = 2
-
-type JoinState = typeof REQUIRED | typeof OPTIONAL | typeof NOT_FOUND
-
-function joinStateName(s: JoinState): string {
-  return s === REQUIRED ? 'REQUIRED' : s === OPTIONAL ? 'OPTIONAL' : 'NOT_FOUND'
-}
-
 // ---------------------------------------------------------------------------
 // How many rows a lockstep participant emits — `ROWS FROM` arms and
 // target-list SRFs, which expand together and NULL-pad the shorter ones. Only
@@ -669,180 +739,9 @@ function joinStateName(s: JoinState): string {
 // cannot count, and it both fails to survive and pads everyone else.
 // ---------------------------------------------------------------------------
 
-interface RowBounds {
-  min: number
-  max: number
-}
-
-const UNBOUNDED_ROWS: RowBounds = { min: 0, max: Infinity }
-
-/**
- * The node tags a join qual may be built from for two joins to be compared as
- * the SAME RESTRICTION (`sameRestrictionEntailedAlias`). Structure and
- * comparison only — `ColumnRef` and `A_Const` are the leaves and are handled
- * before this list is consulted.
- *
- * A `FuncCall` is deliberately absent. Two joins carrying `ON c.id =
- * random()` name no relation but their own and still match different rows,
- * so a list admitting calls would need volatility resolution to be sound and
- * would stop being a syntactic test.
- *
- * The value wrappers are here because the parser tags them the same way an
- * expression node is tagged: an operator's name is `[{String: {sval: "="}}]`,
- * so a list of expression tags alone refuses `c.id = 1` on its `=`.
- */
-const QUAL_SHAPE_NODES = new Set([
-  'A_Expr',
-  'BoolExpr',
-  'NullTest',
-  'BooleanTest',
-  'TypeCast',
-  'String',
-  'Integer',
-  'Float',
-  'Boolean',
-  'List',
-  'TypeName',
-])
-
-/**
- * A relation proven to hold a row for a key — see `Scope.rowWitnesses`.
- *
- * The relation is identified AS WRITTEN, by the schema qualifier and name a
- * `RangeVar` carries, and a consumer must match both. That is deliberately
- * syntactic: the same spelling in one statement resolves to the same relation
- * whether it names a CTE or a table, and resolving it further would mean
- * deciding which, at a point where being wrong is unsound rather than
- * conservative.
- */
-interface RowWitness {
-  schema: string | undefined
-  relation: string
-  /** The witnessed relation's own column that the restriction keys on. */
-  column: string
-  /** The outer column the restriction equates it to. */
-  outerAlias: string
-  outerColumn: string
-}
-
 // ---------------------------------------------------------------------------
 // Address book entry for a relation in a scope.
 // ---------------------------------------------------------------------------
-
-type RelationKind =
-  'table' | 'view' | 'materialized-view' | 'subquery' | 'cte' | 'values' | 'function'
-
-interface RelationEntry {
-  alias: string
-  kind: RelationKind
-  /** The AST node for subquery/CTE/VALUES, so we can recurse into it. */
-  ast?: Node
-  /** For tables/views: the resolved table (schema + name + columns). */
-  table?: ResolvedTable
-  /**
-   * Whether this table reference scans the inheritance tree (`FROM p`) or
-   * the named relation alone (`FROM ONLY p`, an INSERT target). Decides
-   * which catalog flag a column read may rely on — see entryColumnNotNull.
-   * Absent means tree, the conservative side.
-   */
-  scanInh?: boolean
-  /**
-   * Whether this reference is a `TABLESAMPLE` of the relation rather than the
-   * relation (sweep-4 finding 3). The walk unwraps `RangeTableSample` and
-   * registers what is underneath, so without this flag the alias stands for a
-   * table whose rows the statement is not actually reading — and every fact
-   * keyed on "the STORED rows of this relation" over-reads. `BERNOULLI (0)`
-   * keeps none of them.
-   *
-   * Where finding 2 is a row-dropper the walk cannot SEE, this is one it does
-   * not MODEL, so the flag is the modelling: a sampled relation is never a
-   * key's side and is never preserved.
-   */
-  sampled?: boolean
-  /**
-   * A FROM item's alias COLUMN LIST — `FROM refunds_archive AS r(c0, c1, c2)`.
-   *
-   * The names the relation ANSWERS TO, positionally, which is not the same
-   * question as what the catalog calls its columns. `table.columns` stays the
-   * CATALOG names, because every catalog lookup behind this entry
-   * (`entryColumnNotNull`, generation expressions, type OIDs, foreign keys,
-   * check constraints) is keyed by them; this list is what a reference must
-   * match and what star expansion must emit. PostgreSQL allows a PARTIAL list,
-   * where the columns past its end keep their own names, so it is not
-   * necessarily as long as `table.columns`.
-   *
-   * Absent when the item carries no list, which is the ordinary case and the
-   * one where both questions have the same answer.
-   */
-  columnAliases?: string[]
-  /** For CTEs: the column names (from aliascolnames or inferred). */
-  cteColumns?: string[]
-  /**
-   * Columns a CTE's SEARCH / CYCLE clause appends to its output. They appear
-   * in neither branch's target list, so they must be added after analyzing the
-   * CTE query.
-   */
-  extraColumns?: OutputNullability[]
-  /** For VALUES: the rows (valuesLists from SelectStmt). */
-  valuesRows?: Node[]
-  /** For table functions: the whole RangeFunction node (needs `ordinality`). */
-  rangeFunction?: RangeFunction
-  /**
-   * Whether this FROM item provably emits AT LEAST ONE ROW — computed for
-   * table functions from the same `armRowBounds` the lockstep padding takes.
-   *
-   * Recorded here rather than asked in the presence fixpoint because the
-   * bounds need a recursion `depth` and the fixpoint has none: the producer
-   * sits where the item is registered and the consumer reads a bit, the same
-   * split `Scope.rowWitnesses` takes.
-   */
-  guaranteesRow?: boolean
-  /** Memoized column list for a table function — see resolveTableFunctionColumns. */
-  functionColumns?: { name: string; notNull: boolean }[]
-  /**
-   * Output positions belonging to a `ROWS FROM` arm the lockstep padding
-   * reaches. Filled beside `functionColumns`, and read by the presence
-   * grouping: a padded arm's columns go NULL while the ITEM is present, so
-   * they are not members of the item's presence unit.
-   */
-  paddedFunctionColumns?: Set<number>
-  /** Join nullability state. */
-  joinState: JoinState
-  /**
-   * Engine-unique id of this relation reference, the building block of
-   * origin rowPaths (see ColumnOrigin in types.ts). Two references to the
-   * same memoized CTE share its inner analysis — and its inner instance
-   * ids — so row identity lives in the chain of REFERENCE instances, each
-   * re-export prepending its own.
-   */
-  instance: number
-  /**
-   * Identifier of the set of relations that are NULL-extended *together*.
-   *
-   * An outer join NULL-extends its optional side as a unit: in
-   * `(a JOIN b) LEFT JOIN c`, either both `a` and `b` are present or the whole
-   * composite row is absent — they can never be half-NULL. So proving one
-   * member's row exists proves it for every member of the group.
-   *
-   * Relations joined by INNER JOIN inherit the enclosing group; each optional
-   * side of an outer join starts a fresh one.
-   */
-  nullGroup: number
-  /**
-   * The CHAIN of null-extension units enclosing this entry, outermost
-   * first — every optional slice whose absence NULL-extends this entry's
-   * columns. Empty for an entry no outer join can extend. `nullGroup` is
-   * the innermost element when the entry is OPTIONAL. Origins carry this
-   * chain out through re-exports (ColumnOrigin.units), which is what lets
-   * a pinned column certify presence for a DIFFERENT table: extension is
-   * atomic per unit, so any pinned member of a unit proves every member's
-   * slice present, and a pinned child-unit column proves every enclosing
-   * unit present.
-   */
-  unitChain: number[]
-  /** Synthetic producer used only for PG18 RETURNING old/new presence groups. */
-  returningImage?: 'old' | 'new'
-}
 
 /**
  * What resolving a bare pass-through's provenance yields: the entailment
@@ -857,300 +756,14 @@ interface OriginResolution {
   crossings?: { depth: number; unit: number }[]
 }
 
-/**
- * One column visible in a scope.
- *
- * Either produced by a single relation, or merged from both sides of a
- * USING/NATURAL join — in which case it is a distinct column from either
- * constituent and has its own nullability rule.
- */
-interface VisibleColumn {
-  name: string
-  /** Producing relation; null for a merged column. */
-  entry: RelationEntry | null
-  /** Set only for a USING/NATURAL merged column. */
-  merged: MergedColumn | null
-}
-
-/**
- * A column merged by USING or NATURAL. Every row of the join supplies it from
- * whichever side is present, so it is drawn from the left when the left is
- * there and the right otherwise — which makes it strictly less nullable than
- * either constituent in a FULL join.
- */
-interface MergedColumn {
-  left: RelationEntry
-  right: RelationEntry
-  jointype: string
-}
-
 /** The shared shape of the unary SQL/JSON and XML conversion nodes. */
 interface JsonUnaryShape {
   expr?: unknown
 }
 
-/**
- * One JoinExpr of a scope's FROM tree, flattened for the presence fixpoint:
- * the qual plus the alias names registered while walking each side (the
- * whole subtree, not just immediate children — null-extension applies to a
- * side as a unit).
- */
-interface JoinPredicate {
-  jointype: string
-  /**
-   * The join's qual, or NULL for a join that has none — a CROSS JOIN, a
-   * comma join, a NATURAL join sharing no column name, a USING join whose
-   * merged name has no concrete owning entry.
-   *
-   * A qual-less join used to be absent from `scope.joins` entirely, which was
-   * right for the ONE reader this array was built for and wrong for the three
-   * that arrived later (sweep-4 finding 2). The fixpoint wants the QUAL; the
-   * subtree readings want the join's TYPE and its two alias sets, and those
-   * exist with or without one — so a side containing a CROSS JOIN read as a
-   * leaf that drops nothing, and a key was entailed across a side that had
-   * been emptied. Everything structural is recorded now, and the fixpoint
-   * skips the entries with nothing to imply.
-   */
-  quals: Node | null
-  leftAliases: string[]
-  rightAliases: string[]
-  /**
-   * The joinState this JoinExpr was entered with. REQUIRED means no ancestor
-   * join can null-extend this join's slice — for an INNER join that alone
-   * proves its qual held for every emitted row, even when every relation
-   * inside it is optional ((t FULL u) INNER (v FULL ck): nothing is present,
-   * yet every row passed the inner qual).
-   */
-  incomingRequired: boolean
-  /**
-   * The null-group THIS join assigned to each side it made optional, absent
-   * for a side it did not. Foreign-key entailment needs to tell "optional
-   * because of this join" from "optional because of a deeper one": the key
-   * constrains the referencing relation's STORED rows, so a side already
-   * NULL-extended when it arrives here carries rows the key never saw.
-   */
-  leftOptionalGroup?: number
-  rightOptionalGroup?: number
-  /**
-   * The JoinExpr AST node this predicate was built from — the join's stable
-   * identity across fixpoint re-runs and scope rebuilds (DML channels,
-   * set-operation branch re-analysis allocate fresh JoinPredicates and fresh
-   * group ids for the same syntactic join). Only the joinAudit readout keys
-   * on it; the walk itself never reads it.
-   */
-  node?: object
-}
-
-/**
- * The shape the subtree readings need of a join: which relations lie on each
- * side, and which side its type NULL-extends. `JoinPredicate` satisfies it,
- * and so does the flattened form of a subquery's own FROM tree — the two
- * readings are about join structure and nothing else.
- */
-interface JoinSides {
-  jointype: string
-  leftAliases: string[]
-  rightAliases: string[]
-}
-
-/**
- * A relation named directly enough to ask the catalog about its keys: the
- * table it resolves to, and whether the reference scans the inheritance TREE
- * or only the relation's own rows — the split every per-column catalog fact
- * takes.
- */
-interface KeyedRelation {
-  schema: string
-  name: string
-  scansTree: boolean
-}
-
-/** One join of a scalar subquery's FROM, as `subqueryFromTree` reads it. */
-interface SubqueryJoin extends JoinSides {
-  quals: Node
-}
-
-/** One relation of a scalar subquery's FROM, as `subqueryFromTree` reads it. */
-interface SubqueryRelation extends KeyedRelation {
-  alias: string
-  schemaname?: string
-  relname: string
-  /**
-   * The relation's alias COLUMN LIST, if it carries one. The subquery paths
-   * work on this reduced structure rather than on a `RelationEntry`, so
-   * without the list here a rename inside a correlated subquery reaches
-   * nothing — the key is recorded in `pg_constraint` under catalog names and
-   * the WHERE is written in the query's.
-   */
-  columnAliases?: string[]
-  /** The resolved catalog column order, for translating through that list. */
-  catalogColumns?: readonly string[]
-}
-
 // ---------------------------------------------------------------------------
 // Scope: the address book for one SELECT level.
 // ---------------------------------------------------------------------------
-
-interface Scope {
-  /** alias → entry */
-  aliases: Map<string, RelationEntry>
-  /**
-   * The scope's output columns, in order — what `SELECT *` expands to and
-   * what an unqualified column name resolves against.
-   *
-   * Separate from `aliases` because the two answer different questions.
-   * `aliases` maps a qualifier to a relation, which is how `a.id` resolves.
-   * This list is the flattened, ordered set of *visible* columns, which is
-   * what PostgreSQL exposes: a USING join contributes one merged column plus
-   * each side's remainder, and the constituents' own copies stop being
-   * visible even though `a.id` still resolves through `aliases`.
-   *
-   * A name occurring more than once here is ambiguous — PostgreSQL rejects
-   * such a reference outright, so the walk must not silently pick one.
-   */
-  visible: VisibleColumn[]
-  /** CTE name → (AST node, column names, generated SEARCH/CYCLE columns). */
-  ctes: Map<string, { ast: Node; columns: string[]; extraColumns: OutputNullability[] }>
-  /**
-   * Join aliases that own no relation entry, mapped to the columns they
-   * expose: PG14's `USING (a, b) AS x` (x names EXACTLY the merged columns,
-   * in USING order) and a parenthesized join's own alias (`(a JOIN b …) AS
-   * j`, which exposes the join's whole visible list). The pg-regress replay
-   * found star expansion emitting ZERO columns for both — join.sql's
-   * `SELECT x.* FROM J1_TBL JOIN J2_TBL USING (i) AS x` and privileges.sql's
-   * `SELECT j.* FROM (atest5 a JOIN atest5 b USING (one)) j` — the
-   * misalignment class.
-   */
-  joinAliases: Map<string, VisibleColumn[]>
-  /** WHERE clause node (consulted at ColumnRef and ParamRef leaves). */
-  whereClause?: Node
-  /**
-   * HAVING clause node — the same evidence as WHERE with one difference in
-   * strength: every emitted row passed HAVING, INCLUDING the zero-input
-   * ungrouped-aggregate row and super-aggregate rows, so HAVING guarantees
-   * are consulted without the `rowsImplyWhere` gate. Aggregate calls are
-   * opaque to the strict closure, so `max(col) = 'x'` proves nothing about
-   * per-row `col` — only conjuncts over group keys or parameters land.
-   */
-  havingClause?: Node
-  /**
-   * The scope's join tree, flattened: one record per JoinExpr with an ON
-   * qual, carrying the aliases registered under each side. Input to the
-   * presence fixpoint (`resolveJoinImplications`).
-   */
-  joins: JoinPredicate[]
-  /**
-   * ON quals proven to have HELD for every row this scope emits — an INNER
-   * join whose slice appears genuinely in every row, or an outer join whose
-   * null-extendable side is proven present (only matched rows exist).
-   * Consulted exactly like WHERE conjuncts for column guarantees and (gated
-   * on `rowsImplyWhere`, same hazard) parameter narrowing.
-   */
-  impliedQuals: Node[]
-  /**
-   * Relations proven to HOLD A ROW for a key, on every row this scope emits.
-   *
-   * The sibling of `impliedQuals`, and separate from it because the fact has a
-   * different shape: `impliedQuals` carries PREDICATES, which eight consumers
-   * read as WHERE conjuncts, and this carries an EXISTENCE claim about a
-   * relation, which is not a predicate over any output column and would mean
-   * nothing to those readers.
-   *
-   * A FROM item whose emptiness removes the outer row is what produces one: if
-   * the item scans `S WHERE S.k = X.c` and the row survived, then `S` has a
-   * row with that key. What a consumer does with it is its own business —
-   * today one reads it, to prove that a LEFT JOIN onto a relation GROUPED by
-   * `k` cannot have been extended.
-   *
-   * Written by the FROM walk, never by the presence fixpoint, which is why
-   * `withSpeculativeScope` does not restore it: it has no speculative part.
-   */
-  rowWitnesses: RowWitness[]
-  /**
-   * Whether every row this scope emits derives from at least one input row
-   * that passed `whereClause`. TRUE for a plain SELECT and for a grouped
-   * query whose groups cannot be empty; FALSE for an ungrouped aggregate
-   * query or one with HAVING but no GROUP BY — those emit their row even
-   * over ZERO input rows (`SELECT $1, count(*) FROM t WHERE val = $1` with
-   * NULL bound returns `[NULL, 0]`), so a returned row proves nothing about
-   * the WHERE. Gates the WHERE-conjunct narrowing of ParamRef.
-   */
-  rowsImplyWhere: boolean
-  /**
-   * Whether this SELECT's GROUP BY guarantees every emitted group holds at
-   * least one input row. True for a plain `GROUP BY a`; false when there is no
-   * GROUP BY, or when it uses ROLLUP/CUBE/GROUPING SETS (which emit
-   * super-aggregate rows over the empty grouping set).
-   *
-   * Consulted by the aggregate dispatch: an aggregate over a non-null
-   * expression is non-null only when its group cannot be empty.
-   */
-  groupGuaranteesNonEmpty: boolean
-  /**
-   * Columns that ROLLUP / CUBE / GROUPING SETS can NULL out in the output.
-   *
-   * A super-aggregate row reports NULL for the grouping columns it collapses:
-   * `GROUP BY ROLLUP(id)` emits a grand-total row whose `id` is NULL even
-   * though the column is NOT NULL in the catalog. Only columns *inside* a
-   * grouping-set construct are affected — a plain term alongside one, as in
-   * `GROUP BY a, ROLLUP(b)`, appears in every grouping set and survives.
-   *
-   * Keyed by both `alias.column` and bare `column` so qualified and
-   * unqualified references both match.
-   */
-  groupingSetColumns: ReadonlySet<string>
-  /**
-   * UPDATE only: the target alias and its SET columns. A DML WHERE tested
-   * the OLD row while RETURNING reports the NEW one, so column guarantees
-   * from WHERE/ON-qual evidence are suppressed for exactly these columns —
-   * they are the only ones whose old and new values can differ. Non-SET
-   * target columns and FROM/USING relation columns are unchanged by the
-   * statement, and parameters are statement constants; both keep the full
-   * guarantee machinery.
-   */
-  dmlSetColumns?: { alias: string; columns: ReadonlySet<string> }
-  /**
-   * DML RETURNING: target columns whose written value is provably non-null
-   * on EVERY path that can produce a returned row — INSERT VALUES cells by
-   * intersection over rows, INSERT…SELECT via the source's own analysis,
-   * UPDATE SET expressions (RETURNING reports the NEW row, so they are
-   * exactly the returned values), and ON CONFLICT DO UPDATE as the
-   * intersection of the insert and update paths. Only `true` entries mean
-   * anything; consulted as an upgrade alongside the catalog flag.
-   */
-  dmlWrittenColumns?: { alias: string; columns: ReadonlyMap<string, boolean> }
-  /**
-   * The mirror of `dmlWrittenColumns`: per target column, whether the value
-   * actually written is provably NULL on every path that can produce a
-   * returned row. Kept as a second map rather than a third state in the
-   * first, because the two are read by different questions and a column is
-   * in neither map far more often than it is in either.
-   */
-  dmlWrittenNullColumns?: { alias: string; columns: ReadonlyMap<string, boolean> }
-  /**
-   * DML RETURNING: target columns written as one identical literal on every
-   * row-producing path. These are NEW-row facts used by CHECK, generated-
-   * expression and CASE-guard inference after the rewrite/trigger gate passes.
-   */
-  dmlWrittenConstants?: { alias: string; columns: ReadonlyMap<string, Node> }
-  /**
-   * Parameters whose NULL binding raises on every path that can return a row
-   * of THIS statement (`returningRejectedParams`), so a projected `$n` here
-   * is non-null on every row that comes back.
-   *
-   * Scoped rather than engine-global, and that is what makes it sound where
-   * a flat `rejected` set is not: in `WITH w AS (INSERT … RETURNING e)
-   * SELECT $1 FROM t` the outer `$1` sits in the SELECT's scope, which has
-   * no such set, and the INSERT's rejection says nothing about it. The
-   * engine-global `bindRejectedParams` needs no scoping because Bind rejects
-   * before any execution, everywhere in the statement.
-   */
-  dmlReturningRejectedParams?: ReadonlySet<number>
-  /** Outer scope for correlated references. */
-  outer: Scope | null
-  /** Memoized per-output-column results for this scope's AST node. */
-  results: OutputNullability[] | null
-}
 
 // ---------------------------------------------------------------------------
 // Branch guards — path-sensitive nullability.
@@ -1227,6 +840,24 @@ interface FnBodyContext {
 // ---------------------------------------------------------------------------
 // The engine. Encapsulates the catalog and memoization caches.
 // ---------------------------------------------------------------------------
+
+/** The part of the CHECK kernel's input that depends on the scope alone. */
+type KernelOracles = Pick<
+  CheckEntailmentInput,
+  | 'evaluatedComparison'
+  | 'btreeStrategy'
+  | 'equalityComplement'
+  | 'closedTruth'
+  | 'isMasked'
+  | 'resolveUnqualified'
+  | 'columnKind'
+  | 'columnTypeName'
+  | 'comparisonEvaluable'
+  | 'literalDistinctnessSound'
+>
+
+/** The relation column an output passes through unchanged. */
+type Producer = { entry: RelationEntry; column: string; ordinal?: number }
 
 class NullabilityEngine {
   /**
@@ -1335,9 +966,8 @@ class NullabilityEngine {
   private bindRejectedParams: Set<number> = new Set()
   /**
    * Presence groups of the ROOT statement, set by whichever assembly ran
-   * at depth 0 (SELECT target list, DML RETURNING, or a set operation —
-   * traced and untraced alike, which is what keeps the two entry points
-   * parity-by-construction) and read back through `presenceGroups()`.
+   * at depth 0 (SELECT target list, DML RETURNING, or a set operation)
+   * and read back through `presenceGroups()`.
    * Every nested analysis stores its own groups in `groupCache`; this
    * field is just the root's copy.
    */
@@ -1359,14 +989,11 @@ class NullabilityEngine {
   /** Generation expressions currently being walked (cycle insurance). */
   private generationInFlight: Set<string> = new Set()
   /**
-   * Whether the expression being walked is a DML SET expression, which reads
-   * the OLD row (RETURNING reads the NEW one). CHECK entailment picks its
-   * derivation row by this flag: for an OLD-row read every fact source —
-   * WHERE, implied quals, and the guards of this very expression — tested
-   * the OLD row, so a single unmasked run against the OLD row's CHECKs is
-   * both sound and complete, and the NEW-row channel would be the wrong row.
+   * The scope whose DML SET expression is being walked, which reads the OLD
+   * row (RETURNING reads the NEW one). It is a scope and no flag because a
+   * statement inside the expression has rows of its own.
    */
-  private dmlOldRowRead = false
+  private dmlOldRowRead: Scope | null = null
   /** Whether tracing is enabled. */
   private readonly tracing: boolean
   /** The catalog. */
@@ -1440,6 +1067,9 @@ class NullabilityEngine {
   private readonly closedTruths: ReadonlyMap<string, boolean> | undefined
 
   private readonly materializedViews: MaterializedViewNullabilityPolicy | undefined
+
+  /** Whether the statement is one of a function body, whose expressions the walk types itself. */
+  private embedded = false
 
   constructor(
     catalog: NullabilityCatalog,
@@ -1539,314 +1169,25 @@ class NullabilityEngine {
     return typeof fn === 'function' ? (op) => fn(op) : undefined
   }
 
-  /** First key of a node object — its type tag. */
-  private nodeTag(node: Record<string, unknown>): string {
-    return Object.keys(node).find((k) => /^[A-Z]/.test(k)) ?? '?'
-  }
-
   run(stmt: Node): OutputNullability[] {
     this.bindRejectedParams = collectParamFacts(stmt, this.catalog).bindRejected
     return this.analyzeStatement(stmt, null, 0)
   }
 
-  runTraced(stmt: Node): OutputNullabilityTraced[] {
-    this.bindRejectedParams = collectParamFacts(stmt, this.catalog).bindRejected
-    return this.analyzeStatementTraced(stmt, null, 0)
-  }
-
-  /** The root statement's presence groups, valid after run()/runTraced(). */
+  /** The root statement's presence groups, valid after run(). */
   presenceGroups(): OutputPresenceGroup[] {
     return this.rootPresenceGroups
   }
 
   /**
-   * Origin production mode of a SELECT — one derivation shared by the
-   * traced and untraced assemblies so the two cannot disagree about which
-   * targets are bare.
+   * Which targets of a SELECT have origins. Ungrouped, un-aggregated targets: all bare
+   * pass-throughs. Grouped: plain grouping KEYS only (every row of a group
+   * shares the key values, so sibling keys are same-row; ROLLUP/CUBE-
+   * nulled columns and non-keys refuse). HAVING without GROUP BY is an
+   * aggregate query — no row identity at all. DISTINCT keeps whole rows.
    */
   private originModeOf(stmt: SelectStmt): 'all' | 'keys' | 'none' {
     return stmt.groupClause?.length ? 'keys' : stmt.havingClause ? 'none' : 'all'
-  }
-
-  /**
-   * Which raw target entries are subject to SRF lockstep padding — shared
-   * by the traced and untraced assemblies, like originModeOf. TWO OR MORE
-   * set-returning calls in one target list expand in lockstep to the
-   * LONGEST one's row count, and every shorter one is NULL-padded AFTER it
-   * returned (adversarial-2 finding 7, measured: a SETOF <NOT NULL domain>
-   * came back NULL through the padding, while a scalar call in the same
-   * position repeats; `generate_series(1,3)` beside `generate_series(1,6)`
-   * gives six rows with three NULLs, not the cycled LCM this comment used
-   * to claim — adversarial-3 finding 1's aside). The padding is
-   * manufactured by the projection, so
-   * no per-call reasoning survives it — EXCEPT on an entry the padding cannot
-   * reach, which is one whose own row count covers every other entry's
-   * maximum (`unpaddedParticipants`). Null when fewer than two SRFs — a
-   * single SRF has nothing to pad against and keeps its precision.
-   *
-   * An entry carrying NO set-returning call REPEATS rather than pads
-   * (measured) and takes no part in the comparison at all: it is neither
-   * padded nor a source of rows anyone else is padded against.
-   */
-  private srfPaddedTargets(targetList: Node[], depth: number): boolean[] | null {
-    const calls = targetList.map((t) => {
-      const val = this.unwrapResTarget(t).val
-      return val ? this.setReturningCallsIn(val) : []
-    })
-    const total = calls.reduce((a, c) => a + c.length, 0)
-    if (total < 2) return null
-    // Two SRFs in ONE entry (`f(generate_series(...))`) expand against each
-    // other inside it, and no bound here describes the result — unknown, which
-    // pads the entry and every other entry alike, the answer this rule gave
-    // everywhere before there were bounds at all.
-    const bounds = calls.map((c) =>
-      c.length === 0 ? null : c.length === 1 ? this.armRowBounds(c[0]!, depth) : UNBOUNDED_ROWS,
-    )
-    const unpadded = this.unpaddedParticipants(bounds)
-    return calls.map((c, i) => c.length > 0 && !unpadded[i])
-  }
-
-  /**
-   * Set-returning FuncCalls under `node`, SubLink subtrees excluded — an
-   * SRF inside a subquery expands in that query's own projection and takes
-   * no part in this list's lockstep.
-   */
-  private setReturningCallsIn(node: Node): FuncCall[] {
-    const rec = node as Record<string, unknown>
-    if ('SubLink' in rec) return []
-    const found: FuncCall[] = []
-    if ('FuncCall' in rec) {
-      const fc = rec['FuncCall'] as FuncCall
-      if (!fc.over && this.isSetReturningCall(fc)) found.push(fc)
-    }
-    for (const value of Object.values(rec)) {
-      if (Array.isArray(value)) {
-        for (const v of value) {
-          if (v && typeof v === 'object') found.push(...this.setReturningCallsIn(v as Node))
-        }
-      } else if (value && typeof value === 'object') {
-        found.push(...this.setReturningCallsIn(value as Node))
-      }
-    }
-    return found
-  }
-
-  /**
-   * Which lockstep participants the padding CANNOT reach.
-   *
-   * The expansion runs to the LONGEST participant's row count and pads every
-   * shorter one after it has returned, so a participant is never padded when
-   * its own row count is at least every other one's maximum. `null` marks a
-   * non-participant — it neither pads nor is padded, and is left out of the
-   * comparison in both directions.
-   *
-   * A lone participant falls out of the same arithmetic rather than needing
-   * its own rule: with no others, the maximum to cover is zero.
-   */
-  private unpaddedParticipants(bounds: (RowBounds | null)[]): boolean[] {
-    return bounds.map((b, i) => {
-      if (!b) return true
-      let othersMax = 0
-      for (let j = 0; j < bounds.length; j++) {
-        const other = bounds[j]
-        if (j !== i && other) othersMax = Math.max(othersMax, other.max)
-      }
-      return b.min >= othersMax
-    })
-  }
-
-  /**
-   * How many rows one lockstep participant emits — a `ROWS FROM` arm, or a
-   * target-list entry's set-returning call. Only what can be PROVED: the
-   * default is "none guaranteed, no ceiling", which pads everything, as the
-   * rule did uniformly before.
-   *
-   * Three readings, and the asymmetry between them is the whole point — a
-   * participant survives on its MINIMUM and pads others on their MAXIMUM.
-   *
-   *   - A call that returns ONE VALUE contributes exactly ONE ROW. That
-   *     includes a strict function handed NULL, which still emits its row,
-   *     of NULLs (measured — it is why the strict short-circuit exists).
-   *   - `generate_series` over constant integer bounds emits exactly
-   *     `hi - lo + 1` rows, and NONE when the range runs backwards. Both
-   *     halves are needed: the count is this rule's only source of a minimum
-   *     above one.
-   *   - A SETOF function whose body provably yields a single row emits AT
-   *     MOST one — and possibly none, because a STRICT one handed NULL never
-   *     runs its body at all. `guaranteesSingleRow` is the same predicate the
-   *     scalar-sublink path uses, asked of the body rather than the subquery.
-   */
-  /**
-   * Whether a table-function FROM item provably emits at least one row.
-   *
-   * The arms of a `ROWS FROM` expand in LOCKSTEP to the longest one, padding
-   * the rest — so the item's row count is the MAXIMUM over the arms, and one
-   * arm with a guaranteed row carries the whole item. That is the same
-   * `armRowBounds` the padding rule already computes, read for its minimum
-   * instead of compared against the others' maximum.
-   *
-   * `WITH ORDINALITY` is irrelevant here: the counter is a column of the item,
-   * not a participant, so it cannot add a row to an item that has none.
-   */
-  /**
-   * Whether a `TABLESAMPLE` clause provably keeps EVERY row, so the alias
-   * still stands for the whole relation and the `sampled` flag would be a
-   * refusal with nothing behind it.
-   *
-   * A percentage of exactly 100 does, for both built-in methods (measured
-   * over repeated executions). Nothing else qualifies, and the neighbouring
-   * value is the argument for why: `BERNOULLI (99)` really drops rows — 489
-   * to 497 of 500 across twelve runs — while `SYSTEM (99)` kept all 500 of
-   * them, because SYSTEM samples by PAGE and a small table is one page. Read
-   * as "a high fraction keeps everything", SYSTEM (99) would look like the
-   * evidence; it is an artifact of the table's size, and the same clause on a
-   * larger one drops whole pages.
-   *
-   * So the test is EQUALITY WITH 100, not a threshold, and the two are not
-   * neighbouring readings of one rule — one is a fact about the clause, the
-   * other a guess about the data. `100.0` counts: the fraction is a
-   * percentage, and the parser spills it to `fval` rather than `ival`.
-   *
-   * The method name is checked because TABLESAMPLE is EXTENSIBLE. A custom
-   * method's argument need not even be a percentage — `tsm_system_rows` takes
-   * a ROW COUNT, where 100 means a hundred rows and not all of them.
-   */
-  private tableSampleKeepsEveryRow(method: Node[] | undefined, args: Node[] | undefined): boolean {
-    const parts = (method ?? []).map((n) => this.stringVal(n)).filter((p): p is string => !!p)
-    const name = parts[parts.length - 1]?.toLowerCase()
-    if (name !== 'bernoulli' && name !== 'system') return false
-    if ((args ?? []).length !== 1) return false
-    const ac = (args![0] as Record<string, unknown>)['A_Const'] as
-      { ival?: { ival?: number }; fval?: { fval?: string }; isnull?: boolean } | undefined
-    if (!ac || ac.isnull) return false
-    if ('ival' in ac) return (ac.ival?.ival ?? 0) === 100
-    if ('fval' in ac) return Number(ac.fval?.fval) === 100
-    return false
-  }
-
-  private rangeFunctionGuaranteesRow(rf: RangeFunction, depth: number): boolean {
-    return (rf.functions ?? []).some((fnItem) => {
-      const items = (fnItem as Record<string, unknown>)['List'] as { items?: Node[] } | undefined
-      const fc = (items?.items?.[0] as Record<string, unknown> | undefined)?.['FuncCall'] as
-        FuncCall | undefined
-      return !!fc && this.armRowBounds(fc, depth).min >= 1
-    })
-  }
-
-  private armRowBounds(fc: FuncCall, depth: number): RowBounds {
-    if (!this.isSetReturningCall(fc)) return { min: 1, max: 1 }
-
-    const name = this.funcName(fc)
-    const schema = this.funcSchema(fc)
-    const meta = this.catalog.resolveFunctionMetadata(schema, name)
-    if (meta) {
-      if (!this.sqlBodyGuaranteesSingleRow(meta, depth)) return UNBOUNDED_ROWS
-      // The body runs on every call unless STRICTNESS can stop it, and it can
-      // only stop it through an argument — so a strict call with arguments is
-      // the one shape whose minimum stays zero. Nothing here reads the
-      // arguments themselves; a strict call whose arguments are all provably
-      // non-null does run, and would raise the minimum to one, but no bound in
-      // this rule needs it yet.
-      const canBeSkipped = meta.strict && meta.args.length > 0
-      return { min: canBeSkipped ? 0 : 1, max: 1 }
-    }
-    // No user metadata: an OVERLOADED user name, or a builtin.
-    //
-    // An overloaded name is answered by CONSENSUS over its candidates — the
-    // same quantifier the shape and flag rules take, and for the same reason:
-    // whichever overload PostgreSQL picks, a bound every candidate satisfies
-    // holds. It is a question the body map could not be asked until it was
-    // keyed by SIGNATURE (2026-08-22); under the name key an overloaded name's
-    // bodies collided, and one candidate's body would have answered for all of
-    // them. srf-padding-overloaded-user-fn.sql is the claim, and
-    // body-shape-overload-collision.sql the neighbouring shape that must not
-    // move — consensus over the candidates is not the same permission as
-    // reading ONE candidate's body for its flags.
-    const candidates = this.catalog.resolveFunctionShapes(schema, name)
-    if (candidates.length > 0) {
-      if (!candidates.every((c) => this.sqlBodyGuaranteesSingleRow(c, depth))) return UNBOUNDED_ROWS
-      const canBeSkipped = candidates.some((c) => c.strict && c.args.length > 0)
-      return { min: canBeSkipped ? 0 : 1, max: 1 }
-    }
-    // The series count is a pg_catalog fact and must not be read off a name
-    // the user catalog claims — the same precedence
-    // `resolveBuiltinFunctionShape` sits behind one branch over, which the
-    // empty candidate list above has already established.
-    const series = this.constantSeriesLength(fc, name, schema)
-    return series === null ? UNBOUNDED_ROWS : { min: series, max: series }
-  }
-
-  /**
-   * `generate_series(lo, hi)` over constant integers — the two-argument form
-   * only, whose step is 1. A three-argument call carries its own step and a
-   * backwards one is legal, so the count is not this expression; the other
-   * overloads (numeric, timestamp) are not integer arithmetic at all.
-   */
-  private constantSeriesLength(
-    fc: FuncCall,
-    name: string,
-    schema: string | undefined,
-  ): number | null {
-    if (name !== 'generate_series') return null
-    if (schema !== undefined && schema !== 'pg_catalog') return null
-    const args = fc.args ?? []
-    if (args.length !== 2) return null
-    const lo = this.constantIntegerValue(args[0]!)
-    const hi = this.constantIntegerValue(args[1]!)
-    if (lo === null || hi === null) return null
-    return Math.max(0, hi - lo + 1)
-  }
-
-  /**
-   * An `A_Const` integer literal's value. Zero renders as an EMPTY `ival`
-   * object rather than `{ival: 0}` (the parser's own encoding), so presence of
-   * the key is the test and the value defaults to zero.
-   */
-  private constantIntegerValue(node: Node): number | null {
-    const ac = (node as Record<string, unknown>)['A_Const'] as
-      { ival?: { ival?: number }; isnull?: boolean } | undefined
-    if (!ac || ac.isnull || !('ival' in ac)) return null
-    return ac.ival?.ival ?? 0
-  }
-
-  /**
-   * Whether a `LANGUAGE sql` function's body provably yields exactly one row.
-   * Shape only — no target analysis, so no recursion into the body's own
-   * expressions and no `fnCtx` to establish.
-   */
-  private sqlBodyGuaranteesSingleRow(meta: FunctionInfo, depth: number): boolean {
-    if (meta.language !== 'sql' || meta.isAggregate) return false
-    this.checkDepth(depth)
-    const bodyAst = this.catalog.fnBodyAsts.get(`${meta.schema}.${meta.name}(${meta.argTypes})`)
-    const node = bodyAst as Record<string, unknown> | undefined
-    if (!node || !('SelectStmt' in node)) return false
-    return this.guaranteesSingleRow(node['SelectStmt'] as SelectStmt)
-  }
-
-  /**
-   * Whether a call returns a set. Two catalog answers, both measured rather
-   * than curated (adversarial-3 findings 1 and 2): `pg_proc.proretset` by
-   * CONSENSUS over the name's candidates, and the snapshot's pg_catalog SRF
-   * name set for a name the user catalog does not carry.
-   *
-   * Both replace a question asked of a smaller universe than it ranges
-   * over. The single-candidate shortcut answered null for any OVERLOADED
-   * name, so two overloads of one SETOF function were invisible here while
-   * the notNull rule read both of their return types; and the hand-curated
-   * builtin table held 21 of PG18's 71 non-pg_stat/pg_ls SRFs. Neither
-   * under-report cost the unrecognised call anything it had — but
-   * `srfPaddedTargets` needs a count of two, so one of them turned the
-   * padding rule off for the ENTIRE target list and left the recognised
-   * call carrying a notNull PostgreSQL pads away.
-   */
-  private isSetReturningCall(fc: FuncCall): boolean {
-    const name = this.funcName(fc)
-    const schema = this.funcSchema(fc)
-    const known = this.catalog.functionReturnsSet(schema, name)
-    if (known !== null) return known
-    return (
-      (schema === undefined || schema === 'pg_catalog') && this.catalog.isSetReturningBuiltin(name)
-    )
   }
 
   /**
@@ -1933,7 +1274,7 @@ class NullabilityEngine {
     if (!exprs || exprs.length === 0) return p
     let target: { entry: RelationEntry; column: string } | null = null
     for (const e of exprs) {
-      const bare = this.resolveBareColumnTarget(this.stripCasts(e), scope)
+      const bare = this.resolveBareColumnTarget(stripCasts(e), scope)
       if (!bare) return p
       if (!target) target = bare
       else if (target.entry !== bare.entry || target.column !== bare.column) return p
@@ -2005,9 +1346,9 @@ class NullabilityEngine {
       FuncCall | undefined
     const args = fc?.args ?? []
     if (!fc || args.length === 0) return
-    const name = this.funcName(fc)
+    const name = funcName(fc)
     if (name === 'unnest' && args.length > 1) return
-    const meta = this.catalog.resolveFunctionMetadata(this.funcSchema(fc), name)
+    const meta = this.catalog.resolveFunctionMetadata(funcSchema(fc), name)
     const strictSrf = meta
       ? meta.strict && meta.returnsSet && !meta.isAggregate
       : // A pg_catalog name the user catalog does not carry. Both faces
@@ -2019,9 +1360,7 @@ class NullabilityEngine {
     if (!strictSrf) return
 
     for (const arg of args) {
-      scope.impliedQuals.push({
-        NullTest: { arg, nulltesttype: 'IS_NOT_NULL' },
-      } as unknown as Node)
+      scope.impliedQuals.push(isDistinctFromNull(arg))
     }
   }
 
@@ -2073,7 +1412,7 @@ class NullabilityEngine {
     const rv = (sel.fromClause![0] as Record<string, unknown>)['RangeVar'] as RangeVar | undefined
     if (!rv?.relname) return
     const inner = rv.alias?.aliasname ?? rv.relname
-    const eq = this.equalityColumnRefs(sel.whereClause)
+    const eq = equalityColumnRefs(sel.whereClause)
     if (!eq) return
     // One side names the scanned relation, the other must name something
     // OUTSIDE the item — a correlated reference is the whole point, and an
@@ -2094,19 +1433,8 @@ class NullabilityEngine {
     }
   }
 
-  /**
-   * An expression with its CASTS removed. Sound wherever the question is
-   * presence rather than value: a cast of NULL is NULL and a cast of a
-   * non-null value is non-null, whatever the conversion does to it.
-   */
-  private stripCasts(expr: Node): Node {
-    const rec = expr as Record<string, unknown>
-    const inner = 'TypeCast' in rec ? (rec['TypeCast'] as { arg?: Node }).arg : undefined
-    return inner ? this.stripCasts(inner) : expr
-  }
-
   private computePresenceGroups(
-    producers: ({ entry: RelationEntry; column: string; ordinal?: number } | null)[],
+    producers: (Producer | null)[],
     results: { notNull: boolean }[],
     scope: Scope,
     depth: number,
@@ -2170,17 +1498,20 @@ class NullabilityEngine {
         (e.kind !== 'subquery' &&
           e.kind !== 'cte' &&
           e.kind !== 'view' &&
-          e.kind !== 'materialized-view') ||
-        !e.ast
+          e.kind !== 'materialized-view' &&
+          e.kind !== 'function') ||
+        (e.kind === 'function' ? this.functionEntryGroups(e).length === 0 : !e.ast)
       )
         continue
       const innerResults =
-        e.kind === 'view' || e.kind === 'materialized-view'
-          ? this.analyzeStatement(e.ast, scope, depth + 1)
-          : this.innerRelationColumns(e, scope, depth)
+        e.kind === 'function'
+          ? this.resolveTableFunctionColumns(e, scope, depth)
+          : e.kind === 'view' || e.kind === 'materialized-view'
+            ? this.analyzeStatement(e.ast!, scope, depth + 1)
+            : this.innerRelationColumns(e, scope, depth)
       // Star-expanded producers carry their position; a name lookup would
       // first-match the wrong column when the entry exports duplicates.
-      const j = p.ordinal ?? this.innerIndexOf(e, p.column, innerResults)
+      const j = p.ordinal ?? innerIndexOf(e, p.column, innerResults)
       if (j < 0) continue
       let m = byEntry.get(e)
       if (!m) {
@@ -2195,7 +1526,9 @@ class NullabilityEngine {
       groups.map((g) => `${g.columns.join(',')}|${g.discriminants.join(',')}`),
     )
     for (const [e, map] of byEntry) {
-      for (const g of this.groupsOfStatement(e.ast!)) {
+      const inner =
+        e.kind === 'function' ? this.functionEntryGroups(e) : this.groupsOfStatement(e.ast!)
+      for (const g of inner) {
         const cols: number[] = []
         const discs: number[] = []
         for (const j of g.columns) for (const i of map.get(j) ?? []) cols.push(i)
@@ -2301,6 +1634,20 @@ class NullabilityEngine {
   }
 
   /**
+   * The columns a PL/pgSQL function returns NULL together, where it is the FROM item's only
+   * function and its call names one function.
+   */
+  private functionEntryGroups(entry: RelationEntry): readonly OutputPresenceGroup[] {
+    const functions = entry.rangeFunction?.functions ?? []
+    const call = (functions[0] as { List?: { items?: Node[] } } | undefined)?.List?.items?.[0]
+    const fc = (call as { FuncCall?: FuncCall } | undefined)?.FuncCall
+    if (functions.length !== 1 || !fc) return []
+    const meta = this.catalog.resolveFunctionMetadata(funcSchema(fc), funcName(fc))
+    const body = meta && this.catalog.resolvePlpgsqlConclusions(meta)
+    return body ? presenceGroupsOf(body) : []
+  }
+
+  /**
    * The stored groups of a statement NODE (wrapper unwrapped to the same
    * inner object `scopeCache`/`groupCache` key by). Empty for anything not
    * yet analyzed — a recursive CTE's in-flight self-reference stays
@@ -2315,27 +1662,6 @@ class NullabilityEngine {
       }
     }
     return []
-  }
-
-  /**
-   * The inner output index a re-exported column name resolves to —
-   * the same resolution `computeColumnNullabilityTraced` and `originOf`
-   * use: view columns positionally via the catalog list, alias column
-   * lists positionally with a name fallback, plain name match otherwise.
-   */
-  private innerIndexOf(
-    entry: RelationEntry,
-    colName: string,
-    innerResults: { name: string }[],
-  ): number {
-    if ((entry.kind === 'view' || entry.kind === 'materialized-view') && entry.table) {
-      return this.entryColumnNames(entry).indexOf(colName)
-    }
-    if (entry.cteColumns && entry.cteColumns.length > 0) {
-      const idx = entry.cteColumns.indexOf(colName)
-      if (idx >= 0 && idx < innerResults.length) return idx
-    }
-    return innerResults.findIndex((r) => r.name === colName)
   }
 
   /**
@@ -2408,7 +1734,7 @@ class NullabilityEngine {
     outerScope: Scope | null,
     depth: number,
   ): OutputNullability[] {
-    this.checkDepth(depth)
+    checkDepth(depth)
     // Statement results are memoized by AST node identity, so they must not
     // depend on the branch guards active at the call site — a CTE analyzed
     // once inside a CASE branch is reused everywhere else. Guards therefore
@@ -2435,226 +1761,11 @@ class NullabilityEngine {
       // An unrecognised statement contributes no columns at all — a shape
       // defect, not a conservative flag. Refuse rather than return a column
       // list we know is wrong.
-      const tag = this.nodeTag(node)
+      const tag = nodeTag(node)
       this.onUnhandled?.('statement', tag)
       throw new UnsupportedNodeError('statement', tag)
     } finally {
       this.guards = saved
-    }
-  }
-
-  /**
-   * Traced variant of analyzeStatement. Delegates to the untraced
-   * analyzeStatement for scope building/memoization, but wraps each
-   * target list expression with a TraceNode.
-   */
-  private analyzeStatementTraced(
-    stmt: Node,
-    outerScope: Scope | null,
-    depth: number,
-  ): OutputNullabilityTraced[] {
-    this.checkDepth(depth)
-    const node = stmt as Record<string, unknown>
-
-    // For set operations, trace each branch.
-    if ('SelectStmt' in node) {
-      const sel = node['SelectStmt'] as SelectStmt
-      if (sel.op && sel.op !== 'SETOP_NONE' && sel.larg && sel.rarg) {
-        // Register CTEs from the WITH clause so they're visible in larg/rarg.
-        const cteScope = this.emptyScope(outerScope)
-        this.registerCtes(sel.withClause, cteScope)
-        const left = this.analyzeStatementTraced(
-          { SelectStmt: sel.larg } as Node,
-          cteScope,
-          depth + 1,
-        )
-        const right = this.analyzeStatementTraced(
-          { SelectStmt: sel.rarg } as Node,
-          cteScope,
-          depth + 1,
-        )
-        const combined = this.combineSetOperationTraced(left, right, sel.op)
-        const groups = this.computeSetOpGroups(sel, combined, right)
-        this.groupCache.set(sel, groups)
-        if (depth === 0 && outerScope === null) this.rootPresenceGroups = groups
-        return combined
-      }
-      // For normal SELECT, build scope and trace each target. Producer
-      // recording mirrors the untraced assembly line by line — the parity
-      // suite compares the two engines' presence groups.
-      if (!sel.valuesLists || sel.valuesLists.length === 0) {
-        const scope = this.buildScope(sel, outerScope, depth)
-        const originMode = this.originModeOf(sel)
-        const producers: ({ entry: RelationEntry; column: string; ordinal?: number } | null)[] = []
-        const results: OutputNullabilityTraced[] = []
-        const tracedTargets = sel.targetList ?? []
-        const srfPadded = this.srfPaddedTargets(tracedTargets, depth)
-        for (const [targetIndex, target] of tracedTargets.entries()) {
-          const rt = this.unwrapResTarget(target)
-          const val = rt.val
-          const name = rt.name
-          if (!val) {
-            results.push({ name: name ?? '', notNull: false })
-            producers.push(null)
-            continue
-          }
-          // Mirrors the untraced assembly — see srfPaddedTargets.
-          if (srfPadded?.[targetIndex]) {
-            const trace = this.newTrace('Root')
-            trace.addFact('srfPadding', 'two or more set-returning calls in this target list')
-            trace.conclude(
-              false,
-              'lockstep SRF expansion NULL-pads the shorter call after it returned → nullable',
-            )
-            results.push({ name: name ?? this.inferName(val), notNull: false, trace: trace.node })
-            producers.push(null)
-            continue
-          }
-          if (this.isStarColumn(val)) {
-            const expanded = this.expandStar(
-              val,
-              scope,
-              depth,
-              false,
-              originMode === 'all' ? producers : undefined,
-            )
-            if (originMode !== 'all') for (const _ of expanded) producers.push(null)
-            for (const e of expanded) results.push({ ...e })
-            continue
-          }
-          const compositeStar = this.expandCompositeStar(val, scope, depth)
-          if (compositeStar) {
-            for (const e of compositeStar) {
-              results.push({ ...e })
-              producers.push(null)
-            }
-            continue
-          }
-          const trace = this.newTrace('Root')
-          const notNull = this.walkExprTraced(val, scope, depth + 1, trace)
-          const alwaysNull = notNull ? false : this.alwaysNullExpr(val, scope, depth + 1)
-          producers.push(this.originTarget(val, sel, scope, originMode))
-          results.push({
-            name: name ?? this.inferName(val),
-            notNull,
-            ...(alwaysNull ? { alwaysNull: true } : {}),
-            trace: trace.node,
-          })
-        }
-        const groups = this.computePresenceGroups(producers, results, scope, depth)
-        this.groupCache.set(sel, groups)
-        if (depth === 0 && outerScope === null) this.rootPresenceGroups = groups
-        return results
-      }
-    }
-
-    // For INSERT/UPDATE/DELETE/MERGE RETURNING — the SAME scope builders as
-    // the untraced analyzers, then trace each returning expression. Parity
-    // is by construction: this branch once rebuilt the scopes by hand and
-    // drifted (no WHERE channel, no SET mask, no written-value map), so the
-    // tracer explained decisions the engine did not make. The parity suite
-    // in nullability-walk-traced.test.ts holds the property.
-    if ('InsertStmt' in node) {
-      const ins = node['InsertStmt'] as InsertStmt
-      if (!ins.returningClause) return []
-      const scope = this.buildInsertScope(ins, outerScope, depth)
-      return this.analyzeReturningTraced(ins.returningClause, scope, depth, ins, 'insert')
-    }
-    if ('UpdateStmt' in node) {
-      const upd = node['UpdateStmt'] as UpdateStmt
-      if (!upd.returningClause) return []
-      const scope = this.buildUpdateScope(upd, outerScope, depth)
-      return this.analyzeReturningTraced(upd.returningClause, scope, depth, upd, 'update')
-    }
-    if ('MergeStmt' in node) {
-      const mrg = node['MergeStmt'] as MergeStmt
-      if (!mrg.returningClause) return []
-      const scope = this.buildMergeScope(mrg, outerScope, depth)
-      return this.analyzeReturningTraced(mrg.returningClause, scope, depth, mrg, 'merge')
-    }
-    if ('DeleteStmt' in node) {
-      const del = node['DeleteStmt'] as DeleteStmt
-      if (!del.returningClause) return []
-      const scope = this.buildDeleteScope(del, outerScope, depth)
-      return this.analyzeReturningTraced(del.returningClause, scope, depth, del, 'delete')
-    }
-
-    // Fallback: untraced.
-    return this.analyzeStatement(stmt, outerScope, depth)
-  }
-
-  private combineSetOperationTraced(
-    left: OutputNullabilityTraced[],
-    right: OutputNullabilityTraced[],
-    op: string | undefined,
-  ): OutputNullabilityTraced[] {
-    const len = Math.max(left.length, right.length)
-    const results: OutputNullabilityTraced[] = []
-    for (let i = 0; i < len; i++) {
-      const l = left[i]
-      const r = right[i]
-      results.push({
-        name: l?.name ?? r?.name ?? '',
-        notNull: combineSetOpColumn(l?.notNull ?? false, r?.notNull ?? false, op),
-      })
-    }
-    return results
-  }
-
-  private analyzeReturningTraced(
-    returningClause: Node,
-    scope: Scope,
-    depth: number,
-    stmtKey?: object,
-    command?: 'insert' | 'update' | 'delete' | 'merge',
-  ): OutputNullabilityTraced[] {
-    const ret = returningClause as { exprs?: Node[] }
-    const producers: ({ entry: RelationEntry; column: string; ordinal?: number } | null)[] = []
-    const results: OutputNullabilityTraced[] = []
-    const prevRetOldNew = this.retOldNew
-    this.retOldNew = this.returningOldNewContext(returningClause, scope, stmtKey, command)
-    try {
-      for (const target of ret.exprs ?? []) {
-        const rt = this.unwrapResTarget(target)
-        const val = rt.val
-        const name = rt.name
-        if (!val) {
-          results.push({ name: name ?? '', notNull: false })
-          producers.push(null)
-          continue
-        }
-        if (this.isStarColumn(val)) {
-          const expanded = this.expandStar(val, scope, depth, false, producers)
-          for (const e of expanded) results.push({ ...e })
-          continue
-        }
-        const compositeStar = this.expandCompositeStar(val, scope, depth)
-        if (compositeStar) {
-          for (const e of compositeStar) {
-            results.push({ ...e })
-            producers.push(null)
-          }
-          continue
-        }
-        const trace = this.newTrace('Root (RETURNING)')
-        const notNull = this.walkExprTraced(val, scope, depth + 1, trace)
-        const alwaysNull = notNull ? false : this.alwaysNullExpr(val, scope, depth + 1)
-        producers.push(this.resolveBareColumnTarget(val, scope))
-        results.push({
-          name: name ?? this.inferName(val),
-          notNull,
-          ...(alwaysNull ? { alwaysNull: true } : {}),
-          trace: trace.node,
-        })
-      }
-      if (stmtKey) {
-        const groups = this.computePresenceGroups(producers, results, scope, depth)
-        this.groupCache.set(stmtKey, groups)
-        if (depth === 0) this.rootPresenceGroups = groups
-      }
-      return results
-    } finally {
-      this.retOldNew = prevRetOldNew
     }
   }
 
@@ -2770,50 +1881,15 @@ class NullabilityEngine {
   ): NonNullable<ReturnType<NullabilityEngine['returningImage']>> | null {
     const fields = ref.fields ?? []
     if (fields.length !== 1) return null
-    const name = this.stringVal(fields[0]!)
+    const name = stringVal(fields[0]!)
     if (!name) return null
     // PostgreSQL gives ordinary columns and range-table aliases the closer
     // binding. The pseudo image is only the fallback meaning of this name.
     for (let current: Scope | null = scope; current; current = current.outer) {
       if (current.visible.some((column) => column.name === name)) return null
     }
-    if (this.resolveAlias(name, scope)) return null
+    if (resolveAlias(name, scope)) return null
     return this.returningImage(name)
-  }
-
-  /** Scope whose row facts describe the stored row before a rewrite. */
-  private oldImageScope(scope: Scope): Scope {
-    return {
-      ...scope,
-      dmlSetColumns: undefined,
-      dmlWrittenColumns: undefined,
-      dmlWrittenNullColumns: undefined,
-      dmlWrittenConstants: undefined,
-    }
-  }
-
-  private expressionReadsColumns(expr: Node, alias: string, columns: ReadonlySet<string>): boolean {
-    let reads = false
-    const visit = (value: unknown): void => {
-      if (reads || !value) return
-      if (Array.isArray(value)) {
-        for (const item of value) visit(item)
-        return
-      }
-      if (typeof value !== 'object') return
-      const ref = (value as { ColumnRef?: { fields?: Node[] } }).ColumnRef
-      if (ref) {
-        const parts = (ref.fields ?? []).map((field) => this.stringVal(field))
-        const column = parts.length === 1 ? parts[0] : parts.length === 2 ? parts[1] : undefined
-        if (column && (parts.length === 1 || parts[0] === alias) && columns.has(column)) {
-          reads = true
-          return
-        }
-      }
-      for (const child of Object.values(value as Record<string, unknown>)) visit(child)
-    }
-    visit(expr)
-    return reads
   }
 
   private returningImageColumnNotNull(
@@ -2828,7 +1904,7 @@ class NullabilityEngine {
       trace.conclude(false, `${image.side} image can be absent on a returned row → nullable`)
       return false
     }
-    const imageScope = image.side === 'old' ? this.oldImageScope(scope) : scope
+    const imageScope = image.side === 'old' ? oldImageScope(scope) : scope
     trace.addFact('returningImage', `${image.side} is present`)
     return this.computeColumnNullabilityTraced(
       this.retOldNew.target,
@@ -2851,7 +1927,7 @@ class NullabilityEngine {
     return this.entryColumnAlwaysNull(
       this.retOldNew.target,
       colName,
-      image.side === 'old' ? this.oldImageScope(scope) : scope,
+      image.side === 'old' ? oldImageScope(scope) : scope,
       depth,
     )
   }
@@ -2859,6 +1935,103 @@ class NullabilityEngine {
   // -------------------------------------------------------------------------
   // SELECT analysis
   // -------------------------------------------------------------------------
+
+  /**
+   * The outputs of a target list. Beside each stand the relation column it passes through bare,
+   * which presence groups are made of, and the expression written for it, where there is one.
+   *
+   * Origins survive shapes where an output value IS some real row's value, which `mode` says.
+   * RETURNING rows ARE stored rows: the NEW row an INSERT/UPDATE wrote, the OLD row a DELETE
+   * removed, every one CHECK-satisfying at the moment it was stored.
+   */
+  private outputsOf(
+    targets: readonly Node[],
+    scope: Scope,
+    depth: number,
+    label: string,
+    select?: SelectStmt,
+    mode = select ? this.originModeOf(select) : 'all',
+  ): {
+    results: OutputNullabilityTraced[]
+    producers: (Producer | null)[]
+    values: (Node | null)[]
+  } {
+    const results: OutputNullabilityTraced[] = []
+    const producers: (Producer | null)[] = []
+    const values: (Node | null)[] = []
+    const add = (
+      output: OutputNullabilityTraced,
+      producer: Producer | null = null,
+      value: Node | null = null,
+    ): void => {
+      results.push(output)
+      producers.push(producer)
+      values.push(value)
+    }
+    // PostgreSQL refuses a set-returning call in RETURNING.
+    const padded = select ? srfPaddedTargets(this.catalog, select, depth) : null
+    for (const [index, target] of targets.entries()) {
+      const { val, name } = unwrapResTarget(target)
+      if (!val) {
+        add({ name: name ?? '', notNull: false })
+        continue
+      }
+      const trace = this.newTrace(label)
+      const traced = trace.node ? { trace: trace.node } : {}
+      // Lockstep SRF padding voids per-call reasoning — see
+      // srfPaddedTargets. No origins either: a padding row is nobody's.
+      if (padded?.[index]) {
+        trace.addFact('srfPadding', 'two or more set-returning calls in this target list')
+        trace.conclude(
+          false,
+          'lockstep SRF expansion NULL-pads the shorter call after it returned → nullable',
+        )
+        add({ name: name ?? inferName(val), notNull: false, ...traced }, null, val)
+        continue
+      }
+      if (isStarColumn(val)) {
+        const drawn: (Producer | null)[] = []
+        const expanded = this.expandStar(val, scope, depth, mode === 'all', drawn)
+        expanded.forEach((output, column) =>
+          add(output, mode === 'all' ? (drawn[column] ?? null) : null),
+        )
+        continue
+      }
+      // `(expr).*` — a composite expansion in target-list position, one
+      // column per field. A transforming expression, so no origins and no
+      // producers.
+      const fields = this.expandCompositeStar(val, scope, depth)
+      if (fields) {
+        for (const field of fields) add(field)
+        continue
+      }
+      const notNull = this.walkExprTraced(val, scope, depth + 1, trace)
+      // Only ever asked of a column the walk left nullable: the two are
+      // mutually exclusive, and a proven non-null needs no mirror.
+      const alwaysNull = !notNull && this.alwaysNullExpr(val, scope, depth + 1)
+      const bare = select
+        ? this.originTarget(val, select, scope, mode)
+        : this.resolveBareColumnTarget(val, scope)
+      const og =
+        bare && !(select && bare.entry.returningImage)
+          ? this.originOf(bare.entry, bare.column, scope, depth)
+          : undefined
+      add(
+        {
+          name: name ?? inferName(val),
+          notNull,
+          ...(alwaysNull ? { alwaysNull: true } : {}),
+          ...(og?.origins ? { origins: og.origins } : {}),
+          ...(og?.settled ? { originNotNull: og.settled } : {}),
+          ...(og?.crossings ? { unitCrossings: og.crossings } : {}),
+          ...traced,
+        },
+        bare,
+        val,
+      )
+    }
+    return { results, producers, values }
+  }
 
   private analyzeSelect(
     stmt: SelectStmt,
@@ -2882,8 +2055,8 @@ class NullabilityEngine {
       // Set operations (UNION/INTERSECT/EXCEPT) — handle before scope building.
       if (stmt.op && stmt.op !== 'SETOP_NONE' && stmt.larg && stmt.rarg) {
         // Register CTEs from the WITH clause so they're visible in larg/rarg.
-        const cteScope = this.emptyScope(outerScope)
-        this.registerCtes(stmt.withClause, cteScope)
+        const cteScope = emptyScope(outerScope)
+        registerCtes(stmt.withClause, cteScope)
         const { results, groups } = this.analyzeSetOperation(stmt, cteScope, depth)
         this.groupCache.set(stmt, groups)
         if (depth === 0 && outerScope === null) this.rootPresenceGroups = groups
@@ -2901,96 +2074,13 @@ class NullabilityEngine {
       // Build the scope (address book).
       const scope = this.buildScope(stmt, outerScope, depth)
 
-      // Origins survive shapes where an output value IS some real row's
-      // value. Ungrouped, un-aggregated targets: all bare pass-throughs.
-      // Grouped: plain grouping KEYS only (Wave 12 — every row of a group
-      // shares the key values, so sibling keys are same-row; ROLLUP/CUBE-
-      // nulled columns and non-keys refuse). HAVING without GROUP BY is an
-      // aggregate query — no row identity at all. DISTINCT keeps whole rows.
-      const originMode = this.originModeOf(stmt)
-
-      // Process the target list. Each output's bare producer is recorded
-      // alongside — the input to presence-group folding, at every depth: a
-      // nested analysis's groups are what re-export lifting reads.
-      const producers: ({ entry: RelationEntry; column: string; ordinal?: number } | null)[] = []
-      const results: OutputNullability[] = []
-      const targetList = stmt.targetList ?? []
-      const srfPadded = this.srfPaddedTargets(targetList, depth)
-      for (const [targetIndex, target] of targetList.entries()) {
-        const rt = this.unwrapResTarget(target)
-        const val = rt.val
-        const name = rt.name
-
-        if (!val) {
-          results.push({ name: name ?? '', notNull: false })
-          producers.push(null)
-          continue
-        }
-
-        // Lockstep SRF padding voids per-call reasoning — see
-        // srfPaddedTargets. No origins either: a padding row is nobody's.
-        if (srfPadded?.[targetIndex]) {
-          results.push({ name: name ?? this.inferName(val), notNull: false })
-          producers.push(null)
-          continue
-        }
-
-        // Handle SELECT * (A_Star in ColumnRef).
-        if (this.isStarColumn(val)) {
-          const expanded = this.expandStar(
-            val,
-            scope,
-            depth,
-            originMode === 'all',
-            originMode === 'all' ? producers : undefined,
-          )
-          if (originMode !== 'all') for (const _ of expanded) producers.push(null)
-          for (const e of expanded) {
-            results.push(e)
-          }
-          continue
-        }
-
-        // `(expr).*` — a composite expansion in target-list position, one
-        // column per field. A transforming expression, so no origins and no
-        // producers.
-        const compositeStar = this.expandCompositeStar(val, scope, depth)
-        if (compositeStar) {
-          for (const e of compositeStar) {
-            results.push(e)
-            producers.push(null)
-          }
-          continue
-        }
-
-        const notNull = this.walkExpr(val, scope, depth + 1)
-        // Only ever asked of a column the walk left nullable: the two are
-        // mutually exclusive, and a proven non-null needs no mirror.
-        const alwaysNull = notNull ? false : this.alwaysNullExpr(val, scope, depth + 1)
-        const bare = this.originTarget(val, stmt, scope, originMode)
-        producers.push(bare)
-        const og =
-          bare && !bare.entry.returningImage
-            ? this.originOf(bare.entry, bare.column, scope, depth)
-            : undefined
-        results.push(
-          og
-            ? {
-                name: name ?? this.inferName(val),
-                notNull,
-                ...(alwaysNull ? { alwaysNull: true } : {}),
-                ...(og.origins ? { origins: og.origins } : {}),
-                ...(og.settled ? { originNotNull: og.settled } : {}),
-                ...(og.crossings ? { unitCrossings: og.crossings } : {}),
-              }
-            : {
-                name: name ?? this.inferName(val),
-                notNull,
-                ...(alwaysNull ? { alwaysNull: true } : {}),
-              },
-        )
-      }
-
+      const { results, producers } = this.outputsOf(
+        stmt.targetList ?? [],
+        scope,
+        depth,
+        'Root',
+        stmt,
+      )
       const groups = this.computePresenceGroups(producers, results, scope, depth)
       this.groupCache.set(stmt, groups)
       if (depth === 0 && outerScope === null) this.rootPresenceGroups = groups
@@ -3019,16 +2109,16 @@ class NullabilityEngine {
       rowWitnesses: [],
       visible: [],
       rowsImplyWhere: stmt.groupClause?.length
-        ? this.groupingGuaranteesNonEmptyGroups(stmt)
-        : !this.selectEmitsRowsWithoutInput(stmt),
-      groupGuaranteesNonEmpty: this.groupingGuaranteesNonEmptyGroups(stmt),
+        ? groupingGuaranteesNonEmptyGroups(stmt)
+        : !selectEmitsRowsWithoutInput(this.catalog, stmt),
+      groupGuaranteesNonEmpty: groupingGuaranteesNonEmptyGroups(stmt),
       groupingSetColumns: EMPTY_STRING_SET,
       outer: outerScope,
       results: null,
     }
 
     // WITH clause — register CTEs first (in scope for the body).
-    this.registerCtes(stmt.withClause, scope)
+    registerCtes(stmt.withClause, scope)
 
     // FROM clause — walk each from item, building the address book. Top-level
     // items are comma-joined, so each is its own null group.
@@ -3164,11 +2254,11 @@ class NullabilityEngine {
       // the SAME side has an optional group covering it.
       const extendedWithinSide = (inner: JoinPredicate, within: string[]): boolean =>
         scope.joins.some((other) => {
-          if (other === inner || !this.joinWithin(other, within)) return false
+          if (other === inner || !joinWithin(other, within)) return false
           return (['left', 'right'] as const).some((s) => {
             const g = s === 'left' ? other.leftOptionalGroup : other.rightOptionalGroup
             if (g === undefined) return false
-            return this.joinWithin(inner, s === 'left' ? other.leftAliases : other.rightAliases)
+            return joinWithin(inner, s === 'left' ? other.leftAliases : other.rightAliases)
           })
         })
       for (const j of scope.joins) {
@@ -3181,15 +2271,15 @@ class NullabilityEngine {
             !scope.joins.some(
               (inner) =>
                 !inner.incomingRequired &&
-                this.joinWithin(inner, aliases) &&
+                joinWithin(inner, aliases) &&
                 !extendedWithinSide(inner, aliases),
             )
           ) {
             continue
           }
-          if (!this.joinCannotExtendSide(j, scope, side)) continue
+          if (!joinCannotExtendSide(this.catalog, j, scope, side)) continue
           for (const inner of scope.joins) {
-            if (inner.incomingRequired || !this.joinWithin(inner, aliases)) continue
+            if (inner.incomingRequired || !joinWithin(inner, aliases)) continue
             if (extendedWithinSide(inner, aliases)) continue
             inner.incomingRequired = true
             changed = true
@@ -3198,7 +2288,7 @@ class NullabilityEngine {
       }
 
       for (const j of scope.joins) {
-        const referenced = this.foreignKeyEntailedAlias(j, scope, present)
+        const referenced = foreignKeyEntailedAlias(this.catalog, j, scope, present)
         if (referenced && !present.has(referenced)) {
           present.add(referenced)
           const entry = scope.aliases.get(referenced)
@@ -3208,7 +2298,7 @@ class NullabilityEngine {
       }
 
       for (const j of scope.joins) {
-        const grouped = this.rowWitnessEntailedAlias(j, scope)
+        const grouped = rowWitnessEntailedAlias(j, scope)
         if (grouped && !present.has(grouped)) {
           present.add(grouped)
           const entry = scope.aliases.get(grouped)
@@ -3218,7 +2308,7 @@ class NullabilityEngine {
       }
 
       for (const j of scope.joins) {
-        const lateral = this.unextendableLateralAlias(j, scope)
+        const lateral = unextendableLateralAlias(j, scope)
         if (lateral && !present.has(lateral)) {
           present.add(lateral)
           const entry = scope.aliases.get(lateral)
@@ -3228,7 +2318,7 @@ class NullabilityEngine {
       }
 
       for (const j of scope.joins) {
-        const twin = this.sameRestrictionEntailedAlias(j, scope, present)
+        const twin = sameRestrictionEntailedAlias(j, scope, present)
         if (twin) {
           present.add(twin)
           const entry = scope.aliases.get(twin)
@@ -3322,7 +2412,7 @@ class NullabilityEngine {
           arms.push(j.rightAliases)
         for (const arm of arms) {
           for (const n of scope.joins) {
-            if (n === j || !this.joinWithin(n, arm)) continue
+            if (n === j || !joinWithin(n, arm)) continue
             for (const side of ['left', 'right'] as const) {
               const g = side === 'left' ? n.leftOptionalGroup : n.rightOptionalGroup
               if (g === undefined) continue
@@ -3414,695 +2504,6 @@ class NullabilityEngine {
     }
   }
 
-  /**
-   * The alias an outer join's ON qual proves PRESENT through a foreign key, or
-   * null.
-   *
-   * `orders o LEFT JOIN customers c ON c.id = o.customer_id` cannot
-   * null-extend `c`: `orders.customer_id` is NOT NULL and REFERENCES
-   * customers(id), so every row of orders has its match and the optional side
-   * behaves as required. The same reading covers a FULL JOIN's referenced
-   * side — `orders FULL JOIN shipments ON s.order_id = o.id` extends the
-   * ORDERS side only for a shipment with no order, which the key forbids.
-   *
-   * What the key guarantees is a property of the referencing relation's STORED
-   * rows, and everything below is about keeping the reasoning to those rows.
-   * Every row on the OTHER side must carry one, which has two forms:
-   *
-   *   - The referencing alias is PROVEN PRESENT — by its join state, by WHERE
-   *     promotion, or by an earlier round of this fixpoint. Then no row this
-   *     scope emits comes from the other side being extended, so every emitted
-   *     row is one this join MATCHED, and the matched row carries the
-   *     referenced relation genuinely. This is what lets the products side of
-   *     a five-way join promote once the WHERE has proven the orders side.
-   *   - Nothing is present yet, and the referencing alias is never extended
-   *     WITHIN the other side (`subtreeAlwaysPresent`) while this join's own
-   *     slice is not extended from above (`incomingRequired`). This join then
-   *     also emits rows from the referenced side alone — its own extension of
-   *     the other side — so on this arm the referenced relation must be
-   *     present within ITS side too, which a deeper join can deny.
-   *
-   * Both arms need the match to still be in the SLICE: the key says it exists
-   * in the TABLE, and a join inside the referenced side can have dropped it
-   * (`subtreePreserves`). Three more gates:
-   *
-   *   - The qual must be EXACTLY the key equality. Any further conjunct can
-   *     only remove matches, and removing a match is what makes the extension
-   *     the claim denies.
-   *   - The referencing column must be NOT NULL — a NULL key matches nothing
-   *     (which is also what closes MATCH SIMPLE's partial-NULL hole).
-   *   - Both sides must be plain relation references. A subquery or CTE column
-   *     may be an expression, and the key is a fact about tables.
-   */
-  /**
-   * The alias this join cannot have extended, because a `Scope.rowWitness`
-   * proves the row it was looking for exists.
-   *
-   * Foreign-key entailment reads the two relations THIS join relates, and says
-   * so: "a column from elsewhere in the tree says nothing about whether this
-   * join matched". That is right for a key, and it is exactly the restriction
-   * a row witness lifts — the evidence deliberately comes from a THIRD FROM
-   * item, and is sound because of what the witness already asserts, that the
-   * relation holds a row for the key on every row this scope emits.
-   *
-   * The optional side must be a relation GROUPED BY the key the join uses:
-   *
-   *     LEFT JOIN (SELECT s.k, count(*) FROM S s GROUP BY s.k) t ON t.k = o.c
-   *
-   * A grouped relation holds a row for exactly the keys its source holds, so
-   * "S has a row with k = o.c" and "the group for o.c exists" are the same
-   * statement.
-   *
-   * This side is gated where the producer is not, and the asymmetry is the
-   * point rather than an inconsistency. The producer needs `non-empty ⟹ the
-   * row exists`, which anything that only REMOVES rows preserves. This needs
-   * `the row exists ⟹ the group is here`, which those same operations destroy:
-   * a WHERE inside the item can remove precisely the witnessed row, HAVING can
-   * drop the group after forming it, LIMIT/OFFSET and a set operation can
-   * remove it afterwards, and a join inside can drop it on the way.
-   *
-   * Two more refusals are conservative rather than load-bearing, and are
-   * marked as such so neither reads as a soundness fact: more than one
-   * grouping term is still sound (a group for the tuple exists exactly when a
-   * row with that first key does, so the join still matches — it may match
-   * SEVERAL times, which is a row-count question this rule does not own), and
-   * a WITH clause could only rebind the name in ways the spelling match would
-   * have to reason about.
-   *
-   * The grouping term must also be the column the join reads, which is two
-   * hops: the join names an OUTPUT column of the item, and that output has to
-   * resolve through the target list to the grouped column itself.
-   */
-  /**
-   * A LEFT JOIN whose optional side CANNOT be empty and whose qual cannot
-   * fail: the extension has no case left to fire in, so the side is present.
-   *
-   * `LEFT JOIN LATERAL ROWS FROM (f(x), generate_series(1, 3)) i ON true` is
-   * the shape. NULL-extension is not a property of the join type — it is what
-   * the join does when the optional side contributes NO ROW for an outer row,
-   * and that needs both halves: an item that always emits one, and a qual
-   * that always accepts it. Then the LEFT is an inner join that says LEFT.
-   *
-   * The row half is `entry.guaranteesRow`, computed at registration from the
-   * SAME bound the lockstep padding takes. The two rules are the same fact
-   * asked of different things — the padding asks "is this arm the longest",
-   * the join asks "does this item have a row at all" — which is why the
-   * fixture that pinned this gap could record it as one line of arithmetic
-   * already done and never consulted.
-   *
-   * The qual half is a LITERAL TRUE. Anything else can be false or NULL for
-   * some row, and each is a NULL-extension; `ON true` is not a special case
-   * of a general predicate analysis, it is the only qual whose failure is
-   * unreachable without one. LATERALITY is deliberately not required — an
-   * item that guarantees a row guarantees it whether or not it reads the
-   * outer row, and a non-lateral one is only easier.
-   */
-  private unextendableLateralAlias(j: JoinPredicate, scope: Scope): string | null {
-    if (j.jointype !== 'JOIN_LEFT') return null
-    if (!j.quals || !this.isTrueLiteral(j.quals)) return null
-    if (j.rightAliases.length !== 1) return null
-    const entry = scope.aliases.get(j.rightAliases[0]!)
-    if (!entry?.guaranteesRow) return null
-    return entry.alias
-  }
-
-  /**
-   * A LEFT JOIN whose optional side matches EXACTLY WHEN a present sibling
-   * does, because the two scan the same relation under the same restriction.
-   *
-   * `LEFT JOIN coupons c ON c.id = 1` beside `LEFT JOIN coupons c2 ON c2.id =
-   * 1` with `WHERE c2.code IS NOT NULL`. The WHERE promotes c2; nothing in the
-   * data can then leave c unmatched, because the two joins ask the identical
-   * question of the identical relation. No key is involved and none could be —
-   * `c.id = 1` is a CONSTANT restriction, not a join condition — which is why
-   * foreign-key entailment has nothing to say here.
-   *
-   * Three things have to hold, and each is checked rather than assumed:
-   *
-   *   SAME RELATION — schema and name, both plain RangeVars, neither sampled.
-   *     Two aliases of different tables prove nothing about each other, and a
-   *     TABLESAMPLE alias does not even stand for its own relation's rows.
-   *   SELF-CONTAINED QUALS — every leaf is a column of the join's own alias
-   *     or a constant, and every interior node is on a small ALLOWLIST. A
-   *     qual mentioning a THIRD alias is a correlation, and then which rows
-   *     match depends on a row this rule is not looking at; the two joins
-   *     could be handed different outer rows and diverge. The allowlist is
-   *     the other half and is not the same half: `ON c.id = random()` names
-   *     no other alias and still matches differently in each join, so
-   *     self-containment does NOT rule out volatility and a node list that
-   *     admits calls would be unsound. Open-by-default, as the subtree
-   *     evaluator's allowlist is, and for the same reason.
-   *   IDENTICAL RESTRICTIONS — structurally equal once each qual's own alias
-   *     is rewritten to a common placeholder, so `c.id = 1` and `c2.id = 1`
-   *     are one predicate rather than two.
-   */
-  private sameRestrictionEntailedAlias(
-    j: JoinPredicate,
-    scope: Scope,
-    present: Set<string>,
-  ): string | null {
-    if (j.jointype !== 'JOIN_LEFT' || j.rightAliases.length !== 1) return null
-    const alias = j.rightAliases[0]!
-    if (present.has(alias)) return null
-    const entry = scope.aliases.get(alias)
-    const rel = this.plainRelationKey(entry)
-    if (!rel || !j.quals) return null
-    const own = this.restrictionOverAlias(j.quals, alias)
-    if (!own) return null
-
-    for (const other of scope.joins) {
-      if (other === j || other.jointype !== 'JOIN_LEFT' || other.rightAliases.length !== 1) continue
-      const sibling = other.rightAliases[0]!
-      if (!present.has(sibling) || sibling === alias) continue
-      if (this.plainRelationKey(scope.aliases.get(sibling)) !== rel) continue
-      if (!other.quals) continue
-      const theirs = this.restrictionOverAlias(other.quals, sibling)
-      if (theirs && this.sameExpression(own, theirs)) return alias
-    }
-    return null
-  }
-
-  /** `schema.relation` for a plain, unsampled table reference — or null. */
-  private plainRelationKey(entry: RelationEntry | undefined): string | null {
-    if (!entry || entry.kind !== 'table' || entry.sampled || !entry.table) return null
-    return `${entry.table.schema ?? ''}.${entry.table.name}`
-  }
-
-  /**
-   * A join qual rewritten with its own alias replaced by a placeholder, or
-   * null when the qual reaches outside that alias.
-   *
-   * The rewrite is what makes two spellings of one restriction comparable;
-   * the refusal is what keeps a correlated qual out. A bare (unqualified)
-   * column name is refused too — it resolves by scope rather than by
-   * spelling, so the same text under two aliases need not be the same column.
-   */
-  private restrictionOverAlias(qual: Node, alias: string): Node | null {
-    let escaped = false
-    const rewrite = (n: unknown): unknown => {
-      if (Array.isArray(n)) return n.map(rewrite)
-      if (typeof n !== 'object' || n === null) return n
-      const rec = n as Record<string, unknown>
-      if ('ColumnRef' in rec) {
-        const fields = ((rec['ColumnRef'] as ColumnRef).fields ?? []).map((f) => this.stringVal(f))
-        if (fields.length !== 2 || fields[0] !== alias) {
-          escaped = true
-          return n
-        }
-        return {
-          ColumnRef: {
-            fields: [{ String: { sval: '\0self' } }, { String: { sval: fields[1]! } }],
-          },
-        }
-      }
-      if ('A_Const' in rec) return n
-      // A NODE is a single-key wrapper whose key is the tag; anything else is
-      // a node's own payload, which carries no tag and is simply descended
-      // into. Only the tagged wrappers are gated, and the list is everything
-      // a restriction may be BUILT from. A call is absent on purpose: it can
-      // be volatile whatever its arguments are.
-      const keys = Object.keys(rec)
-      const tag = keys.length === 1 && /^[A-Z]/.test(keys[0]!) ? keys[0]! : null
-      if (tag && !QUAL_SHAPE_NODES.has(tag)) {
-        escaped = true
-        return n
-      }
-      const out: Record<string, unknown> = {}
-      for (const [k, v] of Object.entries(rec)) {
-        if (k === 'location') continue
-        out[k] = rewrite(v)
-      }
-      return out
-    }
-    const rewritten = rewrite(qual)
-    return escaped ? null : (rewritten as Node)
-  }
-
-  /** A literal boolean TRUE, through any number of casts. */
-  private isTrueLiteral(expr: Node): boolean {
-    const node = expr as Record<string, unknown>
-    if ('TypeCast' in node) {
-      const arg = (node['TypeCast'] as { arg?: Node }).arg
-      return arg !== undefined && this.isTrueLiteral(arg)
-    }
-    if (!('A_Const' in node)) return false
-    const ac = node['A_Const'] as { isnull?: boolean; boolval?: { boolval?: boolean } }
-    return ac.isnull !== true && 'boolval' in ac && ac.boolval?.boolval === true
-  }
-
-  private rowWitnessEntailedAlias(j: JoinPredicate, scope: Scope): string | null {
-    if (scope.rowWitnesses.length === 0) return null
-    const eq = this.equalityColumnRefs(j.quals)
-    if (!eq) return null
-
-    for (const side of ['left', 'right'] as const) {
-      const group = side === 'left' ? j.leftOptionalGroup : j.rightOptionalGroup
-      if (group === undefined) continue
-      const optional = side === 'left' ? j.leftAliases : j.rightAliases
-      const other = side === 'left' ? j.rightAliases : j.leftAliases
-
-      for (const [mine, outer] of [
-        [eq[0], eq[1]],
-        [eq[1], eq[0]],
-      ] as const) {
-        if (!optional.includes(mine.alias) || !other.includes(outer.alias)) continue
-        const entry = scope.aliases.get(mine.alias)
-        if (!entry) continue
-        const src = this.groupedRelationKey(entry, mine.column)
-        if (!src) continue
-        const witnessed = scope.rowWitnesses.some(
-          (w) =>
-            w.schema === src.schema &&
-            w.relation === src.relation &&
-            w.column === src.column &&
-            w.outerAlias === outer.alias &&
-            w.outerColumn === outer.column,
-        )
-        if (witnessed) return mine.alias
-      }
-    }
-    return null
-  }
-
-  /**
-   * For a CTE or subquery alias that is nothing but `SELECT … FROM S GROUP BY
-   * S.k`, the source relation and the column `k` — provided `outputColumn` is
-   * the output that resolves to `k`. Null whenever anything could make the
-   * item's rows differ from its source's distinct keys.
-   */
-  private groupedRelationKey(
-    entry: RelationEntry,
-    outputColumn: string,
-  ): { schema: string | undefined; relation: string; column: string } | null {
-    if (entry.kind !== 'cte' && entry.kind !== 'subquery') return null
-    const sel = (entry.ast as Record<string, unknown> | undefined)?.['SelectStmt'] as
-      SelectStmt | undefined
-    if (!sel) return null
-    if (sel.op && sel.op !== 'SETOP_NONE') return null
-    if (sel.whereClause || sel.havingClause || sel.withClause) return null
-    if (sel.limitCount || sel.limitOffset) return null
-    if ((sel.groupClause ?? []).length !== 1) return null
-    if ((sel.fromClause ?? []).length !== 1) return null
-    const rv = (sel.fromClause![0] as Record<string, unknown>)['RangeVar'] as RangeVar | undefined
-    if (!rv?.relname) return null
-    const inner = rv.alias?.aliasname ?? rv.relname
-
-    const grouped = this.qualifiedColumnRef(sel.groupClause![0]!)
-    if (!grouped || grouped.alias !== inner) return null
-
-    // An alias column list renames positionally and would put `outputColumn`
-    // on a different target entry; refuse rather than reason about it.
-    if (entry.cteColumns && entry.cteColumns.length > 0) return null
-
-    // The output the join reads must BE the grouped column, resolved through
-    // the target list rather than assumed from the spelling.
-    const target = (sel.targetList ?? []).find((t) => {
-      const rt = (t as Record<string, unknown>)['ResTarget'] as
-        { name?: string; val?: Node } | undefined
-      if (!rt?.val) return false
-      const ref = this.qualifiedColumnRef(rt.val)
-      return (rt.name ?? ref?.column) === outputColumn
-    })
-    const rt = (target as Record<string, unknown> | undefined)?.['ResTarget'] as
-      { val?: Node } | undefined
-    const underlying = rt?.val ? this.qualifiedColumnRef(rt.val) : null
-    if (!underlying || underlying.alias !== inner || underlying.column !== grouped.column) {
-      return null
-    }
-    return { schema: rv.schemaname, relation: rv.relname, column: grouped.column }
-  }
-
-  private foreignKeyEntailedAlias(
-    j: JoinPredicate,
-    scope: Scope,
-    present: Set<string>,
-  ): string | null {
-    const eq = this.equalityColumnRefs(j.quals)
-    if (!eq) return null
-
-    const sides: { optionalAliases: string[]; group: number; otherAliases: string[] }[] = []
-    if (j.leftOptionalGroup !== undefined) {
-      sides.push({
-        optionalAliases: j.leftAliases,
-        group: j.leftOptionalGroup,
-        otherAliases: j.rightAliases,
-      })
-    }
-    if (j.rightOptionalGroup !== undefined) {
-      sides.push({
-        optionalAliases: j.rightAliases,
-        group: j.rightOptionalGroup,
-        otherAliases: j.leftAliases,
-      })
-    }
-
-    for (const side of sides) {
-      for (const [refCol, targetCol] of [
-        [eq[0], eq[1]],
-        [eq[1], eq[0]],
-      ] as const) {
-        // The referencing side is the one carrying the key: it must be on the
-        // OTHER side of this join, or be this join's own optional twin.
-        const referencing = scope.aliases.get(refCol.alias)
-        const referenced = scope.aliases.get(targetCol.alias)
-        if (!referencing || !referenced) continue
-        if (!side.optionalAliases.includes(targetCol.alias)) continue
-        // The referencing side must be the other side of this very join —
-        // the key relates these two relations, and a column from elsewhere in
-        // the tree says nothing about whether THIS join matched.
-        if (!side.otherAliases.includes(refCol.alias)) continue
-
-        const provenPresent = present.has(refCol.alias)
-        const otherSideCarriesTheKey =
-          j.incomingRequired && this.subtreeAlwaysPresent(scope, side.otherAliases, refCol.alias)
-        if (!provenPresent && !otherSideCarriesTheKey) continue
-        // The key says the match exists in the TABLE; the join finds it only
-        // if it is still in the SLICE. `customers c INNER JOIN orders o ON
-        // o.customer_id = c.id AND o.status = 'fulfilled' FULL JOIN
-        // order_items oi ON oi.order_id = o.id` is the counterexample
-        // (measured): the inner join keeps only fulfilled orders, and an item
-        // whose order has another status has nothing to match, so the FULL
-        // join emits a row with `o` AND `c` NULL. The same hole on the other
-        // arm is `orders o LEFT JOIN (customers c INNER JOIN addresses a ON
-        // a.customer_id = c.id) ON c.id = o.customer_id`, where an order's
-        // customer is dropped for having no address. Presence of the
-        // REFERENCING side does not help there: those rows carry a stored
-        // referencing row and are exactly the extended ones.
-        if (!this.subtreePreserves(scope.joins, side.optionalAliases, targetCol.alias, scope))
-          continue
-        // On the second arm this join also emits rows from the referenced
-        // side ALONE, so the referenced relation must be present within that
-        // side: in `t FULL JOIN u ON u.t_id = t.id FULL JOIN v ON v.u_id =
-        // u.id` a `t` row with no `u` survives this join with both `u` and
-        // `v` extended, and the key — every stored `v` has a matching `u` —
-        // is silent about a row that has no `v` at all. Promoting `u` there
-        // claimed notNull for a column PostgreSQL returns NULL in (schema
-        // axis, fk-chain variant). `provenPresent` needs no such gate: every
-        // emitted row is then a matched one.
-        if (
-          !provenPresent &&
-          !this.subtreeAlwaysPresent(scope, side.optionalAliases, targetCol.alias)
-        ) {
-          continue
-        }
-
-        const referencingKey = this.keyedRelation(referencing)
-        const referencedKey = this.keyedRelation(referenced)
-        if (!referencingKey || !referencedKey) continue
-        // The join qual names columns as the QUERY spells them; a key is
-        // recorded in `pg_constraint` under the catalog's names. An alias
-        // column list is exactly the case where those differ.
-        const refCat = this.entryCatalogColumn(referencing, refCol.column)
-        const tgtCat = this.entryCatalogColumn(referenced, targetCol.column)
-        if (refCat === undefined || tgtCat === undefined) continue
-        if (!this.keyEntails(referencingKey, refCat, referencedKey, tgtCat)) {
-          continue
-        }
-        return targetCol.alias
-      }
-    }
-    return null
-  }
-
-  /**
-   * Whether `referencing.column` is a NOT NULL foreign key onto
-   * `referenced.column` — "every stored row of the referencing relation has a
-   * match", the one fact both readings of a key rest on.
-   *
-   * Tables only. A view's rows are a query's output, not the stored rows the
-   * key constrains, and relations and views share one alias kind in the scope.
-   * The catalog-visible gates — NOT VALID, NOT ENFORCED, DEFERRABLE,
-   * inheritance — are the adapter's, in `resolveForeignKey[Tree]`; the NOT
-   * NULL read takes the same `scanInh` split every other per-column fact does.
-   */
-  /**
-   * A scope entry as a relation the catalog can be asked about keys, or null
-   * for anything that is not a plain table. A view's rows are a query's
-   * output, not the stored rows a key constrains, and relations and views
-   * share one alias kind in the scope.
-   */
-  private keyedRelation(entry: RelationEntry): KeyedRelation | null {
-    if (entry.kind !== 'table' || !entry.table) return null
-    // A SAMPLE of a table is not the table. A key constrains the stored rows,
-    // and neither side of one can be a relation the statement is reading a
-    // fraction of: as the referenced side the match may have been sampled
-    // away, and as the referencing side the rows that carry the key are not
-    // the rows the join sees. Refusing both is what the flag buys — and it
-    // costs nothing real, since no codegen query writes TABLESAMPLE.
-    if (entry.sampled) return null
-    return {
-      schema: entry.table.schema,
-      name: entry.table.name,
-      scansTree: entry.scanInh !== false,
-    }
-  }
-
-  private keyEntails(
-    referencing: KeyedRelation,
-    referencingColumn: string,
-    referenced: KeyedRelation,
-    referencedColumn: string,
-  ): boolean {
-    return this.keyEntailsColumns(referencing, referenced, [[referencingColumn, referencedColumn]])
-  }
-
-  /** Whether the query equates every column of one enforced foreign key. */
-  private keyEntailsColumns(
-    referencing: KeyedRelation,
-    referenced: KeyedRelation,
-    pairs: readonly (readonly [string, string])[],
-  ): boolean {
-    if (pairs.length === 0) return false
-    // The scan mode of the REFERENCED relation, which nothing read until the
-    // partition-clone capture was fixed and made it matter (sweep-4 finding 4).
-    // A PARTITIONED table holds none of its own rows — they all live in the
-    // partitions — so `ONLY <partitioned parent>` scans nothing, and a key
-    // promising a match "in sw4_pp" is silent about the empty slice that
-    // produces. Measured: every referencing row NULL-extends.
-    //
-    // INHERITANCE is the opposite way round and must keep its promotion: a
-    // parent holds its OWN rows and the key's target index covers exactly
-    // those, so `ONLY <inheritance parent>` is where the match lives. The gate
-    // is therefore on being partitioned, not on `ONLY`.
-    if (
-      !referenced.scansTree &&
-      this.catalog.resolveIsPartitioned(referenced.schema, referenced.name)
-    ) {
-      return false
-    }
-    const firstReferencingColumn = pairs[0]![0]
-    const fk = referencing.scansTree
-      ? this.catalog.resolveForeignKeyTree(
-          referencing.schema,
-          referencing.name,
-          firstReferencingColumn,
-        )
-      : this.catalog.resolveForeignKey(referencing.schema, referencing.name, firstReferencingColumn)
-    if (!fk) return false
-    if (fk.schema !== referenced.schema || fk.table !== referenced.name) return false
-    const referencingColumns = fk.columns ?? [firstReferencingColumn]
-    const referencedColumns = fk.foreignColumns ?? [fk.column]
-    if (
-      referencingColumns.length !== referencedColumns.length ||
-      pairs.length !== referencingColumns.length
-    ) {
-      return false
-    }
-    const matched = new Set(pairs.map(([source, target]) => `${source}\u0000${target}`))
-    if (
-      !referencingColumns.every((source, index) =>
-        matched.has(`${source}\u0000${referencedColumns[index]}`),
-      )
-    ) {
-      return false
-    }
-    return referencingColumns.every((column) =>
-      referencing.scansTree
-        ? this.catalog.resolveColumnNotNullTree(referencing.schema, referencing.name, column)
-        : this.catalog.resolveColumnNotNull(referencing.schema, referencing.name, column),
-    )
-  }
-
-  /**
-   * Whether every STORED row of `alias` reaches the output of the subtree
-   * spanning `subtreeAliases`, genuinely present rather than NULL-extended.
-   *
-   * Read off the join types alone: a LEFT join preserves its left side and a
-   * RIGHT join its right, a FULL join preserves both, and an INNER join
-   * preserves neither — its qual can drop rows from either. A leaf side has no
-   * join inside it and is preserved by definition, which is the shape almost
-   * every foreign-key join takes. WHERE is not consulted: it filters the
-   * scope's output AFTER the joins, so it can remove a row but never create
-   * the NULL-extended one a claim here is about.
-   */
-  private subtreePreserves(
-    joins: readonly JoinSides[],
-    subtreeAliases: string[],
-    alias: string,
-    scope?: Scope,
-  ): boolean {
-    // A row-dropper that is not a join at all: `TABLESAMPLE` keeps a fraction
-    // of the relation's stored rows, so "every stored row reaches the output"
-    // is false before any join is consulted. The flag lives on the entry
-    // rather than being re-derived here, because the walk has already unwrapped
-    // the `RangeTableSample` node by the time this runs.
-    if (scope?.aliases.get(alias)?.sampled) return false
-    for (const inner of joins) {
-      if (!this.joinWithin(inner, subtreeAliases)) continue
-      if (inner.leftAliases.includes(alias)) {
-        if (inner.jointype !== 'JOIN_LEFT' && inner.jointype !== 'JOIN_FULL') return false
-      } else if (inner.rightAliases.includes(alias)) {
-        if (inner.jointype !== 'JOIN_RIGHT' && inner.jointype !== 'JOIN_FULL') return false
-      }
-    }
-    return true
-  }
-
-  /**
-   * Whether `alias` is genuinely present in EVERY row the subtree spanning
-   * `subtreeAliases` emits — the dual of `subtreePreserves`, and about this
-   * subtree only: an ancestor join may still extend the whole slice.
-   *
-   * A join NULL-extends the side it makes optional, which is its type: LEFT
-   * extends its right, RIGHT its left, FULL both, INNER neither — unless that
-   * join is itself one that cannot extend the side in question, which is where
-   * the fact COMPOSES: in `order_items oi FULL JOIN orders o ON oi.order_id =
-   * o.id FULL JOIN customers c ON o.customer_id = c.id` the inner join emits
-   * no item-only row, so every row it emits carries a stored order, so every
-   * row of the outer join's left side carries a customer key — and `customers`
-   * is present throughout while `orders` is NULL wherever the outer join
-   * extends that side (measured, both).
-   *
-   * The recursion is well-founded: each step descends to a strictly smaller
-   * subtree.
-   */
-  private subtreeAlwaysPresent(scope: Scope, subtreeAliases: string[], alias: string): boolean {
-    for (const inner of scope.joins) {
-      if (!this.joinWithin(inner, subtreeAliases)) continue
-      if (inner.leftAliases.includes(alias)) {
-        if (inner.jointype !== 'JOIN_RIGHT' && inner.jointype !== 'JOIN_FULL') continue
-        if (!this.joinCannotExtendSide(inner, scope, 'left')) return false
-      } else if (inner.rightAliases.includes(alias)) {
-        if (inner.jointype !== 'JOIN_LEFT' && inner.jointype !== 'JOIN_FULL') continue
-        if (!this.joinCannotExtendSide(inner, scope, 'right')) return false
-      }
-    }
-    return true
-  }
-
-  /** Whether a join lies entirely inside the subtree spanning these aliases. */
-  private joinWithin(j: JoinSides, subtreeAliases: string[]): boolean {
-    return (
-      j.leftAliases.every((a) => subtreeAliases.includes(a)) &&
-      j.rightAliases.every((a) => subtreeAliases.includes(a))
-    )
-  }
-
-  /**
-   * Whether this join provably never NULL-EXTENDS the given side — a fact
-   * about the JOIN, which is what the presence fixpoint's alias vocabulary
-   * cannot express.
-   *
-   * A join extends side S exactly for the rows of the OTHER side that find no
-   * match in S. A foreign key rules those out when: every row of the other
-   * side carries a stored referencing row (`subtreeAlwaysPresent`), that row's
-   * key is NOT NULL and points at the referenced relation on S, and every
-   * stored row of that relation is still in S's slice (`subtreePreserves`).
-   * Then each other-side row has its match and none is left over to extend S.
-   *
-   * `SELECT c.id FROM customers c FULL JOIN orders o ON o.customer_id = c.id
-   * FULL JOIN order_items oi ON oi.order_id = o.id` is the shape: every item
-   * has an order, the left slice keeps every order because a FULL join drops
-   * nothing, so the second join produces no item-only row. That says nothing
-   * about `o`, which the FIRST join can still extend — the fact is the JOIN's,
-   * not any alias's, and what it licenses is that the joins INSIDE S are not
-   * extended from above.
-   */
-  private joinCannotExtendSide(j: JoinPredicate, scope: Scope, side: 'left' | 'right'): boolean {
-    const eq = this.equalityColumnRefs(j.quals)
-    if (!eq) return false
-    const extendable = side === 'left' ? j.leftAliases : j.rightAliases
-    const other = side === 'left' ? j.rightAliases : j.leftAliases
-
-    for (const [refCol, targetCol] of [
-      [eq[0], eq[1]],
-      [eq[1], eq[0]],
-    ] as const) {
-      if (!extendable.includes(targetCol.alias)) continue
-      if (!other.includes(refCol.alias)) continue
-      const referencing = scope.aliases.get(refCol.alias)
-      const referenced = scope.aliases.get(targetCol.alias)
-      if (!referencing || !referenced) continue
-      if (!this.subtreeAlwaysPresent(scope, other, refCol.alias)) continue
-      if (!this.subtreePreserves(scope.joins, extendable, targetCol.alias, scope)) continue
-      const referencingKey = this.keyedRelation(referencing)
-      const referencedKey = this.keyedRelation(referenced)
-      if (!referencingKey || !referencedKey) continue
-      // Same translation as the join-level reading — the qual is in the
-      // query's names and the key is in the catalog's.
-      const refCat2 = this.entryCatalogColumn(referencing, refCol.column)
-      const tgtCat2 = this.entryCatalogColumn(referenced, targetCol.column)
-      if (refCat2 === undefined || tgtCat2 === undefined) continue
-      if (!this.keyEntails(referencingKey, refCat2, referencedKey, tgtCat2)) {
-        continue
-      }
-      return true
-    }
-    return false
-  }
-
-  /**
-   * A qual that is EXACTLY `alias.col = alias.col`, as its two qualified
-   * column references. Null for anything else — including a conjunction that
-   * merely contains one, since the other conjuncts filter.
-   */
-  private equalityColumnRefs(
-    qual: Node | null | undefined,
-  ): [{ alias: string; column: string }, { alias: string; column: string }] | null {
-    // A join with no qual answers null here, which is what every caller
-    // already does with "this is not a key equality" — so recording qual-less
-    // joins needed no new branch at the three reading sites.
-    if (!qual) return null
-    const ae = (qual as Record<string, unknown>)['A_Expr'] as
-      { kind?: string; name?: Node[]; lexpr?: Node; rexpr?: Node } | undefined
-    if (!ae || (ae.kind ?? 'AEXPR_OP') !== 'AEXPR_OP') return null
-    if ((ae.name ?? []).length !== 1 || this.stringVal(ae.name![0]!) !== '=') return null
-    const left = ae.lexpr ? this.qualifiedColumnRef(ae.lexpr) : null
-    const right = ae.rexpr ? this.qualifiedColumnRef(ae.rexpr) : null
-    return left && right ? [left, right] : null
-  }
-
-  /** Every term of an exact AND-of-column-equalities predicate. */
-  private equalityColumnRefConjuncts(
-    qual: Node | null | undefined,
-  ): [{ alias: string; column: string }, { alias: string; column: string }][] | null {
-    if (!qual) return null
-    const bool = (qual as Record<string, unknown>)['BoolExpr'] as
-      { boolop?: string; args?: Node[] } | undefined
-    if (bool) {
-      if (bool.boolop !== 'AND_EXPR' || !bool.args?.length) return null
-      const out: [{ alias: string; column: string }, { alias: string; column: string }][] = []
-      for (const arg of bool.args) {
-        const terms = this.equalityColumnRefConjuncts(arg)
-        if (!terms) return null
-        out.push(...terms)
-      }
-      return out
-    }
-    const equality = this.equalityColumnRefs(qual)
-    return equality ? [equality] : null
-  }
-
-  /** A two-part `alias.column` reference, or null. */
-  private qualifiedColumnRef(node: Node): { alias: string; column: string } | null {
-    const ref = (node as Record<string, unknown>)['ColumnRef'] as { fields?: Node[] } | undefined
-    const fields = ref?.fields
-    if (!fields || fields.length !== 2) return null
-    const alias = this.stringVal(fields[0]!)
-    const column = this.stringVal(fields[1]!)
-    return alias && column ? { alias, column } : null
-  }
-
   private nextNullGroup(): number {
     return ++this.nullGroupCounter
   }
@@ -4118,117 +2519,6 @@ class NullabilityEngine {
       entry,
       merged: null,
     }))
-  }
-
-  /**
-   * Combine the two sides of a join into the columns it makes visible.
-   *
-   * Without USING or NATURAL that is simply left-then-right. With them,
-   * PostgreSQL emits each merged column ONCE and FIRST, then the left's
-   * remaining columns, then the right's — and the constituents' own copies
-   * stop being visible, though `a.id` still resolves through the alias map.
-   */
-  /**
-   * A clone of `expr` with every unqualified ColumnRef prefixed by `alias`.
-   * Generation expressions render with bare column names of their own table;
-   * walking them inside a multi-relation reading scope needs the refs pinned
-   * to the entry being read, or an unrelated relation's same-named column
-   * could capture them.
-   */
-  private qualifyColumnRefs(expr: Node, alias: string, entry?: RelationEntry): Node {
-    // The expression comes from the CATALOG — a CHECK definition, a generation
-    // expression — so its bare column refs are catalog names. The scope it is
-    // about to be compared against speaks the names the FROM item ANSWERS TO,
-    // and under an alias column list those differ. Renaming here is what keeps
-    // the two sides comparable: the entailment kernel matches a goal against a
-    // CHECK syntactically, and `st.weight_kg` resolves to nothing in a scope
-    // that only knows `st.k5`.
-    const shown = entry?.columnAliases
-      ? new Map((entry.table?.columns ?? []).map((c, i) => [c, entry.columnAliases![i] ?? c]))
-      : null
-    const clone = structuredClone(expr)
-    const rewrite = (node: unknown): void => {
-      if (Array.isArray(node)) {
-        node.forEach(rewrite)
-        return
-      }
-      if (!node || typeof node !== 'object') return
-      const obj = node as Record<string, unknown>
-      const cr = obj['ColumnRef'] as { fields?: Node[] } | undefined
-      if (cr?.fields?.length === 1) {
-        const bare = this.stringVal(cr.fields[0]!)
-        const name = shown?.get(bare) ?? bare
-        cr.fields = [
-          { String: { sval: alias } } as unknown as Node,
-          { String: { sval: name } } as unknown as Node,
-        ]
-        return
-      }
-      Object.values(obj).forEach(rewrite)
-    }
-    rewrite(clone)
-    return clone
-  }
-
-  /** A synthesized `l.a = r.b` A_Expr for the USING/NATURAL conjuncts. */
-  private syntheticEquality(
-    leftAlias: string,
-    leftCol: string,
-    rightAlias: string,
-    rightCol: string,
-  ): Node {
-    const col = (alias: string, name: string): unknown => ({
-      ColumnRef: { fields: [{ String: { sval: alias } }, { String: { sval: name } }] },
-    })
-    return {
-      A_Expr: {
-        kind: 'AEXPR_OP',
-        name: [{ String: { sval: '=' } }],
-        lexpr: col(leftAlias, leftCol),
-        rexpr: col(rightAlias, rightCol),
-      },
-    } as unknown as Node
-  }
-
-  private mergeJoinColumns(
-    join: JoinExpr,
-    left: VisibleColumn[],
-    right: VisibleColumn[],
-  ): VisibleColumn[] {
-    let mergedNames: string[]
-    if (join.usingClause && join.usingClause.length > 0) {
-      mergedNames = join.usingClause.map((n) => this.stringVal(n))
-    } else if (join.isNatural) {
-      // NATURAL is USING over every commonly-named column, in left order.
-      const rightNames = new Set(right.map((c) => c.name))
-      mergedNames = left.filter((c) => rightNames.has(c.name)).map((c) => c.name)
-    } else {
-      return [...left, ...right]
-    }
-    if (mergedNames.length === 0) return [...left, ...right]
-
-    const isMerged = new Set(mergedNames)
-    const merged: VisibleColumn[] = []
-    for (const name of mergedNames) {
-      const l = left.find((c) => c.name === name)
-      const r = right.find((c) => c.name === name)
-      // A USING name that does not exist on both sides is a query PostgreSQL
-      // rejects; keep whatever we can rather than inventing a column.
-      if (!l?.entry || !r?.entry) {
-        if (l ?? r) merged.push((l ?? r)!)
-        continue
-      }
-      merged.push({
-        name,
-        entry: null,
-        merged: { left: l.entry, right: r.entry, jointype: join.jointype ?? 'JOIN_INNER' },
-      })
-    }
-    return [
-      ...merged,
-      ...left.filter((c) => !isMerged.has(c.name)),
-      ...right.filter((c) => !isMerged.has(c.name)),
-    ]
   }
 
   /**
@@ -4281,9 +2571,7 @@ class NullabilityEngine {
     } else if ('RangeSubselect' in node) {
       const sub = node['RangeSubselect'] as RangeSubselect
       const aliasName = sub.alias?.aliasname ?? ''
-      const colNames = sub.alias?.colnames
-        ? sub.alias.colnames.map((n: Node) => this.stringVal(n))
-        : []
+      const colNames = sub.alias?.colnames ? sub.alias.colnames.map((n: Node) => stringVal(n)) : []
       const subEntry: RelationEntry = {
         alias: aliasName,
         kind: 'subquery',
@@ -4380,7 +2668,7 @@ class NullabilityEngine {
       if (join.quals) record(join.quals)
       const usingNames =
         join.usingClause && join.usingClause.length > 0
-          ? join.usingClause.map((n) => this.stringVal(n))
+          ? join.usingClause.map((n) => stringVal(n))
           : join.isNatural
             ? left.filter((c) => right.some((r) => r.name === c.name)).map((c) => c.name)
             : []
@@ -4390,7 +2678,7 @@ class NullabilityEngine {
           const l = left.find((c) => c.name === name)
           const r = right.find((c) => c.name === name)
           if (!l?.entry || !r?.entry) continue
-          eqs.push(this.syntheticEquality(l.entry.alias, name, r.entry.alias, name))
+          eqs.push(syntheticEquality(l.entry.alias, name, r.entry.alias, name))
         }
         if (eqs.length > 0) {
           record(
@@ -4405,7 +2693,7 @@ class NullabilityEngine {
       // ON together with USING or NATURAL, so at most one of the two branches
       // above can have fired and this never double-records.
       if (!recorded) record(null)
-      const mergedCols = this.mergeJoinColumns(join, left, right)
+      const mergedCols = mergeJoinColumns(join, left, right)
       // `(a JOIN b …) AS j` — the alias exposes the join's whole visible
       // list. (PostgreSQL also HIDES the constituents then; the engine keeps
       // them addressable, which can only accept queries PostgreSQL rejects —
@@ -4415,7 +2703,7 @@ class NullabilityEngine {
       // `USING (…) AS x` — the alias names exactly the merged columns.
       const joinUsingAlias = join.join_using_alias?.aliasname
       if (joinUsingAlias && join.usingClause && join.usingClause.length > 0) {
-        const usingNamesSet = new Set(join.usingClause.map((n) => this.stringVal(n)))
+        const usingNamesSet = new Set(join.usingClause.map((n) => stringVal(n)))
         scope.joinAliases.set(
           joinUsingAlias,
           mergedCols.filter((c) => usingNamesSet.has(c.name) && c.merged),
@@ -4429,12 +2717,12 @@ class NullabilityEngine {
         alias: aliasName,
         kind: 'function',
         rangeFunction: rf,
-        cteColumns: rf.alias?.colnames ? rf.alias.colnames.map((n: Node) => this.stringVal(n)) : [],
+        cteColumns: rf.alias?.colnames ? rf.alias.colnames.map((n: Node) => stringVal(n)) : [],
         joinState,
         nullGroup,
         unitChain,
         instance: this.nextInstance(),
-        guaranteesRow: this.rangeFunctionGuaranteesRow(rf, depth),
+        guaranteesRow: rangeFunctionGuaranteesRow(this.catalog, rf, depth),
       }
       scope.aliases.set(aliasName, fnEntry)
       this.recordStrictSrfImplications(rf, joinState, scope)
@@ -4464,7 +2752,7 @@ class NullabilityEngine {
       // JSON_TABLE(... COLUMNS (n FOR ORDINALITY, a int PATH '...', NESTED ...))
       const jt = node['JsonTable'] as JsonTable
       const cols: { name: string; notNull: boolean }[] = []
-      this.collectJsonTableColumns(jt.columns, cols)
+      collectJsonTableColumns(jt.columns, cols)
       return this.addColumnListRelation(
         jt.alias?.aliasname ?? 'json_table',
         cols,
@@ -4487,7 +2775,7 @@ class NullabilityEngine {
       if (!rts.relation) return []
       const before = new Set(scope.aliases.values())
       const cols = this.walkFromItem(rts.relation, joinState, scope, nullGroup, unitChain, depth)
-      const whole = this.tableSampleKeepsEveryRow(rts.method, rts.args)
+      const whole = tableSampleKeepsEveryRow(rts.method, rts.args)
       for (const entry of scope.aliases.values()) {
         if (!before.has(entry) && !whole) entry.sampled = true
       }
@@ -4495,7 +2783,7 @@ class NullabilityEngine {
     } else {
       // An unrecognised FROM item contributes no columns and no alias, so
       // `SELECT *` over it silently loses them. A shape defect, not a flag.
-      const tag = this.nodeTag(node)
+      const tag = nodeTag(node)
       this.onUnhandled?.('from-item', tag)
       throw new UnsupportedNodeError('from-item', tag)
     }
@@ -4517,7 +2805,7 @@ class NullabilityEngine {
     nullGroup: number,
     unitChain: number[],
   ): VisibleColumn[] {
-    const names = aliasColnames?.map((n) => this.stringVal(n)) ?? []
+    const names = aliasColnames?.map((n) => stringVal(n)) ?? []
     const entry: RelationEntry = {
       alias: aliasName,
       kind: 'function',
@@ -4529,39 +2817,6 @@ class NullabilityEngine {
     }
     scope.aliases.set(aliasName, entry)
     return entry.functionColumns!.map((c) => ({ name: c.name, entry, merged: null }))
-  }
-
-  private collectJsonTableColumns(
-    columns: Node[] | undefined,
-    out: { name: string; notNull: boolean }[],
-    nested = false,
-  ): void {
-    // PostgreSQL orders each level's PLAIN columns before its NESTED PATHs'
-    // — declaration order within each half, the rule applied recursively.
-    // Document order is the same thing only while no plain column follows a
-    // NESTED PATH; where one does, emitting document order permutes the
-    // list, which misassigns every later flag (the pg-regress replay's
-    // sqljson_jsontable crop — the corpus's own comment beside the statement
-    // says "Parent columns xx1, xx appear before NESTED ones").
-    const nestedGroups: Node[][] = []
-    for (const c of columns ?? []) {
-      const col = (c as Record<string, unknown>)['JsonTableColumn'] as
-        | { coltype?: string; name?: string; columns?: Node[]; on_error?: { btype?: string } }
-        | undefined
-      if (!col) continue
-      if (col.coltype === 'JTC_NESTED') {
-        nestedGroups.push(col.columns ?? [])
-        continue
-      }
-      if (!col.name) continue
-      const generated =
-        col.coltype === 'JTC_FOR_ORDINALITY' ||
-        (col.coltype === 'JTC_EXISTS' && col.on_error?.btype !== 'JSON_BEHAVIOR_UNKNOWN')
-      out.push({ name: col.name, notNull: !nested && generated })
-    }
-    for (const group of nestedGroups) {
-      this.collectJsonTableColumns(group, out, true)
-    }
   }
 
   private addRangeVar(
@@ -4576,7 +2831,7 @@ class NullabilityEngine {
     // Check if it's a CTE — search this scope and all outer scopes.
     // CTEs defined in a parent scope's WITH clause are visible to child
     // scopes (e.g., CTEs in the outer query are visible in subqueries).
-    const cte = this.findCte(rv.relname, scope)
+    const cte = findCte(rv.relname, scope)
     if (cte) {
       const cteEntry: RelationEntry = {
         alias: aliasName,
@@ -4608,7 +2863,7 @@ class NullabilityEngine {
         kind: table.schema === '' ? 'cte' : table.kind,
         table,
         ...(rv.alias?.colnames && rv.alias.colnames.length > 0
-          ? { columnAliases: rv.alias.colnames.map((n: Node) => this.stringVal(n)) }
+          ? { columnAliases: rv.alias.colnames.map((n: Node) => stringVal(n)) }
           : {}),
         ast,
         // libpg-query emits `inh: true` for a plain reference and omits the
@@ -4719,17 +2974,8 @@ class NullabilityEngine {
     return this.analyzeReturning(stmt.returningClause, scope, depth, stmt, 'insert')
   }
 
-  /**
-   * The complete RETURNING scope for an INSERT. One builder per DML
-   * statement type, shared verbatim by the traced and untraced walks — the
-   * traced path once rebuilt these scopes by hand and silently lost the
-   * WHERE channel and both DML column maps, so sharing is the parity
-   * mechanism, not a convenience.
-   */
+  /** The complete RETURNING scope for an INSERT. */
   private buildInsertScope(stmt: InsertStmt, outerScope: Scope | null, depth: number): Scope {
-    // In the builder rather than the analyzer so the traced walk shares the
-    // refusal by construction — it calls the builders directly, and both
-    // entry points reach here only when a RETURNING clause exists.
     this.refuseInsteadRule(stmt.relation, 'insert')
     const scope = this.buildDmlScope(stmt.relation, outerScope, depth)
     // Set here rather than beside the written-value maps below: those are
@@ -4748,7 +2994,7 @@ class NullabilityEngine {
     // partitioned-table mechanism, where partitions provably carry the
     // parent's constraints and the two flags agree.
     for (const entry of scope.aliases.values()) entry.scanInh = false
-    this.registerCtes(stmt.withClause, scope)
+    registerCtes(stmt.withClause, scope)
     // A BEFORE ROW trigger may replace NEW wholesale after the statement's
     // values were chosen (measured: NEW.a := NULL comes back through
     // RETURNING), so the written-value map describes a row that may never be
@@ -4811,32 +3057,59 @@ class NullabilityEngine {
     const writtenNull = new Map<string, boolean>()
     const valuesLists = select['valuesLists'] as Node[] | undefined
     if (valuesLists?.length) {
+      const rows = valuesLists.map(
+        (row) => (row as { List?: { items?: Node[] } }).List?.items ?? [],
+      )
+      const padded = rows.map((items) =>
+        srfPaddedTargets(
+          this.catalog,
+          { targetList: items.map((val) => ({ ResTarget: { val } })) },
+          depth,
+        ),
+      )
       columns.forEach((col, i) => {
         if (!col) return
-        const cells = valuesLists.map(
-          (row) => ((row as { List?: { items?: Node[] } }).List?.items ?? [])[i],
-        )
+        const cells = rows.map((items) => items[i])
         written.set(
           col,
-          cells.every((cell) => !!cell && this.walkExpr(cell, this.emptyScope(scope), depth + 1)),
+          cells.every((cell, row) => {
+            if (!cell || padded[row]?.[i]) return false
+            if ('SetToDefault' in (cell as Record<string, unknown>))
+              return this.omittedColumnNotNull(entry.table!, col, depth)
+            return this.storesNonNull(cell, entry.table!, col, emptyScope(scope), depth)
+          }),
         )
         writtenNull.set(
           col,
-          cells.every(
-            (cell) => !!cell && this.alwaysNullExpr(cell, this.emptyScope(scope), depth + 1),
-          ),
+          cells.every((cell) => !!cell && this.alwaysNullExpr(cell, emptyScope(scope), depth + 1)),
         )
       })
     } else if (select['op'] === 'SETOP_NONE' && select['targetList']) {
       const innerResults = this.analyzeStatement(stmt.selectStmt!, scope, depth + 1)
       columns.forEach((col, i) => {
         if (!col) return
-        written.set(col, innerResults[i]?.notNull === true)
+        const type = this.columnTypeOf(entry.table!, col)
+        written.set(
+          col,
+          innerResults[i]?.notNull === true ||
+            (type !== null &&
+              this.isNotNullDomain(type) &&
+              !this.selectColumnMayBeOfType(
+                select as unknown as SelectStmt,
+                i,
+                type,
+                scope,
+                depth + 1,
+              )),
+        )
         writtenNull.set(col, innerResults[i]?.alwaysNull === true)
       })
     } else {
       return
     }
+    for (const col of entry.table.columns)
+      if (!columns.includes(col) && this.omittedColumnNotNull(entry.table, col, depth))
+        written.set(col, true)
 
     const conflict = stmt.onConflictClause as
       { action?: string; targetList?: Node[]; whereClause?: Node } | undefined
@@ -4847,23 +3120,23 @@ class NullabilityEngine {
         table: entry.table.name,
         alias: entry.alias,
       }
-      this.dmlOldRowRead = true
+      this.dmlOldRowRead = scope
       try {
         for (const item of conflict.targetList ?? []) {
           const rt = (item as { ResTarget?: { name?: string; val?: Node } }).ResTarget
           if (!rt?.name || !rt.val) continue
           if ('MultiAssignRef' in (rt.val as Record<string, unknown>)) continue
-          const excluded = this.qualifiedColumnRef(rt.val)
+          const excluded = qualifiedColumnRef(rt.val)
           const selected = rowSelectedSetValue(rt.val, conflict.whereClause, this.catalog, target)
           setNotNull.set(
             rt.name,
             excluded?.alias === 'excluded'
               ? written.get(excluded.column) === true
-              : this.walkExpr(selected, scope, depth + 1),
+              : this.storesNonNull(selected, entry.table, rt.name, scope, depth),
           )
         }
       } finally {
-        this.dmlOldRowRead = false
+        this.dmlOldRowRead = null
       }
       for (const [col, insertPath] of written) {
         written.set(col, insertPath && (setNotNull.get(col) ?? false))
@@ -4886,6 +3159,39 @@ class NullabilityEngine {
     }
   }
 
+  private columnTypeOf(table: ResolvedTable, column: string): string | null {
+    return this.catalog.resolveColumnTypeName(table.schema, table.name, column)
+  }
+
+  /**
+   * Whether a column holds no NULL once `expr` is written to it: the value is none, or the column's
+   * NOT NULL domain refuses one.
+   */
+  private storesNonNull(
+    expr: Node,
+    table: ResolvedTable,
+    column: string,
+    scope: Scope,
+    depth: number,
+  ): boolean {
+    const type = this.columnTypeOf(table, column)
+    return (
+      this.walkExpr(expr, scope, depth + 1) ||
+      (type !== null && this.domainRefusesNull(expr, type, scope, depth))
+    )
+  }
+
+  /**
+   * Whether a column of a NOT NULL domain holds no NULL where an INSERT leaves it to its default:
+   * the domain refuses the NULL of an absent default (measured), and a default is assigned to it.
+   */
+  private omittedColumnNotNull(table: ResolvedTable, column: string, depth: number): boolean {
+    const type = this.columnTypeOf(table, column)
+    if (type === null || !this.isNotNullDomain(type)) return false
+    const expr = this.catalog.resolveColumnDefaultExpr(table.schema, table.name, column)
+    return expr === null || this.storesNonNull(expr, table, column, emptyScope(null), depth)
+  }
+
   private analyzeUpdate(
     stmt: UpdateStmt,
     outerScope: Scope | null,
@@ -4896,7 +3202,7 @@ class NullabilityEngine {
     return this.analyzeReturning(stmt.returningClause, scope, depth, stmt, 'update')
   }
 
-  /** The complete RETURNING scope for an UPDATE — see buildInsertScope. */
+  /** The complete RETURNING scope for an UPDATE. */
   private buildUpdateScope(stmt: UpdateStmt, outerScope: Scope | null, depth: number): Scope {
     this.refuseInsteadRule(stmt.relation, 'update')
     const scope = this.buildDmlScope(stmt.relation, outerScope, depth)
@@ -4904,7 +3210,7 @@ class NullabilityEngine {
       { UpdateStmt: stmt } as unknown as Node,
       this.catalog,
     )
-    this.registerCtes(stmt.withClause, scope)
+    registerCtes(stmt.withClause, scope)
 
     // UPDATE...FROM: add FROM clause relations too. The target is joined to
     // them with inner-join semantics — a target row with no match in the FROM
@@ -4959,7 +3265,10 @@ class NullabilityEngine {
           if (name) setColumns.add(name)
         }
       }
-      scope.dmlSetColumns = { alias: targetAlias, columns: setColumns }
+      scope.dmlSetColumns = {
+        alias: targetAlias,
+        columns: targetEntry ? this.changedColumns(targetEntry, setColumns) : setColumns,
+      }
     }
     this.resolveJoinImplications(scope)
 
@@ -4971,14 +3280,19 @@ class NullabilityEngine {
     if (targetAlias !== undefined && !rewriting) {
       const written = new Map<string, boolean>()
       const writtenNull = new Map<string, boolean>()
-      this.dmlOldRowRead = true
+      this.dmlOldRowRead = scope
       try {
         for (const item of stmt.targetList ?? []) {
           const rt = (item as { ResTarget?: { name?: string; val?: Node } }).ResTarget
           if (!rt?.name || !rt.val) continue
           if ('MultiAssignRef' in (rt.val as Record<string, unknown>)) continue
           const selected = rowSelectedSetValue(rt.val, stmt.whereClause, this.catalog, target)
-          written.set(rt.name, this.walkExpr(selected, scope, depth + 1))
+          written.set(
+            rt.name,
+            targetEntry?.table
+              ? this.storesNonNull(selected, targetEntry.table, rt.name, scope, depth)
+              : this.walkExpr(selected, scope, depth + 1),
+          )
           // The mirror: an UPDATE has ONE producing path, so a SET
           // expression that is always NULL is the returned value outright —
           // simpler than the INSERT case, which has to intersect over VALUES
@@ -4986,7 +3300,7 @@ class NullabilityEngine {
           writtenNull.set(rt.name, this.alwaysNullExpr(selected, scope, depth + 1))
         }
       } finally {
-        this.dmlOldRowRead = false
+        this.dmlOldRowRead = null
       }
       scope.dmlWrittenColumns = { alias: targetAlias, columns: written }
       scope.dmlWrittenNullColumns = { alias: targetAlias, columns: writtenNull }
@@ -5002,6 +3316,47 @@ class NullabilityEngine {
     return scope
   }
 
+  /**
+   * The columns of a written relation whose value the write can change: those it sets, and those a
+   * generation expression or a view's definition computes from them.
+   */
+  private changedColumns(entry: RelationEntry, set: ReadonlySet<string>): Set<string> {
+    const columns = entry.table?.columns ?? []
+    const changed = new Set(set)
+    if (entry.kind === 'view') {
+      const select = (entry.ast as { SelectStmt?: SelectStmt } | undefined)?.SelectStmt
+      const from = (select?.fromClause?.[0] as { RangeVar?: RangeVar } | undefined)?.RangeVar
+      const source =
+        from && this.addRangeVar(from, REQUIRED, emptyScope(null), this.nextNullGroup())
+      if (!select || !source?.table) return new Set([...set, ...columns])
+      const shown = entryColumnNames(source)
+      const targets = (select.targetList ?? []).map((target) => unwrapResTarget(target).val)
+      const sourceSet = new Set<string>()
+      targets.forEach((target, index) => {
+        const field = (target as { ColumnRef?: ColumnRef } | undefined)?.ColumnRef?.fields?.at(-1)
+        const column = field && entryCatalogColumn(source, stringVal(field) ?? '')
+        if (column !== undefined && set.has(columns[index] ?? '')) sourceSet.add(column)
+      })
+      const sourceChanged = this.changedColumns(source, sourceSet)
+      const read = new Set(
+        shown.filter((_, index) => sourceChanged.has(source.table!.columns[index]!)),
+      )
+      columns.forEach((column, index) => {
+        const target = targets[index]
+        if (!target || expressionReadsColumns(target, source.alias, read)) changed.add(column)
+      })
+      return changed
+    }
+    for (const column of columns) {
+      const { schema, name } = entry.table!
+      if (!this.catalog.resolveGenerationExpr(schema, name, column)) continue
+      // A child may compute the column from others, which the reading of the tree does not say.
+      const expr = this.entryGenerationExpr(entry, column)
+      if (!expr || expressionReadsColumns(expr, entry.alias, set)) changed.add(column)
+    }
+    return changed
+  }
+
   private analyzeDelete(
     stmt: DeleteStmt,
     outerScope: Scope | null,
@@ -5012,7 +3367,7 @@ class NullabilityEngine {
     return this.analyzeReturning(stmt.returningClause, scope, depth, stmt, 'delete')
   }
 
-  /** The complete RETURNING scope for a DELETE — see buildInsertScope. */
+  /** The complete RETURNING scope for a DELETE. */
   private buildDeleteScope(stmt: DeleteStmt, outerScope: Scope | null, depth: number): Scope {
     // Triggers cannot rewrite a DELETE's RETURNING row: a modified OLD is
     // ignored for both BEFORE and INSTEAD OF triggers, and the reported row
@@ -5020,7 +3375,7 @@ class NullabilityEngine {
     // through an INSTEAD OF DELETE). Only the rule refusal applies.
     this.refuseInsteadRule(stmt.relation, 'delete')
     const scope = this.buildDmlScope(stmt.relation, outerScope, depth)
-    this.registerCtes(stmt.withClause, scope)
+    registerCtes(stmt.withClause, scope)
 
     // DELETE...USING: add USING clause relations. Same inner-join semantics as
     // UPDATE...FROM — an unmatched target row is not deleted, so USING columns
@@ -5065,7 +3420,7 @@ class NullabilityEngine {
       { MergeStmt: stmt } as unknown as Node,
       this.catalog,
     )
-    this.registerCtes(stmt.withClause, scope)
+    registerCtes(stmt.withClause, scope)
 
     interface MergeArm {
       matchKind?: string
@@ -5161,13 +3516,13 @@ class NullabilityEngine {
     // NEW one. Idempotent, so the two producers below may each ask for it
     // without an ordering between them.
     const applyDmlSetMask = (): void => {
-      const targetAlias = [...scope.aliases.keys()][0]
-      if (targetAlias === undefined || scope.dmlSetColumns) return
+      const [targetAlias, targetEntry] = [...scope.aliases][0] ?? []
+      if (targetAlias === undefined || !targetEntry || scope.dmlSetColumns) return
       const setColumns = new Set<string>()
       if (targetRewriting) {
         // The trigger may replace ANY column of NEW, so the evidence
         // transfers through none of them — same as UPDATE.
-        for (const col of scope.aliases.get(targetAlias)?.table?.columns ?? []) {
+        for (const col of targetEntry.table?.columns ?? []) {
           setColumns.add(col)
         }
       } else {
@@ -5178,7 +3533,10 @@ class NullabilityEngine {
           }
         }
       }
-      scope.dmlSetColumns = { alias: targetAlias, columns: setColumns }
+      scope.dmlSetColumns = {
+        alias: targetAlias,
+        columns: this.changedColumns(targetEntry, setColumns),
+      }
     }
 
     const allMatched =
@@ -5260,18 +3618,23 @@ class NullabilityEngine {
           const nn = new Map<string, boolean>()
           const an = new Map<string, boolean>()
           if (a.commandType === 'CMD_UPDATE') {
-            this.dmlOldRowRead = true
+            this.dmlOldRowRead = scope
             try {
               for (const item of a.targetList ?? []) {
                 const rt = (item as { ResTarget?: { name?: string; val?: Node } }).ResTarget
                 if (!rt?.name || !rt.val) continue
                 if ('MultiAssignRef' in (rt.val as Record<string, unknown>)) continue
                 const selected = rowSelectedSetValue(rt.val, a.condition, this.catalog, targetW)
-                nn.set(rt.name, this.walkExpr(selected, scope, depth + 1))
+                nn.set(
+                  rt.name,
+                  targetEntryW?.table
+                    ? this.storesNonNull(selected, targetEntryW.table, rt.name, scope, depth)
+                    : this.walkExpr(selected, scope, depth + 1),
+                )
                 an.set(rt.name, this.alwaysNullExpr(selected, scope, depth + 1))
               }
             } finally {
-              this.dmlOldRowRead = false
+              this.dmlOldRowRead = null
             }
           } else {
             const columns = (a.targetList ?? []).map(
@@ -5280,9 +3643,18 @@ class NullabilityEngine {
             ;(a.values ?? []).forEach((val, i) => {
               const col = columns[i]
               if (!col) return
-              nn.set(col, this.walkExpr(val, scope, depth + 1))
+              if ('SetToDefault' in val) return
+              nn.set(
+                col,
+                targetEntryW?.table
+                  ? this.storesNonNull(val, targetEntryW.table, col, scope, depth)
+                  : this.walkExpr(val, scope, depth + 1),
+              )
               an.set(col, this.alwaysNullExpr(val, scope, depth + 1))
             })
+            for (const col of targetEntryW?.table?.columns ?? [])
+              if (!nn.has(col) && this.omittedColumnNotNull(targetEntryW!.table!, col, depth))
+                nn.set(col, true)
           }
           return { nn, an }
         },
@@ -5363,60 +3735,15 @@ class NullabilityEngine {
     // analyzers so a data-modifying CTE's groups are liftable, and absent
     // for function-body DML analysis, which computes a value, not a
     // contract.
-    const producers: ({ entry: RelationEntry; column: string; ordinal?: number } | null)[] = []
-    const results: OutputNullability[] = []
     const prevRetOldNew = this.retOldNew
     this.retOldNew = this.returningOldNewContext(returningClause, scope, stmtKey, command)
     try {
-      for (const target of ret.exprs ?? []) {
-        const rt = this.unwrapResTarget(target)
-        const val = rt.val
-        const name = rt.name
-        if (!val) {
-          results.push({ name: name ?? '', notNull: false })
-          producers.push(null)
-          continue
-        }
-        if (this.isStarColumn(val)) {
-          const expanded = this.expandStar(val, scope, depth, true, producers)
-          for (const e of expanded) results.push(e)
-          continue
-        }
-        const compositeStar = this.expandCompositeStar(val, scope, depth)
-        if (compositeStar) {
-          for (const e of compositeStar) {
-            results.push(e)
-            producers.push(null)
-          }
-          continue
-        }
-        // RETURNING rows ARE stored rows (Wave 12): the NEW row an
-        // INSERT/UPDATE wrote, the OLD row a DELETE removed — every one
-        // CHECK-satisfying at the moment it was stored — so bare column
-        // pass-throughs carry origins like any SELECT's. (PG18 OLD./NEW.
-        // qualifications resolve to no scope entry and stay origin-free.)
-        const notNull = this.walkExpr(val, scope, depth + 1)
-        const alwaysNull = notNull ? false : this.alwaysNullExpr(val, scope, depth + 1)
-        const bare = this.resolveBareColumnTarget(val, scope)
-        producers.push(bare)
-        const og = bare ? this.originOf(bare.entry, bare.column, scope, depth) : undefined
-        results.push(
-          og
-            ? {
-                name: name ?? this.inferName(val),
-                notNull,
-                ...(alwaysNull ? { alwaysNull: true } : {}),
-                ...(og.origins ? { origins: og.origins } : {}),
-                ...(og.settled ? { originNotNull: og.settled } : {}),
-                ...(og.crossings ? { unitCrossings: og.crossings } : {}),
-              }
-            : {
-                name: name ?? this.inferName(val),
-                notNull,
-                ...(alwaysNull ? { alwaysNull: true } : {}),
-              },
-        )
-      }
+      const { results, producers } = this.outputsOf(
+        ret.exprs ?? [],
+        scope,
+        depth,
+        'Root (RETURNING)',
+      )
       if (stmtKey) {
         const groups = this.computePresenceGroups(producers, results, scope, depth)
         this.groupCache.set(stmtKey, groups)
@@ -5529,61 +3856,6 @@ class NullabilityEngine {
     return { results: left.map((c) => ({ name: c.name, notNull: false })), groups: [] }
   }
 
-  private registerCtes(withClause: WithClause | undefined, scope: Scope): void {
-    if (!withClause) return
-    for (const cte of withClause.ctes) {
-      const cteNode = this.unwrapCTE(cte)
-      if (!cteNode) continue
-      const colNames = cteNode.aliascolnames
-        ? cteNode.aliascolnames.map((n: Node) => this.stringVal(n))
-        : []
-      scope.ctes.set(cteNode.ctename, {
-        ast: cteNode.ctequery,
-        columns: colNames,
-        extraColumns: this.cteGeneratedColumns(cteNode),
-      })
-    }
-  }
-
-  /**
-   * Columns a CTE's SEARCH / CYCLE clauses append to its output.
-   *
-   * `SEARCH DEPTH FIRST BY id SET ord` adds one ordering column; `CYCLE id SET
-   * is_cycle USING path` adds a cycle mark and a path array. None appear in
-   * either branch's target list — the recursion machinery generates them, and
-   * always populates them, so all are non-null.
-   */
-  private cteGeneratedColumns(cteNode: {
-    search_clause?: { search_seq_column?: string }
-    cycle_clause?: { cycle_mark_column?: string; cycle_path_column?: string }
-  }): OutputNullability[] {
-    const extras: OutputNullability[] = []
-    const seq = cteNode.search_clause?.search_seq_column
-    if (seq) extras.push({ name: seq, notNull: true })
-    const mark = cteNode.cycle_clause?.cycle_mark_column
-    if (mark) extras.push({ name: mark, notNull: true })
-    const path = cteNode.cycle_clause?.cycle_path_column
-    if (path) extras.push({ name: path, notNull: true })
-    return extras
-  }
-
-  /**
-   * Search for a CTE by name, walking the scope chain from inner to outer.
-   * CTEs defined in an enclosing scope's WITH clause are visible to inner
-   * scopes (SQL scoping rule).
-   */
-  private findCte(
-    name: string,
-    scope: Scope,
-  ): { ast: Node; columns: string[]; extraColumns: OutputNullability[] } | null {
-    let s: Scope | null = scope
-    while (s) {
-      if (s.ctes.has(name)) return s.ctes.get(name)!
-      s = s.outer
-    }
-    return null
-  }
-
   // -------------------------------------------------------------------------
   // VALUES as a SELECT (FROM (VALUES ...) AS alias or direct VALUES)
   // -------------------------------------------------------------------------
@@ -5614,7 +3886,7 @@ class NullabilityEngine {
           notNull = false
           break
         }
-        const cellNotNull = this.walkExpr(expr, this.emptyScope(outerScope), depth + 1)
+        const cellNotNull = this.walkExpr(expr, emptyScope(outerScope), depth + 1)
         if (!cellNotNull) {
           notNull = false
           break
@@ -5623,23 +3895,6 @@ class NullabilityEngine {
       results.push({ name: `column${col + 1}`, notNull })
     }
     return results
-  }
-
-  private emptyScope(outer: Scope | null): Scope {
-    return {
-      aliases: new Map(),
-      ctes: new Map(),
-      joinAliases: new Map(),
-      joins: [],
-      impliedQuals: [],
-      rowWitnesses: [],
-      visible: [],
-      rowsImplyWhere: false,
-      groupGuaranteesNonEmpty: false,
-      groupingSetColumns: EMPTY_STRING_SET,
-      outer,
-      results: null,
-    }
   }
 
   // -------------------------------------------------------------------------
@@ -5716,77 +3971,6 @@ class NullabilityEngine {
   // SELECT * expansion
   // -------------------------------------------------------------------------
 
-  private isStarColumn(val: Node): boolean {
-    const node = val as Record<string, unknown>
-    if ('ColumnRef' in node) {
-      const cr = node['ColumnRef'] as ColumnRef
-      return (cr.fields ?? []).some((f) => 'A_Star' in (f as Record<string, unknown>))
-    }
-    return false
-  }
-
-  /**
-   * The relation a star names, or null for the unqualified `*`.
-   *
-   * `alias.*` is two fields, but it is not the only qualified spelling:
-   * PostgreSQL accepts `schema.rel.*` and `db.schema.rel.*` too, so an
-   * `fields.length === 2` test sent both to the unqualified branch, which
-   * expands the WHOLE scope (adversarial-3 finding 5 — invisible with one
-   * relation in scope, a wrong shape with two). Everything before the
-   * A_Star is a qualified name: its LAST part is the relation, the one
-   * before it the schema.
-   *
-   * A schema qualifier does not merely decorate, it SELECTS — two
-   * same-named relations from different schemas can both be in scope and
-   * PostgreSQL rejects the bare name as ambiguous there while accepting
-   * either qualified spelling (measured). It also matches only a plain
-   * relation reference carrying no explicit alias: `public.t.*` under
-   * `FROM t AS t` is an error, not a match (measured, both spellings) —
-   * a statement PostgreSQL rejects, so the miss below needs no better
-   * answer than the unresolvable-alias one it shares.
-   */
-  private starQualifier(fields: Node[]): { name: string; schema?: string } | null {
-    const names = fields
-      .filter((f) => 'String' in (f as Record<string, unknown>))
-      .map((f) => this.stringVal(f))
-    const name = names[names.length - 1]
-    if (!name) return null
-    const schema = names.length >= 2 ? names[names.length - 2] : undefined
-    return schema === undefined ? { name } : { name, schema }
-  }
-
-  /**
-   * The scope entry a `starQualifier` names. Unqualified goes through the
-   * alias map; a schema-qualified name must find the RELATION itself, since
-   * that is the whole point of writing the schema.
-   */
-  private resolveStarRelation(
-    q: { name: string; schema?: string },
-    scope: Scope,
-  ): RelationEntry | null {
-    if (q.schema === undefined) return this.resolveAlias(q.name, scope)
-    // `scope.visible` rather than `scope.aliases`: the alias map is keyed by
-    // NAME, so `FROM app_s.t, t` — legal, and the very case a schema
-    // qualifier exists to disambiguate — keeps only one of the two entries
-    // there while both are visible in FROM order. Scanning the visible list
-    // finds either; scanning the map answered for whichever registered last
-    // and an EMPTY column list for the other (measured).
-    let s: Scope | null = scope
-    while (s) {
-      for (const entry of [
-        ...new Set(
-          [...s.visible.map((v) => v.entry), ...s.aliases.values()].filter(
-            (e): e is RelationEntry => !!e,
-          ),
-        ),
-      ]) {
-        if (entry.table?.schema === q.schema && entry.table.name === q.name) return entry
-      }
-      s = s.outer
-    }
-    return null
-  }
-
   /**
    * `(expr).*` — an A_Indirection whose LAST field is A_Star — is a
    * target-list EXPANSION in disguise: PostgreSQL emits one column per
@@ -5842,7 +4026,7 @@ class NullabilityEngine {
     if (argNode && parts.length === 1) {
       const cr = argNode['ColumnRef'] as ColumnRef | undefined
       if (cr) {
-        const crParts = (cr.fields ?? []).map((f) => this.stringVal(f))
+        const crParts = (cr.fields ?? []).map((f) => stringVal(f))
         // The parentheses force the VALUE reading (adversarial-2 finding
         // 13, measured): a composite COLUMN named x beats a range-table
         // alias named x, so column resolution comes FIRST — the old
@@ -5867,7 +4051,7 @@ class NullabilityEngine {
             }
           }
         } else if (crParts.length === 2) {
-          const entry = this.resolveAlias(crParts[0]!, scope)
+          const entry = resolveAlias(crParts[0]!, scope)
           if (entry) {
             colOwner = entry
             colName = crParts[1]
@@ -5890,7 +4074,7 @@ class NullabilityEngine {
           // rather than falling back to the alias PostgreSQL would not
           // pick. The refusal is thrown below.
         }
-        if (crParts.length === 1 && !colName && this.resolveAlias(crParts[0]!, scope)) {
+        if (crParts.length === 1 && !colName && resolveAlias(crParts[0]!, scope)) {
           const synth = {
             ColumnRef: { fields: [{ String: { sval: crParts[0]! } }, { A_Star: {} }] },
           } as unknown as Node
@@ -5899,13 +4083,10 @@ class NullabilityEngine {
       }
       const fc = argNode['FuncCall'] as FuncCall | undefined
       if (fc) {
-        const name = this.funcName(fc)
-        const meta = this.catalog.resolveFunctionMetadata(this.funcSchema(fc), name)
+        const name = funcName(fc)
+        const meta = this.catalog.resolveFunctionMetadata(funcSchema(fc), name)
         if (meta) {
-          const declared = functionOutputColumns(this.catalog, meta, name).map((c) => ({
-            name: c.name,
-            notNull: false,
-          }))
+          const declared = functionOutputColumns(this.catalog, meta, name)
           // The BODY is what can put a constraint back, exactly as it does
           // for the same call in FROM position — `(get_order_items(1)).*`
           // and `SELECT * FROM get_order_items(1)` expand the same rows, and
@@ -5933,12 +4114,15 @@ class NullabilityEngine {
           // is recorded in the register, with the shape a future control
           // would need.
           //
-          // The declared flags stay stripped either way. A NULL composite
-          // expands to a NULL in every field, NOT NULL domain fields
-          // included (measured), so the return TYPE can never speak here —
-          // only the body, which refuses whenever it cannot match the shape
-          // column for column.
-          return meta.returnsSet ? this.refineColumnsFromBody(declared, meta, depth) : declared
+          // A NULL composite expands to a NULL in every field, NOT NULL
+          // domain fields included (measured), so the return TYPE can never
+          // speak here — only the body, which refuses whenever it cannot
+          // match the shape column for column. A PL/pgSQL body's reading has
+          // the NULL composite among what the body returns, so it speaks for a
+          // scalar call too.
+          return meta.returnsSet || meta.language === 'plpgsql'
+            ? this.refineColumnsFromBody(declared, meta, depth, this.bodyArguments(fc, meta, scope))
+            : declared.map(({ name: column }) => ({ name: column, notNull: false }))
         }
       }
       // `(ROW(a, b)).*` — the arity is countable at parse time and
@@ -5975,11 +4159,11 @@ class NullabilityEngine {
       const tc = argNode['TypeCast'] as
         { typeName?: { names?: Node[]; arrayBounds?: unknown[] } } | undefined
       if (tc && !tc.typeName?.arrayBounds?.length) {
-        const expanded = fieldsOf((tc.typeName?.names ?? []).map((n) => this.stringVal(n)))
+        const expanded = fieldsOf((tc.typeName?.names ?? []).map((n) => stringVal(n)))
         if (expanded) return expanded
       }
     }
-    throw new UnsupportedNodeError('composite-star', this.nodeTag(argNode ?? {}))
+    throw new UnsupportedNodeError('composite-star', nodeTag(argNode ?? {}))
   }
 
   private expandStar(
@@ -5987,7 +4171,7 @@ class NullabilityEngine {
     scope: Scope,
     depth: number,
     withOrigins = false,
-    producers?: ({ entry: RelationEntry; column: string; ordinal?: number } | null)[],
+    producers?: (Producer | null)[],
   ): OutputNullability[] {
     const node = val as Record<string, unknown>
     const cr = node['ColumnRef'] as ColumnRef
@@ -6032,14 +4216,14 @@ class NullabilityEngine {
 
     // `alias.*` / `schema.rel.*` — just that relation's columns, so the list
     // index is the ordinal directly.
-    const qualifier = this.starQualifier(fields)
+    const qualifier = starQualifier(fields)
     if (qualifier) {
       // A join alias owns no relation entry (`USING (…) AS x`, `(a JOIN b) AS
       // j`): expand its recorded column list through the same rules the
       // unqualified expansion uses — merged columns by the merge rule,
       // owned columns by their entry's own resolution.
       if (qualifier.schema === undefined) {
-        const joinCols = this.joinAliasColumns(qualifier.name, scope)
+        const joinCols = joinAliasColumns(qualifier.name, scope)
         if (joinCols) {
           return joinCols.map((vc) => {
             if (vc.merged) {
@@ -6063,7 +4247,7 @@ class NullabilityEngine {
           })
         }
       }
-      const entry = this.resolveStarRelation(qualifier, scope)
+      const entry = resolveStarRelation(qualifier, scope)
       if (!entry) {
         // PG18's RETURNING old/new rows (`RETURNING old.*, new.*`, or the
         // WITH (OLD AS o, …) aliases) expand to the target's columns. Each
@@ -6160,20 +4344,10 @@ class NullabilityEngine {
     })
   }
 
-  /** A join alias's column list, searched through enclosing scopes the way
-   *  alias resolution is. */
-  private joinAliasColumns(name: string, scope: Scope): VisibleColumn[] | null {
-    for (let s: Scope | null = scope; s; s = s.outer) {
-      const cols = s.joinAliases.get(name)
-      if (cols) return cols
-    }
-    return null
-  }
-
   /** The ordered output column names of a view/CTE/subquery entry. */
   private innerColumnNames(entry: RelationEntry, scope: Scope, depth: number): string[] {
     if ((entry.kind === 'view' || entry.kind === 'materialized-view') && entry.table) {
-      return this.entryColumnNames(entry)
+      return entryColumnNames(entry)
     }
     if (entry.cteColumns && entry.cteColumns.length > 0) return entry.cteColumns
     return this.innerRelationColumns(entry, scope, depth).map((r) => r.name)
@@ -6196,7 +4370,7 @@ class NullabilityEngine {
     const parts: string[] = []
     for (const f of fields) {
       if (!('String' in (f as Record<string, unknown>))) return null
-      parts.push(this.stringVal(f))
+      parts.push(stringVal(f))
     }
     if (parts.length === 1) {
       let found: { entry: RelationEntry; column: string } | null = null
@@ -6209,7 +4383,7 @@ class NullabilityEngine {
     }
     const alias = parts.length === 2 ? parts[0] : parts.length === 3 ? parts[1] : undefined
     if (alias === undefined) return null
-    const entry = this.resolveAlias(alias, scope)
+    const entry = resolveAlias(alias, scope)
     if (entry) return { entry, column: parts[parts.length - 1]! }
     const image = this.returningImage(alias)
     if (image?.entry) return { entry: image.entry, column: parts[parts.length - 1]! }
@@ -6309,7 +4483,7 @@ class NullabilityEngine {
       // An origin names the column the CATALOG carries — it is what a CHECK
       // constraint and a foreign key are stated over — while the lookup is by
       // the name the query used.
-      const catalogCol = this.entryCatalogColumn(entry, colName)
+      const catalogCol = entryCatalogColumn(entry, colName)
       if (!entry.table.schema || catalogCol === undefined) return undefined
       return {
         origins: [
@@ -6327,7 +4501,7 @@ class NullabilityEngine {
     }
 
     if ((entry.kind === 'view' || entry.kind === 'materialized-view') && entry.ast && entry.table) {
-      const idx = ordinal ?? this.entryColumnNames(entry).indexOf(colName)
+      const idx = ordinal ?? entryColumnNames(entry).indexOf(colName)
       if (idx < 0) return undefined
       return lift(this.analyzeStatement(entry.ast, scope, depth + 1)[idx])
     }
@@ -6406,9 +4580,11 @@ class NullabilityEngine {
    * return a row of all NULLs without error. So every column of a composite
    * result is nullable, however the underlying table is declared.
    *
-   * Two things do survive, because both are properties of the *type*:
-   *   - a domain's NOT NULL, which is still enforced on function output;
-   *   - `WITH ORDINALITY`, a generated bigint counter that is always present.
+   * Nor does a NOT NULL domain among the declared types say anything: a value
+   * already of that domain is returned unchecked, NULL included, and an OUT
+   * parameter never assigned, a NULL composite and a body without a row are
+   * NULL under it (measured). Only `WITH ORDINALITY`'s generated bigint
+   * counter is always present.
    *
    * Resolving the columns matters even where they are all nullable: without it
    * `SELECT * FROM f()` expands to nothing and the statement's output shape is
@@ -6446,8 +4622,8 @@ class NullabilityEngine {
       return (items?.items?.[0] as Record<string, unknown> | undefined)?.['FuncCall'] as
         FuncCall | undefined
     })
-    const unpadded = this.unpaddedParticipants(
-      armCalls.map((c) => (c ? this.armRowBounds(c, depth) : null)),
+    const unpadded = unpaddedParticipants(
+      armCalls.map((c) => (c ? armRowBounds(this.catalog, c, depth) : null)),
     )
 
     // Which OUTPUT positions the padding reaches. Recorded by closing each arm
@@ -6481,9 +4657,7 @@ class NullabilityEngine {
       //
       // THE PADDING (sweep-4 finding 1). Beside a LONGER arm this item's
       // columns are NULL on every row after it has returned, so no reading of
-      // it survives: not the body reading, and not the DECLARED one — a NOT
-      // NULL domain return, or a NOT NULL domain among the OUT/TABLE
-      // parameters — which was pushed unclipped on all three arms. This is
+      // it survives. This is
       // also why the clearance sits BEFORE the presence groups are assembled:
       // a surviving flag makes the column a group DISCRIMINANT, and the group
       // then says "the unit is absent" on rows where a longer arm is still
@@ -6517,10 +4691,15 @@ class NullabilityEngine {
         (list?.items?.[1] as { List?: { items?: Node[] } } | undefined)?.List?.items ??
         (loneArm ? rf?.coldeflist : undefined)
       if (coldeflist?.length) {
-        const declared: { name: string; notNull: boolean }[] = []
+        const declared: DeclaredColumn[] = []
         for (const cd of coldeflist) {
-          const colname = (cd as { ColumnDef?: { colname?: string } }).ColumnDef?.colname
-          if (colname) declared.push({ name: colname, notNull: false })
+          const { colname, typeName } =
+            (cd as { ColumnDef?: { colname?: string; typeName?: unknown } }).ColumnDef ?? {}
+          if (colname)
+            declared.push({
+              name: colname,
+              type: this.renderedTypeOfExpr({ TypeCast: { typeName } } as unknown as Node, null),
+            })
         }
         // A record's FIELDS carry no constraints, and the column definition
         // list is types and names only — but the body that produced the record
@@ -6528,7 +4707,7 @@ class NullabilityEngine {
         // (measured: a coldeflist type that differs from the body's coerces in
         // place). A coercion of a non-null value cannot yield NULL.
         const recMeta = loneArm
-          ? this.catalog.resolveFunctionMetadata(this.funcSchema(fc), this.funcName(fc))
+          ? this.catalog.resolveFunctionMetadata(funcSchema(fc), funcName(fc))
           : null
         push(
           recMeta
@@ -6536,21 +4715,21 @@ class NullabilityEngine {
                 declared,
                 recMeta,
                 0,
-                this.literalArgumentResults(fc, recMeta),
+                this.bodyArguments(fc, recMeta, scope),
               )
-            : declared,
+            : declared.map(({ name: column }) => ({ name: column, notNull: false })),
         )
         continue
       }
 
-      const name = this.funcName(fc)
+      const name = funcName(fc)
       // A function returning a scalar contributes one column, and PostgreSQL
       // names it after the relation alias when there is one. Composite results
       // keep their own column names, so the alias applies only to the relation.
       const scalarName = loneArm && entry.alias ? entry.alias : name
       const shape = callShape(
         this.catalog,
-        this.funcSchema(fc),
+        funcSchema(fc),
         name,
         (fc.args ?? []).length,
         scalarName,
@@ -6658,7 +4837,23 @@ class NullabilityEngine {
         // three, and `vp(VARIADIC text[])` beside `vp(integer)`, both `SETOF
         // sku_pair`, one column against two.
         if (shape.kind === 'overloads') {
-          push(shape.columns)
+          // A column is not NULL where every candidate's body proves it.
+          const named = (fc.args ?? []).some((a) => 'NamedArgExpr' in a)
+          const bodies = (
+            (!named &&
+              this.catalog.resolveFunctionCandidates(
+                funcSchema(fc),
+                name,
+                (fc.args ?? []).length,
+              )) ||
+            []
+          ).map((candidate) => this.refineColumnsFromBody(shape.columns, candidate, 0))
+          push(
+            shape.columns.map((c, index) => ({
+              name: c.name,
+              notNull: bodies.length > 0 && bodies.every((body) => body[index]!.notNull),
+            })),
+          )
           continue
         }
         // A FROM item that contributes the WRONG columns is worse than one
@@ -6674,12 +4869,7 @@ class NullabilityEngine {
           // SQL NULL is not — no catalog flag says so, and it is curated
           // (NON_NULL_BUILTIN_TABLE_COLUMNS), each entry measured.
           const nonNull = NON_NULL_BUILTIN_TABLE_COLUMNS.get(name)
-          const shaped = shape.columns
-          push(
-            nonNull
-              ? shaped.map((c) => ({ ...c, notNull: c.notNull || nonNull.has(c.name) }))
-              : shaped,
-          )
+          push(shape.columns.map((c) => ({ name: c.name, notNull: nonNull?.has(c.name) ?? false })))
           continue
         }
         // Everything else — generate_series and the other scalar SRFs —
@@ -6712,22 +4902,15 @@ class NullabilityEngine {
         continue
       }
       // The declared shape is the column list; the body is what can put a
-      // constraint back on it. Only here, at the SINGLE-candidate site: the
-      // consensus loop above must hold whichever overload runs, and one
-      // candidate's body proves nothing about the others. (The bodies are
-      // individually READABLE now — the map is keyed by signature — which is
-      // what lets the padding bound ask them ALL and take the weakest answer.
-      // A flag is not a question consensus can answer that way.)
-      const declared = shape.columns
+      // constraint back on it. The padding beside a longer arm takes it away
+      // again, in `push`.
       push(
-        loneArm
-          ? this.refineColumnsFromBody(
-              declared,
-              shape.meta,
-              0,
-              this.literalArgumentResults(fc, shape.meta),
-            )
-          : declared,
+        this.refineColumnsFromBody(
+          shape.columns,
+          shape.meta,
+          0,
+          this.bodyArguments(fc, shape.meta, scope),
+        ),
       )
     }
     closeArm()
@@ -6780,7 +4963,7 @@ class NullabilityEngine {
     if (element.kind === 'unknown') {
       throw new UnsupportedNodeError(
         'from-item',
-        `unnest of an argument whose element type is not derivable (${this.nodeTag(arg)})`,
+        `unnest of an argument whose element type is not derivable (${nodeTag(arg)})`,
       )
     }
     const parts = element.parts
@@ -6907,8 +5090,8 @@ class NullabilityEngine {
     const list = (arms[0] as Record<string, unknown>)['List'] as { items?: Node[] } | undefined
     const fc = (list?.items?.[0] as Record<string, unknown> | undefined)?.['FuncCall'] as
       FuncCall | undefined
-    if (!fc || this.funcName(fc) !== 'unnest' || (fc.args?.length ?? 0) !== 1) return null
-    if (this.catalog.resolveFunctionMetadata(this.funcSchema(fc), 'unnest')) return null
+    if (!fc || funcName(fc) !== 'unnest' || (fc.args?.length ?? 0) !== 1) return null
+    if (this.catalog.resolveFunctionMetadata(funcSchema(fc), 'unnest')) return null
     // A column definition list retypes the item's columns wholesale; the
     // constructor's own shape is no longer what the caller sees. Read the
     // same two ways `resolveTableFunctionColumns` does — the `ROWS FROM`
@@ -6925,7 +5108,7 @@ class NullabilityEngine {
     // in a cast, and a coercion of a non-null value cannot yield NULL — the
     // same reading the coldeflist path takes.
     const flatten = (n: Node): Node[] | null => {
-      const rec = this.stripCasts(n) as Record<string, unknown>
+      const rec = stripCasts(n) as Record<string, unknown>
       if (!('A_ArrayExpr' in rec)) return null
       const out: Node[] = []
       for (const e of (rec['A_ArrayExpr'] as { elements?: Node[] }).elements ?? []) {
@@ -6950,7 +5133,7 @@ class NullabilityEngine {
 
     const out: Node[] = []
     for (const e of items) {
-      const rec = this.stripCasts(e) as Record<string, unknown>
+      const rec = stripCasts(e) as Record<string, unknown>
       if (!('RowExpr' in rec)) return null
       const args = (rec['RowExpr'] as { args?: Node[] }).args ?? []
       if (args.length !== fields.length) return null
@@ -7048,7 +5231,7 @@ class NullabilityEngine {
     const rec = arg as Record<string, unknown>
     const partsOf = (tn: { names?: Node[] } | undefined): string[] | null => {
       const parts = (tn?.names ?? [])
-        .map((n) => this.stringVal(n))
+        .map((n) => stringVal(n))
         .filter((p): p is string => !!p && p !== 'pg_catalog')
       return parts.length ? parts : null
     }
@@ -7169,7 +5352,7 @@ class NullabilityEngine {
         SelectStmt | undefined
       const targets = inner?.targetList ?? []
       if (!inner || targets.length !== 1) return { kind: 'unknown' }
-      const val = this.unwrapResTarget(targets[0]!).val
+      const val = unwrapResTarget(targets[0]!).val
       return val ? this.elementTypeInSelect(val, inner, scope, depth) : { kind: 'unknown' }
     }
 
@@ -7195,7 +5378,7 @@ class NullabilityEngine {
     const ae = rec['A_Expr'] as
       { kind?: string; name?: Node[]; lexpr?: Node; rexpr?: Node } | undefined
     const aeName = (ae?.name ?? [])[0]
-    const aeOp = ae?.kind === 'AEXPR_OP' && aeName ? this.stringVal(aeName) : undefined
+    const aeOp = ae?.kind === 'AEXPR_OP' && aeName ? stringVal(aeName) : undefined
     const operands: (Node | undefined)[] | null =
       aeOp === '||'
         ? [ae!.lexpr, ae!.rexpr]
@@ -7215,9 +5398,9 @@ class NullabilityEngine {
 
     if ('FuncCall' in rec) {
       const fc = rec['FuncCall'] as FuncCall
-      const name = this.funcName(fc)
+      const name = funcName(fc)
       const returnTypes = this.catalog
-        .resolveFunctionShapes(this.funcSchema(fc), name)
+        .resolveFunctionShapes(funcSchema(fc), name)
         .map((f) => f.returnType)
       if (returnTypes.length > 0) {
         // Consensus, like every other overloaded question: one rendered
@@ -7297,10 +5480,7 @@ class NullabilityEngine {
     // WITHIN GROUP call in PG18's catalog on its own. The guard states the
     // reason rather than relying on that coincidence holding.
     if (fc.agg_within_group || fc.agg_star || fc.func_variadic) return null
-    const sigs = this.catalog.resolvePolymorphicArraySignatures(
-      this.funcSchema(fc),
-      this.funcName(fc),
-    )
+    const sigs = this.catalog.resolvePolymorphicArraySignatures(funcSchema(fc), funcName(fc))
     if (!sigs) return null
     const args = fc.args ?? []
 
@@ -7383,12 +5563,12 @@ class NullabilityEngine {
   ): ReturnType<typeof this.unnestElementType> {
     if (!scope) return { kind: 'unknown' }
     const parts = ((ref as Record<string, unknown>)['ColumnRef'] as ColumnRef).fields ?? []
-    const names = parts.map((f) => this.stringVal(f))
+    const names = parts.map((f) => stringVal(f))
     const colName = names[names.length - 1]
     if (!colName) return { kind: 'unknown' }
     let owner: RelationEntry | undefined
     if (names.length >= 2) {
-      owner = this.resolveAlias(names[names.length - 2]!, scope) ?? undefined
+      owner = resolveAlias(names[names.length - 2]!, scope) ?? undefined
     } else {
       owner = scope.visible.find((v) => v.name === colName && v.entry)?.entry ?? undefined
     }
@@ -7400,9 +5580,9 @@ class NullabilityEngine {
     const targets = select.targetList ?? []
     const aliases = owner.cteColumns?.length ? owner.cteColumns : null
     for (let i = 0; i < targets.length; i++) {
-      const rt = this.unwrapResTarget(targets[i]!)
-      if (!rt.val || this.isStarColumn(rt.val)) return { kind: 'unknown' }
-      const exported = aliases ? aliases[i] : (rt.name ?? this.inferName(rt.val))
+      const rt = unwrapResTarget(targets[i]!)
+      if (!rt.val || isStarColumn(rt.val)) return { kind: 'unknown' }
+      const exported = aliases ? aliases[i] : (rt.name ?? inferName(rt.val))
       if (exported === colName) return this.elementTypeInSelect(rt.val, select, scope, depth)
     }
     return { kind: 'unknown' }
@@ -7424,7 +5604,7 @@ class NullabilityEngine {
     outerScope: Scope | null,
     depth: number,
   ): ReturnType<typeof this.unnestElementType> {
-    this.checkDepth(depth)
+    checkDepth(depth)
     let innerScope: Scope
     try {
       innerScope = this.buildScope(select, outerScope, depth + 1)
@@ -7465,13 +5645,38 @@ class NullabilityEngine {
    *  record into every return keeps the readings and what the audit sees
    *  the same thing by construction. */
   private operandTypeSet(expr: Node, scope: Scope | null, depth: number): string[] | null {
-    const set = this.operandTypeSetOf(expr, scope, depth)
+    const set =
+      this.operandTypeSetOf(expr, scope, depth) ??
+      (this.embedded ? this.resultTypeSet(expr, scope, depth) : null)
     if (this.typeSetAuditSink) this.typeSetAuditSink.push({ expr, set })
     return set
   }
 
+  // The type of a test, and of a call by what pg_proc declares for its arguments' types. A
+  // statement of a function body is not prepared by itself, so nothing else types them there.
+  private resultTypeSet(expr: Node, scope: Scope | null, depth: number): string[] | null {
+    const node = expr as Record<string, unknown>
+    const tests = ['BoolExpr', 'NullTest', 'BooleanTest']
+    if (tests.some((kind) => kind in node)) return ['boolean']
+    const subLink = node['SubLink'] as { subLinkType?: string } | undefined
+    if (['EXISTS_SUBLINK', 'ANY_SUBLINK', 'ALL_SUBLINK'].includes(subLink?.subLinkType ?? ''))
+      return ['boolean']
+    const kind = (node['A_Expr'] as { kind?: string } | undefined)?.kind
+    if (kind === 'AEXPR_DISTINCT' || kind === 'AEXPR_NOT_DISTINCT') return ['boolean']
+    const call = node['FuncCall'] as FuncCall | undefined
+    const catalog = this.catalog as Partial<ValueLineageCatalog>
+    if (!call || !catalog.resolveCallTypeName) return null
+    const types = (call.args ?? []).map((arg) => {
+      const set = this.operandTypeSet(arg, scope, depth + 1)
+      // A modifier is no part of what a call is resolved by.
+      return set?.length === 1 ? set[0]!.replace(/\(\d+(,-?\d+)?\)/u, '') : null
+    })
+    const type = catalog.resolveCallTypeName(funcSchema(call), funcName(call), types)
+    return type === null ? null : [type]
+  }
+
   private operandTypeSetOf(expr: Node, scope: Scope | null, depth: number): string[] | null {
-    this.checkDepth(depth)
+    checkDepth(depth)
     // Delegation first: `type-delegation.ts` only ever holds an entry for a
     // node the SYMBOLIC reading left unpinned, and it obtained that entry by
     // asking PostgreSQL about the expression with this walk's own readings
@@ -7506,7 +5711,7 @@ class NullabilityEngine {
     }
     const ae = rec['A_Expr'] as AExpr | undefined
     if (ae && (ae.kind === undefined || ae.kind === 'AEXPR_OP') && ae.lexpr && ae.rexpr) {
-      const opNames = (ae.name ?? []).map((n) => this.stringVal(n))
+      const opNames = (ae.name ?? []).map((n) => stringVal(n))
       const op = opNames[opNames.length - 1] ?? ''
       const opSchema = opNames.length > 1 ? opNames[opNames.length - 2] : undefined
       const narrowed = this.catalog.resolveOperatorTotality(
@@ -7518,7 +5723,7 @@ class NullabilityEngine {
       return narrowed.kind === 'unknown' ? null : narrowed.returns
     }
     if (ae && (ae.kind === undefined || ae.kind === 'AEXPR_OP') && !ae.lexpr && ae.rexpr) {
-      const opNames = (ae.name ?? []).map((n) => this.stringVal(n))
+      const opNames = (ae.name ?? []).map((n) => stringVal(n))
       const narrowed = this.catalog.resolveUnaryOperatorTotality(
         opNames.length > 1 ? opNames[opNames.length - 2] : undefined,
         opNames[opNames.length - 1] ?? '',
@@ -7593,8 +5798,8 @@ class NullabilityEngine {
       !fcn.func_variadic &&
       !(fcn.args ?? []).some((a) => 'NamedArgExpr' in (a as Record<string, unknown>))
     ) {
-      const fname = this.funcName(fcn)
-      const fschema = this.funcSchema(fcn)
+      const fname = funcName(fcn)
+      const fschema = funcSchema(fcn)
       const argSets = (fcn.args ?? []).map((a) => this.operandTypeSet(a, scope, depth + 1))
       const meta =
         this.catalog.resolveFunctionMetadata(fschema, fname) ??
@@ -7642,7 +5847,7 @@ class NullabilityEngine {
     if (!this.fnCtx) return null
     const cr = (expr as Record<string, unknown>)['ColumnRef'] as ColumnRef | undefined
     if (!cr) return null
-    const parts = (cr.fields ?? []).map((f) => this.stringVal(f))
+    const parts = (cr.fields ?? []).map((f) => stringVal(f))
     if (parts.length !== 1) return null
     const name = parts[0]!
     // Belt to the ordering's braces: a scope entry that IS visible under this
@@ -7717,51 +5922,18 @@ class NullabilityEngine {
     return false
   }
 
-  /**
-   * The FROM entry a ColumnRef denotes and the name it denotes there, by
-   * PostgreSQL's own resolution: a qualified reference names its alias, an
-   * unqualified one takes the single visible entry carrying the name.
-   *
-   * Shared by the two type readings that follow — the base-column one and
-   * the re-export one — because a second copy of this would be a second
-   * place for the alias-column-list correction below to be missing.
-   */
-  private columnRefOwner(
-    expr: Node,
-    scope: Scope | null,
-  ): { owner: RelationEntry; colName: string } | null {
-    const rec = expr as Record<string, unknown>
-    if (!('ColumnRef' in rec) || !scope) return null
-    const parts = ((rec['ColumnRef'] as ColumnRef).fields ?? []).map((f) => this.stringVal(f))
-    let owner: RelationEntry | undefined
-    let colName: string | undefined
-    if (parts.length >= 2) {
-      owner = this.resolveAlias(parts[parts.length - 2]!, scope) ?? undefined
-      colName = parts[parts.length - 1]
-    } else if (parts.length === 1) {
-      colName = parts[0]
-      for (const v of scope.visible) {
-        if (v.name === colName && v.entry) {
-          owner = v.entry
-          break
-        }
-      }
-    }
-    return owner && colName ? { owner, colName } : null
-  }
-
   private renderedTypeOfExpr(expr: Node, scope: Scope | null): string | null {
     const rec = expr as Record<string, unknown>
     const tc = rec['TypeCast'] as
       { typeName?: { names?: Node[]; arrayBounds?: unknown[] } } | undefined
     if (tc) {
       const parts = (tc.typeName?.names ?? [])
-        .map((n) => this.stringVal(n))
+        .map((n) => stringVal(n))
         .filter((p) => !!p && p !== 'pg_catalog')
       if (!parts.length) return null
-      return parts.join('.') + (tc.typeName?.arrayBounds?.length ? '[]' : '')
+      return printQualifiedName(parts) + (tc.typeName?.arrayBounds?.length ? '[]' : '')
     }
-    const resolved = this.columnRefOwner(expr, scope)
+    const resolved = columnRefOwner(expr, scope)
     if (!resolved || !scope) return null
     const { owner, colName } = resolved
     // A CTE or subquery entry has no catalog columns of its own; follow its
@@ -7780,7 +5952,7 @@ class NullabilityEngine {
     // would be a claim about a column the query cannot reference.
     let source: { table: ResolvedTable; column: string } | null
     if (owner.table) {
-      const catalogCol = this.entryCatalogColumn(owner, colName)
+      const catalogCol = entryCatalogColumn(owner, colName)
       source = catalogCol === undefined ? null : { table: owner.table, column: catalogCol }
     } else {
       source = this.reExportedBaseColumn(owner, colName, scope)
@@ -7821,7 +5993,7 @@ class NullabilityEngine {
    * conservative path.
    */
   private reExportedTypeSet(expr: Node, scope: Scope | null, depth: number): string[] | null {
-    const resolved = scope ? this.columnRefOwner(expr, scope) : null
+    const resolved = scope ? columnRefOwner(expr, scope) : null
     if (!resolved || !scope) return null
     const { owner, colName } = resolved
     if (owner.table || (owner.kind !== 'cte' && owner.kind !== 'subquery')) return null
@@ -7837,14 +6009,14 @@ class NullabilityEngine {
     if (names) {
       index = names.indexOf(colName)
     } else {
-      const leftmost = this.leftmostBranch(select)
+      const leftmost = leftmostBranch(select)
       for (let i = 0; i < (leftmost?.targetList ?? []).length; i++) {
         const rt = (leftmost!.targetList![i] as { ResTarget?: { name?: string; val?: Node } })
           .ResTarget
         // A star entry shifts every later position, so nothing after it can
         // be addressed by index.
-        if (!rt?.val || this.isStarColumn(rt.val)) return null
-        if ((rt.name ?? this.inferName(rt.val)) === colName) {
+        if (!rt?.val || isStarColumn(rt.val)) return null
+        if ((rt.name ?? inferName(rt.val)) === colName) {
           index = i
           break
         }
@@ -7852,17 +6024,6 @@ class NullabilityEngine {
     }
     if (index < 0) return null
     return this.selectColumnTypeSet(select, index, scope, depth)
-  }
-
-  /** The leftmost SELECT of a set-operation tree — the branch whose target
-   *  list names the result columns. */
-  private leftmostBranch(select: SelectStmt): SelectStmt | null {
-    let node: SelectStmt | undefined = select
-    for (let hop = 0; node && hop < MAX_SETOP_DEPTH; hop++) {
-      if (!node.op || node.op === 'SETOP_NONE') return node
-      node = node.larg as SelectStmt | undefined
-    }
-    return null
   }
 
   /**
@@ -7882,7 +6043,7 @@ class NullabilityEngine {
     outerScope: Scope,
     depth: number,
   ): string[] | null {
-    this.checkDepth(depth)
+    checkDepth(depth)
     if (this.reExportsInProgress.has(select)) return null
     this.reExportsInProgress.add(select)
     try {
@@ -7905,7 +6066,7 @@ class NullabilityEngine {
 
       const rt = (select.targetList?.[index] as { ResTarget?: { val?: Node } } | undefined)
         ?.ResTarget
-      if (!rt?.val || this.isStarColumn(rt.val)) return null
+      if (!rt?.val || isStarColumn(rt.val)) return null
       // The inner statement's own scope: its column references resolve
       // against its FROM, not the caller's. Built with the walk's own
       // builder for the reason `elementTypeInSelect` gives — a derived
@@ -7956,8 +6117,8 @@ class NullabilityEngine {
     for (let i = 0; i < select.targetList.length; i++) {
       const rt = (select.targetList[i] as { ResTarget?: { name?: string; val?: Node } }).ResTarget
       if (!rt?.val) return null // a star entry shifts every later position
-      if (this.isStarColumn(rt.val)) return null
-      const exported = names ? names[i] : (rt.name ?? this.inferName(rt.val))
+      if (isStarColumn(rt.val)) return null
+      const exported = names ? names[i] : (rt.name ?? inferName(rt.val))
       if (exported === colName) {
         index = i
         break
@@ -7967,7 +6128,7 @@ class NullabilityEngine {
     const val = (select.targetList[index] as { ResTarget?: { val?: Node } }).ResTarget!.val!
     const cr = (val as Record<string, unknown>)['ColumnRef'] as ColumnRef | undefined
     if (!cr) return null
-    const refParts = (cr.fields ?? []).map((f) => this.stringVal(f))
+    const refParts = (cr.fields ?? []).map((f) => stringVal(f))
     const innerName = refParts[refParts.length - 1]
     const innerQualifier = refParts.length >= 2 ? refParts[refParts.length - 2] : undefined
     if (!innerName) return null
@@ -8021,7 +6182,7 @@ class NullabilityEngine {
     }
     // An outer-scope reference (a LATERAL body reading its left side) is the
     // one remaining pass-through the inner FROM cannot explain.
-    const outer = this.resolveAlias(innerQualifier ?? '', scope)
+    const outer = resolveAlias(innerQualifier ?? '', scope)
     return outer?.table?.columns.includes(innerName)
       ? { table: outer.table, column: innerName }
       : null
@@ -8044,7 +6205,7 @@ class NullabilityEngine {
     scope: Scope | null,
   ): { name: string; notNull: boolean }[] {
     if (!cols.some((c) => c.notNull)) return cols
-    const candidates = this.catalog.resolveFunctionShapes(this.funcSchema(fc), this.funcName(fc))
+    const candidates = this.catalog.resolveFunctionShapes(funcSchema(fc), funcName(fc))
     const shortCircuits = candidates.some((m) =>
       this.callCanShortCircuit(m, this.callArgumentResults(m, fc, scope, 0)),
     )
@@ -8094,7 +6255,7 @@ class NullabilityEngine {
     // the only source of truth — the same path a named reference takes.
     if ((entry.kind === 'view' || entry.kind === 'materialized-view') && entry.ast && entry.table) {
       const inner = this.analyzeStatement(entry.ast, scope, depth + 1)
-      return this.entryColumnNames(entry).map((col, i) => ({
+      return entryColumnNames(entry).map((col, i) => ({
         name: col,
         notNull: inner[i]?.notNull ?? false,
       }))
@@ -8103,50 +6264,13 @@ class NullabilityEngine {
       // The NAME is what the item answers to; the flag is a catalog question,
       // so the two lists are walked together rather than one standing for
       // both.
-      const shown = this.entryColumnNames(entry)
+      const shown = entryColumnNames(entry)
       return entry.table.columns.map((col, i) => ({
         name: shown[i] ?? col,
         notNull: this.entryColumnNotNull(entry, col),
       }))
     }
     return []
-  }
-
-  /**
-   * The catalog flag a read through `entry` may rely on. A tree scan
-   * (`FROM p`) returns rows of every descendant, and a child may lack the
-   * parent's constraint (`ALTER TABLE ONLY p … SET NOT NULL` is legal —
-   * measured), so it gets the subtree conjunction; only a scan that stays
-   * in the named relation (`FROM ONLY p`, an INSERT target) may read the
-   * relation's own flag. Entries with no explicit scan bit — synthetic
-   * scopes, function results — take the conjunction, the conservative side.
-   */
-  /**
-   * The names this entry ANSWERS TO — the catalog names with the alias column
-   * list applied over them positionally. A partial list renames a prefix and
-   * leaves the rest, which is PostgreSQL's rule.
-   */
-  private entryColumnNames(entry: RelationEntry): string[] {
-    const cols = entry.table?.columns ?? []
-    const names = entry.columnAliases
-    return names ? cols.map((c, i) => names[i] ?? c) : cols
-  }
-
-  /**
-   * The CATALOG name behind a name the query used, or undefined when this
-   * entry has no such column.
-   *
-   * The two directions are not symmetric and both matter: under
-   * `AS r(c0, c1, c2)` the reference `r.c0` means the catalog's first column,
-   * and the reference `r.id` means NOTHING — PostgreSQL rejects it, because
-   * the rename hides the original name. Answering undefined for the second is
-   * as much of the fix as translating the first.
-   */
-  private entryCatalogColumn(entry: RelationEntry, used: string): string | undefined {
-    const cols = entry.table?.columns ?? []
-    if (!entry.columnAliases) return cols.includes(used) ? used : undefined
-    const i = this.entryColumnNames(entry).indexOf(used)
-    return i >= 0 ? cols[i] : undefined
   }
 
   /**
@@ -8193,22 +6317,44 @@ class NullabilityEngine {
     const out: Node[] = []
     for (const v of scope.visible) {
       if (v.entry !== entry) continue
-      const catalogCol = this.entryCatalogColumn(entry, v.name)
+      const catalogCol = entryCatalogColumn(entry, v.name)
       if (catalogCol === undefined || !this.entryColumnNotNull(entry, catalogCol)) continue
-      out.push({
-        NullTest: {
-          arg: {
-            ColumnRef: {
-              fields: [{ String: { sval: entry.alias } }, { String: { sval: v.name } }],
-            },
-          },
-          nulltesttype: 'IS_NOT_NULL',
-        },
-      } as unknown as Node)
+      const fields = [entry.alias, v.name].map((sval) => ({ String: { sval } }))
+      out.push(isDistinctFromNull({ ColumnRef: { fields } } as Node))
     }
     return out
   }
 
+  /**
+   * Whether a column of the row a RETURNING reads was held to a NOT NULL as it was written, which
+   * one not yet validated does while rows of before may be NULL.
+   */
+  private writtenRowNotNull(entry: RelationEntry, col: string, scope: Scope): boolean {
+    const { target, new: image } = this.retOldNew ?? {}
+    return (
+      !!entry.table &&
+      target === entry &&
+      !!image?.canPresent &&
+      !image.canBeAbsent &&
+      !scope.oldImage &&
+      this.catalog.resolveWrittenColumnNotNull(
+        entry.table.schema,
+        entry.table.name,
+        col,
+        entry.scanInh !== false,
+      )
+    )
+  }
+
+  /**
+   * The catalog flag a read through `entry` may rely on. A tree scan
+   * (`FROM p`) returns rows of every descendant, and a child may lack the
+   * parent's constraint (`ALTER TABLE ONLY p … SET NOT NULL` is legal —
+   * measured), so it gets the subtree conjunction; only a scan that stays
+   * in the named relation (`FROM ONLY p`, an INSERT target) may read the
+   * relation's own flag. Entries with no explicit scan bit — synthetic
+   * scopes, function results — take the conjunction, the conservative side.
+   */
   private entryColumnNotNull(entry: RelationEntry, col: string): boolean {
     const t = entry.table!
     return entry.scanInh === false
@@ -8230,6 +6376,118 @@ class NullabilityEngine {
       : this.catalog.resolveGenerationExprTree(t.schema, t.name, col)
   }
 
+  /** Whether the statement's write can change this column, so that the old row says nothing of the new one's. */
+  private writeChanges(alias: string, column: string, scope: Scope): boolean {
+    const set = scope.dmlSetColumns
+    return set?.alias === alias && set.columns.has(column)
+  }
+
+  /** The conditions every row this scope emits has passed. */
+  private rowConditions(scope: Scope): Node[] {
+    return [
+      ...(scope.whereClause ? [scope.whereClause] : []),
+      ...(scope.havingClause ? [scope.havingClause] : []),
+      ...scope.impliedQuals,
+    ]
+  }
+
+  /**
+   * What the CHECK kernel may take as true of the row a column is read from, one list for each
+   * stored row that can answer; `more` holds wherever the conditions do.
+   *
+   * A write has TWO stored rows per returned row (OLD and NEW, both CHECK-satisfying), and every
+   * fact must hold on the row the derivation runs against. The conditions tested the OLD row and
+   * transfer to NEW only through columns the write leaves alone; what was written, and the branch
+   * guards of RETURNING, describe NEW. The OLD row answers too for a column that is `unchanged`,
+   * whose value there IS the returned one. A SET expression reads the OLD row alone, which its
+   * guards tested as well.
+   */
+  private rowEvidence(
+    scope: Scope,
+    more: readonly Node[],
+    unchanged: boolean,
+  ): { row: string; evidence: EvidencePred[] }[] {
+    const conditions = [...this.rowConditions(scope), ...more]
+    const guards = this.kernelGuardPreds(scope)
+    const flagged = (preds: readonly Node[], applySetMask: boolean): EvidencePred[] =>
+      preds.map((pred) => ({ pred, applySetMask }))
+    if (this.dmlOldRowRead === scope) {
+      return [
+        {
+          row: 'OLD row (SET expression read)',
+          evidence: flagged([...conditions, ...guards], false),
+        },
+      ]
+    }
+    const twoRows = !!scope.dmlSetColumns
+    const returned = {
+      row: twoRows ? 'NEW row' : 'row',
+      evidence: [
+        ...flagged(conditions, twoRows),
+        ...flagged([...this.dmlWrittenConstantEvidence(scope), ...guards], false),
+      ],
+    }
+    if (!twoRows || !unchanged) return [returned]
+    return [
+      returned,
+      { row: 'OLD row', evidence: [...flagged(conditions, false), ...flagged(guards, true)] },
+    ]
+  }
+
+  /**
+   * What the CHECK kernel asks of the catalog, in the names of this scope, which are translated
+   * before the catalog sees them. Columns of `origin` are those of the base table it names, reached
+   * through a view, a CTE or a subquery.
+   */
+  private kernelOracles(
+    scope: Scope,
+    origin?: { alias: string; schema: string; table: string; changed: ReadonlySet<string> },
+  ): KernelOracles {
+    const ask = <T>(
+      alias: string,
+      col: string,
+      otherwise: T,
+      answer: (schema: string, table: string, column: string) => T,
+    ): T => {
+      if (alias === origin?.alias) return answer(origin.schema, origin.table, col)
+      const entry = scope.aliases.get(alias)
+      const column = entry ? entryCatalogColumn(entry, col) : undefined
+      return entry?.table && column !== undefined
+        ? answer(entry.table.schema, entry.table.name, column)
+        : otherwise
+    }
+    const columnTypeName = (alias: string, col: string): string | null =>
+      ask(alias, col, null, (schema, table, column) =>
+        this.catalog.resolveColumnTypeName(schema, table, column),
+      )
+    return {
+      evaluatedComparison: this.comparisonOracle(),
+      btreeStrategy: this.btreeStrategySupply(),
+      equalityComplement: this.equalityComplementSupply(),
+      closedTruth: (expr) => this.closedTruthOf(expr),
+      isMasked: (alias, col) =>
+        alias === origin?.alias ? origin.changed.has(col) : this.writeChanges(alias, col, scope),
+      resolveUnqualified: (col) => {
+        const owners = scope.visible.filter((column) => column.name === col)
+        // Null for a merged or ambiguous name.
+        return owners.length === 1 ? (owners[0]!.entry?.alias ?? null) : null
+      },
+      columnKind: (alias, col) =>
+        alias === origin?.alias
+          ? this.nullTestKind([columnTypeName(alias, col)])
+          : this.kernelColumnKind(alias, col, scope),
+      columnTypeName,
+      comparisonEvaluable: (alias, col, op) =>
+        ask(alias, col, false, (schema, table, column) =>
+          this.comparisonOpEvaluable(schema, table, column, op),
+        ),
+      literalDistinctnessSound: (alias, col) =>
+        ask(alias, col, false, (schema, table, column) =>
+          this.catalog.resolveLiteralDistinctnessSound(schema, table, column),
+        ),
+    }
+  }
+
   /**
    * The atom-oracle rungs' consumption: what do the scope's validated
    * CHECKs plus the
@@ -8244,12 +6502,6 @@ class NullabilityEngine {
    * table at a time because the kernel matches facts by alias, so a wrong
    * entry simply proves nothing.
    *
-   * A DML scope uses the same OLD/NEW split as column entailment. While a SET
-   * expression is walked, its guard and WHERE facts both describe OLD and
-   * need no mask. RETURNING guards describe NEW: WHERE/implied facts transfer
-   * only through non-SET columns, while written constants and enclosing branch
-   * guards already describe NEW and stay unmasked.
-   *
    * NULL-extendable entries remain refused per-entry, because their extended
    * rows satisfy no CHECK — and on those rows a guard like `a IS NULL` IS
    * true. check-guard-optional-entry.sql kills that gate with a PostgreSQL
@@ -8257,58 +6509,9 @@ class NullabilityEngine {
    * held on the emitted row, extended or not.
    */
   private guardTruthFromChecks(guard: Node, scope: Scope): boolean | undefined {
-    const core: Node[] = [
-      ...(scope.whereClause ? [scope.whereClause] : []),
-      ...(scope.havingClause ? [scope.havingClause] : []),
-      ...scope.impliedQuals,
-    ]
-    const written = this.dmlWrittenConstantEvidence(scope)
-    const setColumns = scope.dmlSetColumns
-    const returningNewRow = !!setColumns && !this.dmlOldRowRead
-    const evidence = [
-      ...core.map((pred) => ({ pred, applySetMask: returningNewRow })),
-      ...written.map((pred) => ({ pred, applySetMask: false })),
-      ...this.kernelGuardPreds(scope).map((pred) => ({ pred, applySetMask: false })),
-    ]
-    const shared = {
-      evidence,
-      isMasked: (alias: string, col: string) =>
-        !!setColumns && alias === setColumns.alias && setColumns.columns.has(col),
-      resolveUnqualified: (col: string) => {
-        let owner: string | null = null
-        for (const v of scope.visible) {
-          if (v.name !== col) continue
-          if (!v.entry || owner) return null // merged or ambiguous
-          owner = v.entry.alias
-        }
-        return owner
-      },
-      columnTypeName: (a: string, col: string) => {
-        const e = scope.aliases.get(a)
-        const cat = e ? this.entryCatalogColumn(e, col) : undefined
-        return e?.table && cat !== undefined
-          ? this.catalog.resolveColumnTypeName(e.table.schema, e.table.name, cat)
-          : null
-      },
-      comparisonEvaluable: (a: string, col: string, op: string) => {
-        const e = scope.aliases.get(a)
-        const cat = e ? this.entryCatalogColumn(e, col) : undefined
-        return e?.table && cat !== undefined
-          ? this.comparisonOpEvaluable(e.table.schema, e.table.name, cat, op)
-          : false
-      },
-      evaluatedComparison: this.comparisonOracle(),
-      btreeStrategy: this.btreeStrategySupply(),
-      equalityComplement: this.equalityComplementSupply(),
-      closedTruth: (expr: Node) => this.closedTruthOf(expr),
-      literalDistinctnessSound: (a: string, col: string) => {
-        const e = scope.aliases.get(a)
-        const cat = e ? this.entryCatalogColumn(e, col) : undefined
-        return e?.table && cat !== undefined
-          ? this.catalog.resolveLiteralDistinctnessSound(e.table.schema, e.table.name, cat)
-          : false
-      },
-    }
+    // The guard reads NEW, and its columns may be changed ones.
+    const { evidence } = this.rowEvidence(scope, [], false)[0]!
+    const shared = { evidence, ...this.kernelOracles(scope) }
     // A cost skip, like the `checkExprs.length` one below: with no evidence
     // and no CHECKs the kernel has no fact to derive from and answers
     // `undefined` anyway, so mutating this out changes no claim.
@@ -8333,7 +6536,7 @@ class NullabilityEngine {
         {
           ...shared,
           goal: { alias, column: '' },
-          checkExprs: checkExprs.map((c) => this.qualifyColumnRefs(c, alias, entry)),
+          checkExprs: checkExprs.map((c) => qualifyColumnRefs(c, alias, entry)),
         },
         guard,
       )
@@ -8354,16 +6557,15 @@ class NullabilityEngine {
     if (!expr) return undefined
     const evaluated = this.evaluatedGuardTruth(expr)
     if (evaluated !== undefined) return evaluated
-    const nullTest = (expr as Record<string, unknown>)['NullTest'] as
-      { arg?: Node; nulltesttype?: string } | undefined
-    if (nullTest?.arg) {
-      const ref = this.columnRefOwner(nullTest.arg, scope)
+    const nullTest = nullTestOf(expr)
+    if (nullTest) {
+      const ref = columnRefOwner(nullTest.arg, scope)
       const groupedAway =
         !!ref &&
         (scope.groupingSetColumns.has(ref.colName) ||
           scope.groupingSetColumns.has(`${ref.owner.alias}.${ref.colName}`))
       if (groupedAway) return undefined
-      const catalogColumn = ref ? this.entryCatalogColumn(ref.owner, ref.colName) : undefined
+      const catalogColumn = ref ? entryCatalogColumn(ref.owner, ref.colName) : undefined
       const writtenNotNull =
         ref &&
         catalogColumn !== undefined &&
@@ -8373,8 +6575,10 @@ class NullabilityEngine {
         ref &&
         (writtenNotNull || this.checkWhereGuarantee(ref.owner.alias, ref.colName, scope))
       ) {
-        if (nullTest.nulltesttype === 'IS_NULL') return false
-        if (nullTest.nulltesttype === 'IS_NOT_NULL') return true
+        // The value is not NULL, which decides a test of the value alone.
+        const ofValue =
+          nullTest.ofValue || this.kernelColumnKind(ref.owner.alias, ref.colName, scope) === 'value'
+        if (ofValue) return nullTest.isNotNull
       }
     }
     return this.guardTruthFromChecks(expr, scope)
@@ -8399,10 +6603,6 @@ class NullabilityEngine {
     if (answered.value === false) return false
     return undefined
   }
-
-  // -------------------------------------------------------------------------
-  // The core expression walker (leaf-first recursive)
-  // -------------------------------------------------------------------------
 
   // -------------------------------------------------------------------------
   // The mirror question: proving an output NULL on every row
@@ -8433,7 +6633,7 @@ class NullabilityEngine {
    * every returned row tests it. No witness has to be constructed.
    */
   private alwaysNullExpr(expr: Node, scope: Scope, depth: number): boolean {
-    if (this.isNullLiteral(expr)) return true
+    if (isNullLiteral(expr)) return true
 
     // The statement map, in the direction the notNull reading does not use.
     // Closure means no row, guard, parameter or session state can move the
@@ -8451,9 +6651,9 @@ class NullabilityEngine {
       : null
     if (wholeImage && !wholeImage.canPresent) return true
 
-    const qualified = this.qualifiedColumnRef(expr)
+    const qualified = qualifiedColumnRef(expr)
     const image =
-      qualified && !this.resolveAlias(qualified.alias, scope)
+      qualified && !resolveAlias(qualified.alias, scope)
         ? this.returningImage(qualified.alias)
         : null
     if (image && this.returningImageColumnAlwaysNull(image, qualified!.column, scope, depth)) {
@@ -8477,12 +6677,7 @@ class NullabilityEngine {
     // random())` does not.
     if ('A_Expr' in node) {
       const ae = node['A_Expr'] as { kind?: string; lexpr?: Node; rexpr?: Node }
-      if (
-        ae.kind === 'AEXPR_NULLIF' &&
-        ae.lexpr &&
-        ae.rexpr &&
-        this.sameColumnRef(ae.lexpr, ae.rexpr)
-      ) {
+      if (ae.kind === 'AEXPR_NULLIF' && ae.lexpr && ae.rexpr && sameColumnRef(ae.lexpr, ae.rexpr)) {
         return true
       }
     }
@@ -8546,7 +6741,7 @@ class NullabilityEngine {
       const sub = (sl.subselect as { SelectStmt?: SelectStmt } | undefined)?.SelectStmt
       if (sl.subLinkType === 'EXPR_SUBLINK' && sub && !sub.groupClause?.length) {
         const targets = sub.targetList ?? []
-        const soleTarget = targets.length === 1 ? this.unwrapResTarget(targets[0]!).val : undefined
+        const soleTarget = targets.length === 1 ? unwrapResTarget(targets[0]!).val : undefined
         const plainColumn = !!soleTarget && 'ColumnRef' in (soleTarget as Record<string, unknown>)
         if (plainColumn && this.predicateNeverTrue(sub.whereClause)) return true
       }
@@ -8565,7 +6760,7 @@ class NullabilityEngine {
         agg_star?: boolean
         agg_within_group?: boolean
       }
-      const parts = (fc.funcname ?? []).map((f) => this.stringVal(f))
+      const parts = (fc.funcname ?? []).map((f) => stringVal(f))
       const name = parts[parts.length - 1] ?? ''
       const schema = parts.length > 1 ? parts[parts.length - 2] : undefined
       const args = fc.args ?? []
@@ -8595,31 +6790,23 @@ class NullabilityEngine {
     // notNull rather than riding in on this.
     return this.exprStrictlyForces(
       expr,
-      (leaf) => this.isNullLiteral(leaf) || this.columnIsAlwaysNull(leaf, scope, depth),
+      (leaf) =>
+        isNullLiteral(leaf) ||
+        this.columnIsAlwaysNull(leaf, scope, depth) ||
+        this.fieldNullness(leaf, scope) === false,
       scope,
     )
   }
 
-  /**
-   * `format_type` of an alias-qualified column, in THIS scope's vocabulary.
-   * The same body two older kernel call sites inline; factored here rather
-   * than reached across to, so no existing behaviour moves.
-   */
-  private kernelColumnTypeName(alias: string, col: string, scope: Scope): string | null {
-    const e = scope.aliases.get(alias)
-    const cat = e ? this.entryCatalogColumn(e, col) : undefined
-    return e?.table && cat !== undefined
-      ? this.catalog.resolveColumnTypeName(e.table.schema, e.table.name, cat)
-      : null
+  /** What a NullTest of a value of one of `types` asks. */
+  private nullTestKind(types: readonly (string | null)[] | null): NullTestKind {
+    const kinds = new Set((types ?? [null]).map((type) => type && this.catalog.nullTestKind(type)))
+    return (kinds.size === 1 && [...kinds][0]) || 'either'
   }
 
-  /** Companion to `kernelColumnTypeName` — the collation-gated relaxation. */
-  private kernelLiteralDistinctnessSound(alias: string, col: string, scope: Scope): boolean {
-    const e = scope.aliases.get(alias)
-    const cat = e ? this.entryCatalogColumn(e, col) : undefined
-    return e?.table && cat !== undefined
-      ? this.catalog.resolveLiteralDistinctnessSound(e.table.schema, e.table.name, cat)
-      : false
+  private kernelColumnKind(alias: string, col: string, scope: Scope): NullTestKind {
+    const fields = [alias, col].map((sval) => ({ String: { sval } }))
+    return this.nullTestKind(this.operandTypeSet({ ColumnRef: { fields } } as Node, scope, 0))
   }
 
   /**
@@ -8696,7 +6883,7 @@ class NullabilityEngine {
     if (!written) return []
     const entry = scope.aliases.get(written.alias)
     if (!entry?.table) return []
-    const shown = this.entryColumnNames(entry)
+    const shown = entryColumnNames(entry)
     const out: Node[] = []
     for (const [catalogColumn, value] of written.columns) {
       const index = entry.table.columns.indexOf(catalogColumn)
@@ -8718,23 +6905,6 @@ class NullabilityEngine {
       } as unknown as Node)
     }
     return out
-  }
-
-  /**
-   * Whether two expressions are the SAME bare column reference, spelled
-   * identically. Not general structural equality: the only caller needs
-   * "these two operands read one value from one row", and a conservative
-   * `false` for anything else is the right answer for it.
-   */
-  private sameColumnRef(a: Node, b: Node): boolean {
-    const an = a as Record<string, unknown>
-    const bn = b as Record<string, unknown>
-    if (!('ColumnRef' in an) || !('ColumnRef' in bn)) return false
-    const parts = (n: Record<string, unknown>): string[] =>
-      ((n['ColumnRef'] as ColumnRef).fields ?? []).map((f) => this.stringVal(f) ?? ' ')
-    const ap = parts(an)
-    const bp = parts(bn)
-    return ap.length > 0 && ap.length === bp.length && ap.every((p, i) => p === bp[i])
   }
 
   /**
@@ -8764,17 +6934,6 @@ class NullabilityEngine {
     return 'boolval' in ac && ac.boolval?.boolval !== true
   }
 
-  /** A bare NULL constant, through any number of casts. */
-  private isNullLiteral(expr: Node): boolean {
-    const node = expr as Record<string, unknown>
-    if ('A_Const' in node) return (node['A_Const'] as { isnull?: boolean }).isnull === true
-    if ('TypeCast' in node) {
-      const arg = (node['TypeCast'] as { arg?: Node }).arg
-      return arg !== undefined && this.isNullLiteral(arg)
-    }
-    return false
-  }
-
   /**
    * Whether the CHECK constraints and row-implied evidence prove this leaf
    * column NULL on every emitted row — `checkConstraintsProveNull`, the
@@ -8799,9 +6958,9 @@ class NullabilityEngine {
       ? this.returningWholeRowImage(node['ColumnRef'] as ColumnRef, scope)
       : null
     if (wholeImage && !wholeImage.canPresent) return true
-    const qualified = this.qualifiedColumnRef(leaf)
+    const qualified = qualifiedColumnRef(leaf)
     const image =
-      qualified && !this.resolveAlias(qualified.alias, scope)
+      qualified && !resolveAlias(qualified.alias, scope)
         ? this.returningImage(qualified.alias)
         : null
     if (image) {
@@ -8848,7 +7007,7 @@ class NullabilityEngine {
       const idx =
         ordinal !== undefined && ordinal >= 0 && ordinal < inner.length
           ? ordinal
-          : this.innerIndexOf(entry, column, inner)
+          : innerIndexOf(entry, column, inner)
       if (idx < 0) return false
       if (inner[idx]?.alwaysNull) return true
       // The other half: the evidence is OUT here and the CHECK is IN there.
@@ -8882,7 +7041,7 @@ class NullabilityEngine {
     // written NULL on every producing path is NULL on every returned row —
     // no CHECK and no evidence required. The catalog name is the map's key,
     // matching `dmlWrittenColumns`' own consumer.
-    const writtenCol = this.entryCatalogColumn(entry, column)
+    const writtenCol = entryCatalogColumn(entry, column)
     if (
       writtenCol !== undefined &&
       this.dmlWrittenNullColumnsFor(entry, scope)?.get(writtenCol) === true
@@ -8909,15 +7068,15 @@ class NullabilityEngine {
       if (genExpr) {
         this.generationInFlight.add(genKey)
         try {
-          const qualified = this.qualifyColumnRefs(genExpr, entry.alias, entry)
+          const qualified = qualifyColumnRefs(genExpr, entry.alias, entry)
           const setCols =
             scope.dmlSetColumns?.alias === entry.alias ? scope.dmlSetColumns.columns : null
           // If no dependency was replaced, OLD and NEW compute the same
           // generated value. Either row may prove it: OLD keeps selection
           // facts, while NEW carries facts established by the write itself.
           const generationScopes =
-            setCols && !this.expressionReadsColumns(qualified, entry.alias, setCols)
-              ? [scope, this.oldImageScope(scope)]
+            setCols && !expressionReadsColumns(qualified, entry.alias, setCols)
+              ? [scope, oldImageScope(scope)]
               : [scope]
           if (generationScopes.some((s) => this.alwaysNullExpr(qualified, s, depth + 1))) {
             return true
@@ -8932,57 +7091,22 @@ class NullabilityEngine {
       entry.scanInh === false
         ? this.catalog.resolveCheckConstraints(entry.table.schema, entry.table.name)
         : this.catalog.resolveCheckConstraintsTree(entry.table.schema, entry.table.name)
-    const core = [
-      ...(scope.whereClause ? [scope.whereClause] : []),
-      ...(scope.havingClause ? [scope.havingClause] : []),
-      ...scope.impliedQuals,
-      ...this.qualsHoldingWhenPresent(entry, scope),
-    ]
-    const written = this.dmlWrittenConstantEvidence(scope)
-    const guards = this.kernelGuardPreds(scope)
-    // A DML statement has two stored rows per returned row, and RETURNING
-    // reads the NEW one. Core facts tested the OLD row and transfer through
-    // non-SET columns (hence the mask); written facts and guard facts describe
-    // the NEW row (hence no mask).
-    const setCols = scope.dmlSetColumns?.alias === entry.alias ? scope.dmlSetColumns.columns : null
-    const evidence =
-      !setCols || this.dmlOldRowRead
-        ? [...core, ...written, ...guards].map((pred) => ({ pred, applySetMask: false }))
-        : [
-            ...core.map((pred) => ({ pred, applySetMask: true })),
-            ...written.map((pred) => ({ pred, applySetMask: false })),
-            ...guards.map((pred) => ({ pred, applySetMask: false })),
-          ]
-    if (evidence.length === 0) return false
-    return checkConstraintsProveNull({
-      evaluatedComparison: this.comparisonOracle(),
-      btreeStrategy: this.btreeStrategySupply(),
-      equalityComplement: this.equalityComplementSupply(),
-      closedTruth: (expr) => this.closedTruthOf(expr),
-      goal: { alias: entry.alias, column },
-      checkExprs: checkExprs.map((c) => this.qualifyColumnRefs(c, entry.alias, entry)),
-      evidence,
-      isMasked: (alias, col) => !!setCols && alias === entry.alias && setCols.has(col),
-      resolveUnqualified: (col) => {
-        let owner: string | null = null
-        for (const v of scope.visible) {
-          if (v.name !== col) continue
-          if (!v.entry || owner) return null
-          owner = v.entry.alias
-        }
-        return owner
-      },
-      columnTypeName: (alias, col) => this.kernelColumnTypeName(alias, col, scope),
-      comparisonEvaluable: (alias, col, op) => {
-        const e = scope.aliases.get(alias)
-        const cat = e ? this.entryCatalogColumn(e, col) : undefined
-        return e?.table && cat !== undefined
-          ? this.comparisonOpEvaluable(e.table.schema, e.table.name, cat, op)
-          : false
-      },
-      literalDistinctnessSound: (alias, col) =>
-        this.kernelLiteralDistinctnessSound(alias, col, scope),
-    })
+    const goal = { alias: entry.alias, column }
+    const checks = checkExprs.map((c) => qualifyColumnRefs(c, entry.alias, entry))
+    return this.rowEvidence(
+      scope,
+      this.qualsHoldingWhenPresent(entry, scope),
+      !this.writeChanges(entry.alias, column, scope),
+    ).some(
+      ({ evidence }) =>
+        evidence.length > 0 &&
+        checkConstraintsProveNull({
+          goal,
+          checkExprs: checks,
+          evidence,
+          ...this.kernelOracles(scope),
+        }),
+    )
   }
 
   private walkExpr(expr: Node, scope: Scope, depth: number): boolean {
@@ -8990,7 +7114,7 @@ class NullabilityEngine {
   }
 
   private walkExprTraced(expr: Node, scope: Scope, depth: number, trace: ITrace): boolean {
-    this.checkDepth(depth)
+    checkDepth(depth)
     const node = expr as Record<string, unknown>
 
     // --- The statement map: a closed subtree's answer decides it whole ---
@@ -9026,7 +7150,7 @@ class NullabilityEngine {
 
     if ('ColumnRef' in node) {
       const cr = node['ColumnRef'] as ColumnRef
-      const parts = (cr.fields ?? []).map((f) => this.stringVal(f))
+      const parts = (cr.fields ?? []).map((f) => stringVal(f))
       trace.addFact('columnRef', parts.join('.'))
       return this.resolveColumnRefTraced(cr, scope, depth, trace)
     }
@@ -9151,27 +7275,14 @@ class NullabilityEngine {
 
     if ('TypeCast' in node) {
       const tc = node['TypeCast'] as { arg: Node; typeName?: { names?: Node[] } }
-      if (tc.typeName?.names) {
-        const typeNames = tc.typeName.names.map((n) => this.stringVal(n))
-        if (typeNames.length >= 2) {
-          const schema = typeNames[typeNames.length - 2]!
-          const name = typeNames[typeNames.length - 1]!
-          const isNnDomain = this.catalog.isNotNullDomainByName(schema, name)
-          trace.addFact('targetType', `${schema}.${name}`)
-          trace.addFact('isNotNullDomain', String(isNnDomain))
-          if (isNnDomain) {
-            trace.conclude(true, 'cast to NOT NULL domain → never NULL (throws instead)')
-            return true
-          }
-        } else if (typeNames.length === 1) {
-          const name = typeNames[0]!
-          const isNnDomain = this.catalog.isNotNullDomainByName(undefined, name)
-          trace.addFact('targetType', name)
-          trace.addFact('isNotNullDomain', String(isNnDomain))
-          if (isNnDomain) {
-            trace.conclude(true, 'cast to NOT NULL domain → never NULL (throws instead)')
-            return true
-          }
+      const castType = this.renderedTypeOfExpr(node as Node, null)
+      if (castType !== null) {
+        const refusesNull = this.domainRefusesNull(tc.arg, castType, scope, depth)
+        trace.addFact('targetType', castType)
+        trace.addFact('refusesNull', String(refusesNull))
+        if (refusesNull) {
+          trace.conclude(true, 'the cast to a NOT NULL domain checks its operand → raises on NULL')
+          return true
         }
       }
       // A cast does NOT simply preserve its argument's nullability, and the
@@ -9189,7 +7300,7 @@ class NullabilityEngine {
       const result = this.walkExprTraced(tc.arg, scope, depth + 1, childTrace)
       if (result && tc.typeName?.names) {
         // A type of the deployment keeps its schema, which no built-in cast's target has.
-        const targetNames = tc.typeName.names.map((n) => this.stringVal(n))
+        const targetNames = tc.typeName.names.map((n) => stringVal(n))
         const target =
           targetNames.length >= 2 && targetNames[targetNames.length - 2] !== 'pg_catalog'
             ? targetNames.slice(-2).join('.')
@@ -9458,10 +7569,10 @@ class NullabilityEngine {
           : undefined
       if (lone && lone.is_slice !== true && lone.uidx && !lone.lidx && ai.arg) {
         const elems = (
-          (this.stripCasts(ai.arg) as Record<string, unknown>)['A_ArrayExpr'] as
+          (stripCasts(ai.arg) as Record<string, unknown>)['A_ArrayExpr'] as
             { elements?: Node[] } | undefined
         )?.elements
-        const k = this.constantIntegerValue(lone.uidx)
+        const k = constantIntegerValue(lone.uidx)
         if (elems && k !== null && k >= 1 && k <= elems.length) {
           const result = this.walkExprTraced(
             elems[k - 1]!,
@@ -9477,6 +7588,10 @@ class NullabilityEngine {
           )
           return result
         }
+      }
+      if (this.fieldNullness(expr, scope) === true) {
+        trace.conclude(true, 'a predicate that holds here proves the field non-null → notNull')
+        return true
       }
       trace.conclude(
         false,
@@ -9591,7 +7706,7 @@ class NullabilityEngine {
     // the result is safe (nullable) but there is no way to tell an expression
     // we deliberately treat conservatively from one nobody has considered.
     // The node-census test consults this fact to flag the latter.
-    const unknownTag = this.nodeTag(node)
+    const unknownTag = nodeTag(node)
     this.onUnhandled?.('expression', unknownTag)
     trace.addFact('unhandledNodeType', unknownTag)
     trace.conclude(false, `unhandled node type '${unknownTag}' → conservative nullable`)
@@ -9716,7 +7831,7 @@ class NullabilityEngine {
         // enough: `->` and `->>` are strict yet return NULL for a missing
         // key, so the operator must be on the allowlist of operators that
         // never produce NULL from non-null inputs.
-        const opNames = (ae.name ?? []).map((n) => this.stringVal(n))
+        const opNames = (ae.name ?? []).map((n) => stringVal(n))
         const qualified = opNames.length > 1
         const op = opNames[opNames.length - 1] ?? ''
         trace.addFact('operator', opNames.join('.'))
@@ -10028,7 +8143,7 @@ class NullabilityEngine {
       if (outer !== undefined) return outer
     }
 
-    const image = this.resolveAlias(colName, scope) ? null : this.returningImage(colName)
+    const image = resolveAlias(colName, scope) ? null : this.returningImage(colName)
     if (image) {
       const result = image.canPresent && !image.canBeAbsent
       trace.addFact('returningImage', `${image.side} whole row`)
@@ -10100,7 +8215,7 @@ class NullabilityEngine {
     depth: number,
     trace: ITrace,
   ): boolean {
-    const entry = this.resolveAlias(aliasName, scope)
+    const entry = resolveAlias(aliasName, scope)
     if (entry) {
       trace.addFact('resolved', `alias '${aliasName}'`)
       return this.computeColumnNullabilityTraced(entry, colName, scope, depth, trace)
@@ -10112,15 +8227,6 @@ class NullabilityEngine {
     trace.addFact('resolved', `alias '${aliasName}' NOT_FOUND`)
     trace.conclude(false, `alias '${aliasName}' not found → nullable`)
     return false
-  }
-
-  private resolveAlias(aliasName: string, scope: Scope): RelationEntry | null {
-    let s: Scope | null = scope
-    while (s) {
-      if (s.aliases.has(aliasName)) return s.aliases.get(aliasName)!
-      s = s.outer
-    }
-    return null
   }
 
   private computeColumnNullabilityTraced(
@@ -10233,7 +8339,7 @@ class NullabilityEngine {
     // here — PostgreSQL reports false for every view column.
     if ((entry.kind === 'view' || entry.kind === 'materialized-view') && entry.ast && entry.table) {
       const innerResults = this.analyzeStatement(entry.ast, scope, depth + 1)
-      const colIndex = ordinal ?? this.entryColumnNames(entry).indexOf(colName)
+      const colIndex = ordinal ?? entryColumnNames(entry).indexOf(colName)
       const inner = colIndex >= 0 ? innerResults[colIndex] : undefined
       if (inner) {
         const result = inner.notNull && joinState !== OPTIONAL
@@ -10248,7 +8354,7 @@ class NullabilityEngine {
             inner.origins,
             inner.originNotNull,
             innerResults,
-            this.entryColumnNames(entry),
+            entryColumnNames(entry),
             scope,
             trace,
           )
@@ -10444,12 +8550,14 @@ class NullabilityEngine {
       // unknown name here is a column the relation does not answer to, which
       // PostgreSQL rejects outright; nullable is the safe answer to a question
       // that will never be asked.
-      const catalogCol = this.entryCatalogColumn(entry, colName)
+      const catalogCol = entryCatalogColumn(entry, colName)
       if (catalogCol === undefined) {
         trace.conclude(false, `'${colName}' is not a column of ${entry.alias}`)
         return false
       }
-      const catalogNotNull = this.entryColumnNotNull(entry, catalogCol)
+      const catalogNotNull =
+        this.entryColumnNotNull(entry, catalogCol) ||
+        this.writtenRowNotNull(entry, catalogCol, scope)
       trace.addFact('catalog.notNull', String(catalogNotNull))
       trace.addFact('table', `${entry.table.schema}.${entry.table.name}`)
       // DML RETURNING: a column whose WRITTEN value is provably non-null on
@@ -10485,15 +8593,15 @@ class NullabilityEngine {
           this.generationInFlight.add(genKey)
           try {
             const genTrace = trace.addChild('generation expression')
-            const qualified = this.qualifyColumnRefs(genExpr, entry.alias, entry)
+            const qualified = qualifyColumnRefs(genExpr, entry.alias, entry)
             const setCols =
               scope.dmlSetColumns?.alias === entry.alias ? scope.dmlSetColumns.columns : null
             // If no dependency was replaced, OLD and NEW compute the same
             // generated value. Either row may prove it: OLD keeps selection
             // facts, while NEW carries facts established by the write itself.
             const generationScopes =
-              setCols && !this.expressionReadsColumns(qualified, entry.alias, setCols)
-                ? [scope, this.oldImageScope(scope)]
+              setCols && !expressionReadsColumns(qualified, entry.alias, setCols)
+                ? [scope, oldImageScope(scope)]
                 : [scope]
             const result = generationScopes.some((generationScope) =>
               this.walkExprTraced(qualified, generationScope, depth + 1, genTrace),
@@ -10516,17 +8624,6 @@ class NullabilityEngine {
         // joinState gate is shared with the generation branch and equally
         // load-bearing: a NULL-extended row satisfies no CHECK.
         //
-        // A DML statement has TWO stored rows per returned row (OLD and
-        // NEW, both CHECK-satisfying), and soundness is row-consistency:
-        // every fact must hold on the row the derivation runs against, and
-        // the goal must equal its value there. WHERE-side facts tested the
-        // OLD row and transfer to NEW only through non-SET columns; written
-        // facts describe NEW; guard facts describe the row the guarded
-        // expression reads — NEW in RETURNING, OLD in a SET expression.
-        // Hence up to two runs: the NEW row (core masked, written and guards
-        // free, any goal) and the OLD row (core free, guards masked, goal
-        // restricted to non-SET columns, whose OLD value IS the returned one).
-        // See src/query/check-entailment.ts.
         // Which CHECK list depends on what the scan can return, exactly
         // like entryColumnNotNull's flag choice: a tree scan can return
         // child rows, which never satisfied a NO INHERIT constraint, so it
@@ -10547,106 +8644,30 @@ class NullabilityEngine {
           const colGenExpr = this.entryGenerationExpr(entry, col)
           if (colGenExpr) {
             generatedEqualities.push({
-              column: `${entry.alias}.${this.entryColumnNames(entry)[entry.table.columns.indexOf(col)] ?? col}`,
-              expr: this.qualifyColumnRefs(colGenExpr, entry.alias, entry),
+              column: `${entry.alias}.${entryColumnNames(entry)[entry.table.columns.indexOf(col)] ?? col}`,
+              expr: qualifyColumnRefs(colGenExpr, entry.alias, entry),
             })
           }
         }
         if (checkExprs.length > 0 || generatedEqualities.length > 0) {
-          const setCols =
-            scope.dmlSetColumns?.alias === entry.alias ? scope.dmlSetColumns.columns : null
-          const core: Node[] = [
-            ...(scope.whereClause ? [scope.whereClause] : []),
-            ...(scope.havingClause ? [scope.havingClause] : []),
-            ...scope.impliedQuals,
-            ...this.entryNotNullEvidence(entry, scope, joinState),
-          ]
-          const written = this.dmlWrittenConstantEvidence(scope)
-          const guardPreds = this.kernelGuardPreds(scope)
-          const channels: { label: string; evidence: { pred: Node; applySetMask: boolean }[] }[] =
-            []
-          if (!setCols || this.dmlOldRowRead) {
-            // One row in play: no SET mask exists, or this is a SET
-            // expression reading the OLD row, where core and guards alike
-            // tested that same row.
-            channels.push({
-              label: this.dmlOldRowRead ? 'OLD row (SET expression read)' : 'row',
-              evidence: [...core, ...written, ...guardPreds].map((pred) => ({
-                pred,
-                applySetMask: false,
-              })),
-            })
-          } else {
-            channels.push({
-              label: 'NEW row',
-              evidence: [
-                ...core.map((pred) => ({ pred, applySetMask: true })),
-                ...written.map((pred) => ({ pred, applySetMask: false })),
-                ...guardPreds.map((pred) => ({ pred, applySetMask: false })),
-              ],
-            })
-            if (!setCols.has(catalogCol)) {
-              channels.push({
-                label: 'OLD row',
-                evidence: [
-                  ...core.map((pred) => ({ pred, applySetMask: false })),
-                  ...guardPreds.map((pred) => ({ pred, applySetMask: true })),
-                ],
-              })
-            }
-          }
-          for (const channel of channels) {
+          const rows = this.rowEvidence(
+            scope,
+            this.entryNotNullEvidence(entry, scope, joinState),
+            !this.writeChanges(entry.alias, colName, scope),
+          )
+          for (const { row, evidence } of rows) {
             const ckTrace = trace.addChild(
-              `CHECK entailment (${channel.label}): ${entry.table.schema}.${entry.table.name}`,
+              `CHECK entailment (${row}): ${entry.table.schema}.${entry.table.name}`,
             )
             const proved = checkConstraintsProveNotNull({
-              evaluatedComparison: this.comparisonOracle(),
-              btreeStrategy: this.btreeStrategySupply(),
-              equalityComplement: this.equalityComplementSupply(),
-              closedTruth: (expr) => this.closedTruthOf(expr),
               // The shown name, not the catalog one: the CHECKs above were
               // renamed into this scope's vocabulary, and a goal in the other
               // vocabulary matches none of them.
               goal: { alias: entry.alias, column: colName },
-              checkExprs: checkExprs.map((c) => this.qualifyColumnRefs(c, entry.alias, entry)),
-              evidence: channel.evidence,
+              checkExprs: checkExprs.map((c) => qualifyColumnRefs(c, entry.alias, entry)),
+              evidence,
               generatedEqualities,
-              isMasked: (alias, col) => !!setCols && alias === entry.alias && setCols.has(col),
-              resolveUnqualified: (col) => {
-                let owner: string | null = null
-                for (const v of scope.visible) {
-                  if (v.name !== col) continue
-                  if (!v.entry || owner) return null // merged or ambiguous
-                  owner = v.entry.alias
-                }
-                return owner
-              },
-              // The kernel asks these with the names the CHECK expressions
-              // carry, which are this scope's — so they translate back before
-              // the catalog sees them. Only the CASE arm-exclusion path calls
-              // them, which is why a plain `OR` CHECK survived a rename and
-              // one written as a CASE did not.
-              columnTypeName: (alias, col) => {
-                const e = scope.aliases.get(alias)
-                const cat = e ? this.entryCatalogColumn(e, col) : undefined
-                return e?.table && cat !== undefined
-                  ? this.catalog.resolveColumnTypeName(e.table.schema, e.table.name, cat)
-                  : null
-              },
-              comparisonEvaluable: (alias, col, op) => {
-                const e = scope.aliases.get(alias)
-                const cat = e ? this.entryCatalogColumn(e, col) : undefined
-                return e?.table && cat !== undefined
-                  ? this.comparisonOpEvaluable(e.table.schema, e.table.name, cat, op)
-                  : false
-              },
-              literalDistinctnessSound: (alias, col) => {
-                const e = scope.aliases.get(alias)
-                const cat = e ? this.entryCatalogColumn(e, col) : undefined
-                return e?.table && cat !== undefined
-                  ? this.catalog.resolveLiteralDistinctnessSound(e.table.schema, e.table.name, cat)
-                  : false
-              },
+              ...this.kernelOracles(scope),
               trace: ckTrace,
             })
             ckTrace.conclude(
@@ -10656,7 +8677,7 @@ class NullabilityEngine {
                 : 'no derivation reaches `col IS NOT NULL`',
             )
             if (proved) {
-              trace.conclude(true, `CHECK-constraint entailment (${channel.label}) → notNull`)
+              trace.conclude(true, `CHECK-constraint entailment (${row}) → notNull`)
               return true
             }
           }
@@ -10678,19 +8699,6 @@ class NullabilityEngine {
   // Origin tracking — CHECK entailment at a referencing scope
   // -------------------------------------------------------------------------
 
-  /**
-   * Run CHECK entailment for a column that crossed a scope boundary as a
-   * bare pass-through (see ColumnOrigin). The CHECKs come from the ORIGIN
-   * table; the evidence is THIS scope's, with every reference to `entry`
-   * rewritten from its outer column names to the origin's base column names
-   * — but only for sibling columns riding the SAME rowPath, which is what
-   * keeps a self-join over one CTE from co-deriving across two different
-   * base rows. References of `entry` with no same-row mapping are rewritten
-   * to an unmatchable name rather than left in place: an outer name that
-   * happens to collide with a base column name must not leak into the base
-   * key space. A single unmasked run — a CTE/subquery/view is never a DML
-   * target, so there is no OLD/NEW split at this boundary.
-   */
   /**
    * Whether EVERY stored row of `schema.table` has `column` non-null — the
    * given-present question asked STRUCTURALLY, with no outer evidence: the
@@ -10714,7 +8722,7 @@ class NullabilityEngine {
     if (memoized !== undefined) return memoized
     const resolved = this.catalog.resolveTable(schema, table)
     if (!resolved) return false
-    const synth = this.emptyScope(null)
+    const synth = emptyScope(null)
     const entry: RelationEntry = {
       alias: table,
       kind: 'table',
@@ -10731,6 +8739,19 @@ class NullabilityEngine {
     return result
   }
 
+  /**
+   * Run CHECK entailment for a column that crossed a scope boundary as a
+   * bare pass-through (see ColumnOrigin). The CHECKs come from the ORIGIN
+   * table; the evidence is THIS scope's, with every reference to `entry`
+   * rewritten from its outer column names to the origin's base column names
+   * — but only for sibling columns riding the SAME rowPath, which is what
+   * keeps a self-join over one CTE from co-deriving across two different
+   * base rows. References of `entry` with no same-row mapping are rewritten
+   * to an unmatchable name rather than left in place: an outer name that
+   * happens to collide with a base column name must not leak into the base
+   * key space. A view the statement writes through has an OLD and a NEW row
+   * like the table under it.
+   */
   private originCheckEntailment(
     entry: RelationEntry,
     goalOrigins: (ColumnOrigin | null)[],
@@ -10800,7 +8821,7 @@ class NullabilityEngine {
       if (genExpr) {
         generatedEqualities.push({
           column: `${entry.alias}.${col}`,
-          expr: this.qualifyColumnRefs(genExpr, entry.alias, entry),
+          expr: qualifyColumnRefs(genExpr, entry.alias, entry),
         })
       }
     }
@@ -10901,101 +8922,64 @@ class NullabilityEngine {
       }
     }
 
-    const evidence = [
-      ...(scope.whereClause ? [scope.whereClause] : []),
-      ...(scope.havingClause ? [scope.havingClause] : []),
-      ...scope.impliedQuals,
-      ...this.kernelGuardPreds(scope),
-    ].map((pred) => ({
-      pred: this.rewriteRefsToOrigin(pred, entry.alias, rename, scope),
-      applySetMask: false,
-    }))
-
-    const ckTrace = trace.addChild(
-      `CHECK entailment (origin): ${goalOrigin.schema}.${goalOrigin.table} via '${entry.alias}'`,
+    const changed = new Set(
+      [...rename]
+        .filter(([name]) => this.writeChanges(entry.alias, name, scope))
+        .map(([, column]) => column),
     )
-    ckTrace.addFact('rowPath', goalOrigin.rowPath.join('→'))
-    ckTrace.addFact('sameRowColumns', [...rename.keys()].join(', ') || '(none)')
-    if (goalOrigin.optional) {
-      ckTrace.addFact('presence', 'required — the chain crosses an OPTIONAL slice')
-    }
     const ask = goalIsNull ? checkConstraintsProveNull : checkConstraintsProveNotNull
-    const proved = ask({
-      evaluatedComparison: this.comparisonOracle(),
-      btreeStrategy: this.btreeStrategySupply(),
-      equalityComplement: this.equalityComplementSupply(),
-      closedTruth: (expr) => this.closedTruthOf(expr),
-      goal: { alias: entry.alias, column: goalOrigin.column },
-      // NOT renamed through `entry`: these CHECKs belong to the BASE table the
-      // origin points at, while `entry` is the view or CTE it was reached
-      // through. This site resolves unqualified refs through its own
-      // outer-name → origin-column map below, so the expressions stay in
-      // catalog names and renaming here would apply a second, unrelated one.
-      checkExprs: checkExprs.map((c) => this.qualifyColumnRefs(c, entry.alias)),
-      evidence,
-      generatedEqualities,
-      // Promotion-at-distance: an optional chain's base row exists only for
-      // rows some EVIDENCE fact pins a same-row column of — checked in the
-      // kernel before the harvest fixpoint, whose facts presuppose presence.
-      //
-      // A NULL goal does not want the gate, and the case-split is the same
-      // one the outer-join quals rest on: where presence is UNPROVEN the row
-      // may be absent, and an absent row nulls the column outright. So the
-      // rows the CHECK facts cannot speak for are the rows that answer
-      // themselves. Passing it would refuse exactly those.
-      presenceColumns:
-        goalOrigin.optional && !goalIsNull
-          ? [...rename.values()].map((c) => `${entry.alias}.${c}`)
-          : undefined,
-      goalNotNullGivenPresent,
-      isMasked: () => false,
-      resolveUnqualified: (col) => {
-        let owner: string | null = null
-        for (const v of scope.visible) {
-          if (v.name !== col) continue
-          if (!v.entry || owner) return null
-          owner = v.entry.alias
-        }
-        return owner
-      },
-      columnTypeName: (alias, col) => {
-        if (alias === entry.alias) {
-          return this.catalog.resolveColumnTypeName(goalOrigin.schema, goalOrigin.table, col)
-        }
-        const e = scope.aliases.get(alias)
-        return e?.table
-          ? this.catalog.resolveColumnTypeName(e.table.schema, e.table.name, col)
-          : null
-      },
-      comparisonEvaluable: (alias, col, op) => {
-        if (alias === entry.alias) {
-          return this.comparisonOpEvaluable(goalOrigin.schema, goalOrigin.table, col, op)
-        }
-        const e = scope.aliases.get(alias)
-        return e?.table ? this.comparisonOpEvaluable(e.table.schema, e.table.name, col, op) : false
-      },
-      literalDistinctnessSound: (alias, col) => {
-        if (alias === entry.alias) {
-          return this.catalog.resolveLiteralDistinctnessSound(
-            goalOrigin.schema,
-            goalOrigin.table,
-            col,
-          )
-        }
-        const e = scope.aliases.get(alias)
-        return e?.table
-          ? this.catalog.resolveLiteralDistinctnessSound(e.table.schema, e.table.name, col)
-          : false
-      },
-      trace: ckTrace,
+    return this.rowEvidence(scope, [], !changed.has(goalOrigin.column)).some(({ evidence }) => {
+      const ckTrace = trace.addChild(
+        `CHECK entailment (origin): ${goalOrigin.schema}.${goalOrigin.table} via '${entry.alias}'`,
+      )
+      ckTrace.addFact('rowPath', goalOrigin.rowPath.join('→'))
+      ckTrace.addFact('sameRowColumns', [...rename.keys()].join(', ') || '(none)')
+      if (goalOrigin.optional) {
+        ckTrace.addFact('presence', 'required — the chain crosses an OPTIONAL slice')
+      }
+      const proved = ask({
+        goal: { alias: entry.alias, column: goalOrigin.column },
+        // NOT renamed through `entry`: these CHECKs belong to the BASE table the
+        // origin points at, while `entry` is the view or CTE it was reached
+        // through. This site resolves unqualified refs through its own
+        // outer-name → origin-column map above, so the expressions stay in
+        // catalog names and renaming here would apply a second, unrelated one.
+        checkExprs: checkExprs.map((c) => qualifyColumnRefs(c, entry.alias)),
+        evidence: evidence.map(({ pred, applySetMask }) => ({
+          pred: rewriteRefsToOrigin(pred, entry.alias, rename, scope),
+          applySetMask,
+        })),
+        generatedEqualities,
+        // Promotion-at-distance: an optional chain's base row exists only for
+        // rows some EVIDENCE fact pins a same-row column of — checked in the
+        // kernel before the harvest fixpoint, whose facts presuppose presence.
+        //
+        // A NULL goal does not want the gate, and the case-split is the same
+        // one the outer-join quals rest on: where presence is UNPROVEN the row
+        // may be absent, and an absent row nulls the column outright. So the
+        // rows the CHECK facts cannot speak for are the rows that answer
+        // themselves. Passing it would refuse exactly those.
+        presenceColumns:
+          goalOrigin.optional && !goalIsNull
+            ? [...rename.values()].map((c) => `${entry.alias}.${c}`)
+            : undefined,
+        goalNotNullGivenPresent,
+        ...this.kernelOracles(scope, {
+          alias: entry.alias,
+          schema: goalOrigin.schema,
+          table: goalOrigin.table,
+          changed,
+        }),
+        trace: ckTrace,
+      })
+      ckTrace.conclude(
+        proved,
+        proved
+          ? "the origin table's validated CHECK plus this scope's evidence entails non-null"
+          : 'no derivation reaches the origin column',
+      )
+      return proved
     })
-    ckTrace.conclude(
-      proved,
-      proved
-        ? "the origin table's validated CHECK plus this scope's evidence entails non-null"
-        : 'no derivation reaches the origin column',
-    )
-    return proved
   }
 
   private sameRowPath(a: readonly number[], b: readonly number[]): boolean {
@@ -11047,7 +9031,7 @@ class NullabilityEngine {
     if ('A_Expr' in node) {
       const ae = node['A_Expr'] as { kind?: string; name?: Node[]; lexpr?: Node; rexpr?: Node }
       if (ae.kind !== 'AEXPR_OP' || !ae.lexpr || !ae.rexpr) return false
-      const parts = (ae.name ?? []).map((f) => this.stringVal(f))
+      const parts = (ae.name ?? []).map((f) => stringVal(f))
       if (parts.length !== 1 || !TOTAL_OPERATOR_NAMES.has(parts[0]!)) return false
       return this.operandNeverNull(ae.lexpr, scope) && this.operandNeverNull(ae.rexpr, scope)
     }
@@ -11068,69 +9052,6 @@ class NullabilityEngine {
     return false
   }
 
-  /**
-   * A clone of `pred` with every ColumnRef owned by `alias` renamed to its
-   * origin base column (or to an unmatchable name when it has no same-row
-   * mapping). Refs of other relations are untouched.
-   */
-  private rewriteRefsToOrigin(
-    pred: Node,
-    alias: string,
-    rename: ReadonlyMap<string, string>,
-    scope: Scope,
-  ): Node {
-    const clone = structuredClone(pred)
-    const rewrite = (node: unknown): void => {
-      if (Array.isArray(node)) {
-        node.forEach(rewrite)
-        return
-      }
-      if (!node || typeof node !== 'object') return
-      const obj = node as Record<string, unknown>
-      const cr = obj['ColumnRef'] as { fields?: Node[] } | undefined
-      if (cr?.fields) {
-        const parts: string[] = []
-        let plain = true
-        for (const f of cr.fields) {
-          if (!('String' in (f as Record<string, unknown>))) {
-            plain = false
-            break
-          }
-          parts.push(this.stringVal(f))
-        }
-        if (plain && parts.length >= 1 && parts.length <= 3) {
-          let owner: string | null = null
-          let col: string | null = null
-          if (parts.length === 1) {
-            col = parts[0]!
-            for (const v of scope.visible) {
-              if (v.name !== col) continue
-              if (!v.entry || owner) {
-                owner = null
-                break
-              }
-              owner = v.entry.alias
-            }
-          } else {
-            owner = parts.length === 2 ? parts[0]! : parts[1]!
-            col = parts[parts.length - 1]!
-          }
-          if (owner === alias && col !== null) {
-            const mapped = rename.get(col) ?? '\u0000unmapped'
-            cr.fields = [
-              { String: { sval: alias } } as unknown as Node,
-              { String: { sval: mapped } } as unknown as Node,
-            ]
-          }
-        }
-        return
-      }
-      Object.values(obj).forEach(rewrite)
-    }
-    rewrite(clone)
-    return clone
-  }
-
   // -------------------------------------------------------------------------
   // WHERE guarantee consultation
   // -------------------------------------------------------------------------
@@ -11138,21 +9059,11 @@ class NullabilityEngine {
   private checkWhereGuarantee(alias: string, colName: string, scope: Scope): boolean {
     // A SET column's WHERE-time value is the OLD row's; RETURNING reports
     // the NEW one, so predicate evidence proves nothing for it.
-    if (
-      scope.dmlSetColumns &&
-      scope.dmlSetColumns.alias === alias &&
-      scope.dmlSetColumns.columns.has(colName)
-    ) {
-      return false
-    }
+    if (this.writeChanges(alias, colName, scope)) return false
     // Implied ON quals and HAVING are the same evidence as WHERE conjuncts:
     // every row this scope emits satisfied them (see resolveJoinImplications
     // and the havingClause field note).
-    for (const pred of [
-      ...(scope.whereClause ? [scope.whereClause] : []),
-      ...(scope.havingClause ? [scope.havingClause] : []),
-      ...scope.impliedQuals,
-    ]) {
+    for (const pred of this.rowConditions(scope)) {
       if (this.whereImpliesNotNull(pred, alias, colName, scope)) return true
     }
     return false
@@ -11214,7 +9125,7 @@ class NullabilityEngine {
     for (const g of this.guards) {
       if (g.scope !== scope) continue
       if (g.taken && this.whereImpliesAliasNotNull(g.predicate, alias, scope)) return true
-      if (!g.taken && this.falsityPromotesAlias(g.predicate, alias)) return true
+      if (!g.taken && falsityPromotesAlias(g.predicate, alias, scope)) return true
     }
     return false
   }
@@ -11251,7 +9162,7 @@ class NullabilityEngine {
         // whenever the column is, the contrapositive gives the column.
         return this.exprStrictlyForces(
           nt.arg,
-          (leaf) => this.columnMatches(leaf, alias, colName, scope),
+          (leaf) => columnMatches(leaf, alias, colName, scope),
           scope,
         )
       }
@@ -11263,34 +9174,6 @@ class NullabilityEngine {
       if (be.boolop === 'OR_EXPR') {
         for (const arg of be.args ?? []) {
           if (this.falsityImpliesNotNull(arg, alias, colName, scope)) return true
-        }
-      }
-      return false
-    }
-
-    return false
-  }
-
-  /**
-   * Whether `predicate` failing to be TRUE proves some column of `alias` is
-   * non-null — and therefore that the alias's row exists.
-   */
-  private falsityPromotesAlias(predicate: Node, alias: string): boolean {
-    const node = predicate as Record<string, unknown>
-
-    if ('NullTest' in node) {
-      const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
-      if (nt.nulltesttype === 'IS_NULL' && nt.arg) {
-        return this.columnRefMatchesAlias(nt.arg, alias)
-      }
-      return false
-    }
-
-    if ('BoolExpr' in node) {
-      const be = node['BoolExpr'] as { boolop?: string; args?: Node[] }
-      if (be.boolop === 'OR_EXPR') {
-        for (const arg of be.args ?? []) {
-          if (this.falsityPromotesAlias(arg, alias)) return true
         }
       }
       return false
@@ -11397,7 +9280,7 @@ class NullabilityEngine {
    * failing says nothing (see `falsityImpliesNotNull`). The one shape that
    * does say something is the one that cannot be NULL — `X IS NULL` is TRUE
    * or FALSE and never NULL, so reaching the ELSE proves it was FALSE, i.e.
-   * `X IS NOT NULL`. Flipping the polarity turns that into a real conjunct
+   * the value of X is not NULL. Writing it so turns that into a real conjunct
    * and gives the ELSE channel the fixpoint's full reach rather than the
    * narrow reading `falsityPromotesAlias` has. An OR of such tests is
    * likewise total, and an OR that is not TRUE has NO true disjunct, so
@@ -11410,7 +9293,7 @@ class NullabilityEngine {
       if ('NullTest' in node) {
         const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
         if (nt.nulltesttype === 'IS_NULL' && nt.arg) {
-          preds.push({ NullTest: { arg: nt.arg, nulltesttype: 'IS_NOT_NULL' } } as Node)
+          preds.push(isDistinctFromNull(nt.arg))
         }
         return
       }
@@ -11493,67 +9376,9 @@ class NullabilityEngine {
   ): boolean {
     return this.predicateProvesNonNull(
       whereClause,
-      (n) => this.exprStrictlyForces(n, (leaf) => this.columnRefMatchesAlias(leaf, alias), scope),
+      (n) => this.exprStrictlyForces(n, (leaf) => columnRefMatchesAlias(leaf, alias, scope), scope),
       scope,
     )
-  }
-
-  /**
-   * Check whether an expression node is a qualified ColumnRef whose alias
-   * matches `alias` (e.g., `alias.col` or `schema.alias.col`).
-   * Unqualified ColumnRefs return false (can't determine alias ownership).
-   */
-  private columnRefMatchesAlias(expr: Node, alias: string): boolean {
-    const node = expr as Record<string, unknown>
-    if (!('ColumnRef' in node)) return false
-    const cr = node['ColumnRef'] as ColumnRef
-    const fields = (cr.fields ?? []) as Node[]
-    const parts = fields.map((f) => this.stringVal(f))
-    if (parts.length === 2) return parts[0] === alias
-    if (parts.length === 3) return parts[1] === alias
-    return false
-  }
-
-  /**
-   * Walk the WHERE subtree looking for a predicate that implies the column
-   * `alias.colName` is non-null. Detected patterns (in AND-conjuncts only):
-   * - `col IS NOT NULL`
-   * - `col = <expr>` (comparison, col is a direct operand)
-   * - `col IN (...)` (AEXPR_IN)
-   * - `col > <expr>`, `col < <expr>`, etc. (any comparison operator)
-   *
-   * Disjunctions (OR) and complex predicates are conservatively skipped.
-   */
-  /**
-   * An ungrouped aggregate query (or HAVING without GROUP BY) emits its row
-   * even over zero input rows, so its output rows do not imply the WHERE
-   * ever evaluated TRUE. Syntactic scan of the target list; SubLinks are NOT
-   * descended into — an aggregate inside a subquery belongs to the
-   * subquery's scope, not this one. Window invocations (`over` present) are
-   * per-row and do not make the query aggregate, but their arguments can
-   * still contain a plain aggregate, so recursion continues through them.
-   */
-  private selectEmitsRowsWithoutInput(stmt: SelectStmt): boolean {
-    if (stmt.havingClause) return true
-    const containsAggregate = (node: unknown): boolean => {
-      if (Array.isArray(node)) return node.some(containsAggregate)
-      if (!node || typeof node !== 'object') return false
-      const obj = node as Record<string, unknown>
-      if ('SubLink' in obj) return false
-      if ('FuncCall' in obj) {
-        const fc = obj['FuncCall'] as FuncCall & { agg_star?: boolean; agg_within_group?: boolean }
-        if (!fc.over) {
-          if (fc.agg_star || fc.agg_within_group || fc.agg_filter) return true
-          const parts = (fc.funcname ?? []).map((f) => this.stringVal(f))
-          const name = parts[parts.length - 1] ?? ''
-          const schema = parts.length >= 2 ? parts[parts.length - 2] : undefined
-          if (name && this.isAggregateByName(name, schema)) return true
-        }
-        return containsAggregate(fc.args)
-      }
-      return Object.values(obj).some(containsAggregate)
-    }
-    return containsAggregate(stmt.targetList)
   }
 
   /**
@@ -11580,6 +9405,16 @@ class NullabilityEngine {
     )
   }
 
+  /**
+   * Walk the WHERE subtree looking for a predicate that implies the column
+   * `alias.colName` is non-null. Detected patterns (in AND-conjuncts only):
+   * - `col IS NOT NULL`
+   * - `col = <expr>` (comparison, col is a direct operand)
+   * - `col IN (...)` (AEXPR_IN)
+   * - `col > <expr>`, `col < <expr>`, etc. (any comparison operator)
+   *
+   * Disjunctions (OR) and complex predicates are conservatively skipped.
+   */
   private whereImpliesNotNull(
     whereClause: Node,
     alias: string,
@@ -11589,13 +9424,93 @@ class NullabilityEngine {
     return this.predicateProvesNonNull(
       whereClause,
       (n) =>
-        this.exprStrictlyForces(
-          n,
-          (leaf) => this.columnMatches(leaf, alias, colName, scope),
-          scope,
-        ),
+        this.exprStrictlyForces(n, (leaf) => columnMatches(leaf, alias, colName, scope), scope),
       scope,
     )
+  }
+
+  /**
+   * The values `IS NOT NULL` of a row is TRUE of only where none is NULL: the members of a ROW
+   * constructor, the columns of a relation's whole row, the fields of a composite column.
+   */
+  private rowMembers(row: Node, scope: Scope | null): Node[] {
+    const args = ((row as Record<string, unknown>)['RowExpr'] as { args?: Node[] } | undefined)
+      ?.args
+    if (args) return args
+    if (!scope) return []
+    const alias = wholeRowAlias(row, scope)
+    if (alias !== null) {
+      return scope.visible
+        .filter((column) => column.entry?.alias === alias)
+        .map((column) => {
+          const fields = [alias, column.name].map((sval) => ({ String: { sval } }))
+          return { ColumnRef: { fields } } as Node
+        })
+    }
+    return this.fieldsOf(row, scope).map(
+      (field) =>
+        ({
+          A_Indirection: { arg: row, indirection: [{ String: { sval: field.name } }] },
+        }) as unknown as Node,
+    )
+  }
+
+  /** The fields of a column of a row type. */
+  private fieldsOf(column: Node, scope: Scope): DeclaredColumn[] {
+    const type = columnRefOwner(column, scope) && this.renderedTypeOfExpr(column, scope)
+    return (type && rowTypeColumns(this.catalog, this.catalog.resolveBaseTypeName(type))) || []
+  }
+
+  private fieldType(column: Node, name: string, scope: Scope): string | null {
+    return this.fieldsOf(column, scope).find((field) => field.name === name)?.type ?? null
+  }
+
+  /** The field a reference such as `(t.c).f` reads, or null. */
+  private fieldRef(
+    expr: Node,
+    scope: Scope,
+  ): { owner: RelationEntry; colName: string; field: string; column: Node } | null {
+    const selection = (expr as Record<string, unknown>)['A_Indirection'] as
+      { arg?: Node; indirection?: Node[] } | undefined
+    if (!selection?.arg || selection.indirection?.length !== 1) return null
+    const field = (selection.indirection[0] as { String?: { sval?: string } }).String?.sval
+    const ref = columnRefOwner(selection.arg, scope)
+    return field && ref ? { ...ref, field, column: selection.arg } : null
+  }
+
+  /**
+   * What the predicates that hold here say of a field of a composite column: true where they prove
+   * it not NULL, false where they prove it NULL, else null.
+   */
+  private fieldNullness(expr: Node, scope: Scope): boolean | null {
+    const target = this.fieldRef(expr, scope)
+    if (!target || scope.groupingSetColumns.size > 0) return null
+    const same = (leaf: Node): boolean => {
+      const ref = this.fieldRef(leaf, scope)
+      return (
+        ref?.owner === target.owner && ref.colName === target.colName && ref.field === target.field
+      )
+    }
+    const forces = (operand: Node): boolean => this.exprStrictlyForces(operand, same, scope)
+    const held = this.writeChanges(target.owner.alias, target.colName, scope)
+      ? []
+      : this.rowConditions(scope)
+    const saysNull = (pred: Node): boolean => {
+      const both = (pred as { BoolExpr?: { boolop?: string; args?: Node[] } }).BoolExpr
+      if (both) return both.boolop === 'AND_EXPR' && (both.args ?? []).some(saysNull)
+      const test = nullTestOf(pred)
+      if (!test || test.isNotNull) return false
+      const ref = columnRefOwner(test.arg, scope)
+      if (ref?.owner === target.owner && ref.colName === target.colName) return true
+      return (
+        same(test.arg) &&
+        (test.ofValue ||
+          this.nullTestKind([this.fieldType(target.column, target.field, scope)]) === 'value')
+      )
+    }
+    const holding = [...held, ...this.guardPredicates(scope)]
+    if (holding.some((pred) => this.predicateProvesNonNull(pred, forces, scope))) return true
+    return holding.some(saysNull) ? false : null
   }
 
   /**
@@ -11612,7 +9527,8 @@ class NullabilityEngine {
    *     it could not have been TRUE with the target NULL. The optional-filter
    *     idiom `col = $1 OR $1 IS NULL` proves nothing, because the IS NULL
    *     arm proves nothing — the intersection is what keeps it legal.
-   *   - IS NOT NULL over a forcing expression.
+   *   - IS NOT NULL over a forcing expression, or a row with a forcing member: it is TRUE only
+   *     where no member is NULL. IS DISTINCT FROM NULL over a forcing expression alone.
    *   - Strict comparisons (the shared total+strict operator set — accepting
    *     ANY operator was the engine's first measured unsoundness): both
    *     operands for OP/ANY/ALL (`x = ANY(arr)` is NULL when either the
@@ -11654,9 +9570,13 @@ class NullabilityEngine {
       return false
     }
 
-    if ('NullTest' in node) {
-      const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
-      return nt.nulltesttype === 'IS_NOT_NULL' && !!nt.arg && forces(nt.arg)
+    const nullTest = nullTestOf(pred)
+    if (nullTest) {
+      if (!nullTest.isNotNull) return false
+      return (
+        forces(nullTest.arg) ||
+        (!nullTest.ofValue && this.rowMembers(nullTest.arg, scope).some((member) => forces(member)))
+      )
     }
 
     if ('A_Expr' in node) {
@@ -11736,6 +9656,12 @@ class NullabilityEngine {
     // always-null caller is the one that says yes.
     if ('A_Const' in node) return leaf(expr)
 
+    // A field, an element or a slice of a NULL container is NULL.
+    if ('A_Indirection' in node) {
+      const arg = (node['A_Indirection'] as { arg?: Node }).arg
+      return leaf(expr) || (!!arg && this.exprStrictlyForces(arg, leaf, scope))
+    }
+
     if ('TypeCast' in node) {
       const arg = (node['TypeCast'] as { arg?: Node }).arg
       return !!arg && this.exprStrictlyForces(arg, leaf, scope)
@@ -11771,10 +9697,10 @@ class NullabilityEngine {
       }
       const args = fc.args ?? []
       if (args.some((a) => 'NamedArgExpr' in (a as Record<string, unknown>))) return false
-      const parts = (fc.funcname ?? []).map((f) => this.stringVal(f))
+      const parts = (fc.funcname ?? []).map((f) => stringVal(f))
       const name = parts[parts.length - 1] ?? ''
       const schema = parts.length >= 2 ? parts[parts.length - 2] : undefined
-      if (!name || this.isAggregateByName(name, schema)) return false
+      if (!name || isAggregateByName(this.catalog, name, schema)) return false
       const meta = this.catalog.resolveFunctionMetadata(schema, name)
       let strict: boolean
       if (meta) {
@@ -11816,7 +9742,7 @@ class NullabilityEngine {
     scope: Scope | null = null,
   ): boolean {
     if (!name?.length) return false
-    const parts = name.map((n) => this.stringVal(n))
+    const parts = name.map((n) => stringVal(n))
     const op = parts[parts.length - 1] ?? ''
     // Type-aware first, EVERY-quantified — a wrong "strict" here is a
     // wrong notNull. Casts and literals type even without a scope; the
@@ -11859,45 +9785,6 @@ class NullabilityEngine {
     // which is precisely why blanket operator trust was removed).
     const schema = parts.length >= 2 ? parts[parts.length - 2] : undefined
     return this.catalog.resolveOperatorMetadata(schema, op)?.strict ?? false
-  }
-
-  /**
-   * Check whether an expression node is a ColumnRef matching `alias.colName`.
-   * An unqualified ref is resolved through the scope's visible list — the
-   * resolution PostgreSQL applies — and matches only when the owning entry IS
-   * `alias`. The caller knows `alias` owns a column of this NAME; only
-   * resolution can say the reference DENOTES it. USING/NATURAL is the shape
-   * that separates the two: the merged column is the only visible occurrence
-   * of the name (which is what keeps the query legal) while both constituents
-   * stay addressable through `aliases` — and a LEFT JOIN's merged value is
-   * the left side's, saying nothing about the right. A merged column owns no
-   * entry and matches nothing.
-   */
-  private columnMatches(expr: Node, alias: string, colName: string, scope: Scope): boolean {
-    const node = expr as Record<string, unknown>
-    if (!('ColumnRef' in node)) return false
-    const cr = node['ColumnRef'] as ColumnRef
-    const fields = (cr.fields ?? []) as Node[]
-    const parts = fields.map((f) => this.stringVal(f))
-    if (parts.length === 2) {
-      return parts[0] === alias && parts[1] === colName
-    }
-    if (parts.length === 3) {
-      return parts[1] === alias && parts[2] === colName
-    }
-    if (parts.length === 1) {
-      if (parts[0] !== colName) return false
-      let owner: RelationEntry | null = null
-      let seen = false
-      for (const v of scope.visible) {
-        if (v.name !== colName) continue
-        if (seen) return false // ambiguous — PostgreSQL rejects the query
-        seen = true
-        owner = v.entry
-      }
-      return owner !== null && owner.alias === alias
-    }
-    return false
   }
 
   // -------------------------------------------------------------------------
@@ -12008,10 +9895,14 @@ class NullabilityEngine {
       return false
     }
 
-    const singleRow = this.guaranteesSingleRow(select)
+    if (setReturningOutsideFrom(this.catalog, select)) {
+      trace.conclude(false, 'a set-returning call outside FROM can return no row -> nullable')
+      return false
+    }
+    const singleRow = guaranteesSingleRow(this.catalog, select)
 
     trace.addFact('noFrom', String(!select.fromClause || select.fromClause.length === 0))
-    trace.addFact('hasAggregate', String(this.targetListHasAggregate(select.targetList)))
+    trace.addFact('hasAggregate', String(targetListHasAggregate(this.catalog, select.targetList)))
     trace.addFact('hasGroupBy', String(!!select.groupClause))
     trace.addFact('hasHaving', String(!!select.havingClause))
     trace.addFact('hasLimit', String(!!select.limitCount))
@@ -12019,10 +9910,10 @@ class NullabilityEngine {
     trace.addFact('setOp', select.op && select.op !== 'SETOP_NONE' ? select.op : 'none')
     trace.addFact('singleRow', String(singleRow))
 
-    const keyed = singleRow ? false : this.subqueryKeyEntailedNonEmpty(select, scope)
-    const unionArm = singleRow || keyed ? false : this.unionArmEntailsNonEmpty(select)
+    const keyed = singleRow ? false : subqueryKeyEntailedNonEmpty(this.catalog, select, scope)
+    const unionArm = singleRow || keyed ? false : unionArmEntailsNonEmpty(this.catalog, select)
     const existsWitness =
-      singleRow || keyed || unionArm ? false : this.existsWitnessEntailsSubquery(select, scope)
+      singleRow || keyed || unionArm ? false : existsWitnessEntailsSubquery(select, scope)
     trace.addFact('keyEntailedNonEmpty', String(keyed))
     trace.addFact('unionArmNonEmpty', String(unionArm))
     trace.addFact('existsWitnessNonEmpty', String(existsWitness))
@@ -12045,568 +9936,13 @@ class NullabilityEngine {
     return false
   }
 
-  /**
-   * Whether a scalar subquery provably returns AT LEAST ONE ROW because a
-   * UNION branch does.
-   *
-   *   (SELECT count(*) FROM reviews r WHERE r.product_id = p.id UNION SELECT 7)
-   *
-   * A UNION is non-empty as soon as ONE branch is: deduplication removes
-   * duplicates, never the last row. So a branch that is itself exactly-one — a
-   * bare `SELECT 7` — settles the whole node whatever the other branch scans,
-   * and no fact about the scanned relation is needed. INTERSECT and EXCEPT are
-   * rejected because either can delete every row the left branch produced,
-   * which is what `except_empties` and `intersect_empties` witness.
-   *
-   * At-least-one is the right predicate here for the same reason it is in
-   * `subqueryKeyEntailedNonEmpty` below: several rows RAISE rather than
-   * evaluating to NULL, and a raise returns nothing to contradict anything.
-   *
-   * This settles the ROW COUNT only. What that row CONTAINS is
-   * `combineSetOperation`'s answer, and it takes the AND across branches — so
-   * `SELECT NULL UNION SELECT NULL` is guaranteed its row and still nullable,
-   * decided by the branches rather than by the count.
-   *
-   * LIMIT and OFFSET sit on the set-operation node itself and can strip the
-   * row back off after the union produced it, so they are rejected here rather
-   * than inside a branch.
-   */
-  private unionArmEntailsNonEmpty(select: SelectStmt): boolean {
-    if (select.op !== 'SETOP_UNION') return false
-    if (select.limitCount || select.limitOffset) return false
-    // `A UNION B UNION C` nests to the left, so a branch may be a set
-    // operation in its own right and answers for itself.
-    return [select.larg, select.rarg].some(
-      (arm) => !!arm && (this.guaranteesSingleRow(arm) || this.unionArmEntailsNonEmpty(arm)),
-    )
-  }
-
-  /**
-   * Whether a scalar subquery provably returns AT LEAST ONE ROW because its
-   * WHERE keys into a relation a key guarantees a match in.
-   *
-   *   (SELECT p2.name FROM products p2 WHERE p2.id = p.id) FROM products p
-   *   (SELECT o.customer_id FROM orders o WHERE o.id = s.order_id)
-   *
-   * At-least-one is the right predicate here, not exactly-one: a scalar
-   * subquery returning several rows RAISES rather than evaluating to NULL
-   * (measured, through an inheritance tree with duplicate keys), and a raise
-   * returns no rows to contradict anything. That is why this sits BESIDE
-   * `guaranteesSingleRow` rather than inside it — the two license the same
-   * propagation for different reasons.
-   *
-   * Two ways to have the match, and the first needs no constraint at all:
-   *
-   *   - SELF-LOOKUP. The subquery scans the relation the OUTER query is
-   *     scanning and keys on the same column, so the outer row itself is in
-   *     the scanned set and matches. The only catalog fact needed is that the
-   *     column is NOT NULL, since a NULL key matches nothing — not even
-   *     itself. What does need care is the scan MODE: an `ONLY` subquery under
-   *     a tree-scanning outer reads a SUBSET, and the outer row may be the
-   *     child row it excludes.
-   *   - FOREIGN KEY. The outer column is a NOT NULL key referencing exactly
-   *     the subquery's relation and column, with the adapter's gates.
-   *
-   * Either way that settles ONE relation — the ANCHOR, the one the WHERE keys
-   * into. A subquery whose FROM carries JOINs needs the anchor row to reach
-   * the output through them as well, which is `anchorSurvivesJoins`.
-   *
-   * The outer relation must be PRESENT — a NULL-extended slice has a NULL key
-   * — and both relations must be plain tables. The WHERE must be exactly the
-   * equality: another conjunct can empty the result, which is the whole claim.
-   * GROUP BY, HAVING, LIMIT, OFFSET and set operations are rejected for the
-   * same reason `guaranteesSingleRow` rejects them.
-   */
-  /**
-   * A scalar subquery proven non-empty by an `EXISTS` the STATEMENT'S OWN
-   * WHERE already carries — the third route to at-least-one, after the key
-   * and the UNION arm.
-   *
-   * `UPDATE products p … WHERE … AND EXISTS (SELECT 1 FROM categories c
-   * WHERE c.id = p.category_id AND c.deleted_at IS NULL) … RETURNING
-   * (SELECT c.name FROM categories c WHERE c.id = p.category_id)`. Every row
-   * that survives to RETURNING passed that EXISTS, so a categories row with
-   * that id exists, so the RETURNING subquery finds one.
-   *
-   * A KEY cannot reach this. There IS a foreign key from products.category_id
-   * to categories.id, and it entails nothing, because the column is NULLABLE —
-   * a product with no category dangles legitimately. The EXISTS is what rules
-   * that row out, and it rules it out per-row rather than per-schema.
-   *
-   * The direction of the two WHEREs is the whole subtlety, and they are held
-   * to different standards on purpose:
-   *
-   *   The EXISTS may carry EXTRA conjuncts. `AND c.deleted_at IS NULL` makes
-   *     it harder to satisfy, so a row passing it still witnesses the weaker
-   *     "a row with this id exists". A stronger premise is free.
-   *   The SUBQUERY may not. Its WHERE must be EXACTLY the correlation
-   *     equality — an extra conjunct there could exclude the very row the
-   *     EXISTS witnessed, and then non-emptiness is not entailed at all.
-   *
-   * `rowsImplyWhere` is required because that is the flag saying every
-   * emitted row passed this WHERE. Without it the WHERE is a filter applied
-   * somewhere else in the statement and proves nothing about these rows.
-   */
-  private existsWitnessEntailsSubquery(select: SelectStmt, scope: Scope): boolean {
-    if (!scope.rowsImplyWhere || !scope.whereClause) return false
-    const want = this.correlatedScanWitness(select)
-    if (!want) return false
-
-    const conjuncts: Node[] = []
-    const flatten = (n: Node | undefined): void => {
-      if (!n) return
-      const be = (n as Record<string, unknown>)['BoolExpr'] as
-        { boolop?: string; args?: Node[] } | undefined
-      if (be?.boolop === 'AND_EXPR') {
-        for (const a of be.args ?? []) flatten(a)
-        return
-      }
-      conjuncts.push(n)
-    }
-    flatten(scope.whereClause)
-
-    for (const c of conjuncts) {
-      const sl = (c as Record<string, unknown>)['SubLink'] as
-        { subLinkType?: string; subselect?: Node } | undefined
-      if (sl?.subLinkType !== 'EXISTS_SUBLINK' || !sl.subselect) continue
-      const sub = (sl.subselect as Record<string, unknown>)['SelectStmt'] as SelectStmt | undefined
-      if (!sub) continue
-      const got = this.correlatedScanWitness(sub, true)
-      if (
-        got &&
-        got.schema === want.schema &&
-        got.relation === want.relation &&
-        got.column === want.column &&
-        got.outerAlias === want.outerAlias &&
-        got.outerColumn === want.outerColumn
-      ) {
-        return true
-      }
-    }
-    return false
-  }
-
-  /**
-   * The row a single-relation correlated scan is keyed on, as a `RowWitness`.
-   *
-   * `extraQuals` says which side is being read. False is the CONSUMER, whose
-   * WHERE must be the correlation equality and nothing else. True is the
-   * WITNESS, where further conjuncts only narrow what it took to get here and
-   * the equality need only be one of them.
-   */
-  private correlatedScanWitness(select: SelectStmt, extraQuals = false): RowWitness | null {
-    if (select.op && select.op !== 'SETOP_NONE') return null
-    if (select.limitCount || select.limitOffset) return null
-    if (select.havingClause || select.groupClause?.length || select.withClause) return null
-    if ((select.fromClause?.length ?? 0) !== 1 || !select.whereClause) return null
-    const rv = (select.fromClause![0] as Record<string, unknown>)['RangeVar'] as
-      RangeVar | undefined
-    if (!rv?.relname) return null
-    const inner = rv.alias?.aliasname ?? rv.relname
-
-    let eq = this.equalityColumnRefs(select.whereClause)
-    if (!eq && extraQuals) {
-      const be = (select.whereClause as Record<string, unknown>)['BoolExpr'] as
-        { boolop?: string; args?: Node[] } | undefined
-      if (be?.boolop === 'AND_EXPR') {
-        for (const a of be.args ?? []) {
-          const candidate = this.equalityColumnRefs(a)
-          if (candidate && candidate.some((r) => r.alias === inner)) {
-            eq = candidate
-            break
-          }
-        }
-      }
-    }
-    if (!eq) return null
-
-    for (const [self, outer] of [
-      [eq[0], eq[1]],
-      [eq[1], eq[0]],
-    ] as const) {
-      if (self.alias !== inner || outer.alias === inner) continue
-      return {
-        schema: rv.schemaname,
-        relation: rv.relname,
-        column: self.column,
-        outerAlias: outer.alias,
-        outerColumn: outer.column,
-      }
-    }
-    return null
-  }
-
-  private subqueryKeyEntailedNonEmpty(select: SelectStmt, scope: Scope): boolean {
-    if (select.op && select.op !== 'SETOP_NONE') return false
-    if (select.limitCount || select.limitOffset) return false
-    if (select.havingClause || select.groupClause?.length) return false
-    if ((select.fromClause?.length ?? 0) !== 1 || !select.whereClause) return false
-
-    const from = this.subqueryFromTree(select.fromClause![0]!)
-    if (!from) return false
-    const rels: SubqueryRelation[] = []
-    for (const r of from.rels) {
-      const resolved = this.catalog.resolveTable(r.schemaname, r.relname)
-      if (!resolved) return false
-      rels.push({
-        ...r,
-        schema: resolved.schema,
-        name: resolved.name,
-        catalogColumns: resolved.columns,
-      })
-    }
-
-    const equalities = this.equalityColumnRefConjuncts(select.whereClause)
-    if (!equalities) return false
-
-    for (const anchor of rels) {
-      for (const [outerAlias, outer] of scope.aliases) {
-        if (outer.kind !== 'table' || !outer.table) continue
-        if (outer.joinState !== REQUIRED) continue
-        const oriented = equalities.map((eq) => {
-          if (eq[0].alias === anchor.alias && eq[1].alias === outerAlias) {
-            return { inner: eq[0], outer: eq[1] }
-          }
-          if (eq[1].alias === anchor.alias && eq[0].alias === outerAlias) {
-            return { inner: eq[1], outer: eq[0] }
-          }
-          return null
-        })
-        if (oriented.some((pair) => pair === null)) continue
-
-        // Both sides of the correlation may be renamed by an alias column list,
-        // and the outer and inner ones live in different structures — a
-        // RelationEntry out here, the reduced SubqueryRelation in there. Every
-        // catalog question below is keyed by the catalog's names.
-        const columns = oriented.map((pair) => {
-          const outerCol = this.entryCatalogColumn(outer, pair!.outer.column)
-          const innerCol = this.subqueryCatalogColumn(anchor, pair!.inner.column)
-          return outerCol === undefined || innerCol === undefined
-            ? null
-            : ([outerCol, innerCol] as const)
-        })
-        if (columns.some((pair) => pair === null)) continue
-        const resolvedColumns = columns as readonly (readonly [string, string])[]
-
-        const outerScansTree = outer.scanInh !== false
-        const selfLookup =
-          outer.table.schema === anchor.schema &&
-          outer.table.name === anchor.name &&
-          resolvedColumns.every(([outerCol, innerCol]) => outerCol === innerCol) &&
-          (anchor.scansTree || !outerScansTree) &&
-          resolvedColumns.every(([outerCol]) =>
-            outerScansTree
-              ? this.catalog.resolveColumnNotNullTree(
-                  outer.table!.schema,
-                  outer.table!.name,
-                  outerCol,
-                )
-              : this.catalog.resolveColumnNotNull(outer.table!.schema, outer.table!.name, outerCol),
-          )
-        const keyed =
-          selfLookup ||
-          this.keyEntailsColumns(
-            { schema: outer.table.schema, name: outer.table.name, scansTree: outerScansTree },
-            anchor,
-            resolvedColumns,
-          )
-        if (!keyed) continue
-        if (this.anchorSurvivesJoins(rels, from.joins, anchor)) return true
-      }
-    }
-    return false
-  }
-
-  /**
-   * A subquery FROM item flattened into its relations and its joins, or null
-   * for anything the reading cannot see through. Join TYPES are kept: which
-   * side a join preserves is half of what `anchorSurvivesJoins` asks.
-   *
-   * Every leaf must be a plain relation and every join must carry an ON
-   * clause: a subquery, a VALUES list or a function has rows this reasoning
-   * knows nothing about, and a CROSS join (or a USING/NATURAL one, whose
-   * equality is implied rather than written) ends the read rather than being
-   * guessed at.
-   */
-  /**
-   * The catalog name behind a column a correlated subquery's WHERE or ON
-   * names, through that relation's alias column list. `undefined` when the
-   * relation does not answer to the name at all — which PostgreSQL rejects,
-   * and which must not silently read the catalog's column of the same name.
-   */
-  private subqueryCatalogColumn(r: SubqueryRelation, used: string): string | undefined {
-    const cols = r.catalogColumns ?? []
-    if (!r.columnAliases) return cols.includes(used) ? used : undefined
-    const i = cols.map((c, k) => r.columnAliases![k] ?? c).indexOf(used)
-    return i >= 0 ? cols[i] : undefined
-  }
-
-  private subqueryFromTree(
-    item: Node,
-  ): { rels: Omit<SubqueryRelation, 'schema' | 'name'>[]; joins: SubqueryJoin[] } | null {
-    const node = item as Record<string, unknown>
-    if ('RangeVar' in node) {
-      const rv = node['RangeVar'] as {
-        schemaname?: string
-        relname?: string
-        inh?: boolean
-        alias?: { aliasname?: string; colnames?: Node[] }
-      }
-      if (!rv.relname) return null
-      return {
-        rels: [
-          {
-            alias: rv.alias?.aliasname ?? rv.relname,
-            schemaname: rv.schemaname,
-            relname: rv.relname,
-            scansTree: rv.inh === true,
-            ...(rv.alias?.colnames && rv.alias.colnames.length > 0
-              ? { columnAliases: rv.alias.colnames.map((n) => this.stringVal(n)) }
-              : {}),
-          },
-        ],
-        joins: [],
-      }
-    }
-    if ('JoinExpr' in node) {
-      const j = node['JoinExpr'] as JoinExpr
-      if (!j.quals || j.usingClause?.length || j.isNatural) return null
-      const left = j.larg ? this.subqueryFromTree(j.larg) : null
-      const right = j.rarg ? this.subqueryFromTree(j.rarg) : null
-      if (!left || !right) return null
-      return {
-        rels: [...left.rels, ...right.rels],
-        joins: [
-          ...left.joins,
-          ...right.joins,
-          {
-            jointype: j.jointype ?? 'JOIN_INNER',
-            quals: j.quals,
-            leftAliases: left.rels.map((r) => r.alias),
-            rightAliases: right.rels.map((r) => r.alias),
-          },
-        ],
-      }
-    }
-    return null
-  }
-
-  /**
-   * Whether the ANCHOR row is guaranteed to reach the subquery's output —
-   * the composition step, and the whole of what a FROM with joins adds over
-   * a FROM with one relation.
-   *
-   *   (SELECT c.email FROM customers c JOIN orders o ON o.customer_id = c.id
-   *     WHERE o.id = s.order_id)
-   *
-   * The outer key settles `o`: the row exists. Every join between the anchor
-   * and the output then has to answer one of two things.
-   *
-   *   - It PRESERVES the anchor's side, and nothing more is needed: a LEFT
-   *     join keeps its left side whatever the qual does, a RIGHT join its
-   *     right, a FULL join both. What sits on the other side, and whether
-   *     anything inside that side filters it, cannot remove the anchor row.
-   *   - It can DROP the anchor row — an INNER join, or an outer join with the
-   *     anchor on the side it extends — and then the row must MATCH. A NOT
-   *     NULL key carried by a relation already settled, pointing at a
-   *     relation on the other side that no join inside that side has dropped,
-   *     is what proves it does. That relation is then settled too, so the
-   *     next join out can key from it.
-   *
-   * The direction is the entire content of the second arm and is not
-   * symmetric: `o.customer_id = c.id` read from `c` says every order has a
-   * customer, which is silent about a customer with no orders — anchoring on
-   * `c` there and expecting a row is how the composition goes wrong
-   * (measured: NULL).
-   *
-   * The key must be carried by a relation already SETTLED, not merely by one
-   * standing on the anchor's side: a relation the anchor's side acquired
-   * through a preserving join may have no row at all, and a NULL-extended one
-   * carries a NULL key that points at nothing
-   * (`fk-entail-subquery-join-unsettled-key.sql`).
-   */
-  private anchorSurvivesJoins(
-    rels: SubqueryRelation[],
-    joins: SubqueryJoin[],
-    anchor: SubqueryRelation,
-  ): boolean {
-    const settled = new Set([anchor.alias])
-    // Innermost first: the flattening appends a join after both its sides, so
-    // a settled relation is available to every join that encloses it.
-    for (const j of joins) {
-      const anchorOnLeft = j.leftAliases.includes(anchor.alias)
-      const anchorOnRight = j.rightAliases.includes(anchor.alias)
-      if (!anchorOnLeft && !anchorOnRight) continue
-      const preservesAnchor =
-        j.jointype === 'JOIN_FULL' ||
-        (j.jointype === 'JOIN_LEFT' && anchorOnLeft) ||
-        (j.jointype === 'JOIN_RIGHT' && anchorOnRight)
-      if (preservesAnchor) continue
-      if (!this.joinMatchesAnchor(j, rels, joins, settled, anchorOnLeft)) return false
-    }
-    return true
-  }
-
-  /**
-   * Whether this join provably matches the anchor row, adding the relation it
-   * settles to `settled`. The anchor's side supplies the key; the other side
-   * supplies the row it points at, which must still be there.
-   */
-  private joinMatchesAnchor(
-    j: SubqueryJoin,
-    rels: SubqueryRelation[],
-    joins: SubqueryJoin[],
-    settled: Set<string>,
-    anchorOnLeft: boolean,
-  ): boolean {
-    const eq = this.equalityColumnRefs(j.quals)
-    if (!eq) return false
-    const anchorSide = anchorOnLeft ? j.leftAliases : j.rightAliases
-    const otherSide = anchorOnLeft ? j.rightAliases : j.leftAliases
-
-    for (const [refCol, targetCol] of [
-      [eq[0], eq[1]],
-      [eq[1], eq[0]],
-    ] as const) {
-      if (!settled.has(refCol.alias) || !anchorSide.includes(refCol.alias)) continue
-      if (!otherSide.includes(targetCol.alias)) continue
-      const referencing = rels.find((r) => r.alias === refCol.alias)
-      const referenced = rels.find((r) => r.alias === targetCol.alias)
-      if (!referencing || !referenced) continue
-      // Both relations of the subquery's own join may carry an alias column
-      // list, so the ON clause is in the query's names and the key is not.
-      const refCat = this.subqueryCatalogColumn(referencing, refCol.column)
-      const tgtCat = this.subqueryCatalogColumn(referenced, targetCol.column)
-      if (refCat === undefined || tgtCat === undefined) continue
-      // The key says the row exists in the TABLE; this join finds it only if
-      // no join inside the other side has dropped it.
-      if (!this.subtreePreserves(joins, otherSide, targetCol.alias)) continue
-      if (!this.keyEntails(referencing, refCat, referenced, tgtCat)) continue
-      settled.add(targetCol.alias)
-      return true
-    }
-    return false
-  }
-
-  /**
-   * Check whether a target list contains an aggregate function call.
-   * Aggregates are detected by name (count, max, sum, avg, min, and others
-   * ending in common aggregate names) or by agg_star on FuncCall.
-   */
-  private targetListHasAggregate(targetList?: Node[]): boolean {
-    if (!targetList) return false
-    for (const target of targetList) {
-      const rt = this.unwrapResTarget(target)
-      if (rt.val && this.exprHasAggregate(rt.val)) return true
-    }
-    return false
-  }
-
-  private exprHasAggregate(expr: Node): boolean {
-    const node = expr as Record<string, unknown>
-    if ('FuncCall' in node) {
-      const fc = node['FuncCall'] as FuncCall
-      // A call carrying OVER is a WINDOW call, and a window call collapses
-      // NOTHING: `sum(x) OVER ()` yields one row per input row, so an empty
-      // input yields no rows at all. The sole consumer is
-      // `guaranteesSingleRow`, where a wrong TRUE is the unsound direction —
-      // a scalar sublink over zero rows is NULL, and a `LANGUAGE sql` body
-      // that returns no row returns NULL. Measured six ways against PGlite at
-      // both call sites, including `count(*) OVER ()`, which reached the same
-      // wrong answer through the `agg_star` short-circuit without consulting
-      // a name table at all.
-      //
-      // The ARGUMENTS still count: `sum(count(*)) OVER ()` is a single-group
-      // aggregate query producing exactly one row, which the window function
-      // then ranges over. Recursing preserves that reading, which the old
-      // code reached by accident, via `sum` being an aggregate name.
-      //
-      // The two sibling aggregate tests have always excluded `over` (the
-      // origin rule's `containsAggregate`, and the strict-scalar gate). This
-      // was the one site that did not.
-      if (fc.over) {
-        for (const a of fc.args ?? []) {
-          if (this.exprHasAggregate(a)) return true
-        }
-        return false
-      }
-      // count(*) is always an aggregate.
-      if (fc.agg_star) return true
-      // Check by function name against common built-in aggregates.
-      const name = this.funcName(fc)
-      // The user catalog first, then pg_catalog's own aggregate names.
-      const meta = this.catalog.resolveFunctionMetadata(this.funcSchema(fc), name)
-      if (meta?.isAggregate) return true
-      if (!meta && this.catalog.isAggregateBuiltin(name)) return true
-    }
-    // Recurse into sub-expressions.
-    if ('A_Expr' in node) {
-      const ae = node['A_Expr'] as { lexpr?: Node; rexpr?: Node }
-      if (ae.lexpr && this.exprHasAggregate(ae.lexpr)) return true
-      if (ae.rexpr && this.exprHasAggregate(ae.rexpr)) return true
-    }
-    if ('BoolExpr' in node) {
-      const be = node['BoolExpr'] as { args?: Node[] }
-      for (const a of be.args ?? []) {
-        if (this.exprHasAggregate(a)) return true
-      }
-    }
-    if ('CoalesceExpr' in node) {
-      const ce = node['CoalesceExpr'] as { args?: Node[] }
-      for (const a of ce.args ?? []) {
-        if (this.exprHasAggregate(a)) return true
-      }
-    }
-    if ('TypeCast' in node) {
-      const tc = node['TypeCast'] as { arg: Node }
-      if (this.exprHasAggregate(tc.arg)) return true
-    }
-    if ('CaseExpr' in node) {
-      const ce = node['CaseExpr'] as { args?: Node[]; defresult?: Node }
-      for (const a of ce.args ?? []) {
-        const wh = (a as Record<string, unknown>)['CaseWhen'] as
-          { expr?: Node; result?: Node } | undefined
-        if (wh?.expr && this.exprHasAggregate(wh.expr)) return true
-        if (wh?.result && this.exprHasAggregate(wh.result)) return true
-      }
-      if (ce.defresult && this.exprHasAggregate(ce.defresult)) return true
-    }
-    if ('NamedArgExpr' in node) {
-      const na = node['NamedArgExpr'] as { arg: Node }
-      if (this.exprHasAggregate(na.arg)) return true
-    }
-    if ('RowExpr' in node) {
-      const re = node['RowExpr'] as { args?: Node[] }
-      for (const a of re.args ?? []) {
-        if (this.exprHasAggregate(a)) return true
-      }
-    }
-    if ('A_ArrayExpr' in node) {
-      const ae = node['A_ArrayExpr'] as { elements?: Node[] }
-      for (const e of ae.elements ?? []) {
-        if (this.exprHasAggregate(e)) return true
-      }
-    }
-    if ('MinMaxExpr' in node) {
-      const mm = node['MinMaxExpr'] as { args?: Node[] }
-      for (const a of mm.args ?? []) {
-        if (this.exprHasAggregate(a)) return true
-      }
-    }
-    if ('CollateClause' in node) {
-      const cc = node['CollateClause'] as { arg: Node }
-      if (this.exprHasAggregate(cc.arg)) return true
-    }
-    return false
-  }
-
   // -------------------------------------------------------------------------
   // FuncCall resolution (7-priority dispatch from section 4)
   // -------------------------------------------------------------------------
 
   private resolveFuncCallTraced(fc: FuncCall, scope: Scope, depth: number, trace: ITrace): boolean {
-    const name = this.funcName(fc)
-    const schema = this.funcSchema(fc)
+    const name = funcName(fc)
+    const schema = funcSchema(fc)
 
     trace.addFact('name', schema ? `${schema}.${name}` : name)
     trace.addFact('agg_star', String(!!fc.agg_star))
@@ -12619,7 +9955,7 @@ class NullabilityEngine {
     }
 
     // Priority 2 (checked early because it's by-name): count
-    if (name === 'count' && (fc.agg_star || this.isAggregateByName(name, schema))) {
+    if (name === 'count' && (fc.agg_star || isAggregateByName(this.catalog, name, schema))) {
       trace.addFact('priority', '2 (count)')
       trace.conclude(true, 'count never returns NULL')
       return true
@@ -12651,61 +9987,25 @@ class NullabilityEngine {
     // Reorder named arguments to match function definition order, then fill
     // the positions the call left to their DEFAULTS — what the function
     // actually receives, which is what every rule below reasons about.
-    const reordered = this.maybeReorderNamedArgs(fc.args ?? [], argResults, meta)
+    const reordered = this.maybeReorderNamedArgs(
+      fc.args ?? [],
+      meta ? this.passedArguments(meta, fc.args ?? [], argResults, scope, depth) : argResults,
+      meta,
+    )
     const orderedArgs = meta
       ? this.bindDefaultArguments(meta, reordered.ordered, reordered.supplied, depth, trace)
       : reordered.ordered
 
-    // Priority 1: NOT NULL domain return — for a call that RUNS. Two calls
-    // never reach the domain at all, and each returns NULL past it:
-    //
-    //   - a STRICT function handed a NULL argument, which returns without
-    //     entering the body, so there is no returned value for the domain to
-    //     be enforced on (measured, `LANGUAGE sql` and plpgsql alike);
-    //   - an AGGREGATE over zero input rows, which is NULL whatever its
-    //     declared return type (measured) — they continue to the aggregate
-    //     rule, which owns the empty-input question.
-    //
-    // The strict call falls through to priority 4, which concludes nullable
-    // for it; the domain is the only rule that would have preempted that.
-    const shortCircuits = !!meta && this.callCanShortCircuit(meta, orderedArgs)
-    if (shortCircuits) trace.addFact('shortCircuits', 'true')
-    if (meta && !meta.isAggregate && !shortCircuits && this.funcReturnsNotNullDomain(meta)) {
-      trace.addFact('priority', '1 (NOT NULL domain return)')
-      trace.conclude(true, 'returns NOT NULL domain -> PG enforces at call boundary')
-      return true
-    }
-
     // Overload consensus: with no single resolution, a property EVERY
     // arity-compatible candidate shares holds for whichever overload
     // PostgreSQL picks — the same quantification the builtin strictness
-    // capture rests on. Named notation reorders positions and defeats it;
-    // body inlining needs the actual body and stays single-candidate.
+    // capture rests on. Named notation reorders positions and defeats it.
     const consensus =
       !meta && !(fc.args ?? []).some((a) => 'NamedArgExpr' in (a as Record<string, unknown>))
         ? this.catalog.resolveFunctionCandidates(schema, name, (fc.args ?? []).length)
         : null
     if (consensus && consensus.length > 0) {
       trace.addFact('overloadConsensus', `${consensus.length} arity-compatible candidates`)
-      // The domain claim needs the same short-circuit clearance the resolved
-      // case needs, and by consensus that means NO candidate may short-circuit
-      // — whichever one PostgreSQL picks has to be one that runs.
-      const suppliedPositions = argResults.map(() => true)
-      const noneShortCircuits = consensus.every(
-        (c) =>
-          !this.callCanShortCircuit(
-            c,
-            this.bindDefaultArguments(c, argResults, suppliedPositions, depth, NOOP),
-          ),
-      )
-      if (
-        noneShortCircuits &&
-        consensus.every((c) => !c.isAggregate && this.funcReturnsNotNullDomain(c))
-      ) {
-        trace.addFact('priority', '1 (NOT NULL domain return, by consensus)')
-        trace.conclude(true, 'every candidate returns a NOT NULL domain → notNull whichever runs')
-        return true
-      }
     }
 
     // Priority 2b: window functions. Checked before the aggregate rule because
@@ -12884,10 +10184,41 @@ class NullabilityEngine {
       return false
     }
 
-    // Priority 5: LANGUAGE sql user function — recurse into body.
-    if (meta && meta.language === 'sql' && !meta.isAggregate) {
-      trace.addFact('priority', '5 (LANGUAGE sql body recursion)')
-      return this.resolveSqlFunctionBodyTraced(meta, orderedArgs, scope, depth, trace)
+    // Priority 5: what the body returns, of a function in SQL or PL/pgSQL.
+    const isRead = (fn: FunctionInfo): boolean =>
+      (fn.language === 'sql' || fn.language === 'plpgsql') && !fn.isAggregate
+    if (meta && isRead(meta)) {
+      trace.addFact('priority', `5 (LANGUAGE ${meta.language} body)`)
+      return this.resolveFunctionBodyTraced(meta, orderedArgs, scope, depth, trace)
+    }
+
+    // The same of every overload that may run, each body read with nullable arguments. One that is
+    // strict runs only where no argument is NULL.
+    if (
+      consensus &&
+      consensus.length > 0 &&
+      consensus.every(isRead) &&
+      (argResults.every((r) => r) || !consensus.some((c) => c.strict))
+    ) {
+      trace.addFact('priority', '5 (bodies, by consensus)')
+      const nullable = argResults.map(() => false)
+      const proved = consensus.map((c, i) =>
+        this.resolveFunctionBodyTraced(
+          c,
+          c.strict ? argResults : nullable,
+          scope,
+          depth,
+          trace.addChild(`candidate[${i}]`),
+        ),
+      )
+      const result = proved.every((r) => r)
+      trace.conclude(
+        result,
+        result
+          ? 'every candidate body proves a value → notNull whichever runs'
+          : 'a candidate body may give NULL → nullable',
+      )
+      return result
     }
 
     // Priority 6b: pg_catalog built-in. Reachable when the user catalog has
@@ -12929,7 +10260,7 @@ class NullabilityEngine {
       if (fc.func_variadic) {
         const last = fc.args?.[fc.args.length - 1]
         const literalArray =
-          !!last && 'A_ArrayExpr' in (this.stripCasts(last) as Record<string, unknown>)
+          !!last && 'A_ArrayExpr' in (stripCasts(last) as Record<string, unknown>)
         const always = literalArray && ALWAYS_NOT_NULL_BUILTINS.has(name)
         const firstArg = literalArray && FIRST_ARG_BUILTINS.has(name)
         if (!always && !firstArg) {
@@ -12970,10 +10301,10 @@ class NullabilityEngine {
       // coverage.
       if (name === 'array_length' && (fc.args?.length ?? 0) === 2) {
         const elems = (
-          (this.stripCasts(fc.args![0]!) as Record<string, unknown>)['A_ArrayExpr'] as
+          (stripCasts(fc.args![0]!) as Record<string, unknown>)['A_ArrayExpr'] as
             { elements?: Node[] } | undefined
         )?.elements
-        if (elems && elems.length > 0 && this.constantIntegerValue(fc.args![1]!) === 1) {
+        if (elems && elems.length > 0 && constantIntegerValue(fc.args![1]!) === 1) {
           trace.addFact('priority', '6b (built-in, array_length of a literal array)')
           trace.conclude(
             true,
@@ -13045,7 +10376,7 @@ class NullabilityEngine {
           if (resolved.kind === 'strict-total') {
             trace.addFact('priority', '6b (built-in, total over non-null args, signature-narrowed)')
             trace.addFact('argsNotNull', `[${argResults.map((r) => (r ? 'T' : 'F')).join(', ')}]`)
-            const srf = this.strictSrfIgnoresArgumentNullness(schema, name)
+            const srf = strictSrfIgnoresArgumentNullness(this.catalog, schema, name)
             const result = argResults.every((r) => r) || srf
             trace.conclude(
               result,
@@ -13084,7 +10415,7 @@ class NullabilityEngine {
       if (STRICT_TOTAL_BUILTINS.has(name)) {
         trace.addFact('priority', '6b (built-in, total over non-null args)')
         trace.addFact('argsNotNull', `[${argResults.map((r) => (r ? 'T' : 'F')).join(', ')}]`)
-        const srf = this.strictSrfIgnoresArgumentNullness(schema, name)
+        const srf = strictSrfIgnoresArgumentNullness(this.catalog, schema, name)
         const result = argResults.every((r) => r) || srf
         trace.conclude(
           result,
@@ -13098,8 +10429,8 @@ class NullabilityEngine {
       }
     }
 
-    // Priority 6 & 7: Non-strict scalar / LANGUAGE plpgsql / unknown.
-    trace.addFact('priority', meta ? '6 (non-strict/plpgsql)' : '7 (unknown function)')
+    // Priority 6 & 7: a body in another language / unknown.
+    trace.addFact('priority', meta ? '6 (body not read)' : '7 (unknown function)')
     trace.conclude(false, 'conservative nullable')
     return false
   }
@@ -13150,7 +10481,7 @@ class NullabilityEngine {
    */
   private evaluatedArrayHasNoNullElement(expr: Node | undefined): boolean {
     if (!expr) return false
-    const answered = this.evaluation?.get(expr) ?? this.evaluation?.get(this.stripCasts(expr))
+    const answered = this.evaluation?.get(expr) ?? this.evaluation?.get(stripCasts(expr))
     if (!answered || answered.isNull) return false
     const clean = (v: unknown): boolean =>
       Array.isArray(v) ? v.every(clean) : v !== null && v !== undefined
@@ -13436,7 +10767,7 @@ class NullabilityEngine {
       : null
     this.fnParamNames = null
     try {
-      return this.walkExprTraced(expr, this.emptyScope(null), depth + 1, trace)
+      return this.walkExprTraced(expr, emptyScope(null), depth + 1, trace)
     } catch (e) {
       // A default the walk refuses costs the CALL its precision, not the
       // statement its analysis — the rule the body inliner already follows.
@@ -13485,35 +10816,6 @@ class NullabilityEngine {
    * Aggregates are excluded too: `proisstrict` on an aggregate is a property
    * of its transition function, not of the call.
    */
-  /**
-   * A STRICT SET-RETURNING builtin's totality does not depend on its arguments
-   * being non-null, because a NULL argument makes it produce NO ROWS rather
-   * than a row holding NULL — so there is nothing left to carry a NULL, and
-   * the totality verdict stands whatever the arguments are.
-   *
-   * `callCanShortCircuit` below already records exactly this and excludes
-   * `returnsSet` for it ("a claim about columns of rows that do not exist
-   * cannot be contradicted"). The totality branches did not consult it, and
-   * applied the SCALAR premise — every argument non-null — to a call where
-   * argument nullness cannot reach the output. That is the imprecision
-   * recorded against sqlc for `pg_generate_series/GenerateSeries`.
-   *
-   * Strictness is the load-bearing half: a NON-strict SRF handed NULL runs its
-   * body and may emit rows with NULLs in them.
-   *
-   * `ROWS FROM` is the neighbouring shape that must NOT move — there a longer
-   * arm supplies rows the strict SRF did not and the PADDING makes its columns
-   * nullable, which is a different rule applied elsewhere
-   * (rowsfrom-pad-strict-srf.sql pins it).
-   */
-  private strictSrfIgnoresArgumentNullness(schema: string | undefined, name: string): boolean {
-    return (
-      (schema === undefined || schema === 'pg_catalog') &&
-      this.catalog.isSetReturningBuiltin(name) &&
-      this.catalog.isStrictBuiltin(name)
-    )
-  }
-
   private callCanShortCircuit(meta: FunctionInfo, bound: boolean[]): boolean {
     if (!meta.strict || meta.isAggregate || meta.returnsSet) return false
     return !this.allArgumentsNonNull(meta, bound)
@@ -13534,7 +10836,7 @@ class NullabilityEngine {
     scope: Scope | null,
     depth: number,
   ): boolean[] {
-    const argScope = scope ?? this.emptyScope(null)
+    const argScope = scope ?? emptyScope(null)
     const args = fc.args ?? []
     const walked = args.map((a) => {
       try {
@@ -13544,22 +10846,62 @@ class NullabilityEngine {
         throw e
       }
     })
-    const { ordered, supplied } = this.maybeReorderNamedArgs(args, walked, meta)
+    const passed = this.passedArguments(meta, args, walked, argScope, depth)
+    const { ordered, supplied } = this.maybeReorderNamedArgs(args, passed, meta)
     return this.bindDefaultArguments(meta, ordered, supplied, depth, NOOP)
   }
 
-  private isAggregateByName(name: string, schema: string | undefined): boolean {
-    const meta = this.catalog.resolveFunctionMetadata(schema, name)
-    return meta?.isAggregate ?? this.catalog.isAggregateBuiltin(name)
-  }
-
-  private funcReturnsNotNullDomain(meta: FunctionInfo): boolean {
-    return this.catalog.isNotNullDomain(meta.returnTypeOid)
+  /**
+   * Which arguments reach `meta` non-NULL: those that are, and those a parameter of a NOT NULL
+   * domain refuses otherwise, being of another type.
+   */
+  private passedArguments(
+    meta: FunctionInfo,
+    args: readonly Node[],
+    results: readonly boolean[],
+    scope: Scope,
+    depth: number,
+  ): boolean[] {
+    const inputs = meta.args.filter((a) => a.mode === 'in' || a.mode === 'inout')
+    let position = 0
+    return args.map((arg, index) => {
+      const named = (arg as Record<string, unknown>)['NamedArgExpr'] as
+        { name: string; arg?: Node } | undefined
+      const input = named ? inputs.find((a) => a.name === named.name) : inputs[position++]
+      const value = named ? named.arg : arg
+      return (
+        results[index]! ||
+        (!!input && !!value && this.domainRefusesNull(value, input.typeName, scope, depth))
+      )
+    })
   }
 
   // -------------------------------------------------------------------------
   // LANGUAGE sql function body recursion (synchronous — AST from fnBodyAsts)
   // -------------------------------------------------------------------------
+
+  /** Whether each value a call gives is not NULL, by what the function's body returns. */
+  private resolveFunctionBodyTraced(
+    meta: FunctionInfo,
+    argResults: boolean[],
+    scope: Scope,
+    depth: number,
+    trace: ITrace,
+  ): boolean {
+    if (meta.language === 'sql')
+      return this.resolveSqlFunctionBodyTraced(meta, argResults, scope, depth, trace)
+    const body = this.catalog.resolvePlpgsqlConclusions(meta)
+    // The value of a row type is not one of its columns.
+    const result =
+      body?.columns.length === 1 &&
+      !this.functionReturnIsRowType(meta) &&
+      columnsNotNull(body, argResults)[0]!
+    trace.conclude(
+      result,
+      result ? 'no way through the body returns NULL' : 'the body may return NULL → nullable',
+    )
+    return result
+  }
 
   private resolveSqlFunctionBodyTraced(
     meta: FunctionInfo,
@@ -13568,7 +10910,7 @@ class NullabilityEngine {
     depth: number,
     trace: ITrace,
   ): boolean {
-    this.checkDepth(depth)
+    checkDepth(depth)
 
     const fnKey = `${meta.schema}.${meta.name}(${meta.argTypes})`
     trace.addFact('fnKey', fnKey)
@@ -13604,12 +10946,15 @@ class NullabilityEngine {
     }
     this.fnParamNames = meta.args.map((a) => a.name)
     try {
-      return this.analyzeSqlFunctionReturnTraced(
-        bodyAst,
-        scope,
-        depth,
-        trace,
-        this.catalog.fnBodyPreludeAsts.get(fnKey) ?? [],
+      return this.withOwnMemos(() =>
+        this.analyzeSqlFunctionReturnTraced(
+          bodyAst,
+          scope,
+          depth,
+          trace,
+          this.catalog.fnBodyPreludeAsts.get(fnKey) ?? [],
+          meta,
+        ),
       )
     } finally {
       this.fnCtx = prevCtx
@@ -13617,225 +10962,37 @@ class NullabilityEngine {
     }
   }
 
-  /**
-   * Whether a body's final scan is non-empty because an EARLIER statement of
-   * the same body inserted a row it must find.
-   *
-   *     INSERT INTO t VALUES (1, $1);  SELECT c FROM t WHERE c = $1
-   *
-   * A SQL function's statements run in sequence with the command counter
-   * advanced between them, so the scan sees the insert — measured, and it is
-   * the whole premise: `multi_stmt_fn('brand-new-value')` returns that value
-   * out of a table that did not contain it.
-   *
-   * At-least-one is again the predicate (a scalar SQL function returns the
-   * FIRST row, or NULL over none), so this joins `subqueryKeyEntailedNonEmpty`
-   * and `unionArmEntailsNonEmpty` as a third route to it — and the third one
-   * whose evidence is not in the statement being judged.
-   *
-   * The scan side is gated against everything that could drop the inserted
-   * row on the way out: a WHERE that is more than the equality, HAVING,
-   * OFFSET, `LIMIT 0`, more than one FROM item. GROUP BY is left alone
-   * deliberately — grouping a non-empty input yields a non-empty result — and
-   * so is DISTINCT.
-   *
-   * The insert side must plainly write ONE row that satisfies the equality:
-   * a single-row VALUES (an `INSERT … SELECT` can insert none), no
-   * `ON CONFLICT` (DO NOTHING can insert none), and the value landing in the
-   * scanned column equal — as an expression, ignoring source positions — to
-   * the equality's other side.
-   *
-   * And nothing else in the body may WRITE that table, which is the gate the
-   * sequence matters for: a `DELETE FROM t` between the insert and the scan
-   * would take the row back out.
-   */
-  private preludeInsertEntailsRow(sel: SelectStmt, prelude: Node[]): boolean {
-    if (prelude.length === 0) return false
-    if (sel.havingClause || sel.limitOffset) return false
-    if (sel.limitCount) {
-      const n = this.constantIntegerValue(sel.limitCount)
-      if (n === null || n < 1) return false
-    }
-    if ((sel.fromClause ?? []).length !== 1 || !sel.whereClause) return false
-    const rv = (sel.fromClause![0] as Record<string, unknown>)['RangeVar'] as RangeVar | undefined
-    if (!rv?.relname) return false
-    const scanAlias = rv.alias?.aliasname ?? rv.relname
-
-    // The WHERE must be `<scanned>.col = <expr>`, and `expr` must not be a
-    // column of the scanned relation itself — `t.a = t.b` says nothing about
-    // what was written.
-    const ae = (sel.whereClause as Record<string, unknown>)['A_Expr'] as
-      { kind?: string; name?: Node[]; lexpr?: Node; rexpr?: Node } | undefined
-    if (!ae || (ae.kind ?? 'AEXPR_OP') !== 'AEXPR_OP') return false
-    if ((ae.name ?? []).length !== 1 || this.stringVal(ae.name![0]!) !== '=') return false
-    const columns = this.catalog.resolveTable(rv.schemaname, rv.relname)?.columns ?? []
-    let column: string | null = null
-    let value: Node | null = null
-    for (const [a, b] of [
-      [ae.lexpr, ae.rexpr],
-      [ae.rexpr, ae.lexpr],
-    ] as const) {
-      const col = a ? this.scannedColumnName(a, scanAlias, columns) : null
-      if (!col || !b) continue
-      if (this.scannedColumnName(b, scanAlias, columns)) continue
-      column = col
-      value = b
-      break
-    }
-    if (!column || !value) return false
-
-    // The schema qualifier must match as WRITTEN, which refuses a body that
-    // spells one statement `public.t` and the other `t`. Conservative: both
-    // resolve the same way, and deciding that here would mean resolving a
-    // search path at a point where being wrong is unsound.
-    const targeting = prelude.filter((s) => {
-      const t = this.statementWriteTarget(s)
-      return t !== null && t.schemaname === rv.schemaname && t.relname === rv.relname
-    })
-    if (targeting.length !== 1) return false
-
-    const ins = (targeting[0] as Record<string, unknown>)['InsertStmt'] as InsertStmt | undefined
-    if (!ins || ins.onConflictClause) return false
-    const written = this.singleRowInsertValue(ins, columns, column)
-    return written !== null && this.sameExpression(written, value)
-  }
-
-  /**
-   * The relation an INSERT/UPDATE/DELETE/MERGE writes, or null for anything
-   * else. A DML statement's `relation` is a BARE RangeVar rather than a
-   * wrapped Node, as the DML walk above already reads it.
-   */
-  private statementWriteTarget(stmt: Node): RangeVar | null {
-    const rec = stmt as Record<string, unknown>
-    for (const kind of ['InsertStmt', 'UpdateStmt', 'DeleteStmt', 'MergeStmt']) {
-      if (!(kind in rec)) continue
-      const s = rec[kind] as { relation?: unknown }
-      // A write whose target cannot be read is still a write, and a nameless
-      // RangeVar keeps it in the count the caller requires to be exactly one —
-      // it simply never matches the scanned relation.
-      return (s.relation as RangeVar | undefined) ?? ({} as RangeVar)
-    }
-    return null
-  }
-
-  /**
-   * The scanned relation's column named by `node`, or null.
-   *
-   * Both spellings occur and in the same corpus: an old-style body keeps what
-   * was written (`WHERE val = $1`, unqualified), while a `BEGIN ATOMIC` body
-   * comes back from PostgreSQL's deparser fully qualified — and qualified with
-   * the FUNCTION's name for a parameter, `multi_stmt_atomic.a`, which is why
-   * a two-part reference cannot be assumed to name the relation.
-   *
-   * An unqualified name is required to be a column the catalog agrees exists,
-   * which settles the one doubt: that a bare name is really a parameter.
-   */
-  private scannedColumnName(
-    node: Node,
-    scanAlias: string,
-    columns: readonly string[],
-  ): string | null {
-    const fields = ((node as Record<string, unknown>)['ColumnRef'] as { fields?: Node[] })?.fields
-    if (!fields) return null
-    if (fields.length === 2) {
-      return this.stringVal(fields[0]!) === scanAlias ? this.stringVal(fields[1]!) : null
-    }
-    if (fields.length === 1) {
-      const name = this.stringVal(fields[0]!)
-      return columns.includes(name) ? name : null
-    }
-    return null
-  }
-
-  /**
-   * The expression a single-row `INSERT … VALUES` writes into `column`, or
-   * null when the insert is not that shape.
-   *
-   * With no column list the values line up with the table's own column order,
-   * which is why the catalog is consulted rather than the statement alone.
-   */
-  private singleRowInsertValue(
-    ins: InsertStmt,
-    tableColumns: readonly string[],
-    column: string,
-  ): Node | null {
-    const sub = (ins.selectStmt as Record<string, unknown> | undefined)?.['SelectStmt'] as
-      SelectStmt | undefined
-    const rows = sub?.valuesLists
-    if (!rows || rows.length !== 1) return null
-    const values = (rows[0] as Record<string, unknown>)['List'] as { items?: Node[] } | undefined
-    const items = values?.items
-    if (!items) return null
-
-    const names = ins.cols
-      ? ins.cols.map((c) => {
-          const rt = (c as Record<string, unknown>)['ResTarget'] as { name?: string } | undefined
-          return rt?.name ?? ''
-        })
-      : tableColumns
-    const at = names.indexOf(column)
-    return at >= 0 && at < items.length ? items[at]! : null
-  }
-
-  /**
-   * Structural equality of two parse-tree expressions, ignoring `location`.
-   *
-   * Two spellings of `$1` differ only in where they were written, and the
-   * question here is whether the same value was inserted and then looked for.
-   */
-  private sameExpression(a: unknown, b: unknown): boolean {
-    if (a === b) return true
-    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
-    if (Array.isArray(a) !== Array.isArray(b)) return false
-    if (Array.isArray(a) && Array.isArray(b)) {
-      return a.length === b.length && a.every((x, i) => this.sameExpression(x, b[i]))
-    }
-    const ka = Object.keys(a as object).filter((k) => k !== 'location')
-    const kb = Object.keys(b as object).filter((k) => k !== 'location')
-    if (ka.length !== kb.length) return false
-    return ka.every(
-      (k) =>
-        kb.includes(k) &&
-        this.sameExpression((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
-    )
-  }
-
   private analyzeSqlFunctionReturnTraced(
     stmt: Node,
     scope: Scope,
     depth: number,
     trace: ITrace,
-    prelude: Node[] = [],
+    prelude: Node[],
+    meta: FunctionInfo,
   ): boolean {
-    const fnScope = this.emptyScope(scope.outer)
+    const fnScope = emptyScope(scope.outer)
+    const declared = meta.returnType.replace(/^setof\s+/i, '').trim()
 
     const node = stmt as Record<string, unknown>
     if ('SelectStmt' in node) {
       const sel = node['SelectStmt'] as SelectStmt
-      // VALUES in function body.
-      if (sel.valuesLists && sel.valuesLists.length > 0) {
-        trace.addFact('bodyType', 'VALUES')
-        const results = this.analyzeValuesSelect(sel.valuesLists, fnScope, depth + 1)
-        const result = results[0]?.notNull ?? false
-        trace.conclude(result, `VALUES first column: ${result ? 'notNull' : 'nullable'}`)
-        return result
-      }
-      // Normal SELECT — check row-count before analyzing output.
-      trace.addFact('bodyType', 'SELECT')
-      const singleRow = this.guaranteesSingleRow(sel)
+      trace.addFact('bodyType', sel.valuesLists?.length ? 'VALUES' : 'SELECT')
+      const singleRow = guaranteesSingleRow(this.catalog, sel)
       trace.addFact('noFrom', String(!sel.fromClause || sel.fromClause.length === 0))
-      trace.addFact('hasAggregate', String(this.targetListHasAggregate(sel.targetList)))
+      trace.addFact('hasAggregate', String(targetListHasAggregate(this.catalog, sel.targetList)))
       trace.addFact('singleRow', String(singleRow))
-      const preludeInsert = singleRow ? false : this.preludeInsertEntailsRow(sel, prelude)
+      const preludeInsert = singleRow ? false : preludeInsertEntailsRow(this.catalog, sel, prelude)
       trace.addFact('preludeInsertEntailsRow', String(preludeInsert))
-      if (!singleRow && !preludeInsert) {
+      // A set-returning function's value stands on a row of its body.
+      const nonEmpty =
+        singleRow || preludeInsert || meta.returnsSet || unionArmEntailsNonEmpty(this.catalog, sel)
+      if (!nonEmpty) {
         trace.conclude(false, 'body can return zero rows -> nullable')
         return false
       }
 
-      const results = this.analyzeSelectWithFnScope(sel, fnScope, depth)
-      const result = results[0]?.notNull ?? false
-      trace.conclude(result, `SELECT first column: ${result ? 'notNull' : 'nullable'}`)
+      const result = this.bodyColumns(sel, [declared], fnScope, depth)[0]?.notNull ?? false
+      trace.conclude(result, `first column: ${result ? 'notNull' : 'nullable'}`)
       return result
     }
 
@@ -13856,6 +11013,12 @@ class NullabilityEngine {
       if (ins.onConflictClause) {
         trace.addFact('onConflict', 'true')
         trace.conclude(false, 'INSERT ... ON CONFLICT can return zero rows -> nullable')
+        return false
+      }
+      // A trigger before the row can leave it out.
+      const hooks = this.targetWriteRewrites(ins.relation)
+      if (hooks.beforeRow.has('insert') || hooks.insteadOf.has('insert')) {
+        trace.conclude(false, 'a trigger can suppress the inserted row -> nullable')
         return false
       }
       const singleRowValues = sel?.valuesLists && sel.valuesLists.length === 1
@@ -13883,7 +11046,14 @@ class NullabilityEngine {
         throw e
       }
       const retResults = this.analyzeReturning(ins.returningClause, dmlScope, depth)
-      const result = retResults[0]?.notNull ?? false
+      const returned = unwrapResTarget(
+        (ins.returningClause as { exprs?: Node[] }).exprs?.[0] ?? ({} as Node),
+      ).val
+      const result =
+        (retResults[0]?.notNull ?? false) ||
+        (!!returned &&
+          !isStarColumn(returned) &&
+          this.domainRefusesNull(returned, declared, dmlScope, depth))
       trace.conclude(result, `INSERT RETURNING first column: ${result ? 'notNull' : 'nullable'}`)
       return result
     }
@@ -13925,9 +11095,8 @@ class NullabilityEngine {
    *     2026-08-22 the key is the full signature, so the single-candidate
    *     bound here is about which BODY may speak for a call, not about which
    *     body the map can find.
-   *   - A SELECT or VALUES body only. A set operation contributes an empty
-   *     target list here and a DML body is not read at all, so both fall to
-   *     no upgrade.
+   *   - A SELECT, a VALUES or a set operation of them only. A DML body is not
+   *     read at all, so it falls to no upgrade.
    *   - A body's PARAMETERS read nullable. Threading the call's argument
    *     nullability in the way the scalar path does would close one more claim
    *     (`out_pair`'s `lo` returns its own argument) and would have to be
@@ -13948,13 +11117,18 @@ class NullabilityEngine {
    * constructor is never itself NULL while any other expression of composite
    * type may be, and a NULL value nulls every field.
    */
-  private sqlFunctionBodyShape(
+  private functionBodyShape(
     meta: FunctionInfo,
     depth: number,
-    argNotNull: boolean[] | null = null,
+    argNotNull: boolean[] | null,
+    declared: readonly DeclaredColumn[],
   ): { columns: boolean[]; rowFields: boolean[] | null } | null {
+    if (meta.language === 'plpgsql') {
+      const body = this.catalog.resolvePlpgsqlConclusions(meta)
+      return body && { columns: columnsNotNull(body, argNotNull ?? []), rowFields: null }
+    }
     if (meta.language !== 'sql' || meta.isAggregate) return null
-    this.checkDepth(depth)
+    checkDepth(depth)
 
     const fnKey = `${meta.schema}.${meta.name}(${meta.argTypes})`
     if (this.fnCtx?.analyzing.has(fnKey)) return null
@@ -13985,19 +11159,22 @@ class NullabilityEngine {
     }
     this.fnParamNames = meta.args.map((a) => a.name)
     try {
-      const fnScope = this.emptyScope(null)
-      if (sel.valuesLists && sel.valuesLists.length > 0) {
-        const results = this.analyzeValuesSelect(sel.valuesLists, fnScope, depth + 1)
-        return { columns: results.map((r) => r.notNull), rowFields: null }
-      }
-      if (!meta.returnsSet && !this.guaranteesSingleRow(sel)) return null
-
-      const scope = this.buildScope(sel, fnScope, depth)
-      const results = this.analyzeSelectTargets(sel, scope, depth)
-      return {
-        columns: results.map((r) => r.notNull),
-        rowFields: this.rowConstructorFields(sel, scope, depth),
-      }
+      const nonEmpty =
+        meta.returnsSet ||
+        guaranteesSingleRow(this.catalog, sel) ||
+        unionArmEntailsNonEmpty(this.catalog, sel)
+      if (!nonEmpty) return null
+      const types = declared.map(({ type }) => type)
+      return this.withOwnMemos(() => {
+        const fnScope = emptyScope(null)
+        return {
+          columns: this.bodyColumns(sel, types, fnScope, depth).map((column) => column.notNull),
+          rowFields:
+            sel.targetList?.length === 1
+              ? this.rowConstructorFields(sel, this.buildScope(sel, fnScope, depth), depth, types)
+              : null,
+        }
+      })
     } catch (e) {
       // An inlined body is an optimization: a body the walk refuses costs the
       // CALL its precision, not the statement its analysis — the rule the
@@ -14016,9 +11193,14 @@ class NullabilityEngine {
    * back a composite VALUE where the function's output is that composite's
    * fields. Null for every other shape.
    */
-  private rowConstructorFields(sel: SelectStmt, scope: Scope, depth: number): boolean[] | null {
+  private rowConstructorFields(
+    sel: SelectStmt,
+    scope: Scope,
+    depth: number,
+    types: readonly (string | null)[],
+  ): boolean[] | null {
     if ((sel.targetList?.length ?? 0) !== 1) return null
-    let val = this.unwrapResTarget(sel.targetList![0]!).val as Record<string, unknown> | undefined
+    let val = unwrapResTarget(sel.targetList![0]!).val as Record<string, unknown> | undefined
     // `ROW(…)::composite` is the shape a body needs to satisfy the declared
     // return type; the cast preserves the constructor's per-field values.
     while (val && 'TypeCast' in val) {
@@ -14027,7 +11209,249 @@ class NullabilityEngine {
     }
     const row = val?.['RowExpr'] as { args?: Node[] } | undefined
     if (!row?.args) return null
-    return row.args.map((a) => this.walkExpr(a, scope, depth + 1))
+    // The cast assigns each field its declared type, as an assignment to a column does.
+    return row.args.map((a, i) => {
+      const type = types[i]
+      return (
+        this.walkExpr(a, scope, depth + 1) ||
+        (!!type && this.domainRefusesNull(a, type, scope, depth))
+      )
+    })
+  }
+
+  /**
+   * The columns of a function's SELECT body, each as the function returns it under its declared
+   * type: PostgreSQL casts a column of another type, and a cast to a NOT NULL domain raises on
+   * NULL. `mayBe` says whether a column may have its declared domain already, and so pass
+   * unchecked; a set operation's column has it only where every branch's has.
+   */
+  private bodyColumns(
+    sel: SelectStmt,
+    types: readonly (string | null)[],
+    outerScope: Scope,
+    depth: number,
+  ): { notNull: boolean }[] {
+    const read = (
+      select: SelectStmt,
+      outer: Scope,
+      level: number,
+    ): { notNull: boolean; mayBe: boolean }[] => {
+      checkDepth(level)
+      if (select.op && select.op !== 'SETOP_NONE' && select.larg && select.rarg) {
+        const scope = emptyScope(outer)
+        registerCtes(select.withClause, scope)
+        const left = read(select.larg, scope, level + 1)
+        const right = read(select.rarg, scope, level + 1)
+        return left.map((column, index) => ({
+          notNull:
+            select.op === 'SETOP_EXCEPT'
+              ? column.notNull
+              : select.op === 'SETOP_INTERSECT'
+                ? column.notNull || (right[index]?.notNull ?? false)
+                : column.notNull && (right[index]?.notNull ?? false),
+          mayBe: column.mayBe && (right[index]?.mayBe ?? true),
+        }))
+      }
+      if (select.valuesLists?.length) {
+        const scope = emptyScope(outer)
+        const rows = select.valuesLists.map(
+          (row) =>
+            ((row as Record<string, unknown>)['List'] as { items?: Node[] } | undefined)?.items ??
+            [],
+        )
+        return this.analyzeValuesSelect(select.valuesLists, outer, level + 1).map(
+          ({ notNull }, index) => ({
+            notNull,
+            mayBe: rows.every((row) => mayBe(row[index], index, scope, level)),
+          }),
+        )
+      }
+      const scope = this.buildScope(select, outer, level)
+      const targets = select.targetList ?? []
+      const { results, values } = this.outputsOf(targets, scope, level, 'Body', select, 'all')
+      return results.map(({ notNull, origins }, index) => ({
+        notNull,
+        mayBe: mayBe(
+          values[index] ?? (origins?.length === 1 ? origins[0] : null),
+          index,
+          scope,
+          level,
+        ),
+      }))
+    }
+    const mayBe = (
+      expr: Node | ColumnOrigin | null | undefined,
+      index: number,
+      scope: Scope,
+      level: number,
+    ): boolean => {
+      const type = types[index]
+      if (!type || !expr) return true
+      if (!('table' in expr)) return this.mayBeOfType(expr, type, scope, level)
+      const { schema, table, column } = expr as ColumnOrigin
+      const stored = this.catalog.resolveColumnTypeName(schema, table, column)
+      return stored === null || sameTypeName(stored, type)
+    }
+    return read(sel, outerScope, depth).map((column, index) => ({
+      notNull:
+        column.notNull || (!column.mayBe && !!types[index] && this.isNotNullDomain(types[index]!)),
+    }))
+  }
+
+  /** `domainRefusesNull` of an expression of no statement's own scope. */
+  refusesNull(expr: Node, type: string): boolean {
+    return this.domainRefusesNull(expr, type, null, 0)
+  }
+
+  private isNotNullDomain(type: string): boolean {
+    if (type.endsWith('[]')) return false
+    const { schema, name } = splitQualifiedName(type)
+    return this.catalog.isNotNullDomainByName(schema, name)
+  }
+
+  /**
+   * Whether an expression assigned or cast to `type` raises where it is NULL: the type is a NOT
+   * NULL domain and the expression is of another type, so that PostgreSQL checks it. A value of
+   * that very domain passes unchecked, NULL included, as a subquery without a row or an outer
+   * join makes one (measured); one of the domain's base type, of a domain over it or of one it is
+   * over is checked.
+   */
+  private domainRefusesNull(expr: Node, type: string, scope: Scope | null, depth: number): boolean {
+    return this.isNotNullDomain(type) && !this.mayBeOfType(expr, type, scope, depth)
+  }
+
+  /**
+   * Whether an expression may have the type `type`, a domain. False only on evidence.
+   *
+   * PostgreSQL's common type is a domain only where every member is of it, an untyped literal and
+   * a CASE's absent ELSE being none (measured).
+   */
+  private mayBeOfType(expr: Node, type: string, scope: Scope | null, depth: number): boolean {
+    checkDepth(depth)
+    const rec = expr as Record<string, unknown>
+    const every = (members: readonly (Node | undefined)[]): boolean =>
+      members.every((member) => !!member && this.mayBeOfType(member, type, scope, depth + 1))
+    const constructed = [
+      'BoolExpr',
+      'NullTest',
+      'BooleanTest',
+      'A_ArrayExpr',
+      'RowExpr',
+      'SQLValueFunction',
+      'GroupingFunc',
+      'XmlExpr',
+      'A_Const',
+    ]
+    if (constructed.some((kind) => kind in rec)) return false
+    // Its input function refuses a NULL sent for a parameter of the domain.
+    if ('ParamRef' in rec && !this.fnCtx) return false
+    if ('CaseExpr' in rec) {
+      const ce = rec['CaseExpr'] as { args?: { CaseWhen?: { result?: Node } }[]; defresult?: Node }
+      return every([...(ce.args ?? []).map((arm) => arm.CaseWhen?.result), ce.defresult])
+    }
+    if ('CoalesceExpr' in rec) return every((rec['CoalesceExpr'] as { args?: Node[] }).args ?? [])
+    if ('MinMaxExpr' in rec) return every((rec['MinMaxExpr'] as { args?: Node[] }).args ?? [])
+    if ('A_Expr' in rec) {
+      const ae = rec['A_Expr'] as AExpr
+      // NULLIF has its left operand's type, as `=` takes it.
+      if (ae.kind === 'AEXPR_NULLIF') return every([ae.lexpr])
+      if (ae.kind !== undefined && ae.kind !== 'AEXPR_OP') return false
+      const names = (ae.name ?? []).map((n) => stringVal(n))
+      if (!this.catalog.operatorMayReturn(names[names.length - 1] ?? '', type)) return false
+    }
+    if ('SubLink' in rec) {
+      const sl = rec['SubLink'] as SubLink
+      const select = (sl.subselect as Record<string, unknown> | undefined)?.['SelectStmt'] as
+        SelectStmt | undefined
+      if (sl.subLinkType !== 'EXPR_SUBLINK') return false
+      return !select || this.selectColumnMayBeOfType(select, 0, type, scope, depth + 1)
+    }
+    if ('FuncCall' in rec) {
+      const fc = rec['FuncCall'] as FuncCall
+      const [schema, name] = [funcSchema(fc), funcName(fc)]
+      const candidates = this.catalog.resolveFunctionShapes(schema, name)
+      if (
+        candidates.some((candidate) => {
+          const returned = candidate.returnType.replace(/^setof\s+/i, '').trim()
+          return UNRESOLVED_POLYMORPHIC.has(returned) || sameTypeName(returned, type)
+        })
+      )
+        return true
+      if (
+        candidates.length === 0 &&
+        !this.catalog.isBuiltinFunction(name) &&
+        !this.catalog.isAggregateBuiltin(name)
+      )
+        return true
+      // A polymorphic built-in returns the type of an argument, its element's or an array of it.
+      return (
+        this.catalog.isPolymorphicBuiltin(name) &&
+        (fc.args ?? []).some((arg) => {
+          if (this.isContextTypedNode(arg)) return false
+          if (this.mayBeOfType(arg, type, scope, depth + 1)) return true
+          const types = this.operandTypeSet(arg, scope, depth + 1)
+          return types === null || types.some((item) => sameTypeName(item, `${type}[]`))
+        })
+      )
+    }
+    const types = this.operandTypeSet(expr, scope, depth + 1)
+    return (
+      types === null ||
+      types.some((item) => UNRESOLVED_POLYMORPHIC.has(item) || sameTypeName(item, type))
+    )
+  }
+
+  /** `mayBeOfType` of a SELECT's output column, in the scope of its own FROM. */
+  private selectColumnMayBeOfType(
+    select: SelectStmt,
+    index: number,
+    type: string,
+    outerScope: Scope | null,
+    depth: number,
+  ): boolean {
+    checkDepth(depth)
+    if (select.op && select.op !== 'SETOP_NONE')
+      return [select.larg, select.rarg].every(
+        (branch) =>
+          !branch || this.selectColumnMayBeOfType(branch, index, type, outerScope, depth + 1),
+      )
+    if (select.valuesLists?.length)
+      return select.valuesLists.every((row) => {
+        const list = (row as Record<string, unknown>)['List'] as { items?: Node[] } | undefined
+        const item = list?.items?.[index]
+        return !item || this.mayBeOfType(item, type, outerScope, depth + 1)
+      })
+    const value = unwrapResTarget(select.targetList?.[index] ?? ({} as Node)).val
+    if (!value || (select.targetList ?? []).some((t) => this.isStarTarget(t))) return true
+    try {
+      return this.mayBeOfType(value, type, this.buildScope(select, outerScope, depth), depth)
+    } catch (e) {
+      if (e instanceof UnsupportedNodeError) return true
+      throw e
+    }
+  }
+
+  private isStarTarget(target: Node): boolean {
+    const { val } = unwrapResTarget(target)
+    return !!val && (isStarColumn(val) || 'A_Indirection' in (val as object))
+  }
+
+  /**
+   * Runs `read` with memos of its own. A statement's analysis is memoized by its tree, and a
+   * function's body has one tree for every call while its parameters differ from call to call.
+   */
+  private withOwnMemos<T>(read: () => T): T {
+    const { scopeCache, groupCache, fixpointJournal } = this
+    this.scopeCache = new WeakMap()
+    this.groupCache = new WeakMap()
+    this.fixpointJournal = null
+    try {
+      return read()
+    } finally {
+      this.scopeCache = scopeCache
+      this.groupCache = groupCache
+      this.fixpointJournal = fixpointJournal
+    }
   }
 
   /**
@@ -14052,8 +11476,7 @@ class NullabilityEngine {
 
   /**
    * A declared FROM-position column list, refined by what the function's body
-   * proves. Upgrades only — a domain's NOT NULL is enforced on output and
-   * keeps its claim whatever the body says.
+   * proves.
    *
    * `declared` and the body agree column-for-column, or the body delivers the
    * whole row as one ROW constructor; anything else leaves the list alone. The
@@ -14109,15 +11532,15 @@ class NullabilityEngine {
   private constantArrayBodyOf(arg: Node): Node | null {
     const fc = (arg as Record<string, unknown>)['FuncCall'] as FuncCall | undefined
     if (!fc || (fc.args?.length ?? 0) !== 0) return null
-    const meta = this.catalog.resolveFunctionMetadata(this.funcSchema(fc), this.funcName(fc))
+    const meta = this.catalog.resolveFunctionMetadata(funcSchema(fc), funcName(fc))
     if (!meta || meta.volatile !== 'immutable' || meta.args.length !== 0) return null
     const body = this.catalog.fnBodyAsts.get(`${meta.schema}.${meta.name}(${meta.argTypes})`)
     const sel = body && ((body as Record<string, unknown>)['SelectStmt'] as SelectStmt | undefined)
     if (!sel || sel.whereClause || (sel.fromClause ?? []).length > 0) return null
     if ((sel.targetList ?? []).length !== 1) return null
-    const val = this.unwrapResTarget(sel.targetList![0]!).val
+    const val = unwrapResTarget(sel.targetList![0]!).val
     if (!val) return null
-    return 'A_ArrayExpr' in (this.stripCasts(val) as Record<string, unknown>) ? val : null
+    return 'A_ArrayExpr' in (stripCasts(val) as Record<string, unknown>) ? val : null
   }
 
   private literalArgumentResults(fc: FuncCall, meta: FunctionInfo): boolean[] | null {
@@ -14126,7 +11549,7 @@ class NullabilityEngine {
     if (args.length !== inputs.length || args.length === 0) return null
     const out: boolean[] = []
     for (const a of args) {
-      const ac = (this.stripCasts(a) as Record<string, unknown>)['A_Const'] as
+      const ac = (stripCasts(a) as Record<string, unknown>)['A_Const'] as
         { isnull?: boolean } | undefined
       if (!ac) return null
       out.push(ac.isnull !== true)
@@ -14134,14 +11557,23 @@ class NullabilityEngine {
     return out
   }
 
+  // Which arguments of the call are not NULL, as the body's reading numbers them: a PL/pgSQL body's
+  // by their positions among all the function's arguments, a SQL body's among its inputs.
+  private bodyArguments(fc: FuncCall, meta: FunctionInfo, scope: Scope | null): boolean[] | null {
+    return meta.language === 'plpgsql'
+      ? this.callArgumentResults(meta, fc, scope, 0)
+      : this.literalArgumentResults(fc, meta)
+  }
+
   private refineColumnsFromBody(
-    declared: { name: string; notNull: boolean }[],
+    columns: readonly DeclaredColumn[],
     meta: FunctionInfo,
     depth: number,
     argNotNull: boolean[] | null = null,
   ): { name: string; notNull: boolean }[] {
+    const declared = columns.map(({ name }) => ({ name, notNull: false }))
     if (declared.length === 0) return declared
-    const shape = this.sqlFunctionBodyShape(meta, depth, argNotNull)
+    const shape = this.functionBodyShape(meta, depth, argNotNull, columns)
     if (!shape) return declared
 
     let flags: boolean[] | null = null
@@ -14151,156 +11583,45 @@ class NullabilityEngine {
       flags = shape.rowFields
     }
     if (!flags) return declared
-    return declared.map((c, i) => ({ name: c.name, notNull: c.notNull || flags![i]! }))
-  }
-
-  private analyzeSelectWithFnScope(
-    sel: SelectStmt,
-    fnScope: Scope,
-    depth: number,
-  ): OutputNullability[] {
-    // Build a real scope from the SELECT's FROM clause, with fnScope as outer.
-    const scope = this.buildScope(sel, fnScope, depth)
-    return this.analyzeSelectTargets(sel, scope, depth)
-  }
-
-  /**
-   * A SELECT's output columns against a scope already built for it. Split out
-   * so a caller that needs the SCOPE as well — the body-shape reading, which
-   * walks a single ROW constructor's elements — does not build it twice.
-   */
-  private analyzeSelectTargets(sel: SelectStmt, scope: Scope, depth: number): OutputNullability[] {
-    const results: OutputNullability[] = []
-    for (const target of sel.targetList ?? []) {
-      const rt = this.unwrapResTarget(target)
-      const val = rt.val
-      const name = rt.name
-      if (!val) {
-        results.push({ name: name ?? '', notNull: false })
-        continue
-      }
-      if (this.isStarColumn(val)) {
-        const expanded = this.expandStar(val, scope, depth)
-        for (const e of expanded) results.push(e)
-        continue
-      }
-      const compositeStar = this.expandCompositeStar(val, scope, depth)
-      if (compositeStar) {
-        for (const e of compositeStar) results.push(e)
-        continue
-      }
-      const notNull = this.walkExpr(val, scope, depth + 1)
-      results.push({ name: name ?? this.inferName(val), notNull })
-    }
-    return results
-  }
-
-  // -------------------------------------------------------------------------
-  // Utility: AST node unwrapping and field extraction
-  // -------------------------------------------------------------------------
-
-  private unwrapResTarget(target: Node): { val?: Node; name?: string } {
-    const node = target as Record<string, unknown>
-    const rt = (node['ResTarget'] as Record<string, unknown> | undefined) ?? node
-    return {
-      val: rt['val'] as Node | undefined,
-      name: rt['name'] as string | undefined,
-    }
-  }
-
-  private unwrapCTE(cte: Node): {
-    ctename: string
-    ctequery: Node
-    aliascolnames?: Node[]
-    search_clause?: { search_seq_column?: string }
-    cycle_clause?: { cycle_mark_column?: string; cycle_path_column?: string }
-  } | null {
-    const node = cte as Record<string, unknown>
-    const c = node['CommonTableExpr'] as
-      | {
-          ctename: string
-          ctequery: Node
-          aliascolnames?: Node[]
-          search_clause?: { search_seq_column?: string }
-          cycle_clause?: { cycle_mark_column?: string; cycle_path_column?: string }
-        }
-      | undefined
-    return c ?? null
-  }
-
-  private stringVal(node: Node): string {
-    const n = node as Record<string, unknown>
-    if ('String' in n) return (n['String'] as { sval?: string }).sval ?? ''
-    return ''
-  }
-
-  private funcName(fc: FuncCall): string {
-    const names = fc.funcname ?? []
-    const last = names[names.length - 1]
-    return last ? this.stringVal(last) : ''
-  }
-
-  private funcSchema(fc: FuncCall): string | undefined {
-    const names = fc.funcname ?? []
-    if (names.length >= 2) {
-      return this.stringVal(names[names.length - 2]!)
-    }
-    return undefined
-  }
-
-  private inferName(val: Node): string {
-    // The name PostgreSQL gives an unnamed output column, as its parser figures it.
-    return figureColumnName(val)
-  }
-
-  // -------------------------------------------------------------------------
-  // Depth safeguard
-  // -------------------------------------------------------------------------
-
-  private checkDepth(depth: number): void {
-    if (depth > MAX_DEPTH) throw new NestingTooDeepError()
+    return declared.map((c, i) => ({ name: c.name, notNull: flags![i]! }))
   }
 
   // -------------------------------------------------------------------------
   // Single-row guarantee
   // -------------------------------------------------------------------------
 
-  /**
-   * Whether `select` provably produces exactly one row.
-   *
-   * A scalar (EXPR_SUBLINK) subquery over zero rows evaluates to NULL, so this
-   * predicate is what licenses propagating the inner column's nullability
-   * outward. It must be conservative: every construct that can drop the row
-   * count to zero has to be rejected.
-   *
-   * Two shapes qualify:
-   *   - No FROM clause and no WHERE (`SELECT 1`) — always exactly one row.
-   *     `SELECT 1 WHERE false` returns none, so the WHERE must be absent.
-   *   - An ungrouped aggregate (`SELECT count(*) FROM t`) — the aggregate
-   *     collapses any number of input rows, including zero, to one row.
-   *
-   * Rejected in both shapes:
-   *   - `HAVING` — filters the single aggregate row away.
-   *   - `LIMIT` / `OFFSET` — either can leave zero rows.
-   *   - Set operations — `op` is set and the row count is unconstrained;
-   *     a set-op node also carries no `fromClause`, so it would otherwise
-   *     be mistaken for the FROM-less shape.
-   */
-  private guaranteesSingleRow(select: SelectStmt): boolean {
-    // Set operations (UNION/INTERSECT/EXCEPT): row count unconstrained. Checked
-    // first — these nodes have no fromClause/targetList of their own.
-    if (select.op && select.op !== 'SETOP_NONE') return false
-    // LIMIT / OFFSET can each strip the row away.
-    if (select.limitCount || select.limitOffset) return false
-    // HAVING filters whole groups, including the single ungrouped-aggregate row.
-    if (select.havingClause) return false
-
-    const noFrom = !select.fromClause || select.fromClause.length === 0
-    // A FROM-less SELECT is one row only when nothing can filter it out.
-    if (noFrom) return !select.whereClause
-
-    // An aggregate with no GROUP BY collapses to exactly one row.
-    return this.targetListHasAggregate(select.targetList) && !select.groupClause
+  runEmbedded(stmt: Node, variables: Node): EmbeddedStatement {
+    this.embedded = true
+    const outer = (variables as { SelectStmt: SelectStmt }).SelectStmt
+    const scope = this.buildScope(outer, null, 0)
+    const outputs = this.analyzeStatement(stmt, scope, 1)
+    const select = (stmt as { SelectStmt?: SelectStmt }).SelectStmt
+    const targets = select ? (leftmostBranch(select)?.targetList ?? []) : []
+    const starred = targets.some((target) => {
+      const value = unwrapResTarget(target).val
+      return !value || isStarColumn(value) || 'A_Indirection' in value
+    })
+    return {
+      outputs,
+      types:
+        select && targets.length === outputs.length && !starred
+          ? outputs.map((_, index) => {
+              const types = this.selectColumnTypeSet(select, index, scope, 1) ?? []
+              // Of several numeric types an expression has the widest.
+              const widest = Math.max(...types.map((type) => NUMERIC_TYPES.indexOf(type)))
+              return types.length === 1
+                ? types[0]!
+                : types.length > 1 && types.every((type) => NUMERIC_TYPES.includes(type))
+                  ? NUMERIC_TYPES[widest]!
+                  : null
+            })
+          : [],
+      presenceGroups: this.groupsOfStatement(stmt),
+      returnsRow:
+        !!select &&
+        (guaranteesSingleRow(this.catalog, select) ||
+          unionArmEntailsNonEmpty(this.catalog, select)),
+    }
   }
 
   /**
@@ -14335,7 +11656,7 @@ class NullabilityEngine {
     const out = new Set<string>()
     for (const term of groupClause) {
       if ('GroupingSet' in (term as Record<string, unknown>)) {
-        this.collectGroupingSetTermKeys(term, out, targetList ?? [], positions)
+        collectGroupingSetTermKeys(term, out, targetList ?? [], positions)
       }
     }
     return out.size > 0 ? out : EMPTY_STRING_SET
@@ -14367,11 +11688,11 @@ class NullabilityEngine {
         positions.push({ keys: null, val: null })
         continue
       }
-      if (this.isStarColumn(val)) {
+      if (isStarColumn(val)) {
         const fields = ((val as Record<string, unknown>)['ColumnRef'] as ColumnRef).fields ?? []
-        const qualifier = this.starQualifier(fields)
+        const qualifier = starQualifier(fields)
         if (qualifier) {
-          const entry = this.resolveStarRelation(qualifier, scope)
+          const entry = resolveStarRelation(qualifier, scope)
           for (const col of entry ? this.relationColumnsIntrinsic(entry, scope, depth) : []) {
             positions.push({ keys: [col.name, `${qualifier.name}.${col.name}`], val: null })
           }
@@ -14392,105 +11713,6 @@ class NullabilityEngine {
       positions.push({ keys: null, val })
     }
     return positions
-  }
-
-  /**
-   * Record the keys of one grouping-set term, resolving output-ordinal
-   * spellings through the EXPANDED `positions` and output-alias spellings
-   * through `targetList` (a star entry cannot be aliased, so the raw list
-   * is exact there — see collectGroupingSetColumns).
-   */
-  private collectGroupingSetTermKeys(
-    node: Node,
-    out: Set<string>,
-    targetList: Node[],
-    positions: { keys: string[] | null; val: Node | null }[],
-  ): void {
-    const resTarget = (t: Node | undefined) =>
-      (t as Record<string, unknown> | undefined)?.['ResTarget'] as
-        { name?: string; val?: Node } | undefined
-    const rec = node as Record<string, unknown>
-    if ('ColumnRef' in rec) {
-      const parts = ((rec['ColumnRef'] as ColumnRef).fields ?? []).map((f) => this.stringVal(f))
-      const col = parts[parts.length - 1]
-      if (col) {
-        out.add(col)
-        if (parts.length >= 2) out.add(`${parts[parts.length - 2]}.${col}`)
-        if (parts.length === 1) {
-          for (const t of targetList) {
-            const rt = resTarget(t)
-            if (rt?.name === col && rt.val) this.collectColumnRefKeys(rt.val, out)
-          }
-        }
-      }
-      return
-    }
-    if ('A_Const' in rec) {
-      const ival = (rec['A_Const'] as { ival?: { ival?: number } }).ival?.ival
-      if (typeof ival === 'number' && ival >= 1) {
-        const pos = positions[ival - 1]
-        if (pos?.keys) for (const k of pos.keys) out.add(k)
-        else if (pos?.val) this.collectColumnRefKeys(pos.val, out)
-      }
-      return
-    }
-    for (const value of Object.values(rec)) {
-      if (Array.isArray(value)) {
-        for (const v of value) {
-          if (v && typeof v === 'object') {
-            this.collectGroupingSetTermKeys(v as Node, out, targetList, positions)
-          }
-        }
-      } else if (value && typeof value === 'object') {
-        this.collectGroupingSetTermKeys(value as Node, out, targetList, positions)
-      }
-    }
-  }
-
-  /** Recursively record every ColumnRef in `node` as `alias.col` and `col`. */
-  private collectColumnRefKeys(node: Node, out: Set<string>): void {
-    const rec = node as Record<string, unknown>
-    if ('ColumnRef' in rec) {
-      const parts = ((rec['ColumnRef'] as ColumnRef).fields ?? []).map((f) => this.stringVal(f))
-      const col = parts[parts.length - 1]
-      if (col) {
-        out.add(col)
-        if (parts.length >= 2) out.add(`${parts[parts.length - 2]}.${col}`)
-      }
-      return
-    }
-    for (const value of Object.values(rec)) {
-      if (Array.isArray(value)) {
-        for (const v of value) {
-          if (v && typeof v === 'object') this.collectColumnRefKeys(v as Node, out)
-        }
-      } else if (value && typeof value === 'object') {
-        this.collectColumnRefKeys(value as Node, out)
-      }
-    }
-  }
-
-  /**
-   * Whether `select`'s GROUP BY guarantees every emitted group is non-empty.
-   *
-   * A plain `GROUP BY a` only emits groups that have at least one input row.
-   * ROLLUP / CUBE / GROUPING SETS are different: they add super-aggregate rows
-   * computed over the empty grouping set, so an empty input still emits one
-   * row whose aggregates are NULL. Those forms must not license the
-   * "aggregate over non-null input is non-null" rule.
-   */
-  private groupingGuaranteesNonEmptyGroups(select: SelectStmt): boolean {
-    if (!select.groupClause || select.groupClause.length === 0) return false
-    // A GroupingSet term does not disqualify the clause — the EMPTY generated
-    // set does, and that is what emits a row with no input rows behind it
-    // (measured: `GROUP BY GROUPING SETS (())` over zero rows gives one row,
-    // sum NULL). A PLAIN top-level term appears in every generated set, so one
-    // of those makes every generated set non-empty whatever the ROLLUP beside
-    // it expands to — the same fact `collectGroupingSetColumns` already reads
-    // to decide which columns a super-aggregate row blanks, asked here for the
-    // first time (2026-08-22). Sufficient rather than exact: `GROUPING SETS
-    // ((a), (b))` generates no empty set either and is refused.
-    return select.groupClause.some((g) => !('GroupingSet' in (g as Record<string, unknown>)))
   }
 }
 
@@ -14902,7 +12124,6 @@ export {
   STRICT_TOTAL_BUILTIN_SIGNATURES,
   SWEPT_TOTAL_SIGNATURES,
 } from './builtin-totality-tables.js'
-import { STRICT_TOTAL_BUILTINS } from './builtin-totality-tables.js'
 
 /**
  * Nullability of one output column of a set operation.
@@ -14937,167 +12158,7 @@ function sameNullability(a: OutputNullability[], b: OutputNullability[]): boolea
   return a.length === b.length && a.every((c, i) => c.notNull === b[i]!.notNull)
 }
 
-/** Shared empty set — most scopes have no grouping-set columns. */
-const EMPTY_STRING_SET: ReadonlySet<string> = new Set<string>()
-
 // Moved to operators.ts so mechanism-C attribution can share the strict half
 // without an import cycle; see the comment there for why the two properties
 // are now two sets.
 const TOTAL_OPERATORS = TOTAL_OPERATOR_NAMES
-
-// The curated AGGREGATE_NAMES table is gone. `pg_proc.prokind = 'a'` was in
-// the catalog the whole time, and the table had drifted in three directions
-// at once — 12 of PG18's 54 aggregates missing, two names PostgreSQL has no
-// function for (`cluster`, `listagg`), and five pure WINDOW functions that no
-// consumer can reach. The replacement is
-// `CatalogSnapshot.builtinAggregateFunctions`, read through
-// `catalog.isAggregateBuiltin`; see that field for why a MISSING name is the
-// direction that bites.
-
-// ---------------------------------------------------------------------------
-// AST node types (minimal — only fields we access).
-// ---------------------------------------------------------------------------
-
-interface RangeVar {
-  relname: string
-  schemaname?: string
-  /** true for a plain reference; libpg-query omits the field for ONLY. */
-  inh?: boolean
-  alias?: { aliasname: string; colnames?: Node[] }
-}
-
-interface RangeSubselect {
-  subquery?: Node
-  alias?: { aliasname: string; colnames?: Node[] }
-}
-
-interface JoinExpr {
-  jointype?: string
-  larg?: Node
-  rarg?: Node
-  quals?: Node
-  /** `USING (a, b)` — the columns to merge. */
-  usingClause?: Node[]
-  /** `USING (a, b) AS x` — PG14's alias for exactly the merged columns. */
-  join_using_alias?: { aliasname?: string }
-  /** `NATURAL` — merge every commonly-named column. */
-  isNatural?: boolean
-}
-
-interface RangeTableFunc {
-  alias?: { aliasname: string; colnames?: Node[] }
-  columns?: Node[]
-}
-
-interface JsonTable {
-  alias?: { aliasname: string; colnames?: Node[] }
-  columns?: Node[]
-}
-
-interface RangeFunction {
-  alias?: { aliasname: string; colnames?: Node[] }
-  functions?: Node[]
-  /** `WITH ORDINALITY` — appends a bigint counter column. */
-  ordinality?: boolean
-  /** `ROWS FROM (f(), g())` — several functions side by side. */
-  is_rowsfrom?: boolean
-  /** Lone-function column definition list (`AS z(a integer, b text)`). */
-  coldeflist?: Node[]
-}
-
-interface SelectStmt {
-  withClause?: WithClause
-  fromClause?: Node[]
-  targetList?: Node[]
-  whereClause?: Node
-  groupClause?: Node[]
-  groupDistinct?: boolean
-  havingClause?: Node
-  sortClause?: Node[]
-  distinctClause?: Node[]
-  windowClause?: Node[]
-  lockingClause?: Node[]
-  larg?: SelectStmt
-  rarg?: SelectStmt
-  valuesLists?: Node[]
-  op?: string
-  limitCount?: Node
-  limitOffset?: Node
-  limitOption?: string
-}
-
-interface InsertStmt {
-  withClause?: WithClause
-  relation?: Node
-  cols?: Node[]
-  selectStmt?: Node
-  returningClause?: Node
-  /** `ON CONFLICT ...` — DO NOTHING can suppress the row entirely. */
-  onConflictClause?: Node
-}
-
-interface UpdateStmt {
-  withClause?: WithClause
-  relation?: Node
-  targetList?: Node[]
-  fromClause?: Node[]
-  whereClause?: Node
-  returningClause?: Node
-}
-
-interface DeleteStmt {
-  withClause?: WithClause
-  relation?: Node
-  relations?: Node[]
-  usingClause?: Node[]
-  whereClause?: Node
-  returningClause?: Node
-}
-
-interface MergeStmt {
-  withClause?: WithClause
-  relation?: Node
-  sourceRelation?: Node
-  joinCondition?: Node
-  mergeWhenClauses?: Node[]
-  returningClause?: Node
-}
-
-interface WithClause {
-  ctes: Node[]
-}
-
-interface ColumnRef {
-  fields: Node[]
-}
-
-interface AExpr {
-  kind?: string
-  name?: Node[]
-  lexpr?: Node
-  rexpr?: Node
-}
-
-interface FuncCall {
-  funcname: Node[]
-  args?: Node[]
-  agg_star?: boolean
-  agg_distinct?: boolean
-  /** `FILTER (WHERE ...)` — can exclude every row of a group. */
-  agg_filter?: Node
-  over?: Node
-  /** `f(VARIADIC arr)` — the variadic parameter passed as ONE array. */
-  func_variadic?: boolean
-  /** `agg(x) WITHIN GROUP (ORDER BY y)` — the ordered-set spelling, whose
-   *  direct and aggregated arguments do not line up positionally with the
-   *  signature's own list. */
-  agg_within_group?: boolean
-  /** The ORDER BY inside an aggregate call, present for the same reason. */
-  agg_order?: Node[]
-}
-
-interface SubLink {
-  subLinkType?: string
-  subselect?: Node
-  testexpr?: Node
-}

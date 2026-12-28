@@ -14,6 +14,8 @@ import {
   literalSetQueries,
   literalTexts,
   expectedRefusals,
+  literalIntegers,
+  numberSets,
 } from '../support/literal-set-cases.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -152,6 +154,56 @@ sql:
     }, database)
   })
 
+  it('reads a number of each set as its text', async () => {
+    await over(async (client) => {
+      const { settings } = await connected(fromPg(client as never))
+      const failed = ({ code, message }: { code: string; message: string }) => ({ code, message })
+      for (const [name, type] of Object.entries(numberSets)) {
+        const read = app[`parse${alias(name)}`] as (...args: unknown[]) => Made
+        const parse = (value: unknown): Made =>
+          read.length === 1 ? read(value) : read(settings, value)
+        const wide = type === 'int8'
+        const given: readonly (readonly [unknown, string])[] = wide
+          ? literalIntegers.map((value) => [value, String(value)])
+          : [
+              ...literalIntegers
+                .filter((value) => BigInt(Number(value)) === value)
+                .map((value) => [Number(value), String(value)] as const),
+              [-0, '0'],
+              [1.5, '1.5'],
+              [NaN, 'NaN'],
+              [-Infinity, '-Infinity'],
+              [1e21, '1000000000000000000000'],
+            ]
+        for (const [value, text] of given) {
+          const answer = await literalAnswer(client, name, text)
+          const made = parse(value)
+          expect([
+            name,
+            text,
+            made.ok ? { text: String(made.value) } : failed(made.error),
+            made.ok ? made.value : null,
+          ]).toEqual([
+            name,
+            text,
+            'code' in answer ? failed(answer) : answer,
+            made.ok ? (wide ? value : Number(text)) : null,
+          ])
+        }
+        // A number for int8 may have been rounded before it came.
+        expect(() => parse(wide ? 1 : 1n)).toThrow(TypeError)
+      }
+      expect(() => (app['parseStatus'] as (value: unknown) => Made)(1)).toThrow(TypeError)
+      const column = app['parseUsersPriority'] as (value: unknown) => Made
+      expect(column(-1)).toEqual({ ok: true, value: -1 })
+      expect(column(7)).toEqual(column('7'))
+      expect((app['parseUsersRank'] as (value: unknown) => Made)(9007199254740993n)).toEqual({
+        ok: true,
+        value: 9007199254740993n,
+      })
+    }, database)
+  })
+
   it('looks a text up where no check has to be evaluated to refuse it', async () => {
     const types = await readFile(join(root, 'generated/schema/app/types.ts'), 'utf8')
     const looking = [...types.matchAll(/^export const (parse\w+) = .* _listed(?:Text)?Parser</gmu)]
@@ -263,6 +315,17 @@ import type * as pg from '@pgsid/runtime/pg'
 const same = <T>() => <U>(_: [T] extends [U] ? ([U] extends [T] ? true : false) : false): void => {}
 declare const text: string
 declare const row: GetUsersRow
+
+// A list of numbers takes one, of int8 a bigint.
+const counted = app.parsePriority(1)
+if (counted.ok) same<typeof counted.value>()<app.Priority>(true)
+app.parseBig(9007199254740993n)
+app.parseUsersPriority(1)
+app.parseUsersRank(-5n)
+// @ts-expect-error a number may have lost digits of one
+app.parseBig(1)
+// @ts-expect-error a text's reader takes no number
+app.parseStatus(1)
 
 // A domain's value is a constant, or read from a text.
 export const constant: app.Status = app.status.active

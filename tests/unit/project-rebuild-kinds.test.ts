@@ -4,8 +4,6 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PGlite } from '@electric-sql/pglite'
-import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
 import type { ZodTypeAny } from 'zod'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { goModuleText } from '../support/go-module.js'
@@ -83,6 +81,8 @@ CREATE TABLE items (
   payload jsonb
 );
 CREATE TABLE notes (body text NOT NULL CHECK (body <> ''));
+CREATE EXTENSION gauge;
+CREATE TABLE gauged (level level);
 CREATE TABLE shadowed (a integer);
 CREATE TABLE other.shadowed (b text);
 CREATE INDEX items_note ON items (note);
@@ -91,6 +91,10 @@ CREATE VIEW open_items AS SELECT id, note FROM items WHERE state = 'open';
 CREATE VIEW spare_items AS SELECT id FROM items;
 CREATE MATERIALIZED VIEW item_sizes AS SELECT id, size FROM items;
 CREATE MATERIALIZED VIEW spare_sizes AS SELECT id FROM items;
+`
+
+const gauge = `SET LOCAL pgsid.extension_version = '1.1';
+CREATE TYPE level AS ENUM ('low', 'high');
 `
 
 // A CHECK for each setting the evaluator reads.
@@ -150,6 +154,7 @@ const initial: Inputs = {
   config: {
     migrations: [{ tool: 'sql', paths: ['migrations/*.sql'] }],
     types: { jsonSchemas: { Payload: { file: 'schemas/payload.json' } } },
+    stubs: { extensions: { gauge: 'stubs/gauge.sql' } },
     sql: {
       paths: ['queries/*.sql'],
       expressions: ['expressions/*.sql'],
@@ -184,6 +189,8 @@ const initial: Inputs = {
     'go.mod': goModuleText('example.com/app'),
     'Cargo.toml': `[package]\nname = "app"\nversion = "0.0.0"\n\n[dependencies]\npgsid = "${generatorVersion()}"\n`,
     'schemas/payload.json': JSON.stringify({ type: 'object', properties: { label: {} } }),
+    'stubs/gauge.sql': gauge,
+    'stubs/fine.sql': gauge.replace("'high'", "'middle', 'high'"),
     'migrations/001.sql': core,
     'migrations/002.sql': readings,
     'queries/items.sql': itemQueries,
@@ -417,6 +424,8 @@ const files: Change[] = [
     '@size::integer  >  10',
   ),
   edit('a JSON Schema file', 'schemas/payload.json', '"label":{}', '"label":{"type":"string"}'),
+  edit('an extension stub', 'stubs/gauge.sql', "'1.1'", "'1.2'"),
+  edit('a type of an extension stub', 'stubs/gauge.sql', "'low'", "'none', 'low'"),
   edit('the Go module path', 'go.mod', 'example.com/app', 'example.com/other'),
 ]
 const named = (changes: readonly Change[], name: string): Change =>
@@ -427,6 +436,7 @@ const settings: Change[] = [
   setting(['types', 'jsonSchemas', 'Payload'], {
     schema: { type: 'object', properties: { label: { type: 'integer' } } },
   }),
+  setting(['stubs', 'extensions'], { gauge: 'stubs/fine.sql' }),
   setting(['sql', 'paths'], ['queries/items.sql']),
   setting(['sql', 'expressions'], []),
   setting(['sql', 'searchPath'], ['other', 'public']),
@@ -497,6 +507,10 @@ const steps: Step[] = [
     ),
     named(files, 'an expression file removed'),
     together(...['a JSON Schema file', 'the Go module path'].map((name) => named(files, name))),
+    together(
+      ...['an extension stub', 'a type of an extension stub'].map((name) => named(files, name)),
+    ),
+    fields('stubs.extensions'),
     fields('migrations'),
     fields('types.jsonSchemas.Payload'),
     fields('sql.paths', 'sql.expressions'),
@@ -803,21 +817,9 @@ describe('a project built again in one process after a change of each kind', () 
         for (const id of Object.keys(old)) if (!(id in now)) actions.add(`${section} removed`)
       }
     }
-    // An extension is altered by moving it to another schema or updating it to another version;
-    // the server offers no extension that is relocatable or has a version besides its own.
-    const pg = await PGlite.create({ extensions: { plpgsql_check } })
-    try {
-      const alterable = await pg.query<{ name: string }>(
-        `SELECT name FROM pg_available_extension_versions
-         GROUP BY name HAVING count(*) > 1 OR bool_or(relocatable)`,
-      )
-      expect(alterable.rows).toEqual([])
-    } finally {
-      await pg.close()
-    }
-    const required = catalogSections()
-      .flatMap((section) => ['added', 'altered', 'removed'].map((action) => `${section} ${action}`))
-      .filter((action) => action !== 'extensions altered')
+    const required = catalogSections().flatMap((section) =>
+      ['added', 'altered', 'removed'].map((action) => `${section} ${action}`),
+    )
     expect(required.filter((action) => !actions.has(action))).toEqual([])
   }, 300_000)
 

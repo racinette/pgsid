@@ -115,6 +115,11 @@ it to make a suite pass.
     │  └─ corpus.json                          the cases, with the verdict of
     │                                          each
     │
+    ├─ extension-stubs/                        stubs written by hand, in the
+    │                                          shape of known extensions
+    │  │
+    │  └─ [extension@snake].sql 0+             the stub of one extension
+    │
     ├─ locale-ctype/                           what servers over each C library
     │                                          answer for their locales
     │  │
@@ -124,6 +129,12 @@ it to make a suite pass.
     │                                          broken
     │  │
     │  └─ [number=0(4)]_[change@snake].sql 0+  one migration of the chain
+    │
+    ├─ plpgsql/                                a schema with functions of the
+    │                                          kind projects write
+    │  │
+    │  └─ [schema@kebab].sql 0+                tables and the functions over
+    │                                          them
     │
     ├─ regex-dialect/                          sources the regex engine dialect
     │                                          accepts and refuses

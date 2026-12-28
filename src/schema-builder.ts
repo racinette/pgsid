@@ -12,6 +12,8 @@ import {
   type MigrationFile,
   type ParsedStatement,
 } from './ast.js'
+import type { StubObjects } from './catalog/snapshot.js'
+import { createTemporaryRelations } from './plpgsql/temporary-relations.js'
 import {
   type SqlDiagnostic,
   type PlpgsqlCheckRow,
@@ -20,6 +22,8 @@ import {
   extractPlpgsqlCheckDiagnostic,
   normalizeSeverity,
 } from './errors.js'
+import { stubFailure, type ExtensionStub } from './extensions/stub-file.js'
+import { takeStubOptions } from './extensions/stub-options.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -139,6 +143,20 @@ class StmtDiagnosticsError extends Error {
 // ---------------------------------------------------------------------------
 
 /**
+ * What `read` answers, with what it did to the database undone. PostgreSQL takes no command after
+ * an error until the transaction, or a savepoint in it, is rolled back.
+ */
+async function undone<T>(pg: PGlite, read: () => Promise<T>): Promise<T> {
+  await pg.query('SAVEPOINT pgsid_check')
+  try {
+    return await read()
+  } finally {
+    await pg.query('ROLLBACK TO SAVEPOINT pgsid_check')
+    await pg.query('RELEASE SAVEPOINT pgsid_check')
+  }
+}
+
+/**
  * Manages schema state across multiple migration files and validates
  * surviving functions after all migrations are applied.
  *
@@ -157,9 +175,22 @@ class StmtDiagnosticsError extends Error {
  */
 export class SchemaBuilder {
   private readonly checkPlpgsql: boolean
+  private readonly stubs: readonly ExtensionStub[]
 
-  constructor(options: { checkPlpgsql?: boolean } = {}) {
+  constructor(options: { checkPlpgsql?: boolean; stubs?: readonly ExtensionStub[] } = {}) {
     this.checkPlpgsql = options.checkPlpgsql ?? true
+    this.stubs = options.stubs ?? []
+  }
+
+  // The options taken out of the migrations' statements, reported where each stands.
+  private takenOptions: SqlDiagnostic[] = []
+
+  // The functions and views the scripts of stubs made, which ALTER EXTENSION can take out of one.
+  private stubMembers = { functions: new Set<number>(), relations: new Set<number>() }
+
+  /** What of the catalog comes of a stub, so that nothing but its declaration is read. */
+  get stubObjects(): StubObjects {
+    return this.stubMembers
   }
 
   // oid → function provenance. Updated during apply; read during validate.
@@ -284,7 +315,8 @@ export class SchemaBuilder {
 
         // --- Execute ---
         try {
-          await pg.exec(stmt.text)
+          const text = await this.withoutStubOptions(ctx)
+          if (text !== null) await pg.exec(text)
         } catch (err) {
           // Exec failed — wrap into StmtDiagnosticsError (always throws).
           try {
@@ -300,6 +332,7 @@ export class SchemaBuilder {
 
         // --- After: diff pg_proc, record provenance ---
         await this.onAfterStatementApplied(ctx, before)
+        if (this.stubs.length > 0) await this.recordStubMembers(pg)
       }
 
       await pg.query('COMMIT')
@@ -444,12 +477,19 @@ export class SchemaBuilder {
    */
   async onStatementApplicationFailed(ctx: StmtContext, err: unknown): Promise<never> {
     const { removals } = ctx.migration
+    const failure = await stubFailure(err, this.stubs)
     const diag = await extractExecDiagnostic(err, 0, {
       stmtStrippedOffset: ctx.stmtStart,
       removals,
       mapStrippedToOriginal,
       sql: ctx.stmtText,
     })
+    if (failure) {
+      diag.range = failure.range
+      diag.stub = failure.stub
+      throw new StmtDiagnosticsError([diag])
+    }
+    diag.message += this.stubAdvice(diag, err)
     // Fill statement range if the diagnostic has no precise range.
     if (diag.range === null) {
       diag.range = {
@@ -458,6 +498,61 @@ export class SchemaBuilder {
       }
     }
     throw new StmtDiagnosticsError([diag])
+  }
+
+  // What a server's refusal may have to do with a stub, for the refusals a stub can lead to.
+  private stubAdvice(diagnostic: SqlDiagnostic, error: unknown): string {
+    if (this.stubs.length === 0) return ''
+    if (diagnostic.code === '23502')
+      return '; a function of a stub gives NULL unless its body in the stub gives something else'
+    if (diagnostic.code !== '22023' || !diagnostic.message.startsWith('unrecognized parameter '))
+      return ''
+    const { where } = error as { where?: string }
+    if (/^SQL (?:statement|function) /mu.test(where ?? ''))
+      return '; an option that a stub declares is left out only of a statement the migration holds itself, not of one that a DO block or a function runs'
+    return diagnostic.message.startsWith('unrecognized parameter namespace ')
+      ? "; if an extension with a stub adds it, the stub says so by SET LOCAL pgsid.option_prefixes = 'prefix'"
+      : ''
+  }
+
+  // The statement's text without the options only a stub's extension knows, or null where that
+  // leaves nothing to run.
+  private async withoutStubOptions(ctx: StmtContext): Promise<string | null> {
+    if (this.stubs.length === 0) return ctx.stmtText
+    const found = await takeStubOptions(ctx.pg, this.stubs, {
+      stmt: ctx.stmt,
+      start: ctx.stmtStart,
+      bytes: ctx.stmtBytes,
+    })
+    if (found === null) return ctx.stmtText
+    const place = (offset: number): number =>
+      mapStrippedToOriginal(ctx.migration.removals, ctx.stmtStart + offset)
+    for (const option of found.taken)
+      this.takenOptions.push({
+        migrationIndex: ctx.migration.index,
+        message: option.message,
+        code: 'stub-option',
+        severity: 'info',
+        hint: undefined,
+        detail: undefined,
+        range: { start: place(option.start), end: place(option.end - 1) + 1 },
+        original: { source: 'internal', error: new Error(option.message) },
+      })
+    return found.text
+  }
+
+  private async recordStubMembers(pg: PGlite): Promise<void> {
+    const { rows } = await pg.query<{ relation: boolean; oid: number }>(
+      `SELECT d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AS relation, d.objid AS oid
+       FROM pg_catalog.pg_depend d
+       JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+       WHERE d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype = 'e'
+         AND d.classid IN ('pg_catalog.pg_class'::pg_catalog.regclass, 'pg_catalog.pg_proc'::pg_catalog.regclass)
+         AND e.extname = ANY($1::text[])`,
+      [this.stubs.map((stub) => stub.name)],
+    )
+    for (const { relation, oid } of rows)
+      this.stubMembers[relation ? 'relations' : 'functions'].add(oid)
   }
 
   // -------------------------------------------------------------------------
@@ -491,9 +586,6 @@ export class SchemaBuilder {
     await pg.query('BEGIN')
     try {
       // Query surviving user functions (exclude aggregates — no body to validate).
-      // Also query the schema name for constructing a fully-qualified signature
-      // (prov.signature may be unqualified if the function was created via
-      // SET search_path + unqualified CREATE FUNCTION).
       const surviving = await pg.query<{
         oid: number
         proname: string
@@ -519,7 +611,7 @@ export class SchemaBuilder {
           );
       `)
 
-      const allDiagnostics: SqlDiagnostic[] = [...cascaded]
+      const allDiagnostics: SqlDiagnostic[] = [...this.takenOptions, ...cascaded]
 
       for (const row of surviving.rows) {
         const prov = this.provenance.get(row.oid)
@@ -544,19 +636,8 @@ export class SchemaBuilder {
           continue
         }
 
-        // Construct a fully-qualified signature for plpgsql_check_function_tb.
-        // prov.signature may be unqualified (from formatFunctionRef on an
-        // unqualified CREATE FUNCTION). Use the pg_proc row's schema + name
-        // + identity arguments to build a qualified regprocedure text.
-        const qualifiedSignature = `"${row.nspname}"."${row.proname}"(${prov.signature.match(/\(([^)]*)\)/)?.[1] ?? ''})`
-
         if (row.lanname === 'plpgsql' && this.checkPlpgsql) {
-          const diags = await this.validatePlpgsqlFunction(
-            pg,
-            row.oid,
-            { ...prov, signature: qualifiedSignature },
-            row.is_trigger,
-          )
+          const diags = await this.validatePlpgsqlFunction(pg, row.oid, prov, row.is_trigger)
           allDiagnostics.push(
             ...diags.map((diagnostic) => ({
               ...diagnostic,
@@ -564,10 +645,7 @@ export class SchemaBuilder {
             })),
           )
         } else if (row.lanname === 'sql') {
-          const diags = await this.validateSqlFunction(pg, row.oid, {
-            ...prov,
-            signature: qualifiedSignature,
-          })
+          const diags = await this.validateSqlFunction(pg, row.oid, prov)
           allDiagnostics.push(
             ...diags.map((diagnostic) => ({
               ...diagnostic,
@@ -912,7 +990,7 @@ export class SchemaBuilder {
    *
    * Creates a `pg_temp` function with the same body, runs
    * `plpgsql_check_function_tb` on it, and throws `StmtDiagnosticsError`
-   * if the check finds errors. The temp function is always dropped.
+   * if the check finds errors. The temp function is always undone.
    *
    * If the temp function CREATE fails (syntax error in the body), falls
    * back to letting the executor run the DO block directly — PG will
@@ -923,39 +1001,24 @@ export class SchemaBuilder {
     const bodyText = getDoBlockBody(ctx.stmt) ?? ''
     const tempName = `pg_temp.pgsid_do_check_${this.doBlockCounter++}`
 
-    // Create temp function with the same body.
-    try {
-      await ctx.pg.exec(
-        `CREATE FUNCTION ${tempName}() RETURNS void LANGUAGE plpgsql AS $$${bodyText}$$;`,
-      )
-    } catch {
-      // Temp CREATE failed — body has a syntax error. Let the executor
-      // run the DO block; PG will report the error with a position.
-      return
-    }
-
-    // Run plpgsql_check on the temp function.
+    let quote = '$pgsid$'
+    while (bodyText.includes(quote)) quote = `$${quote.slice(1, -1)}_$`
     let checkRows: PlpgsqlCheckRow[]
     try {
-      const res = await ctx.pg.query<PlpgsqlCheckRow>(
-        `SELECT * FROM public.plpgsql_check_function_tb('${tempName}()');`,
-      )
-      checkRows = res.rows
+      checkRows = await undone(ctx.pg, async () => {
+        await ctx.pg.exec(
+          `CREATE FUNCTION ${tempName}() RETURNS void LANGUAGE plpgsql AS ${quote}${bodyText}${quote};`,
+        )
+        await createTemporaryRelations(ctx.pg, { oid: null, body: bodyText })
+        const checked = await ctx.pg.query<PlpgsqlCheckRow>(
+          `SELECT * FROM public.plpgsql_check_function_tb('${tempName}()');`,
+        )
+        return checked.rows
+      })
     } catch {
-      // plpgsql_check itself failed — drop temp and let executor run.
-      try {
-        await ctx.pg.exec(`DROP FUNCTION ${tempName}();`)
-      } catch {
-        /* ignore */
-      }
+      // The body is no function's, or the check itself failed: the executor runs the DO block, and
+      // PostgreSQL reports an error there with its position.
       return
-    }
-
-    // Drop temp function.
-    try {
-      await ctx.pg.exec(`DROP FUNCTION ${tempName}();`)
-    } catch {
-      /* ignore */
     }
 
     if (checkRows.length === 0) return // clean — let executor run the DO block.
@@ -1047,7 +1110,7 @@ export class SchemaBuilder {
 
     // For trigger functions, query pg_trigger for all trigger bindings.
     let triggerBindings: {
-      relation: string
+      relation: number
       newTable: string | null
       oldTable: string | null
       triggerOid: number
@@ -1055,13 +1118,12 @@ export class SchemaBuilder {
     if (isTrigger) {
       const trgRes = await pg.query<{
         oid: number
-        relation: string
+        relation: number
         tgnewtable: string | null
         tgoldtable: string | null
       }>(
         `
-        SELECT t.oid, t.tgrelid::regclass::text AS relation,
-               t.tgnewtable, t.tgoldtable
+        SELECT t.oid, t.tgrelid AS relation, t.tgnewtable, t.tgoldtable
         FROM pg_trigger t
         WHERE t.tgfoid = $1 AND NOT t.tgisinternal;
       `,
@@ -1078,23 +1140,27 @@ export class SchemaBuilder {
 
     const allDiagnostics: SqlDiagnostic[] = []
 
-    const checkCalls = isTrigger
-      ? triggerBindings.map((b) => ({
-          query: `SELECT * FROM public.plpgsql_check_function_tb('${prov.signature.replace(/'/g, "''")}', '${b.relation.replace(/'/g, "''")}'${b.newTable ? `, newtable := '${b.newTable.replace(/'/g, "''")}'` : ''}${b.oldTable ? `, oldtable := '${b.oldTable.replace(/'/g, "''")}'` : ''});`,
-          triggerOid: b.triggerOid,
-        }))
-      : [
-          {
-            query: `SELECT * FROM public.plpgsql_check_function_tb('${prov.signature.replace(/'/g, "''")}');`,
-            triggerOid: null as number | null,
-          },
-        ]
+    // By OID, which names a function whatever its signature.
+    const name = (value: string) => `'${value.replace(/'/g, "''")}'`
+    const checkCalls: { query: string; triggerOid: number | null }[] = (
+      isTrigger ? triggerBindings : [null]
+    ).map((binding) => ({
+      query: `SELECT * FROM public.plpgsql_check_function_tb(${[
+        `${oid}::oid::regprocedure`,
+        ...(binding ? [`${binding.relation}::oid::regclass`] : []),
+        ...(binding?.newTable ? [`newtable := ${name(binding.newTable)}`] : []),
+        ...(binding?.oldTable ? [`oldtable := ${name(binding.oldTable)}`] : []),
+      ].join(', ')});`,
+      triggerOid: binding?.triggerOid ?? null,
+    }))
 
     for (const { query, triggerOid } of checkCalls) {
       let checkRows: PlpgsqlCheckRow[]
       try {
-        const res = await pg.query<PlpgsqlCheckRow>(query)
-        checkRows = res.rows
+        checkRows = await undone(pg, async () => {
+          await createTemporaryRelations(pg, { oid, body: prov.bodyText })
+          return (await pg.query<PlpgsqlCheckRow>(query)).rows
+        })
       } catch (err) {
         // plpgsql_check itself failed for this function/binding.
         // Emit a warning diagnostic so the user knows validation was skipped.

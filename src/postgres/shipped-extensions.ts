@@ -42,10 +42,16 @@ const extensionName = (module: string): string => (module === 'uuid_ossp' ? 'uui
 /**
  * The shipped extensions a project's migrations name, loaded so that a database can create them.
  * A migration may create one from a procedure, or through another that requires it, so each one a
- * migration names anywhere is loaded.
+ * migration names anywhere is loaded, as is each one a stub names. One that has a stub is the stub's.
  */
-export async function shippedExtensions(migrations: readonly Buffer[]): Promise<Extensions> {
-  const texts = migrations.map((content) => content.toString('utf8').toLowerCase())
+export async function shippedExtensions(
+  migrations: readonly Buffer[],
+  stubs: readonly { readonly name: string; readonly content: Buffer }[] = [],
+): Promise<Extensions> {
+  const stubbed = new Set(stubs.map((stub) => stub.name))
+  const texts = [...migrations, ...stubs.map((stub) => stub.content)].map((content) =>
+    content.toString('utf8').toLowerCase(),
+  )
   if (!texts.some((text) => text.includes('extension'))) return {}
   const named = modules.filter((module) =>
     texts.some((text) => text.includes(extensionName(module))),
@@ -54,10 +60,12 @@ export async function shippedExtensions(migrations: readonly Buffer[]): Promise<
   if (needed.has('earthdistance')) needed.add('cube')
   return Object.fromEntries(
     await Promise.all(
-      [...needed].map(async (module) => {
-        const loaded = (await import(`@electric-sql/pglite/contrib/${module}`)) as Extensions
-        return [module, loaded[module]!] as const
-      }),
+      [...needed]
+        .filter((module) => !stubbed.has(extensionName(module)))
+        .map(async (module) => {
+          const loaded = (await import(`@electric-sql/pglite/contrib/${module}`)) as Extensions
+          return [module, loaded[module]!] as const
+        }),
     ),
   )
 }

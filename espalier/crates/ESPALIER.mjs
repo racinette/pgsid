@@ -14,14 +14,18 @@ not one of them.
 
 ## The semantics of a builtin
 
-1. \`node --import tsx scripts/dump-pg-callable-identifiers.ts\` writes the name each routine has in the
+1. \`pnpm sql-semantics:coverage\` prints, for every callable, whether the evaluator has it. One it
+   lacks may still be answered: \`git grep\` for its name in \`src/sql-semantics/\` and
+   \`src/codegen/shared/\`, which rewrite some to others. Then
+   \`node --import tsx scripts/dump-pg-callable-identifiers.ts\` writes the name each routine has in the
    evaluator to \`artifacts/check-rust-spike/catalog-identifiers.tsv\`. An operator and a cast use the
    routine beneath them.
 2. Read the routine in PostgreSQL's source: its result, its errors in their order, and every setting
    or catalog row it reads.
 3. Write it in the file of its family in \`check-evaluator/src/operations/pg_catalog/\`. A new file is
    also included in \`check-evaluator/src/lib.rs\`; the manifest takes the directory whole. The rules
-   for the body are in the document of \`check-evaluator/\`.
+   for the body are in the document of \`check-evaluator/\`, and what is particular to the family in
+   \`check-evaluator/families/\`.
 4. An ordinary call needs nothing more: binding finds it by its identity. A routine that takes facts
    beside its arguments, such as a collation or a time zone, is prepared in \`src/sql-semantics/\` and
    \`src/codegen/shared/\`; follow one of its family.

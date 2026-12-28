@@ -24,6 +24,10 @@ CREATE TABLE shipments (id int PRIMARY KEY, account_id int NOT NULL, kind pay_ki
   paid boolean NOT NULL, receipt text,
   CHECK ((kind = 'paid') = (sent_at IS NOT NULL)),
   CHECK ((paid AND receipt IS NOT NULL) OR (NOT paid AND receipt IS NULL)));
+CREATE TABLE wholes (id int PRIMARY KEY, p1 text, p2 text, p3 text, p4 text, p5 text, p6 text, p7 text, p8 text, p9 text, p10 text,
+  CHECK (num_nulls(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10) IN (0, 10)));
+CREATE TABLE parts (id int PRIMARY KEY, p1 text, p2 text, p3 text, p4 text, p5 text, p6 text, p7 text, p8 text, p9 text, p10 text,
+  CHECK (num_nulls(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10) < 10));
 CREATE TABLE plans (id int PRIMARY KEY, tier text NOT NULL CHECK (tier IN ('free', 'pro')), price numeric NOT NULL,
   note text, CHECK ((tier = 'pro') = (note IS NOT NULL)));
 CREATE TABLE grids (id int PRIMARY KEY, cells int[], wide int[]);
@@ -42,6 +46,11 @@ INSERT INTO contacts VALUES (1, 'a@x', NULL), (2, NULL, '555');
 INSERT INTO levels VALUES (1, -1, 'banned'), (2, 3, NULL);
 INSERT INTO flags VALUES (1, true, '2026-01-01'), (2, false, NULL);
 INSERT INTO shipments VALUES (20, 1, 'paid', '2026-02-03', true, 'r-1'), (21, 2, 'pending', NULL, false, NULL);
+INSERT INTO wholes VALUES (1, 'v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10');
+INSERT INTO wholes (id) VALUES (2);
+INSERT INTO parts VALUES (1, 'v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10');
+INSERT INTO parts (id, p3, p5) VALUES (2, 'v3', 'v5');
+INSERT INTO parts (id, p10) VALUES (3, 'v10');
 INSERT INTO products VALUES ('widget', 3), ('é', 4);
 INSERT INTO baskets VALUES (1, '{1}', '{1}', 1);
 `
@@ -63,6 +72,10 @@ SELECT id, active, since FROM flags WHERE id = @id;
 SELECT id, kind, sent_at, paid, receipt FROM shipments ORDER BY id;
 -- name: ListAccountShipments :many
 SELECT a.id, s.id AS shipment_id, s.kind, s.sent_at, s.paid, s.receipt FROM accounts a LEFT JOIN shipments s ON s.account_id = a.id ORDER BY a.id;
+-- name: ListWholes :many
+SELECT * FROM wholes ORDER BY id;
+-- name: ListParts :many
+SELECT * FROM parts ORDER BY id;
 -- name: AddPlan :exec
 INSERT INTO plans (id, tier, price, note) VALUES (@id, @tier, @price, @note);
 -- name: ListPlans :many
@@ -178,6 +191,19 @@ async fn main() {
     let flag = |id| GetFlagParams { id: Some(id) };
     check!(failures, get_flag(&client, &flag(1)).await.unwrap().map(|row| row.flags), Some(GetFlagFlags::ActiveTrue { since: day(2026, 1, 1) }));
     check!(failures, get_flag(&client, &flag(2)).await.unwrap().map(|row| row.flags), Some(GetFlagFlags::ActiveFalse));
+
+    // Ten columns that are NULL together are two variants; ten of which one is set are ten, each
+    // of the first one set and the later ones either way.
+    let v = |index: i32| format!("v{index}");
+    check!(failures, list_wholes(&client).await.unwrap().into_iter().map(|row| row.wholes).collect::<Vec<_>>(), vec![
+        ListWholesWholes::P1P2P3P4P5P6P7P8P9P10 { p1: v(1), p2: v(2), p3: v(3), p4: v(4), p5: v(5), p6: v(6), p7: v(7), p8: v(8), p9: v(9), p10: v(10) },
+        ListWholesWholes::None,
+    ]);
+    check!(failures, list_parts(&client).await.unwrap().into_iter().map(|row| row.parts).collect::<Vec<_>>(), vec![
+        ListPartsParts::P1 { p1: v(1), p2: Some(v(2)), p3: Some(v(3)), p4: Some(v(4)), p5: Some(v(5)), p6: Some(v(6)), p7: Some(v(7)), p8: Some(v(8)), p9: Some(v(9)), p10: Some(v(10)) },
+        ListPartsParts::P3 { p3: v(3), p4: None, p5: Some(v(5)), p6: None, p7: None, p8: None, p9: None, p10: None },
+        ListPartsParts::P10 { p10: v(10) },
+    ]);
 
     // Two case groups of one table are named by their discriminants; under an outer join the
     // present variant holds both.

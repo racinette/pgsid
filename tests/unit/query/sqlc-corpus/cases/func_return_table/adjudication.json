@@ -1,0 +1,10 @@
+{
+  "adjudicatedAgainst": "v1.31.1",
+  "why": "No data state: the function inserts the row it returns, into a table without triggers.",
+  "entries": {
+    "Foo#0 (register_account)": {
+      "disposition": "conservatism-expected",
+      "note": "The rule sqlc lacks: the PL/pgSQL body is read. The column is assigned from the RETURNING of an INSERT that always has its row, whose id is an identity primary key."
+    }
+  }
+}

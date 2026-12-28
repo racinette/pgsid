@@ -169,6 +169,7 @@ interface ColumnRow {
   is_row_type: boolean
   type_mod: number | null
   not_null: boolean
+  not_null_written: boolean
   has_default: boolean
   default_expr: string | null
   generated: string // 'a' | 's' | ''
@@ -575,6 +576,12 @@ function bySchemaName<T extends { schema: string; name: string }>(a: T, b: T): n
 // snapshotCatalog
 // ---------------------------------------------------------------------------
 
+/** The functions and relations the scripts of extension stubs made, by their OIDs. */
+export interface StubObjects {
+  readonly functions: ReadonlySet<number>
+  readonly relations: ReadonlySet<number>
+}
+
 /**
  * Capture the full catalog state from a PGlite instance's system catalogs.
  *
@@ -587,8 +594,8 @@ function bySchemaName<T extends { schema: string; name: string }>(a: T, b: T): n
  * state is known-good). The snapshot is the single source of truth for
  * query typechecking, codegen, selective re-typecheck, and future linting.
  */
-export async function snapshotCatalog(pg: PGlite): Promise<CatalogSnapshot> {
-  return withCatalogRendering(pg, (utf8) => readCatalog(pg, utf8))
+export async function snapshotCatalog(pg: PGlite, stubs?: StubObjects): Promise<CatalogSnapshot> {
+  return withCatalogRendering(pg, (utf8) => readCatalog(pg, utf8, stubs))
 }
 
 /**
@@ -657,7 +664,11 @@ export async function readSnapshotBuiltinCatalog(
   }))
 }
 
-async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> {
+async function readCatalog(
+  pg: PGlite,
+  utf8: boolean,
+  stubs: StubObjects | undefined,
+): Promise<CatalogSnapshot> {
   const builtinCatalog = (await readPrebuiltBuiltinCatalog(pg)) ?? (await readBuiltinCatalog(pg))
   const functionSignatures = builtinCatalog.functions.map((row) => row.signature)
   const operatorSignatures = builtinCatalog.operators.map((row) => row.signature)
@@ -810,6 +821,8 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       typeMod: c.type_mod,
       notNull: c.not_null,
       notNullTree: c.not_null,
+      notNullWritten: c.not_null_written,
+      notNullWrittenTree: c.not_null_written,
       hasDefault: c.has_default,
       defaultExpr: c.default_expr,
       generated: mapGenerated(c.generated),
@@ -843,16 +856,22 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
   // capture did not see — a temp child, say — makes the conjunction false:
   // its rows are in the scan and nothing is known about them.
   {
-    const descendantNotNull = (relid: number, column: string): boolean => {
+    const descendantsHold = (
+      relid: number,
+      column: string,
+      flag: 'notNull' | 'notNullWritten',
+    ): boolean => {
       const kids = childrenOf.get(relid) ?? []
       return kids.every((kid) => {
         const col = columnsByRel.get(kid)?.find((c) => c.name === column)
-        return (col?.notNull ?? false) && descendantNotNull(kid, column)
+        return (col?.[flag] ?? false) && descendantsHold(kid, column, flag)
       })
     }
     for (const parent of childrenOf.keys()) {
       for (const col of columnsByRel.get(parent) ?? []) {
-        col.notNullTree = col.notNull && descendantNotNull(parent, col.name)
+        col.notNullTree = col.notNull && descendantsHold(parent, col.name, 'notNull')
+        col.notNullWrittenTree =
+          col.notNullWritten && descendantsHold(parent, col.name, 'notNullWritten')
       }
     }
   }
@@ -1336,7 +1355,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
         schema: v.schemaname,
         name: v.viewname,
         columns: relid !== undefined ? (columnsByRel.get(relid) ?? []) : [],
-        definition: v.definition,
+        definition: relid !== undefined && stubs?.relations.has(relid) ? '' : v.definition,
         writeRewrites: writeRewritesFor(relid),
       }
     })
@@ -1349,7 +1368,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
         schema: v.schemaname,
         name: v.viewname,
         columns: relid !== undefined ? (columnsByRel.get(relid) ?? []) : [],
-        definition: v.definition,
+        definition: relid !== undefined && stubs?.relations.has(relid) ? '' : v.definition,
         writeRewrites: writeRewritesFor(relid),
       }
     })
@@ -1388,6 +1407,12 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
 
   // --- Functions. ---
   const functions: FunctionInfo[] = functionRows
+    // A stub's function is one pgsid cannot read, as the extension's own is: its body is no fact.
+    .map((f) =>
+      stubs?.functions.has(f.oid)
+        ? { ...f, language: 'c', prosrc: '', definition: '', namespaces: null }
+        : f,
+    )
     .map((f) => ({
       schema: f.schema,
       name: f.name,
@@ -1925,7 +1950,10 @@ async function queryColumns(pg: PGlite): Promise<ColumnRow[]> {
             format_type(a.atttypid, a.atttypmod) AS type_name,
             shape.is_row_type,
             a.atttypmod AS type_mod,
-            a.attnotnull AS not_null,
+            a.attnotnull AND NOT EXISTS (SELECT 1 FROM pg_constraint nn
+              WHERE nn.conrelid = a.attrelid AND nn.contype = 'n' AND nn.conkey = ARRAY[a.attnum]
+                AND NOT nn.convalidated) AS not_null,
+            a.attnotnull AS not_null_written,
             (ad.adbin IS NOT NULL) AS has_default,
             pg_get_expr(ad.adbin, ad.adrelid) AS default_expr,
             a.attgenerated AS generated,
@@ -2293,8 +2321,7 @@ async function queryBuiltinPolymorphicFunctions(pg: PGlite): Promise<string[]> {
      FROM pg_proc p
      JOIN pg_namespace n ON n.oid = p.pronamespace
      JOIN pg_type rt ON rt.oid = p.prorettype
-     WHERE n.nspname = 'pg_catalog' AND p.prokind = 'f'
-       AND rt.typname LIKE 'any%'
+     WHERE n.nspname = 'pg_catalog' AND rt.typname LIKE 'any%'
      ORDER BY p.proname;`,
   )
   return res.rows.map((r) => r.name)

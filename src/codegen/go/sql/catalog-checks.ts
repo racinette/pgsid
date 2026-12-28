@@ -115,7 +115,7 @@ import {
   goBeneathDomains,
   localGoTypeContext,
   resolveGoPgType,
-  storedGoColumnNotNull,
+  writtenGoColumnNotNull,
   storedGoDomainNotNull,
   type GoTypeContext,
   type ResolvedGoType,
@@ -1200,7 +1200,7 @@ export function renderGoSchemaCheckArtifacts(
             column.name,
             portableValueType(column.typeName, column.typeOid),
             goCheckBaseOid(column.typeOid, domains),
-            storedGoColumnNotNull(column, catalog),
+            writtenGoColumnNotNull(column, catalog),
             () => goCheckColumnType(table, column, catalog, config, context),
             () => goCheckColumnBase(table, column, catalog, config, context),
           ),
@@ -2219,7 +2219,7 @@ export function renderGoSchemaCheckArtifacts(
         config,
         context,
       ).type
-      return { type, held: nullableGoType(type, storedGoColumnNotNull(column, catalog)) }
+      return { type, held: nullableGoType(type, column.notNullTree) }
     })
     const complete = table.columns.every((column, index) => {
       const field = group.fields.find((item) => item.name === column.name)

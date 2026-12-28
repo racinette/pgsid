@@ -223,7 +223,8 @@ describe('unsupported nodes are refused, not guessed', () => {
   it('accepts an overloaded table function whose candidates agree on shape', async () => {
     const results = await infer('SELECT * FROM ov_agree(42)')
     expect(results.map((r) => r.name)).toEqual(['sku', 'qty'])
-    expect(results.every((r) => !r.notNull)).toBe(true)
+    // The body of each candidate gives both fields a value.
+    expect(results.every((r) => r.notNull)).toBe(true)
   })
 
   // The shape question is asked over the FULL candidate set before any

@@ -40,6 +40,13 @@ export interface PlpgsqlCheckRow {
   context: string | null
 }
 
+/** The file a project gives for an extension, as it was read. */
+export interface ExtensionStubSource {
+  readonly name: string
+  readonly path: string
+  readonly content: Buffer
+}
+
 /**
  * A structured SQL diagnostic extracted from any error source.
  *
@@ -59,6 +66,8 @@ export interface PlpgsqlCheckRow {
 export interface SqlDiagnostic {
   /** Ordered migration index when the diagnostic has migration provenance. */
   migrationIndex?: number
+  /** The extension's stub the range is in, where the fault is the stub's and not the migration's. */
+  stub?: ExtensionStubSource
   /** Primary error message, e.g. `column "emial" does not exist`. */
   message: string
   /** SQLSTATE code, e.g. `42703`. `undefined` for libpg-query parse errors (no SQLSTATE). */

@@ -3766,7 +3766,7 @@ func ReadPublicEventsChecks(settings pgsid.Settings, input PublicEventsCheckInpu
 	}})
 }
 func ValidatePublicEventsRow(settings pgsid.Settings, row public.Events) pgsid.CheckValidationFailure {
-	return ValidatePublicEventsChecks(settings, PublicEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), DefaultId: pgsid.KnownCheckValue(row.DefaultId), AccountId: pgsid.CheckValueOfNull(row.AccountId), State: pgsid.KnownCheckValue(row.State), States: pgsid.CheckValueOfNull(row.States), Payload: pgsid.KnownCheckValue(row.Payload), Audit: pgsid.CheckValueOfNull(row.Audit), Metadata: pgsid.CheckValueOfNull(row.Metadata), Note: pgsid.CheckValueOfNull(row.Note), CreatedAt: pgsid.KnownCheckValue(row.CreatedAt)})
+	return ValidatePublicEventsChecks(settings, PublicEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), DefaultId: pgsid.CheckValueOfNull(row.DefaultId), AccountId: pgsid.CheckValueOfNull(row.AccountId), State: pgsid.KnownCheckValue(row.State), States: pgsid.CheckValueOfNull(row.States), Payload: pgsid.KnownCheckValue(row.Payload), Audit: pgsid.CheckValueOfNull(row.Audit), Metadata: pgsid.CheckValueOfNull(row.Metadata), Note: pgsid.CheckValueOfNull(row.Note), CreatedAt: pgsid.KnownCheckValue(row.CreatedAt)})
 }
 func ValidatePublicDefaultEventIdDomainChecks(settings pgsid.Settings, input PublicDefaultEventIdCheckInput) pgsid.CheckValidationFailure {
 	return checkFirstFailure(checkStage{domain: pgsid.CheckMessageName(settings, "default_event_id", "\"default_event_id\""), evaluate: func() ([]checkEvaluation, error) {

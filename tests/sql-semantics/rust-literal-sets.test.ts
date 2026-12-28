@@ -15,6 +15,7 @@ import {
   literalSetQueries,
   literalTexts,
   numbered,
+  numberSets,
 } from '../support/literal-set-cases.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 
@@ -48,7 +49,7 @@ const named = new Map([
 const sets = Object.entries(expectedSets).flatMap(([name, members]) =>
   members ? [{ name, type: `app::${pascal(name)}`, members }] : [],
 )
-const numbers = new Set(['priority', 'big', 'small', 'few', 'told_int'])
+const numbers = new Set(Object.keys(numberSets))
 const variant = (domain: string, value: string): string =>
   numbers.has(domain) ? `N${value.replace('-', 'Minus')}` : (named.get(value) ?? pascal(value))
 const constants = sets.flatMap(({ name, type, members }) =>
@@ -136,6 +137,29 @@ ${sets
     }
     // A comparison under a collation the catalog does not decide.
     assert_eq!(undecided, ["folded_open a", "folded_open A"]);
+}
+
+// A number is read as its text is.
+macro_rules! numbers_alike {
+    ($integer:ty: $($from:expr, $parse:expr;)*) => {
+        $(for number in [<$integer>::MIN, -5, -1, 0, 1, 2, 3, 9, 10, 22, 30, <$integer>::MAX] {
+            assert_eq!($from(number), $parse(&number.to_string()));
+        })*
+    };
+}
+fn takes_a_number(settings: &Settings) {
+    numbers_alike! { i32:
+        app::Priority::try_from, app::Priority::parse;
+        app::Few::try_from, app::Few::parse;
+        app::ToldInt::try_from, app::ToldInt::parse;
+        app::UsersPriority::try_from, app::UsersPriority::parse;
+        |value: i32| app::Brief::try_from((settings, value)), |text: &str| app::Brief::parse(settings, text);
+    }
+    numbers_alike! { i16: app::Small::try_from, app::Small::parse; }
+    numbers_alike! { i64: app::Big::try_from, app::Big::parse; app::UsersRank::try_from, app::UsersRank::parse; }
+    assert_eq!(app::Priority::try_from(1), Ok(app::Priority::N1));
+    let brief: Result<app::Brief, SqlError> = (settings, 3).try_into();
+    assert_eq!(brief, Ok(app::Brief::N3));
 }
 
 fn has_a_constant_of_each_value() {
@@ -311,6 +335,7 @@ async fn holds() {
     tokio::spawn(connection);
     let client = &Client::connect(client, Settings { default_collation: Some(DefaultCollation::new("C").unwrap()), ..Settings::default() }).await.unwrap();
     reads_as_the_server_does(client.settings());
+    takes_a_number(client.settings());
     has_a_constant_of_each_value();
     behaves_as_a_value(client.settings());
     sends_and_reads(client).await;
@@ -337,6 +362,7 @@ const mistakes: Readonly<Record<string, readonly [string, string]>> = {
     'E0004',
     'let _ = |value: app::UsersStatus| match value { app::UsersStatus::Active => 1 };',
   ],
+  'a number for a list of texts': ['E0277', 'let _ = app::Status::try_from(1);'],
   'a value the server may refuse': ['E0308', 'let _: app::Later = app::Later::B;'],
   'the mark of a value from the server': ['E0423', 'let _ = app::Later::B(pgsid::FromServer(()));'],
   'a reader of a domain with a check left to the server': [
@@ -431,7 +457,7 @@ sql:
       domains.filter(({ name }) => parsers.get(pascal(name))).map(({ name }) => name),
     )
     // The checks of these read more of a text than what it equals, or may fail as the server plans them.
-    expect([...settings]).toEqual(['code', 'wide', 'short', 'sorted', 'nobody', 'planned'])
+    expect([...settings]).toEqual(['code', 'wide', 'short', 'sorted', 'nobody', 'planned', 'brief'])
     const cases: Record<string, unknown> = {}
     await over(async (client) => {
       for (const { name } of domains) {

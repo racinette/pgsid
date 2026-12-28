@@ -26,6 +26,17 @@ the names of a target's. A case that compares results with PostgreSQL in every l
     │  │
     │  └─ witnesses.test.ts           runs every witness
     │
+    ├─ plpgsql/                       what is concluded of PL/pgSQL bodies,
+    │                                 against the rows they return
+    │  │
+    │  ├─ observed-rows.ts            runs a function and finds each row that
+    │  │                              breaks what is concluded of it
+    │  │
+    │  ├─ random-bodies.ts            writes random bodies, and the schema and
+    │  │                              states they run in
+    │  │
+    │  └─ [subject@kebab].test.ts 0+  judges one side of the reading of bodies
+    │
     ├─ query/                         query-analysis tests organized by
     │                                 provenance and authorship
     │

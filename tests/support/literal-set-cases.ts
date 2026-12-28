@@ -45,6 +45,8 @@ CREATE DOMAIN app.told_int AS int4 CONSTRAINT a_ck CHECK (VALUE <> 9) CONSTRAINT
 CREATE DOMAIN app.given AS text CHECK (VALUE IS NOT NULL AND VALUE IN ('a', 'b'));
 CREATE DOMAIN app.loose AS varchar CHECK (VALUE IN ('a', 'b'));
 CREATE DOMAIN app.quiet AS app.level CHECK (VALUE <> 'low');
+CREATE DOMAIN app.brief AS int4 CONSTRAINT a_ck CHECK (VALUE IN (1, 9, 3)) CONSTRAINT b_ck CHECK (('2020-' || VALUE || '-02')::date < '2020-06-01');
+CREATE DOMAIN app.small_from AS text;
 CREATE TYPE app.span AS RANGE (subtype = app.priority);
 CREATE TYPE app.pair AS (state app.status, many app.priority[]);
 CREATE TABLE app.users (
@@ -104,7 +106,19 @@ export const expectedSets: Readonly<Record<string, readonly string[] | null>> = 
   given: ['a', 'b'],
   loose: ['a', 'b'],
   quiet: ['mid', 'high'],
+  brief: ['1', '3'],
+  small_from: null,
 }
+
+/** The sets of numbers, with the type beneath each. */
+export const numberSets = {
+  priority: 'int4',
+  big: 'int8',
+  small: 'int2',
+  few: 'int4',
+  told_int: 'int4',
+  brief: 'int4',
+} as const
 
 /** The sets of which no value has to be judged by a check, with each refusal: the usual, those of a value, of NULL. */
 export const expectedRefusals: Readonly<Record<string, readonly string[]>> = {
@@ -201,6 +215,11 @@ export const literalTexts: readonly string[] = texts
 export type LiteralAnswer =
   | { readonly text: string }
   | { readonly code: string; readonly message: string; readonly constraint?: string }
+
+/** The integers among the texts, each under its own digits. */
+export const literalIntegers: readonly bigint[] = texts
+  .filter((text) => /^-?\d+$/u.test(text))
+  .map(BigInt)
 
 /** What the server makes of a text given for a parameter of a domain. */
 export const literalAnswer = async (

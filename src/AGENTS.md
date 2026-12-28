@@ -5,14 +5,16 @@
 ## The path of a query
 
 1. `migration-discovery.ts` lists the migrations as the project's migration tool orders them, and
-   `schema-builder.ts` applies them to an embedded PostgreSQL.
+   `schema-builder.ts` applies them to an embedded PostgreSQL. An extension that server lacks is
+   created from a stub, by `extensions/`.
 2. `catalog/` reads that database into one snapshot. Everything after this step reads the snapshot;
    nothing asks the database what a type or a routine is again.
 3. `query-discovery.ts`, `query-source-loader.ts` and `query-file.ts` find the query files and split
    them into named statements.
 4. `query-analysis.ts` has PostgreSQL describe each statement through `contract-gate.ts`, then
    derives nullability, value lineage and the other facts with `query/`. `schema-analysis.ts` does
-   the same for the relations.
+   the same for the relations. What a PL/pgSQL function returns is concluded in `plpgsql/`, which
+   `query/` asks for each call and which reads the statements of a body by `query/`.
 5. Each target in `codegen/` renders the analyses to artifacts, held in memory.
 6. `artifact-writer.ts` writes the artifacts that changed.
 
@@ -28,21 +30,24 @@ maintained evaluator, and the transpiler gives the same program in Go and TypeSc
 
 A module imports from its own layer and the layers listed before it, for types as for values:
 
-1. text: `ast.ts`, `errors.ts`, `logger.ts`, `query-file.ts`, `sql-parser.ts`, `sql-scanner.ts`, and
-   `config/`
-2. the TypeScript part of the transpiler, `tools/check-transpiler/typescript/`
-3. `postgres/`
-4. `catalog/`
-5. `sql-semantics/`
-6. `query/`
-7. analysis: `contract-gate.ts`, `query-analysis.ts`, `query-batch.ts`, `schema-analysis.ts`,
-   `schema-builder.ts`, and the target interface, `codegen/target.ts`
-8. `codegen/shared/`
-9. `codegen/go/`, `codegen/rust/` and `codegen/typescript/`, none of which imports another
-10. `codegen/registry.ts` and `codegen/runtime-version.ts`
-11. project: discovery, loading, building, coordinating, watching and writing
-12. `language-server/`
-13. the entry points
+1. text: `ast.ts`, `errors.ts`, `logger.ts`, `query-file.ts`, `sql-parser.ts`, `sql-scanner.ts`,
+   `config/` and `extensions/extension-name.ts`
+2. `extensions/`
+3. the TypeScript part of the transpiler, `tools/check-transpiler/typescript/`
+4. `postgres/`
+5. `catalog/`
+6. `sql-semantics/`
+7. the form of what a PL/pgSQL body concludes: `plpgsql/conclusions.ts` and `plpgsql/values.ts`
+8. `query/`
+9. the rest of `plpgsql/`
+10. analysis: `contract-gate.ts`, `query-analysis.ts`, `query-batch.ts`, `schema-analysis.ts`,
+    `schema-builder.ts`, and the target interface, `codegen/target.ts`
+11. `codegen/shared/`
+12. `codegen/go/`, `codegen/rust/` and `codegen/typescript/`, none of which imports another
+13. `codegen/registry.ts` and `codegen/runtime-version.ts`
+14. project: discovery, loading, building, coordinating, watching and writing
+15. `language-server/`
+16. the entry points
 
 The `module-directions` rule holds this list. An import that goes the other way today carries an
 `espalier-debt` comment that says what would pay it. Such an import is not a precedent. A new one
@@ -56,6 +61,7 @@ The stage that finds the fault reports it, with a `code` in kebab case (or Postg
 says what the reader can change:
 
 - a migration or a function body: `errors.ts` and `schema-builder.ts`
+- a stub of an extension: `extensions/stub-file.ts`, with its place in the stub
 - the text of a query file: `query-file.ts` and `query-batch.ts`
 - a statement's description, nullability or lineage: `query-analysis.ts`
 - what a language cannot express: the query or schema module of that target, through the
@@ -93,11 +99,19 @@ example of `README.md`, and test in `tests/unit/migration-discovery.test.ts`.
     │  └─ schema.ts                     the schema of every key, with its
     │                                   default and bounds
     │
+    ├─ extensions/                      stubs: SQL files that stand for the
+    │                                   extensions the embedded server does not
+    │                                   have
+    │
     ├─ language-server/                 the project runtime, spoken over the
     │                                   language server protocol
     │  │
     │  └─ [module@kebab].ts 0+          one feature of the protocol, or the
     │                                   conversion of positions
+    │
+    ├─ plpgsql/                         what a PL/pgSQL function returns,
+    │                                   concluded from its body without running
+    │                                   it
     │
     ├─ postgres/                        what PostgreSQL itself holds, apart from
     │                                   any project: its builtins and how its
@@ -203,8 +217,14 @@ Import `parseSync` from here, never from `libpg-query`: it fails until the parse
 
 A new key goes in `schema.ts` with its default and bounds, and in the page of `docs/` that documents
 its section: `configuration.md`, or the one of its language.
-`tests/unit/config-reference.test.ts` compares the schema with those pages, both ways. A target
-receives the config whole, so a key that changes output needs no wiring to invalidate a build.
+The page has a heading for each key, its whole path, and the first line under it states type, default,
+allowed values and bounds. `tests/unit/config-reference.test.ts` compares the schema with the pages, both
+ways; `tests/unit/config.test.ts` holds what is refused.
+
+A target receives the config whole, so a key that changes only output needs no wiring. A key that
+changes the database, the catalog or an analysis goes into the key under which `project-runtime.ts` keeps
+that stage's result, or a running watch answers with the old one. A file that a key names is read there
+too, by the reader that has it watched, and its content is part of the same key.
 
 ## `language-server/` — the project runtime, spoken over the language server protocol
 

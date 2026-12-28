@@ -52,3 +52,14 @@ export function splitQualifiedName(printed: string): {
     name: parts[parts.length - 1]!,
   }
 }
+
+/** A name of its parts, one quoted where it has what separates or quotes them. */
+export const printQualifiedName = (parts: readonly string[]): string =>
+  parts.map((part) => (/[."]/.test(part) ? `"${part.replaceAll('"', '""')}"` : part)).join('.')
+
+/** Whether two printed type names name the same type, one without a schema that of any. */
+export function sameTypeName(left: string, right: string): boolean {
+  if (left.endsWith('[]') !== right.endsWith('[]')) return false
+  const [a, b] = [left, right].map((type) => splitQualifiedName(type.replace(/(\[\])+$/, '')))
+  return a!.name === b!.name && (!a!.schema || !b!.schema || a!.schema === b!.schema)
+}

@@ -179,14 +179,14 @@ export const FEATURES: Record<string, Feature> = {
   },
   'domain-not-null': {
     category: 'handled',
-    reads: 'resolveColumnNotNull',
-    why: 'notNullDomainOids in the adapter: a column TYPED by a NOT NULL domain is non-null in every stored row while attnotnull stays false',
+    reads: 'isNotNullDomainByName',
+    why: 'a cast to a NOT NULL domain refuses a NULL of another type and passes one that is of the domain already, so what is converted is not NULL and a column typed by the domain may be (null-claims.test.ts)',
     detect: (s) => s.domains.some((d) => d.notNull),
   },
   'domain-nullable': {
     category: 'handled',
-    reads: 'resolveColumnNotNull',
-    why: 'the control for the above — a domain without NOT NULL must not upgrade its column',
+    reads: 'isNotNullDomainByName',
+    why: 'the control for the above — a domain without NOT NULL refuses no NULL',
     detect: (s) => s.domains.some((d) => !d.notNull),
   },
   'domain-with-check': {
@@ -557,8 +557,8 @@ export const FEATURES: Record<string, Feature> = {
   },
   'language-plpgsql-body': {
     category: 'handled',
-    reads: 'resolveFunctionMetadata',
-    why: 'the control: an unanalysable body means priority 1 (a NOT NULL domain return) is the only thing that can still speak',
+    reads: 'resolvePlpgsqlConclusions',
+    why: 'resolvePlpgsqlConclusions — what every way through the body returns, read as the catalog is built; a body that is not followed leaves only the declared type to speak',
     detect: (s) => s.functions.some((f) => f.language === 'plpgsql'),
   },
   'user-operator-strict': {

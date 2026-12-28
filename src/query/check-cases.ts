@@ -1,6 +1,8 @@
 import { splitQualifiedName } from '../catalog/qualified-name.js'
 import type { Node } from 'libpg-query'
+import { cover, distinctTuples, independentColumns, type Tuple } from './case-cover.js'
 import { litOf, type Lit } from './check-entailment.js'
+import { nullTestOf, type NullTest, type NullTestKind } from './null-tests.js'
 import type { DomainCheckFacts } from './domain-check-facts.js'
 import type { CheckCaseCatalog, ColumnOrigin, OutputNullability } from './types.js'
 
@@ -10,8 +12,11 @@ import type { CheckCaseCatalog, ColumnOrigin, OutputNullability } from './types.
 // Each column a CHECK tests takes a small abstract state: NULL, one of the
 // literals the CHECKs compare it with, or OTHER (any non-NULL value equal to
 // none of them). An enum column takes its labels instead of OTHER, a
-// boolean column true and false and one of a domain the literals the domain admits; a column only tested for NULL takes NULL or
-// NONNULL. Every CHECK is evaluated over each combination in three-valued
+// boolean column true and false and one of a domain the literals the domain
+// admits; a column only tested for NULL takes NULL or OTHER. A column of a row
+// type takes, instead of OTHER, a value whose fields are all NULL, some of
+// them, or none: `IS NULL` is TRUE of the first and `IS NOT NULL` of the last
+// alone, and none is the NULL value. Every CHECK is evaluated over each combination in three-valued
 // logic on SETS of truth values: an atom the derivation cannot read is any of
 // TRUE, FALSE and NULL, so the sets only ever widen. A combination survives
 // when every CHECK may come out TRUE or NULL for it, since PostgreSQL accepts
@@ -22,6 +27,8 @@ import type { CheckCaseCatalog, ColumnOrigin, OutputNullability } from './types.
 //     literal union, and one whose NULL state never survives is non-null;
 //   - combinations that are not the product of those per-column sets are a
 //     case union: `kind = 'paid'` rows have `paid_at`, the others do not.
+//     Columns that vary independently are in no union together, and the
+//     members of a union cover its combinations exactly, in few members.
 //
 // Literal comparisons decide FALSE only where unequal literals are unequal
 // values: enum labels, integers, booleans and text under a deterministic
@@ -45,11 +52,14 @@ export interface CheckCaseGroup {
   cases: readonly (readonly CheckColumnCase[])[]
   /**
    * What tells the members apart: a column whose value fixes the other columns' shapes, or which
-   * columns are NULL. Without one the members are merged combinations, which may overlap.
+   * columns are NULL, where a member may leave some columns either way. Without one the members
+   * are merged combinations, which may overlap.
    */
   discriminant?: { column: string } | { nullness: true }
   /** With a discriminant, each member's label, aligned with `cases`. */
   labels?: readonly CheckCaseLabel[]
+  /** The same combinations in members that may overlap, where members that do not are more. */
+  overlapping?: readonly (readonly CheckColumnCase[])[]
 }
 
 /**
@@ -72,10 +82,21 @@ export interface CheckCaseColumn {
   written: readonly string[]
 }
 
+/** The combinations of states a set of columns the CHECKs tie together takes. */
+export interface CheckCaseRows {
+  columns: readonly string[]
+  spaces: readonly ColumnSpace[]
+  tuples: readonly Tuple[]
+}
+
 export interface TableCheckCases {
   columns: ReadonlyMap<string, CheckCaseColumn>
-  /** Unions over two or more columns, one per independent set of CHECKs. */
+  /** Unions over two or more columns, one per set of columns that vary independently of others. */
   groups: readonly CheckCaseGroup[]
+  /** What the groups are drawn from, for a union over some of the columns. */
+  rows: readonly CheckCaseRows[]
+  /** Sets of columns whose CHECKs admit more combinations than are read; nothing is said of them. */
+  unread: readonly (readonly string[])[]
 }
 
 /**
@@ -89,19 +110,28 @@ const FALSE = 2
 const NULL = 4
 const ANY = TRUE | FALSE | NULL
 
-/** Beyond this many combinations a set of CHECKs is left unread. */
+/** Beyond this many admitted combinations a set of CHECKs is left unread. */
 const MAX_COMBINATIONS = 4096
+/** The assignments, whole or partial, tried in the search for them. */
+const MAX_ASSIGNMENTS = 65536
 
 const NULL_STATE = -1
 const OTHER_STATE = -2
+// A value of a row type, by its fields: all of them NULL, some, or none.
+const EMPTY_ROW_STATE = -3
+const PARTIAL_ROW_STATE = -4
+const FULL_ROW_STATE = -5
+const ROW_STATES = [EMPTY_ROW_STATE, PARTIAL_ROW_STATE, FULL_ROW_STATE]
 
-interface ColumnSpace {
+export interface ColumnSpace {
   kind: CheckCaseLiteralKind | null
   /** The type whose values the column holds, beneath its domains. */
   typeName: string
   /** Whether literal comparisons decide: unequal literals are unequal values. */
   distinct: boolean
   notNull: boolean
+  /** What `IS [NOT] NULL` asks of a value. */
+  nullTest: NullTestKind
   /** Whether the type holds a literal at all: one past its range or its length equals no value. */
   held: (literal: string) => boolean
   /** Enumerated non-NULL values (enum labels, booleans, a domain's list), or the mentioned literals. */
@@ -138,6 +168,7 @@ interface CaseColumnFacts {
   /** Unequal text literals are unequal values. */
   distinctText: boolean
   notNull: boolean
+  nullTest: NullTestKind
 }
 
 function deriveCases(
@@ -167,19 +198,21 @@ function deriveCases(
           labels: domain.labels,
           admitted: domainCheckLiterals(domain),
           distinctText: domain.distinctColumnText,
+          nullTest: catalog.nullTestKind(typeName),
           notNull:
             reading === 'stored'
               ? catalog.resolveColumnNotNullTree(schema, table, column)
-              : catalog.resolveColumnNotNull(schema, table, column),
+              : domain.notNull || catalog.resolveWrittenColumnNotNull(schema, table, column, false),
         }
       return {
         typeName,
         labels: catalog.resolveColumnEnumLabels(schema, table, column),
         distinctText: catalog.resolveLiteralDistinctnessSound(schema, table, column),
+        nullTest: catalog.nullTestKind(typeName),
         notNull:
           reading === 'stored'
             ? catalog.resolveColumnNotNullTree(schema, table, column)
-            : catalog.resolveColumnNotNull(schema, table, column),
+            : catalog.resolveWrittenColumnNotNull(schema, table, column, false),
       }
     },
   )
@@ -196,6 +229,8 @@ export function domainCheckLiterals(domain: DomainCheckFacts): OutputLiterals | 
     labels: domain.labels,
     distinctText: domain.distinctText,
     notNull: domain.notNull,
+    // Only literals are read of the result, and a row type has none.
+    nullTest: literalKind(domain.baseTypeName, domain.labels) === null ? 'either' : 'value',
   }
   const column = deriveFrom(domain.checks, (column) =>
     column === 'value' ? facts : null,
@@ -239,6 +274,7 @@ function deriveFrom(
         kind === 'boolean' ||
         (kind === 'string' && (labels !== null || found.distinctText)),
       notNull: found.notNull,
+      nullTest: found.nullTest,
       literals: [...(listed ?? [])],
       closed: listed !== null,
       mentioned: new Set(),
@@ -258,82 +294,167 @@ function deriveFrom(
   }
   // The first pass collects the columns each CHECK reads and the literals
   // they are compared with; the second evaluates.
-  const reads = checks.map((check: Node) => {
+  const collected = checks.flatMap(conjuncts).map((check) => {
     const columns = new Set<string>()
     collect(check, reader, columns)
     return { check, columns }
   })
-  const components = connected(
-    reads.filter((read: { columns: Set<string> }) => read.columns.size > 0),
+  // One that excludes nothing ties no columns to one another.
+  const reads = collected.flatMap((read) =>
+    read.columns.size < 2 || excludes(read.check, [...read.columns], spaces, reader)
+      ? [read]
+      : [...read.columns].map((column) => ({ check: read.check, columns: new Set([column]) })),
   )
   const columns = new Map<string, CheckCaseColumn>()
   const groups: CheckCaseGroup[] = []
-  for (const component of components) {
+  const rows: CheckCaseRows[] = []
+  const unread: string[][] = []
+  for (const component of connected(reads.filter((read) => read.columns.size > 0))) {
     const names = [...component.columns].sort()
-    const states = names.map((name) => statesOf(spaces.get(name)!))
-    const total = states.reduce((product, list) => product * list.length, 1)
-    if (total > MAX_COMBINATIONS) continue
-    const surviving: number[][] = []
-    const assignment = new Map<string, number>()
-    const visit = (index: number, current: number[]): void => {
-      if (index === names.length) {
-        const admitted = component.checks.every(
-          (check) => (evaluate(check, reader, assignment) & (TRUE | NULL)) !== 0,
-        )
-        if (admitted) surviving.push([...current])
-        return
-      }
-      for (const state of states[index]!) {
-        assignment.set(names[index]!, state)
-        current.push(state)
-        visit(index + 1, current)
-        current.pop()
-      }
+    const own = names.map((name) => spaces.get(name)!)
+    const tuples = admittedTuples(names, own, component.checks, reader)
+    if (!tuples) {
+      unread.push(names)
+      continue
     }
-    visit(0, [])
-    const cases = surviving.map((tuple) =>
-      tuple.map((state, index) => stateCase(spaces.get(names[index]!)!, state)),
-    )
-    const domains = names.map((name) => {
-      const own = spaces.get(name)!
-      return own.closed ? [...own.literals].sort() : null
-    })
     names.forEach((name, index) => {
-      const own = spaces.get(name)!
+      const space = own[index]!
+      const domain = closedDomain(space)
+      const taken = [...new Set(tuples.map((tuple) => tuple[index]!))]
       columns.set(name, {
-        kind: own.kind,
-        domain: domains[index]!,
-        summary: whole(joinCases(cases.map((member) => member[index]!)), domains[index]!),
-        written: own.literals,
+        kind: space.kind,
+        domain,
+        summary: whole(joinCases(taken.map((state) => stateCase(space, state))), domain),
+        written: space.literals,
       })
     })
-    const split = discriminate(
-      names,
-      names.map((name) => spaces.get(name)!),
-      surviving,
-    )
-    if (names.length > 1 && split && split.cases.length > 1)
-      groups.push({ columns: names, ...split })
-    else {
-      const merged = mergeCases(cases, domains)
-      // A single member says nothing the per-column summaries do not.
-      if (names.length > 1 && merged.length > 1) groups.push({ columns: names, cases: merged })
-    }
+    const taken: CheckCaseRows = { columns: names, spaces: own, tuples }
+    rows.push(taken)
+    groups.push(...caseGroups(taken))
   }
-  return { columns, groups }
+  return { columns, groups, rows, unread }
+}
+
+/** A CHECK that is an AND holds, or is NULL, exactly where each of its parts does. */
+function conjuncts(check: Node): Node[] {
+  const expr = record(check)['BoolExpr'] as { boolop?: string; args?: Node[] } | undefined
+  return expr?.boolop === 'AND_EXPR' ? (expr.args ?? []).flatMap(conjuncts) : [check]
+}
+
+const closedDomain = (space: ColumnSpace): string[] | null =>
+  space.closed ? [...space.literals].sort() : null
+
+/** Whether a CHECK refuses some combination of its columns, or has too many to try them all. */
+function excludes(
+  check: Node,
+  names: readonly string[],
+  spaces: ReadonlyMap<string, ColumnSpace>,
+  reader: Reader,
+): boolean {
+  const assignment = new Map<string, number>()
+  let tried = 0
+  const visit = (index: number): boolean => {
+    if (++tried > MAX_ASSIGNMENTS) return true
+    const truth = evaluate(check, reader, assignment)
+    if ((truth & FALSE) === 0) return false
+    if (truth === FALSE) return true
+    const name = names[index]
+    if (name === undefined) return false
+    for (const state of statesOf(spaces.get(name)!)) {
+      assignment.set(name, state)
+      if (visit(index + 1)) return true
+    }
+    assignment.delete(name)
+    return false
+  }
+  return visit(0)
+}
+
+/**
+ * The combinations the CHECKs admit, or null where they are too many. An unassigned column leaves
+ * what reads it undecided, so a CHECK that is FALSE of some columns' states already is FALSE
+ * whatever the others hold.
+ */
+function admittedTuples(
+  names: readonly string[],
+  spaces: readonly ColumnSpace[],
+  checks: readonly Node[],
+  reader: Reader,
+): Tuple[] | null {
+  const states = spaces.map(statesOf)
+  const assignment = new Map<string, number>()
+  const tuples = new Map<string, Tuple>()
+  let tried = 0
+  const visit = (index: number, current: readonly number[]): boolean => {
+    if (index === names.length) {
+      // The fields of a row type decide the CHECKs and are told apart no further.
+      const tuple = current.map((state) => (ROW_STATES.includes(state) ? OTHER_STATE : state))
+      tuples.set(tuple.join(','), tuple)
+      return tuples.size <= MAX_COMBINATIONS
+    }
+    for (const state of states[index]!) {
+      if (++tried > MAX_ASSIGNMENTS) return false
+      assignment.set(names[index]!, state)
+      const admitted = checks.every(
+        (check) => (evaluate(check, reader, assignment) & (TRUE | NULL)) !== 0,
+      )
+      if (admitted && !visit(index + 1, [...current, state])) return false
+    }
+    assignment.delete(names[index]!)
+    return true
+  }
+  return visit(0, []) ? [...tuples.values()] : null
+}
+
+/**
+ * The unions over the columns at `positions`, all of them by default: one per set of columns that
+ * vary independently of the others, and none for a column no other is tied to.
+ */
+export function caseGroups(
+  rows: CheckCaseRows,
+  positions: readonly number[] = rows.columns.map((_, index) => index),
+): CheckCaseGroup[] {
+  const selected = distinctTuples(
+    rows.tuples.map((tuple) => positions.map((position) => tuple[position]!)),
+  )
+  return independentColumns(selected, positions.length).flatMap((block): CheckCaseGroup[] => {
+    if (block.length < 2) return []
+    const columns = block.map((index) => rows.columns[positions[index]!]!)
+    const spaces = block.map((index) => rows.spaces[positions[index]!]!)
+    const tuples = distinctTuples(selected.map((tuple) => block.map((index) => tuple[index]!)))
+    const split = discriminate(columns, spaces, tuples)
+    return [{ columns, ...(split ?? { cases: coverCases(spaces, tuples) }) }]
+  })
+}
+
+/** Members that hold exactly the tuples and may overlap. */
+function coverCases(
+  spaces: readonly ColumnSpace[],
+  tuples: readonly Tuple[],
+): (readonly CheckColumnCase[])[] {
+  return cover(tuples, { disjoint: false }).map((member) =>
+    member.map((states, index) => {
+      const space = spaces[index]!
+      return whole(
+        joinCases([...states].map((state) => stateCase(space, state))),
+        closedDomain(space),
+      )
+    }),
+  )
 }
 
 /**
  * Members told apart by one column's value, or else by which columns are NULL: within each
  * member the other columns must vary independently, so the member says exactly what its rows
  * hold. Values the CHECKs mention get a member each; unmentioned values of a closed type behave
- * alike and share one, and an open type's other values are one more.
+ * alike and share one, and an open type's other values are one more. Where the sets of NULL columns
+ * are more than the columns and one, a member may stand for several of them.
  */
 function discriminate(
   names: readonly string[],
   spaces: readonly ColumnSpace[],
   surviving: readonly (readonly number[])[],
-): Pick<CheckCaseGroup, 'cases' | 'discriminant' | 'labels'> | null {
+): Omit<CheckCaseGroup, 'columns'> | null {
   const exact = (tuples: readonly (readonly number[])[], skip: (index: number) => boolean) =>
     tuples.length ===
     names.reduce(
@@ -415,15 +536,50 @@ function discriminate(
   }
   if (byPattern.size < 2 || ![...byPattern.values()].every((tuples) => exact(tuples, () => false)))
     return null
-  const patterns = [...byPattern].sort(([left], [right]) => compare(right, left))
+  const patterns = [...byPattern]
+    .sort(([left], [right]) => compare(right, left))
+    .map(([, tuples]) => memberOf(tuples))
+  const many = patterns.length > names.length + 1
+  const cases = many ? coverPatterns(patterns, true) : patterns
   return {
-    cases: patterns.map(([, tuples]) => memberOf(tuples)),
+    cases,
     discriminant: { nullness: true },
-    labels: patterns.map(([key]) => ({
+    labels: cases.map((member) => ({
       kind: 'set' as const,
-      columns: names.filter((_, index) => key[index] === '1'),
+      columns: names.filter((_, index) => !member[index]!.null),
     })),
+    ...(many ? { overlapping: coverPatterns(patterns, false) } : {}),
   }
+}
+
+/**
+ * Members that hold together what the given ones do, each of which has its own set of NULL
+ * columns: a member may leave a column NULL or not where the rest is the same either way.
+ */
+function coverPatterns(
+  patterns: readonly (readonly CheckColumnCase[])[],
+  disjoint: boolean,
+): (readonly CheckColumnCase[])[] {
+  const forms: CheckColumnCase[] = []
+  const tuples = patterns.map((member) =>
+    member.map((item) => {
+      if (item.null) return NULL_STATE
+      const known = forms.findIndex((form) => sameCase(form, item))
+      return known < 0 ? forms.push(item) - 1 : known
+    }),
+  )
+  return cover(tuples, {
+    disjoint,
+    joins: (states, state) => states.size === 1 && (state === NULL_STATE || states.has(NULL_STATE)),
+  }).map((member) =>
+    member.map((states) => {
+      const form = [...states].find((state) => state !== NULL_STATE)
+      return {
+        null: states.has(NULL_STATE),
+        values: form === undefined ? [] : forms[form]!.values,
+      }
+    }),
+  )
 }
 
 // Literals in the order the CHECKs mention them, then any other value, then NULL.
@@ -494,14 +650,15 @@ function sameValue(typeName: string, cast: string): boolean {
 
 function statesOf(space: ColumnSpace): number[] {
   const states = space.literals.map((_, index) => index)
-  if (!space.closed) states.push(OTHER_STATE)
+  if (space.nullTest === 'fields') states.push(...ROW_STATES)
+  else if (!space.closed) states.push(OTHER_STATE)
   if (!space.notNull) states.push(NULL_STATE)
   return states
 }
 
 function stateCase(space: ColumnSpace, state: number): CheckColumnCase {
   if (state === NULL_STATE) return { null: true, values: [] }
-  if (state === OTHER_STATE) return { null: false, values: null }
+  if (state === OTHER_STATE || ROW_STATES.includes(state)) return { null: false, values: null }
   return { null: false, values: [space.literals[state]!] }
 }
 
@@ -516,75 +673,9 @@ function joinCases(cases: readonly CheckColumnCase[]): CheckColumnCase {
   return { null: nullable, values: values ? [...values].sort() : null }
 }
 
-/**
- * A group's members over some of its columns, plus an all-NULL member for a row that may be
- * absent. While the discriminant stays visible each member keeps its own value; otherwise the
- * projected members merge.
- */
-export function projectCases(
-  group: CheckCaseGroup,
-  positions: readonly number[],
-  table: TableCheckCases,
-  absent = false,
-): (readonly CheckColumnCase[])[] {
-  const projected = group.cases.map((member) => positions.map((position) => member[position]!))
-  if (absent) projected.push(positions.map(() => ({ null: true, values: [] })))
-  const visible =
-    group.discriminant &&
-    ('column' in group.discriminant
-      ? positions.includes(group.columns.indexOf(group.discriminant.column))
-      : positions.length === group.columns.length)
-  if (visible) return dedupe(projected)
-  return mergeCases(
-    projected,
-    positions.map((position) => table.columns.get(group.columns[position]!)?.domain ?? null),
-  )
-}
-
-/**
- * Merges members that differ in one column into one member holding both
- * values there, until no two members merge.
- */
-export function mergeCases(
-  cases: readonly (readonly CheckColumnCase[])[],
-  domains: readonly (readonly string[] | null)[],
-): (readonly CheckColumnCase[])[] {
-  let members = dedupe(
-    cases.map((member) => member.map((item, index) => whole(item, domains[index]!))),
-  )
-  for (let changed = true; changed;) {
-    changed = false
-    outer: for (let left = 0; left < members.length; left++)
-      for (let right = left + 1; right < members.length; right++) {
-        const a = members[left]!
-        const b = members[right]!
-        const differing = a.flatMap((item, index) => (sameCase(item, b[index]!) ? [] : [index]))
-        if (differing.length > 1) continue
-        const joined = a.map((item, index) =>
-          index === differing[0] ? whole(joinCases([item, b[index]!]), domains[index]!) : item,
-        )
-        members = dedupe([
-          ...members.slice(0, left),
-          joined,
-          ...members.slice(left + 1, right),
-          ...members.slice(right + 1),
-        ])
-        changed = true
-        break outer
-      }
-  }
-  return members
-}
-
 /** Every value of a closed type is any value: the type says it already. */
 function whole(item: CheckColumnCase, domain: readonly string[] | null): CheckColumnCase {
   return domain && item.values?.length === domain.length ? { ...item, values: null } : item
-}
-
-function dedupe(cases: readonly (readonly CheckColumnCase[])[]): (readonly CheckColumnCase[])[] {
-  const seen = new Map<string, readonly CheckColumnCase[]>()
-  for (const member of cases) seen.set(JSON.stringify(member), member)
-  return [...seen.values()]
 }
 
 function sameCase(left: CheckColumnCase, right: CheckColumnCase): boolean {
@@ -750,7 +841,8 @@ function collect(node: Node, reader: Reader, columns: Set<string>): void {
       }
     return true
   }
-  if ('NullTest' in current) note((current['NullTest'] as { arg?: Node }).arg, [])
+  const nullTest = nullTestOf(node)
+  if (nullTest) note(nullTest.arg, [])
   if ('A_Expr' in current) {
     const expr = current['A_Expr'] as ExprNode
     const op = castName(expr.name)
@@ -763,7 +855,10 @@ function collect(node: Node, reader: Reader, columns: Set<string>): void {
     ) {
       const list = literalList(expr.rexpr)
       if (list) note(expr.lexpr, list)
-    } else if (expr.kind === 'AEXPR_DISTINCT' || expr.kind === 'AEXPR_NOT_DISTINCT') {
+    } else if (
+      !nullTest &&
+      (expr.kind === 'AEXPR_DISTINCT' || expr.kind === 'AEXPR_NOT_DISTINCT')
+    ) {
       if (!note(expr.lexpr, [expr.rexpr])) note(expr.rexpr, [expr.lexpr])
     }
   }
@@ -774,11 +869,7 @@ function collect(node: Node, reader: Reader, columns: Set<string>): void {
       (expr.args ?? []).map((branch) => (branch as { CaseWhen?: { expr?: Node } }).CaseWhen?.expr),
     )
   }
-  if ('FuncCall' in current) {
-    const call = current['FuncCall'] as FuncNode
-    if (['num_nulls', 'num_nonnulls'].includes(castName(call.funcname) ?? ''))
-      for (const arg of call.args ?? []) note(arg, [])
-  }
+  for (const arg of nullCounter(node)?.args ?? []) note(arg, [])
   // A boolean column is itself a truth value.
   if ('ColumnRef' in current && reader.column(node)?.space.kind === 'boolean') note(node, [])
   for (const value of Object.values(current)) {
@@ -808,6 +899,15 @@ const and = (a: number, b: number): number =>
 const or = (a: number, b: number): number =>
   a === TRUE || b === TRUE ? TRUE : a === NULL || b === NULL ? NULL : FALSE
 
+/** Whether a column in a state is what a test asks for: NULL, or of a row type with fields so. */
+function passesNullTest(state: number, test: NullTest, kind: NullTestKind): number {
+  const truth = (passes: boolean) => (passes ? TRUE : FALSE)
+  if (state === NULL_STATE) return truth(!test.isNotNull)
+  if (test.ofValue || kind === 'value') return truth(test.isNotNull)
+  if (kind === 'either') return TRUE | FALSE
+  return truth(state === (test.isNotNull ? FULL_ROW_STATE : EMPTY_ROW_STATE))
+}
+
 /** The truth values a boolean expression may take under an assignment of column states. */
 function evaluate(node: Node, reader: Reader, assignment: Assignment): number {
   const current = record(node)
@@ -819,13 +919,13 @@ function evaluate(node: Node, reader: Reader, assignment: Assignment): number {
     if (!op || args.length === 0) return ANY
     return args.slice(1).reduce((left, right) => combine(left, right, op), args[0]!)
   }
-  if ('NullTest' in current) {
-    const test = current['NullTest'] as { arg?: Node; nulltesttype?: string }
-    const column = test.arg ? reader.column(test.arg) : null
+  const nullTest = nullTestOf(node)
+  if (nullTest) {
+    const column = reader.column(nullTest.arg)
     const state = column ? assignment.get(column.name) : undefined
-    if (state === undefined) return TRUE | FALSE
-    const isNull = state === NULL_STATE
-    return (test.nulltesttype === 'IS_NULL') === isNull ? TRUE : FALSE
+    return state === undefined
+      ? TRUE | FALSE
+      : passesNullTest(state, nullTest, column!.space.nullTest)
   }
   if ('BooleanTest' in current) {
     const test = current['BooleanTest'] as { arg?: Node; booltesttype?: string }
@@ -894,7 +994,7 @@ function equalsLiteral(
 ): number {
   if (state === NULL_STATE) return NULL
   const value = literalValue(column.space, literal)
-  if (value === null || !column.space.distinct) return TRUE | FALSE
+  if (value === null || !column.space.distinct || ROW_STATES.includes(state)) return TRUE | FALSE
   if (state === OTHER_STATE) return FALSE
   return column.space.literals[state] === value ? TRUE : FALSE
 }
@@ -932,7 +1032,7 @@ function evaluateComparison(expr: ExprNode, reader: Reader, assignment: Assignme
           return negate ? not(equal) : equal
         }
       }
-      const counted = countComparison(expr, op, reader, assignment)
+      const counted = compareCounts(expr.lexpr, op, [expr.rexpr], true, reader, assignment)
       if (counted !== null) return counted
       // A comparison is strict: a NULL operand makes it NULL.
       if (leftState === NULL_STATE || rightState === NULL_STATE) return NULL
@@ -942,10 +1042,15 @@ function evaluateComparison(expr: ExprNode, reader: Reader, assignment: Assignme
     case 'AEXPR_OP_ALL':
     case 'AEXPR_IN': {
       const literals = literalList(expr.rexpr)
-      if (!left || leftState === undefined || !literals) return ANY
-      if (leftState === NULL_STATE) return NULL
       const any = expr.kind === 'AEXPR_OP_ANY' || (expr.kind === 'AEXPR_IN' && op === '=')
       const all = expr.kind === 'AEXPR_OP_ALL' || (expr.kind === 'AEXPR_IN' && op === '<>')
+      const counted =
+        literals && (any || all)
+          ? compareCounts(expr.lexpr, op, literals, any, reader, assignment)
+          : null
+      if (counted !== null) return counted
+      if (!left || leftState === undefined || !literals) return ANY
+      if (leftState === NULL_STATE) return NULL
       if (!(any && op === '=') && !(all && (op === '<>' || op === '!='))) return ANY
       let result = any ? FALSE : TRUE
       for (const literal of literals) {
@@ -956,6 +1061,16 @@ function evaluateComparison(expr: ExprNode, reader: Reader, assignment: Assignme
     }
     case 'AEXPR_DISTINCT':
     case 'AEXPR_NOT_DISTINCT': {
+      // Counts are never NULL, so they are distinct where they are unequal.
+      const counted = compareCounts(
+        expr.lexpr,
+        expr.kind === 'AEXPR_DISTINCT' ? '<>' : '=',
+        [expr.rexpr],
+        true,
+        reader,
+        assignment,
+      )
+      if (counted !== null) return counted
       const column = left ?? right
       const state = left ? leftState : rightState
       const literal = left ? expr.rexpr : expr.lexpr
@@ -973,57 +1088,80 @@ function evaluateComparison(expr: ExprNode, reader: Reader, assignment: Assignme
   }
 }
 
-/** `num_nonnulls(a, b) = 1` and the like: never NULL, decided from the counts. */
-function countComparison(
-  expr: ExprNode,
+/** The counts an integer expression may have under an assignment of column states. */
+interface Count {
+  low: number
+  high: number
+}
+
+/** A call that counts the NULLs, or the others, of its arguments; of an array's elements none. */
+function nullCounter(node: Node): { nulls: boolean; args: readonly Node[] } | null {
+  const call = record(node)['FuncCall'] as FuncNode | undefined
+  const name = castName(call?.funcname)
+  return call && !call.func_variadic && (name === 'num_nulls' || name === 'num_nonnulls')
+    ? { nulls: name === 'num_nulls', args: call.args ?? [] }
+    : null
+}
+
+/** What `num_nulls(a, b)` or an integer literal is, or null for any other expression. */
+function countOf(node: Node, reader: Reader, assignment: Assignment): Count | null {
+  const cast = record(node)['TypeCast'] as { arg?: Node; typeName?: { names?: Node[] } } | undefined
+  if (cast?.arg && INTEGER_CASTS.has(castName(cast.typeName?.names) ?? ''))
+    return countOf(cast.arg, reader, assignment)
+  const literal = negatedConstant(node) ?? litOf(node)
+  if (literal)
+    return literal.kind === 'ival' && !literal.cast
+      ? { low: literal.value as number, high: literal.value as number }
+      : null
+  const counter = nullCounter(node)
+  if (!counter) return null
+  let low = 0
+  let high = 0
+  for (const arg of counter.args) {
+    const column = reader.column(arg)
+    const state = column ? assignment.get(column.name) : undefined
+    const isNull = state !== undefined ? state === NULL_STATE : litOf(arg) ? false : undefined
+    if (isNull !== undefined && isNull !== counter.nulls) continue
+    high++
+    if (isNull !== undefined) low++
+  }
+  return { low, high }
+}
+
+const comparisons: Readonly<Record<string, (left: number, right: number) => boolean>> = {
+  '=': (left, right) => left === right,
+  '<>': (left, right) => left !== right,
+  '!=': (left, right) => left !== right,
+  '<': (left, right) => left < right,
+  '<=': (left, right) => left <= right,
+  '>': (left, right) => left > right,
+  '>=': (left, right) => left >= right,
+}
+
+/** A count compared with any or all of some: never NULL, as none of them is. */
+function compareCounts(
+  expr: Node | undefined,
   op: string | null,
+  operands: readonly (Node | undefined)[],
+  any: boolean,
   reader: Reader,
   assignment: Assignment,
 ): number | null {
-  const call = expr.lexpr ? (record(expr.lexpr)['FuncCall'] as FuncNode | undefined) : undefined
-  const bound = expr.rexpr ? litOf(expr.rexpr) : null
-  const name = castName(call?.funcname)
-  if (!call || (name !== 'num_nulls' && name !== 'num_nonnulls')) return null
-  if (!bound || bound.kind !== 'ival' || (bound.cast && bound.cast.name !== 'integer')) return null
-  let low = 0
-  let high = 0
-  for (const arg of call.args ?? []) {
-    const column = reader.column(arg)
-    const state = column ? assignment.get(column.name) : undefined
-    const nonNull =
-      state !== undefined ? state !== NULL_STATE : litOf(arg) !== null ? true : undefined
-    const counts = name === 'num_nonnulls' ? nonNull : nonNull === undefined ? undefined : !nonNull
-    if (counts === undefined) high++
-    else if (counts) {
-      low++
-      high++
-    }
-  }
-  const target = bound.value as number
-  const holds = (count: number): boolean | null => {
-    switch (op) {
-      case '=':
-        return count === target
-      case '<>':
-      case '!=':
-        return count !== target
-      case '<':
-        return count < target
-      case '<=':
-        return count <= target
-      case '>':
-        return count > target
-      case '>=':
-        return count >= target
-      default:
-        return null
-    }
-  }
+  const compare = op === null ? undefined : comparisons[op]
+  const [left, ...rights] = [expr, ...operands].map(
+    (operand) => operand && countOf(operand, reader, assignment),
+  )
+  if (!left || !compare || !rights.every((right) => !!right)) return null
   let result = 0
-  for (let count = low; count <= high; count++) {
-    const value = holds(count)
-    if (value === null) return ANY
-    result |= value ? TRUE : FALSE
+  for (let count = left.low; count <= left.high; count++) {
+    let truth = any ? FALSE : TRUE
+    for (const right of rights) {
+      let compared = 0
+      for (let other = right.low; other <= right.high; other++)
+        compared |= compare(count, other) ? TRUE : FALSE
+      truth = combine(truth, compared, any ? or : and)
+    }
+    result |= truth
   }
   return result
 }
@@ -1031,6 +1169,7 @@ function countComparison(
 interface FuncNode {
   funcname?: Node[]
   args?: Node[]
+  func_variadic?: boolean
 }
 
 const COMPARISONS = new Set(['=', '<>', '!=', '<', '<=', '>', '>='])
@@ -1110,42 +1249,105 @@ export interface OutputCaseGroup {
   absent?: boolean
 }
 
-/**
- * A group's labelled members over some of its columns, while what tells them apart is among
- * them.
- */
-function labelledMembers(
+/** A group over output columns: `indices` are its columns' in the output, ascending. */
+function outputGroup(
   group: CheckCaseGroup,
-  positions: readonly number[],
   indices: readonly number[],
-): Pick<OutputCaseGroup, 'discriminant' | 'members'> {
-  const discriminant = group.discriminant
-  if (!discriminant || !group.labels) return {}
-  if ('column' in discriminant) {
-    const position = positions.indexOf(group.columns.indexOf(discriminant.column))
-    if (position < 0) return {}
-    return {
-      discriminant: { column: indices[position]! },
-      members: group.cases.map((member, index) => ({
-        label: group.labels![index]!,
-        cases: positions.map((at) => member[at]!),
-      })),
-    }
-  }
-  if (positions.length !== group.columns.length) return {}
+  table: TableCheckCases,
+  { absent, written }: { absent: boolean; written: boolean },
+): OutputCaseGroup {
+  const { discriminant, labels } = group
+  const cases = [...((written ? group.overlapping : undefined) ?? group.cases)]
+  // A row that may be absent is NULL in every column.
+  if (absent && !cases.some((member) => member.every((item) => item.null)))
+    cases.push(indices.map(() => ({ null: true, values: [] })))
   return {
-    discriminant: { nullness: true },
-    members: group.cases.map((member, index) => ({
-      label: group.labels![index]!,
-      cases: positions.map((at) => member[at]!),
-    })),
+    columns: indices,
+    kinds: group.columns.map((name) => table.columns.get(name)?.kind ?? null),
+    cases,
+    ...(discriminant && labels
+      ? {
+          discriminant:
+            'column' in discriminant
+              ? { column: indices[group.columns.indexOf(discriminant.column)]! }
+              : discriminant,
+          members: group.cases.map((member, index) => ({ label: labels[index]!, cases: member })),
+        }
+      : {}),
+    ...(absent ? { absent: true } : {}),
   }
 }
+
+/**
+ * The unions a table's CHECKs give the columns it passes to an output, each by its name and its
+ * index there. Members of a row read do not overlap, so that a test of a column for NULL leaves
+ * those it holds in; those of a `written` one may, so that a value which may be NULL fits where
+ * the others allow it.
+ */
+export function outputGroups(
+  table: TableCheckCases,
+  passed: readonly { name: string; index: number }[],
+  { absent = false, written = false }: { absent?: boolean; written?: boolean } = {},
+): OutputCaseGroup[] {
+  const inOrder = [...passed].sort((left, right) => left.index - right.index)
+  return table.rows.flatMap((rows) => {
+    const selected = inOrder.flatMap(({ name, index }) => {
+      const position = rows.columns.indexOf(name)
+      return position < 0 ? [] : [{ position, index }]
+    })
+    return caseGroups(
+      rows,
+      selected.map(({ position }) => position),
+    ).map((group) => {
+      const taken = new Set<number>()
+      const indices = group.columns.map((name) => {
+        const { index } = inOrder.find((item) => item.name === name && !taken.has(item.index))!
+        taken.add(index)
+        return index
+      })
+      return outputGroup(group, indices, table, { absent, written })
+    })
+  })
+}
+
+/** Columns a table's CHECKs tie in more combinations than are read, so that no type tells. */
+export interface UnreadCases {
+  schema: string
+  table: string
+  columns: readonly string[]
+}
+
+export const unreadCasesMessage = ({ schema, table, columns }: UnreadCases): string =>
+  `The CHECKs of ${schema}.${table} over ${columns.join(', ')} admit more combinations of values than are read. The generated types say nothing of them: each column has its own nullability alone.`
 
 export interface OutputCheckCases {
   /** Per output column, the only values its CHECKs admit; null where any value may appear. */
   literals: readonly (OutputLiterals | null)[]
   groups: readonly OutputCaseGroup[]
+  /** What is left out, where the output has some of the columns. */
+  unread?: readonly UnreadCases[]
+}
+
+/** What the CHECKs of a table leave unread of the columns named. */
+export function unreadCases(
+  { schema, table }: { schema: string; table: string },
+  cases: TableCheckCases,
+  names: readonly string[],
+): UnreadCases[] {
+  return cases.unread
+    .filter((columns) => columns.some((column) => names.includes(column)))
+    .map((columns) => ({ schema, table, columns }))
+}
+
+/** The parts together, or undefined where they say nothing. */
+export function checkCases(
+  literals: OutputCheckCases['literals'],
+  groups: OutputCheckCases['groups'],
+  unread: readonly UnreadCases[],
+): OutputCheckCases | undefined {
+  if (groups.length === 0 && unread.length === 0 && literals.every((item) => item === null))
+    return undefined
+  return { literals, groups, ...(unread.length > 0 ? { unread } : {}) }
 }
 
 /**
@@ -1171,38 +1373,26 @@ export function outputCheckCases(
   })
   const literals: (OutputLiterals | null)[] = outputs.map(() => null)
   const groups: OutputCaseGroup[] = []
+  const unread: UnreadCases[] = []
   for (const { origin, indices } of rows.values()) {
     const cases = tableCheckCases(catalog, origin.schema, origin.table, 'stored')
     for (const index of indices) {
       literals[index] = columnLiterals(cases.columns.get(outputs[index]!.origins![0]!.column))
     }
-    for (const group of cases.groups) {
-      const selected = indices.flatMap((index) => {
-        const position = group.columns.indexOf(outputs[index]!.origins![0]!.column)
-        return position < 0 ? [] : [{ index, position }]
-      })
-      if (selected.length < 2) continue
-      const merged = projectCases(
-        group,
-        selected.map(({ position }) => position),
+    unread.push(
+      ...unreadCases(
+        origin,
         cases,
-        origin.optional,
-      )
-      if (merged.length < 2) continue
-      groups.push({
-        columns: selected.map(({ index }) => index),
-        kinds: selected.map(
-          ({ position }) => cases.columns.get(group.columns[position]!)?.kind ?? null,
-        ),
-        cases: merged,
-        ...labelledMembers(
-          group,
-          selected.map(({ position }) => position),
-          selected.map(({ index }) => index),
-        ),
-        ...(origin.optional ? { absent: true } : {}),
-      })
-    }
+        indices.map((at) => outputs[at]!.origins![0]!.column),
+      ),
+    )
+    groups.push(
+      ...outputGroups(
+        cases,
+        indices.map((index) => ({ name: outputs[index]!.origins![0]!.column, index })),
+        { absent: origin.optional ?? false },
+      ),
+    )
   }
   // A set operation's column holds a row from one of its branches: it takes
   // the union of the branches' literals when each branch passes a column with
@@ -1219,8 +1409,7 @@ export function outputCheckCases(
     const written = [...new Set(sets.flatMap((set) => set!.written))]
     literals[index] = { kind: sets[0]!.kind, values: [...written].sort(), written }
   })
-  if (groups.length === 0 && literals.every((item) => item === null)) return undefined
-  return { literals, groups }
+  return checkCases(literals, groups, unread)
 }
 
 /**
@@ -1236,23 +1425,11 @@ export function tableColumnCases(
 ): OutputCheckCases | undefined {
   const cases = tableCheckCases(catalog, schema, table, reading)
   const literals = columns.map((name) => columnLiterals(cases.columns.get(name)))
-  const groups = cases.groups.flatMap((group): OutputCaseGroup[] => {
-    const indices = group.columns.map((name) => columns.indexOf(name))
-    if (indices.some((index) => index < 0)) return []
-    const order = indices.map((_, position) => position).sort((a, b) => indices[a]! - indices[b]!)
-    return [
-      {
-        columns: order.map((position) => indices[position]!),
-        kinds: order.map((position) => cases.columns.get(group.columns[position]!)?.kind ?? null),
-        cases: group.cases.map((member) => order.map((position) => member[position]!)),
-        ...labelledMembers(
-          group,
-          order,
-          order.map((position) => indices[position]!),
-        ),
-      },
-    ]
-  })
-  if (groups.length === 0 && literals.every((item) => item === null)) return undefined
-  return { literals, groups }
+  const groups = outputGroups(
+    cases,
+    columns.map((name, index) => ({ name, index })),
+    { written: reading === 'written' },
+  )
+  const unread = unreadCases({ schema, table }, cases, columns)
+  return checkCases(literals, groups, unread)
 }

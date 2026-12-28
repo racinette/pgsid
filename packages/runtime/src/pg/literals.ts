@@ -22,6 +22,36 @@ export const numberConstants = <T, Values extends number | bigint>(
 
 type Read = Result<unknown, SqlError>
 
+/** What a reader of a list of numbers takes beside a text: a bigint where the type is int8. */
+type Numbers = { readonly number: number; readonly bigint: bigint }
+
+// The text of a number, which the server reads a parameter from: one that is no value of the type is refused as its text
+// is, and none is rounded.
+const numberText = (kind: keyof Numbers, name: string, given: unknown): string => {
+  if (typeof given === 'string') return given
+  if (typeof given !== kind)
+    throw new TypeError(`A value of ${name} is read from a string or a ${kind}`)
+  return typeof given === 'number' && !Number.isInteger(given)
+    ? String(given)
+    : BigInt(given as number | bigint).toString()
+}
+
+/** The reader of a list of numbers that takes a number as well as a text, made of the one of texts. */
+export const takingNumber =
+  <Kind extends keyof Numbers, R>(kind: Kind, name: string, read: (text: string) => R) =>
+  (value: string | Numbers[Kind]): R =>
+    read(numberText(kind, name, value))
+
+/** The same of one that takes the settings first. */
+export const takingNumberWithSettings =
+  <Kind extends keyof Numbers, R>(
+    kind: Kind,
+    name: string,
+    read: (settings: Settings, text: string) => R,
+  ) =>
+  (settings: Settings, value: string | Numbers[Kind]): R =>
+    read(settings, numberText(kind, name, value))
+
 const reader =
   <T extends string | number | bigint>(
     parse: (text: string) => Read,

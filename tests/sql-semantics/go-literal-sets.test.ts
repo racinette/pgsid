@@ -16,6 +16,7 @@ import {
   literalSetQueries,
   literalTexts,
   numbered,
+  numberSets,
 } from '../support/literal-set-cases.js'
 
 // The types of a project's lists of values, held against what the server makes of the same texts, and the queries that
@@ -48,7 +49,7 @@ const named = new Map([
 const sets = Object.entries(expectedSets).flatMap(([name, members]) =>
   members ? [{ name, type: pascal(name), members }] : [],
 )
-const numbers = new Set(['priority', 'big', 'small', 'few', 'told_int'])
+const numbers = new Set(Object.keys(numberSets))
 const constants = sets.flatMap(({ name, type, members }) =>
   members
     .filter((member) => !member.startsWith('~'))
@@ -185,6 +186,35 @@ ${sets
 	}
 	// A comparison under a collation the catalog does not decide.
 	same(t, undecided, []string{"folded_open a", "folded_open A"})
+}
+
+// A number is read as its text is.
+func alike[N int16 | int32 | int64, D comparable](t *testing.T, from func(N) (D, error), parse func(string) (D, error)) {
+	t.Helper()
+	for _, number := range []int64{-32768, -5, -1, 0, 1, 2, 3, 9, 10, 22, 30, 9007199254740992, 9007199254740993} {
+		value := N(number)
+		if int64(value) != number {
+			continue
+		}
+		got, err := from(value)
+		want, refusal := parse(fmt.Sprint(number))
+		same(t, []any{number, got, failure(err)}, []any{number, want, failure(refusal)})
+	}
+}
+func TestTakesANumber(t *testing.T) {
+	settings := connect(t).settings
+	alike(t, app.PriorityFrom, app.ParsePriority)
+	alike(t, app.BigFrom, app.ParseBig)
+	// A domain has the function's name.
+	var _ app.SmallFrom
+	alike(t, app.SmallFrom_, app.ParseSmall)
+	alike(t, app.FewFrom, app.ParseFew)
+	alike(t, app.ToldIntFrom, app.ParseToldInt)
+	alike(t, func(value int32) (app.Brief, error) { return app.BriefFrom(settings, value) }, with(settings, app.ParseBrief))
+	alike(t, app.UsersPriorityFrom, app.ParseUsersPriority)
+	alike(t, app.UsersRankFrom, app.ParseUsersRank)
+	same(t, []any{app.MustPriorityFrom(1), app.MustUsersRankFrom(-5), app.MustBriefFrom(settings, 3)}, []any{app.PriorityN1, app.UsersRankNMinus5, app.BriefN3})
+	same(t, panicked(func() { app.MustPriorityFrom(7) }), true)
 }
 func panicked(work func()) (stopped bool) {
 	defer func() { stopped = recover() != nil }()
@@ -351,6 +381,8 @@ const mistakes: Readonly<Record<string, string>> = {
   'a value of another domain of one list': 'var _ app.Status = app.StandingActive',
   'a value of a column for one of another': 'var _ app.UsersStatus = app.OrdersStatusActive',
   'a value that is none of the list': 'var _ = app.StatusNope',
+  'a number of a list of texts': 'var _ = app.StatusFrom',
+  'a number out of the range of its type': 'var _, _ = app.PriorityFrom(3000000000)',
   'a value the server may refuse': 'var _ = app.LaterB',
   'a reader of a domain with a check left to the server': 'var _ = app.ParseAsked',
 }

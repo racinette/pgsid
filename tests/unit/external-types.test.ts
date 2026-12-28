@@ -148,7 +148,7 @@ describe('the extensions of a project', () => {
     const failure = await buildProject({ baseDirectory: root }).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ProjectSchemaError)
     expect((failure as Error).message).toBe(
-      'Could not apply migration "migrations/001.sql": extension "vector" is not available in the database pgsid analyzes a project with, which is PGlite with the extensions it is shipped with',
+      'Could not apply migration "migrations/001.sql": extension "vector" is not available in the database pgsid analyzes a project with, which is PGlite with the extensions it is shipped with. Declare it by a stub in the configuration, stubs: { extensions: { vector: stubs/vector.sql } }, a file that pgsid stub vector --from <url> writes from a database that has it',
     )
   }, 120_000)
 })

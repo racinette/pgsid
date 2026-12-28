@@ -6,6 +6,7 @@ import { goCompositeOperations, type GoCompositeNames } from './composite-types.
 import {
   goColumnSetNames,
   goDomainNames,
+  goNamesBeside,
   type GoColumnSetNames,
   type GoDomainNames,
 } from './domain-types.js'
@@ -99,12 +100,7 @@ export function goSchemaNames(
     domains,
     columns: goColumnSetNames(columns.filter(within), [
       ...beside,
-      ...[...domains.values()].flatMap((names) => [
-        names.type,
-        names.new,
-        names.mustNew,
-        ...names.members.values(),
-      ]),
+      ...[...domains.values()].flatMap((names) => [names.type, ...goNamesBeside(names)]),
     ]),
   }
 }

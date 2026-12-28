@@ -644,7 +644,7 @@ func Accounts_DisplayNameCollation() pgsid.Collation {
 
 type Events struct {
 	Id        EventId                                         `db:"id"`
-	DefaultId DefaultEventId                                  `db:"default_id"`
+	DefaultId pgsid.Null[DefaultEventId]                      `db:"default_id"`
 	AccountId pgsid.Null[int64]                               `db:"account_id"`
 	State     EventState                                      `db:"state"`
 	States    pgsid.Null[pgsid.Array1[EventState]]            `db:"states"`

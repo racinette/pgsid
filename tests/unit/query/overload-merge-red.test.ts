@@ -109,18 +109,19 @@ beforeAll(async () => {
   // User functions carrying no builtin name at all. `clu` and `cat` differ
   // only in whether the body's expression is a CALL or an OPERATOR — the
   // measurement that located the body-scope hole. `opaque` is the boundary:
-  // IMMUTABLE, literal arguments, and a body the walk cannot read.
+  // IMMUTABLE, literal arguments, and a value the body takes from
+  // EXECUTE, of which nothing is known without running it.
   scenarios.userFns = await build(
     `CREATE FUNCTION clu(a text, b text) RETURNS text
        LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT UPPER($1 || ' ' || $2) $$;
      CREATE FUNCTION cat(a text, b text) RETURNS text
        LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT $1 || ' ' || $2 $$;
      CREATE FUNCTION opaque(a text) RETURNS text
-       LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN RETURN 'x'; END $$;
+       LANGUAGE plpgsql IMMUTABLE AS $$ DECLARE r text; BEGIN EXECUTE 'SELECT ''x''' INTO r; RETURN r; END $$;
      CREATE FUNCTION stab(a text) RETURNS text
-       LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN 'x'; END $$;
+       LANGUAGE plpgsql STABLE AS $$ DECLARE r text; BEGIN EXECUTE 'SELECT ''x''' INTO r; RETURN r; END $$;
      CREATE FUNCTION vol(a text) RETURNS text
-       LANGUAGE plpgsql VOLATILE AS $$ BEGIN RETURN 'x'; END $$;`,
+       LANGUAGE plpgsql VOLATILE AS $$ DECLARE r text; BEGIN EXECUTE 'SELECT ''x''' INTO r; RETURN r; END $$;`,
   )
 }, 120_000)
 

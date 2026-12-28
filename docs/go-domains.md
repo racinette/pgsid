@@ -20,7 +20,9 @@ of returning the error. The parser reads a text as the server reads one for a
 parameter of the domain and then does all that a constructor does. It takes the
 settings first only where a CHECK or a length asks more of a text than which
 value it is, and a value is read back from JSON only where it does not. A domain
-with a check left to the server has no parser.
+with a check left to the server has no parser. Where there is one, a domain of
+integers has a function beside it that takes an integer of the type beneath, and its
+own form that panics, with the refusals the number's text has.
 
 `==`, a `switch` and a map key tell the values apart. Order, where there is one,
 is that of the type beneath and not of the list. A value the CHECKs have come to
@@ -143,5 +145,6 @@ as a range or a composite holding one.
 
 A domain has its own name in Go's spelling. Its constructor's name begins with
 `New`, and that of the form that panics with `MustNew`; a parser's begin with
-`Parse` and `MustParse`. One whose name another
-type or function of the package has ends in an underscore.
+`Parse` and `MustParse`. The function that takes an integer ends in `From`, and
+begins with `Must` where it panics. One whose name another type or function of the
+package has ends in an underscore.

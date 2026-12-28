@@ -1,5 +1,6 @@
 import { posix } from 'node:path'
 import { z } from 'zod'
+import { extensionNameProblem } from '../extensions/extension-name.js'
 import { isPortableGoSchemaDirectory } from '../codegen/go/names.js' // espalier-debt: import_against_direction (the config refuses a directory name Go output cannot use; the test of the name needs nothing of the target)
 
 export type JsonValue =
@@ -421,9 +422,25 @@ export const migrationSourceSchema = z.discriminatedUnion('tool', [
 
 export type MigrationSource = z.infer<typeof migrationSourceSchema>
 
+// The files that tell of what the analysis cannot see for itself.
+const stubsSchema = z
+  .object({
+    extensions: z
+      .record(
+        z.string().superRefine((name, context) => {
+          const message = extensionNameProblem(name)
+          if (message !== null) context.addIssue({ code: z.ZodIssueCode.custom, message })
+        }),
+        z.string().min(1),
+      )
+      .default({}),
+  })
+  .strict()
+
 export const configSchema = z
   .object({
     migrations: z.array(migrationSourceSchema).min(1),
+    stubs: stubsSchema.default({}),
     types: typesSchema,
     sql: sqlSchema.default({}),
   })
