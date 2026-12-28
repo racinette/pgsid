@@ -908,6 +908,36 @@ sql:
     expect(io.stderr()).toMatch(/^pgsid: Invalid config in /u)
   })
 
+  it('gives the stub command its arguments and prints what it says', async () => {
+    const io = output()
+    const stub = vi.fn(() => Promise.resolve('written\n'))
+    const environment = { ...io.environment, stub }
+
+    expect(await runCli(['stub', 'check', '--from', 'postgres://h/x'], environment)).toBe(0)
+    expect(await runCli(['stub', '--from=postgres://h/x', '--force', 'v'], environment)).toBe(0)
+    expect(stub.mock.calls).toEqual([
+      [{ name: 'check', from: 'postgres://h/x', force: false, cwd: '/workspace' }],
+      [{ name: 'v', from: 'postgres://h/x', force: true, cwd: '/workspace' }],
+    ])
+    expect(io.stdout()).toBe('written\nwritten\n')
+  })
+
+  it.each([
+    [['stub', '--from', 'postgres://h/x'], 'stub requires the name of an extension'],
+    [['stub', 'v'], 'stub requires --from, the URL of a database'],
+    [['stub', 'v', '--from'], '--from requires a URL'],
+    [['stub', 'v', '--from', 'a', '--from', 'b'], '--from was specified more than once'],
+    [['stub', 'v', '--from', 'a', '--strict'], '--strict is no option of the stub command'],
+    [['stub', 'v', '--from', 'a', '-c', 'x'], '--config is no option of the stub command'],
+    [['check', '--force'], '--force is an option of the stub command'],
+    [['--from', 'a'], '--from is an option of the stub command'],
+  ])('refuses the arguments %j', async (argv, message) => {
+    const io = output()
+
+    expect(await runCli(argv, { ...io.environment, stub: vi.fn(), build: vi.fn() })).toBe(2)
+    expect(io.stderr()).toContain(`${message}\n\nUsage: `)
+  })
+
   it('rejects unknown arguments before starting the runtime', async () => {
     const io = output()
 

@@ -10,6 +10,8 @@ export interface GoDomainNames {
   /** Its constructor's, or that of the reader of one with a list of values. */
   readonly new: string
   readonly mustNew: string
+  /** Those of the functions that take a number, of one with a list of numbers. */
+  readonly from?: { readonly new: string; readonly mustNew: string }
   /** Those of the values of its list, by the value, where it has one. */
   readonly members: ReadonlyMap<string, string>
 }
@@ -37,8 +39,19 @@ const setNames = (type: string, set: LiteralSet, made: (name: string) => string)
         constant ? [[value, made(`${type}${names.get(value)!}`)] as const] : [],
       ),
     ),
+    ...(set.kind === 'string'
+      ? {}
+      : { from: { new: made(`${type}From`), mustNew: made(`Must${type}From`) } }),
   }
 }
+
+/** Every name the declarations of a domain have beside its type's. */
+export const goNamesBeside = ({ new: made, mustNew, from, members }: GoDomainNames): string[] => [
+  made,
+  mustNew,
+  ...(from ? [from.new, from.mustNew] : []),
+  ...members.values(),
+]
 
 /** The names of a type with a list of values in a package that gives none of them. */
 export const goListNames = (type: string, set: LiteralSet): GoDomainNames =>
@@ -296,6 +309,36 @@ export function goDomainDeclarations(
       receiver,
     )
   }
+  // The functions that take a number of a list as the type beneath has it.
+  const fromNumber = (from: NonNullable<GoDomainNames['from']>): GoDeclaration[] => {
+    const given = [...(settings ? parameters.slice(0, 1) : []), { names: ['value'], type: bottom }]
+    return [
+      go.function(
+        from.new,
+        given,
+        [{ type: own }, { type: id('error') }],
+        [go.return(go.call(typed('NewDomain'), [under, id('value')]))],
+        undefined,
+        undefined,
+        `${from.new} is ${names.new} for a number.`,
+      ),
+      go.function(
+        from.mustNew,
+        given,
+        [{ type: own }],
+        [
+          go.return(
+            go.call(runtime('MustDomain'), [
+              go.call(id(from.new), [...(settings ? [id('settings')] : []), id('value')]),
+            ]),
+          ),
+        ],
+        undefined,
+        undefined,
+        `${from.mustNew} is ${from.new} for what is known to be a value; it panics with the error on any other.`,
+      ),
+    ]
+  }
   // What a type with a list of values has beside what any domain has.
   const members = ({ members, integers, column }: NonNullable<GoDomainType['set']>) => {
     const pointer = [{ names: ['value'], type: go.pointer(own) }]
@@ -357,6 +400,7 @@ export function goDomainDeclarations(
             ),
           ]
         : []),
+      ...(constructed && names.from ? fromNumber(names.from) : []),
       ...(constructed && !settings
         ? [
             read('UnmarshalJSON', go.indexList(runtime('UnmarshalMember'), [own, bottom])),

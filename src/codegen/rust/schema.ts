@@ -94,6 +94,7 @@ import {
   rustColumnSetItems,
   rustColumnTypeNames,
   rustDomainSetItems,
+  rustNumberDomain,
   rustSetBottom,
   rustSetRefusals,
 } from './literal-sets.js'
@@ -1042,6 +1043,7 @@ function domainSetItems(
     rust.expressionPath(...rustRuntime, 'literal_set', ...path)
   const decided = (settings: readonly string[]) =>
     domainConstructor(domain, catalog, setChecks(domain, catalog, { ...checks, settings }))
+  const takes = (settings: readonly string[]) => decided(settings).settings
   const parse = decided([]).constructed
     ? reads.public(
         name,
@@ -1057,7 +1059,7 @@ function domainSetItems(
             rust.return(rust.call(runtime('parse_domain'), rustSettings(), rust.ident('text'))),
           ],
         },
-        (settings) => decided(settings).settings,
+        takes,
       )
     : null
   const evaluated = checked
@@ -1065,6 +1067,15 @@ function domainSetItems(
     : rust.stdValue('Vec', 'new')
   return [
     ...rustDomainSetItems(domain, set, catalog, context, parse),
+    ...(parse && set.kind !== 'string'
+      ? [
+          reads.either(
+            name,
+            (settings) => rustNumberDomain(domain, catalog, context, settings),
+            takes,
+          ),
+        ]
+      : []),
     {
       kind: 'impl',
       trait: runtimeType('literal_set', 'DomainSet'),

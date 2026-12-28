@@ -3,6 +3,7 @@ import { SqlError, hasSqlDetails } from 'libpg-query'
 import type { ScanToken } from 'libpg-query-scanner'
 import { tokenAtCharacter } from './query-file.js'
 import { scanSql } from './sql-scanner.js'
+import type { ExtensionStubSource } from './extensions/stub-file.js'
 
 // `DatabaseError` is exported inside the `messages` namespace in PGlite's
 // type declarations. Pull it out for `instanceof` checks.
@@ -59,6 +60,8 @@ export interface PlpgsqlCheckRow {
 export interface SqlDiagnostic {
   /** Ordered migration index when the diagnostic has migration provenance. */
   migrationIndex?: number
+  /** The extension's stub the range is in, where the fault is the stub's and not the migration's. */
+  stub?: ExtensionStubSource
   /** Primary error message, e.g. `column "emial" does not exist`. */
   message: string
   /** SQLSTATE code, e.g. `42703`. `undefined` for libpg-query parse errors (no SQLSTATE). */

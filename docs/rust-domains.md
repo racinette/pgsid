@@ -26,6 +26,11 @@ text than which value it is, and serde and the standard parsing trait read a
 value only where it does not. A domain with a check left to the server has no
 parser.
 
+Where there is a parser, a domain of integers is also converted from an integer of
+the type beneath by the standard fallible conversion, with the refusals the number's
+text has. Where the parser takes the settings, the conversion is from a pair of them
+and the integer. An integer literal takes a suffix where the type is not `i32`.
+
 Equality and order are those of the type beneath, not of the list's order. A
 value the CHECKs have come to admit since the code was generated is none of the
 variants: reading it is an error naming the domain, the value and the need to

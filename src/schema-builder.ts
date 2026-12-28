@@ -20,6 +20,8 @@ import {
   extractPlpgsqlCheckDiagnostic,
   normalizeSeverity,
 } from './errors.js'
+import { stubFailure, type ExtensionStub } from './extensions/stub-file.js'
+import { takeStubOptions } from './extensions/stub-options.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -134,6 +136,12 @@ class StmtDiagnosticsError extends Error {
   }
 }
 
+/** The functions and relations the scripts of extension stubs made, by their OIDs. */
+export interface StubObjects {
+  readonly functions: ReadonlySet<number>
+  readonly relations: ReadonlySet<number>
+}
+
 // ---------------------------------------------------------------------------
 // SchemaBuilder
 // ---------------------------------------------------------------------------
@@ -157,9 +165,22 @@ class StmtDiagnosticsError extends Error {
  */
 export class SchemaBuilder {
   private readonly checkPlpgsql: boolean
+  private readonly stubs: readonly ExtensionStub[]
 
-  constructor(options: { checkPlpgsql?: boolean } = {}) {
+  constructor(options: { checkPlpgsql?: boolean; stubs?: readonly ExtensionStub[] } = {}) {
     this.checkPlpgsql = options.checkPlpgsql ?? true
+    this.stubs = options.stubs ?? []
+  }
+
+  // The options taken out of the migrations' statements, reported where each stands.
+  private takenOptions: SqlDiagnostic[] = []
+
+  // The functions and views the scripts of stubs made, which ALTER EXTENSION can take out of one.
+  private stubMembers = { functions: new Set<number>(), relations: new Set<number>() }
+
+  /** What of the catalog comes of a stub, so that nothing but its declaration is read. */
+  get stubObjects(): StubObjects {
+    return this.stubMembers
   }
 
   // oid → function provenance. Updated during apply; read during validate.
@@ -284,7 +305,8 @@ export class SchemaBuilder {
 
         // --- Execute ---
         try {
-          await pg.exec(stmt.text)
+          const text = await this.withoutStubOptions(ctx)
+          if (text !== null) await pg.exec(text)
         } catch (err) {
           // Exec failed — wrap into StmtDiagnosticsError (always throws).
           try {
@@ -300,6 +322,7 @@ export class SchemaBuilder {
 
         // --- After: diff pg_proc, record provenance ---
         await this.onAfterStatementApplied(ctx, before)
+        if (this.stubs.length > 0) await this.recordStubMembers(pg)
       }
 
       await pg.query('COMMIT')
@@ -444,12 +467,19 @@ export class SchemaBuilder {
    */
   async onStatementApplicationFailed(ctx: StmtContext, err: unknown): Promise<never> {
     const { removals } = ctx.migration
+    const failure = await stubFailure(err, this.stubs)
     const diag = await extractExecDiagnostic(err, 0, {
       stmtStrippedOffset: ctx.stmtStart,
       removals,
       mapStrippedToOriginal,
       sql: ctx.stmtText,
     })
+    if (failure) {
+      diag.range = failure.range
+      diag.stub = failure.stub
+      throw new StmtDiagnosticsError([diag])
+    }
+    diag.message += this.stubAdvice(diag, err)
     // Fill statement range if the diagnostic has no precise range.
     if (diag.range === null) {
       diag.range = {
@@ -458,6 +488,61 @@ export class SchemaBuilder {
       }
     }
     throw new StmtDiagnosticsError([diag])
+  }
+
+  // What a server's refusal may have to do with a stub, for the refusals a stub can lead to.
+  private stubAdvice(diagnostic: SqlDiagnostic, error: unknown): string {
+    if (this.stubs.length === 0) return ''
+    if (diagnostic.code === '23502')
+      return '; a function of a stub gives NULL unless its body in the stub gives something else'
+    if (diagnostic.code !== '22023' || !diagnostic.message.startsWith('unrecognized parameter '))
+      return ''
+    const { where } = error as { where?: string }
+    if (/^SQL (?:statement|function) /mu.test(where ?? ''))
+      return '; an option that a stub declares is left out only of a statement the migration holds itself, not of one that a DO block or a function runs'
+    return diagnostic.message.startsWith('unrecognized parameter namespace ')
+      ? "; if an extension with a stub adds it, the stub says so by SET LOCAL pgsid.option_prefixes = 'prefix'"
+      : ''
+  }
+
+  // The statement's text without the options only a stub's extension knows, or null where that
+  // leaves nothing to run.
+  private async withoutStubOptions(ctx: StmtContext): Promise<string | null> {
+    if (this.stubs.length === 0) return ctx.stmtText
+    const found = await takeStubOptions(ctx.pg, this.stubs, {
+      stmt: ctx.stmt,
+      start: ctx.stmtStart,
+      bytes: ctx.stmtBytes,
+    })
+    if (found === null) return ctx.stmtText
+    const place = (offset: number): number =>
+      mapStrippedToOriginal(ctx.migration.removals, ctx.stmtStart + offset)
+    for (const option of found.taken)
+      this.takenOptions.push({
+        migrationIndex: ctx.migration.index,
+        message: option.message,
+        code: 'stub-option',
+        severity: 'info',
+        hint: undefined,
+        detail: undefined,
+        range: { start: place(option.start), end: place(option.end - 1) + 1 },
+        original: { source: 'internal', error: new Error(option.message) },
+      })
+    return found.text
+  }
+
+  private async recordStubMembers(pg: PGlite): Promise<void> {
+    const { rows } = await pg.query<{ relation: boolean; oid: number }>(
+      `SELECT d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AS relation, d.objid AS oid
+       FROM pg_catalog.pg_depend d
+       JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+       WHERE d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype = 'e'
+         AND d.classid IN ('pg_catalog.pg_class'::pg_catalog.regclass, 'pg_catalog.pg_proc'::pg_catalog.regclass)
+         AND e.extname = ANY($1::text[])`,
+      [this.stubs.map((stub) => stub.name)],
+    )
+    for (const { relation, oid } of rows)
+      this.stubMembers[relation ? 'relations' : 'functions'].add(oid)
   }
 
   // -------------------------------------------------------------------------
@@ -519,7 +604,7 @@ export class SchemaBuilder {
           );
       `)
 
-      const allDiagnostics: SqlDiagnostic[] = [...cascaded]
+      const allDiagnostics: SqlDiagnostic[] = [...this.takenOptions, ...cascaded]
 
       for (const row of surviving.rows) {
         const prov = this.provenance.get(row.oid)

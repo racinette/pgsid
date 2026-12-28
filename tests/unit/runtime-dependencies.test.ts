@@ -68,8 +68,9 @@ function importedPackages(file: string): string[] {
     // four of those as undeclared packages.
     const isImportLine =
       /^import\b/.test(line) || /^export\b/.test(line) || /^\}\s*from\b/.test(line)
-    if (!isImportLine) continue
-    const m = /(?:^|\bfrom\s*)["']([^"']+)["']\s*;?$/.exec(line)
+    const loaded = /\bawait import\(["']([^"']+)["']\)/.exec(line)
+    if (!isImportLine && !loaded) continue
+    const m = loaded ?? /(?:^|\bfrom\s*)["']([^"']+)["']\s*;?$/.exec(line)
     const spec = m?.[1]
     if (spec === undefined) continue
     if (spec.startsWith('.') || spec.startsWith('/')) continue

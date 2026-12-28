@@ -32,7 +32,8 @@ such column has a type of its own, named after its table and column, with the
 constants, the parser, the texts and the refusal of anything else that an enum
 has there. In every language a text from outside is read as a column's value by
 a parser of the column, whose refusal has the SQLSTATE of the server's and names
-the column, since several CHECKs may have made the list.
+the column, since several CHECKs may have made the list. A column of integers
+reads a number of its own type the same way, as a domain of them does.
 
 ## Where the types apply
 
@@ -76,6 +77,10 @@ A value has a constant where the server is certain to take it. One that a
 `NOT VALID` constraint refuses may be stored, and one whose CHECK is left to the
 server, or turns on its encoding, may be refused, so such a value is of the
 type, read from the server, and has no constant.
+
+A CHECK that calls a function of an extension, or of a stub that stands for one, is
+left to the server like any whose function has no translation: what a stub's body
+gives is not what the function does.
 
 ## Members
 

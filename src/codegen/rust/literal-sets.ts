@@ -207,6 +207,65 @@ const reading = (name: string, made: string, ...settings: RustExpression[]): Rus
   arguments: [rust.ident(name), runtime(made), ...settings],
 })
 
+// What makes a value of one of the type beneath, where that is a number: as its text is read, with the settings before
+// it where the reader of texts takes them.
+const fromNumber = (
+  name: string,
+  bottom: RustType,
+  settings: boolean,
+  made: (settings: RustExpression, value: RustExpression) => RustExpression,
+): RustItem => {
+  const given: RustType = settings
+    ? { kind: 'tuple', items: [rust.ref(rust.path(...rustRuntime, 'Settings')), bottom] }
+    : bottom
+  const value = rust.binding('value')
+  return {
+    kind: 'impl',
+    trait: rust.generic(['', 'core', 'convert', 'TryFrom'], given),
+    type: rust.path(name),
+    items: [
+      { kind: 'type', name: 'Error', type: rust.path(...rustRuntime, 'SqlError') },
+      {
+        kind: 'fn',
+        name: 'try_from',
+        attributes: [{ path: 'track_caller' }],
+        doc: 'The value a number is, or its refusal, which is that of its text.',
+        parameters: [
+          {
+            pattern: settings ? { kind: 'tuple', items: [rust.binding('settings'), value] } : value,
+            type: given,
+          },
+        ],
+        result: refused,
+        body: [
+          rust.return(
+            made(
+              settings
+                ? rust.ident('settings')
+                : rust.ref_(rust.call(rust.expressionPath(...rustRuntime, 'Settings', 'default'))),
+              rust.ref_(rust.ident('value')),
+            ),
+          ),
+        ],
+      },
+    ],
+  }
+}
+
+/** What makes a value of a domain that holds one of a list of numbers of a number. */
+export const rustNumberDomain = (
+  domain: DomainInfo,
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+  settings: boolean,
+): RustItem =>
+  fromNumber(
+    rustTypeName(domain.name),
+    rustSetBottom(domain, catalog, context),
+    settings,
+    (given, value) => rust.call(runtime('from_base'), given, value),
+  )
+
 /** The type of a column's list, or of a query's result column that has one of its own. */
 export function rustColumnSetItems(
   name: string,
@@ -236,6 +295,9 @@ export function rustColumnSetItems(
       ],
     ),
     reading(name, 'from_column'),
+    ...(set.kind === 'string'
+      ? []
+      : [fromNumber(name, bottom, false, (_, value) => rust.call(runtime('from_column'), value))]),
   ]
 }
 

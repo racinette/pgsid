@@ -14,6 +14,9 @@ the generated targets.
 ```yaml
 migrations:
   - { tool: goose, dir: db/migrations }
+stubs:
+  extensions:
+    vector: stubs/vector.sql
 types:
   jsonSchemas:
     Payload: { file: schemas/payload.json }
@@ -105,6 +108,29 @@ Keys: `dir`, a directory. The files named `<number>_<title>.sql` apply, by
 number, which must run from 1 without a gap. A file applies up to
 `---- create above / drop below ----`. tern evaluates the up part as a Go
 template, so one holding `{{` is refused.
+
+### `stubs`
+
+Type: object. Optional.
+
+Files that stand for what the analysis cannot see for itself.
+
+### `stubs.extensions`
+
+Type: map from the name of an extension to a path. Default: `{}`.
+
+Extensions the embedded PostgreSQL does not have, or is to take from a file
+instead; it has the server's own contributed ones. Example: see
+`stubs.extensions.<name>`.
+
+### `stubs.extensions.<name>`
+
+Type: path. Required.
+
+The stub of an extension, whose name is as `CREATE EXTENSION` spells it. It is SQL that declares what the extension does, and
+runs where a migration creates it. `pgsid stub <name> --from <url>` writes one to
+`stubs/<name>.sql` from a database that has the extension. Example:
+`vector: stubs/vector.sql`.
 
 ### `types`
 

@@ -130,6 +130,8 @@ Run it from the project directory:
 npx pgsid generate # build once and write the generated code; the default command
 npx pgsid check    # build once and report, writing nothing
 npx pgsid watch    # generate, and again whenever an input changes
+npx pgsid stub vector --from postgres://user@localhost/app
+                   # declare an extension that PostgreSQL does not come with
 ```
 
 Each prints every diagnostic with its file and position, or
@@ -414,6 +416,9 @@ lead to the repository, since the package holds no `docs/`):
 - [Go](https://github.com/racinette/pgsid/blob/main/docs/configuration-go.md)
   and [its type mappings](https://github.com/racinette/pgsid/blob/main/docs/configuration-go-mappings.md)
 - [Rust](https://github.com/racinette/pgsid/blob/main/docs/configuration-rust.md)
+- [Extension stubs](https://github.com/racinette/pgsid/blob/main/docs/extension-stubs.md),
+  for a schema with pgvector, PostGIS, TimescaleDB or another extension that
+  PostgreSQL does not come with
 
 ## For contributors
 

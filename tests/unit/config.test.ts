@@ -2,6 +2,23 @@ import { describe, it, expect } from 'vitest'
 import { findConfigPath, parseConfigString } from '../../src/config/loader.js'
 
 describe('config schema', () => {
+  it('takes the file of an extension under its name, and nothing else', () => {
+    const stubs = (text: string) =>
+      parseConfigString(`migrations: [{ tool: sql, paths: [m.sql] }]\nstubs: ${text}`).stubs
+    expect(stubs('{ extensions: { vector: ./v.sql, "a-b": b.sql } }')).toEqual({
+      extensions: { vector: './v.sql', 'a-b': 'b.sql' },
+    })
+    expect(stubs('{}')).toEqual({ extensions: {} })
+    for (const refused of [
+      '{ other: {} }',
+      '{ extensions: { v: "" } }',
+      '{ extensions: { v: { stub: v.sql } } }',
+      '{ extensions: { "a--b": v.sql } }',
+      '{ extensions: { "../v": v.sql } }',
+    ])
+      expect(() => stubs(refused), refused).toThrow(/stubs/u)
+  })
+
   it('parses a minimal config with defaults', () => {
     const cfg = parseConfigString(`
       migrations: [{ tool: sql, paths: [migrations/*.up.sql] }]

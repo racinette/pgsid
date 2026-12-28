@@ -29,6 +29,7 @@ import {
   captureXmlConstantContext,
   type DomainCoercionIdentity,
 } from './coercion-context.js'
+import type { StubObjects } from '../schema-builder.js'
 import { captureMoneyLiterals } from './money-literals.js'
 import {
   btreeComparison,
@@ -587,8 +588,8 @@ function bySchemaName<T extends { schema: string; name: string }>(a: T, b: T): n
  * state is known-good). The snapshot is the single source of truth for
  * query typechecking, codegen, selective re-typecheck, and future linting.
  */
-export async function snapshotCatalog(pg: PGlite): Promise<CatalogSnapshot> {
-  return withCatalogRendering(pg, (utf8) => readCatalog(pg, utf8))
+export async function snapshotCatalog(pg: PGlite, stubs?: StubObjects): Promise<CatalogSnapshot> {
+  return withCatalogRendering(pg, (utf8) => readCatalog(pg, utf8, stubs))
 }
 
 /**
@@ -657,7 +658,11 @@ export async function readSnapshotBuiltinCatalog(
   }))
 }
 
-async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> {
+async function readCatalog(
+  pg: PGlite,
+  utf8: boolean,
+  stubs: StubObjects | undefined,
+): Promise<CatalogSnapshot> {
   const builtinCatalog = (await readPrebuiltBuiltinCatalog(pg)) ?? (await readBuiltinCatalog(pg))
   const functionSignatures = builtinCatalog.functions.map((row) => row.signature)
   const operatorSignatures = builtinCatalog.operators.map((row) => row.signature)
@@ -1336,7 +1341,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
         schema: v.schemaname,
         name: v.viewname,
         columns: relid !== undefined ? (columnsByRel.get(relid) ?? []) : [],
-        definition: v.definition,
+        definition: relid !== undefined && stubs?.relations.has(relid) ? '' : v.definition,
         writeRewrites: writeRewritesFor(relid),
       }
     })
@@ -1349,7 +1354,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
         schema: v.schemaname,
         name: v.viewname,
         columns: relid !== undefined ? (columnsByRel.get(relid) ?? []) : [],
-        definition: v.definition,
+        definition: relid !== undefined && stubs?.relations.has(relid) ? '' : v.definition,
         writeRewrites: writeRewritesFor(relid),
       }
     })
@@ -1388,6 +1393,12 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
 
   // --- Functions. ---
   const functions: FunctionInfo[] = functionRows
+    // A stub's function is one pgsid cannot read, as the extension's own is: its body is no fact.
+    .map((f) =>
+      stubs?.functions.has(f.oid)
+        ? { ...f, language: 'c', prosrc: '', definition: '', namespaces: null }
+        : f,
+    )
     .map((f) => ({
       schema: f.schema,
       name: f.name,

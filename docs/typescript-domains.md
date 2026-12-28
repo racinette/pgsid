@@ -23,6 +23,10 @@ does, and returns a result. It takes the settings first only where a CHECK or a
 length asks more of a text than which value it is. A domain with a check left to
 the server has the type and no parser.
 
+The parser of a list of numbers takes a number too, a bigint where the type is
+int8, and does with it what it does with its text. So one that is no integer, or is
+out of the type's range, is refused as the server refuses it and never rounded.
+
 Where the CHECKs do no more than compare a text or a number with constants for
 equality, or are over an enum, the constraint that refuses each value outside
 the list is known when the code is generated. The parser then looks the value up

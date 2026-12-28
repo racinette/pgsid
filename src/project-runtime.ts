@@ -3,6 +3,13 @@ import fg from 'fast-glob'
 import picomatch from 'picomatch'
 import { functionIdentity } from './postgres/composite-types.js'
 import { createFreshDatabase } from './postgres/fresh-database.js'
+import {
+  installExtensionStubs,
+  ExtensionStubError,
+  readExtensionStub,
+  type ExtensionStub,
+  type ExtensionStubSource,
+} from './extensions/stub-file.js'
 import { shippedExtensions } from './postgres/shipped-extensions.js'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -23,6 +30,7 @@ import {
 import type { Config } from './config/schema.js'
 import { DatabaseError, type SqlDiagnostic } from './errors.js'
 import {
+  displayPath,
   discoverMigrationFiles,
   migrationDirectories,
   migrationUpSection,
@@ -71,9 +79,10 @@ export class ProjectSchemaError extends Error {
     public readonly path: string,
     public readonly diagnostics: readonly SqlDiagnostic[],
     public readonly content?: Buffer,
+    kind: 'migration' | 'extension stub' = 'migration',
   ) {
     super(
-      `Could not apply migration ${JSON.stringify(path)}: ${diagnostics.map((item) => item.message).join('; ')}`,
+      `Could not apply ${kind} ${JSON.stringify(path)}: ${diagnostics.map((item) => item.message).join('; ')}`,
     )
     this.name = 'ProjectSchemaError'
   }
@@ -246,14 +255,16 @@ export class ProjectRuntime {
     for (const definition of Object.values(config.types.jsonSchemas))
       if ('file' in definition) inputs.files.add(resolve(this.baseDirectory, definition.file))
     const migrations = await loadMigrations(config, this.baseDirectory, read)
+    const stubs = await loadExtensionStubs(config, this.baseDirectory, read)
     const schemaKey = hash(
       stableJson([
         config.sql.typecheck.plpgsql,
         migrations.map((migration) => [migration.path, migration.hash]),
+        stubs.map((stub) => [stub.name, stub.path, hash(stub.content)]),
       ]),
     )
     if (this.#generation?.key !== schemaKey) {
-      const candidate = await buildGeneration(migrations, schemaKey, config)
+      const candidate = await buildGeneration(migrations, stubs, schemaKey, config)
       const previous = this.#generation
       this.#generation = candidate
       if (previous && !previous.pg.closed) await previous.pg.close()
@@ -566,30 +577,78 @@ const loadMigrations = async (
 
 // The server's own words tell to install the extension beside the server, which is not the one a
 // project runs its queries on.
-const unavailableExtension = ({ message }: SqlDiagnostic): Partial<SqlDiagnostic> =>
-  /^extension ".*" is not available$/u.test(message)
-    ? {
-        message: `${message} in the database pgsid analyzes a project with, which is PGlite with the extensions it is shipped with`,
+const unavailableExtension = ({ message }: SqlDiagnostic): Partial<SqlDiagnostic> => {
+  const name = /^extension "(.*)" is not available$/u.exec(message)?.[1]
+  return name === undefined
+    ? {}
+    : {
+        message: `${message} in the database pgsid analyzes a project with, which is PGlite with the extensions it is shipped with. Declare it by a stub in the configuration, stubs: { extensions: { ${/^\w+$/u.test(name) ? name : JSON.stringify(name)}: stubs/${name}.sql } }, a file that pgsid stub ${name} --from <url> writes from a database that has it`,
         hint: undefined,
       }
-    : {}
+}
+
+const loadExtensionStubs = (
+  config: Config,
+  baseDirectory: string,
+  read: (path: string) => Promise<Buffer>,
+): Promise<ExtensionStubSource[]> =>
+  Promise.all(
+    Object.entries(config.stubs.extensions).map(async ([name, stub]) => {
+      const absolutePath = resolve(baseDirectory, stub)
+      const path = displayPath(baseDirectory, absolutePath)
+      try {
+        return { name, path, content: await read(absolutePath) }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        throw new Error(
+          `There is no file ${path}, the stub of extension "${name}"; pgsid stub ${name} --from <url> writes stubs/${name}.sql from a database that has the extension`,
+        )
+      }
+    }),
+  )
+
+const readStubs = async (sources: readonly ExtensionStubSource[]): Promise<ExtensionStub[]> => {
+  try {
+    return await Promise.all(sources.map(readExtensionStub))
+  } catch (error) {
+    if (!(error instanceof ExtensionStubError)) throw error
+    throw new ProjectSchemaError(
+      error.stub.path,
+      error.diagnostics,
+      error.stub.content,
+      'extension stub',
+    )
+  }
+}
 
 const buildGeneration = async (
   migrations: readonly LoadedMigration[],
+  stubSources: readonly ExtensionStubSource[],
   key: string,
   config: Config,
 ): Promise<SchemaGeneration> => {
   const checkPlpgsql = config.sql.typecheck.plpgsql
+  const stubs = await readStubs(stubSources)
+  const contents = migrations.map((migration) => migration.content)
   const pg = await createFreshDatabase(
     checkPlpgsql ? 'plpgsql-check' : 'plain',
-    await shippedExtensions(migrations.map((migration) => migration.content)),
+    await shippedExtensions(contents, stubs),
   )
   try {
-    const builder = new SchemaBuilder({ checkPlpgsql })
+    await installExtensionStubs(pg, stubs, contents)
+    const builder = new SchemaBuilder({ checkPlpgsql, stubs })
     await builder.snapshotBeforeMigrations(pg)
     for (const migration of migrations) {
       const result = await builder.applyMigration(pg, migration.content, migration.index)
       if (!result.success) {
+        const stub = result.diagnostics.find((diagnostic) => diagnostic.stub)?.stub
+        if (stub)
+          throw new ProjectSchemaError(
+            stub.path,
+            result.diagnostics,
+            stub.content,
+            'extension stub',
+          )
         throw new ProjectSchemaError(
           migration.path,
           result.diagnostics.map((diagnostic) => ({
@@ -613,7 +672,7 @@ const buildGeneration = async (
     return {
       key,
       pg,
-      snapshot: await snapshotCatalog(pg),
+      snapshot: await snapshotCatalog(pg, builder.stubObjects),
       diagnostics,
       typeNames: new Map(),
       types: new Map(),

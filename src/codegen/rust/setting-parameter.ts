@@ -164,6 +164,8 @@ export class RustSettingReads {
     body: RustStatement[]
   }[] = []
 
+  readonly #choices: { takes: () => boolean; remake: () => void }[] = []
+
   #module = ''
 
   /** Enters the module of a schema, whose types' names those recorded from here on are. */
@@ -239,8 +241,27 @@ export class RustSettingReads {
     return settled
   }
 
+  /**
+   * An item that takes the settings as the public function `name` reads them, with `takes` as there: made with
+   * them, and once more without where it proves to take none.
+   */
+  either<Item extends object>(
+    name: string,
+    made: (settings: boolean) => Item,
+    takes: (settings: readonly string[]) => boolean,
+  ): Item {
+    const recorded = this.#qualified(name)
+    const item = made(true)
+    this.#choices.push({
+      takes: () => takes([...this.#settings(recorded)]),
+      remake: () => void Object.assign(item, made(false)),
+    })
+    return item
+  }
+
   /** Decides which of those take the settings, before any is printed. */
   settle(): void {
+    for (const { takes, remake } of this.#choices) if (!takes()) remake()
     const without = this.#open.filter(({ takes }) => !takes())
     const called = new Set(without.map((item) => item.called))
     for (const { parameters, body } of without) {

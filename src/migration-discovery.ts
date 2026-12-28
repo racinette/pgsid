@@ -600,7 +600,7 @@ const compareNatural = (left: string, right: string): number => {
 const runs = /[0-9]+|[^0-9]+/gu
 const isDigits = (run: string): boolean => run.charCodeAt(0) >= 0x30 && run.charCodeAt(0) <= 0x39
 
-const displayPath = (baseDirectory: string, absolutePath: string): string => {
+export const displayPath = (baseDirectory: string, absolutePath: string): string => {
   const local = relative(baseDirectory, absolutePath)
   return normalizePath(local.startsWith('..') || isAbsolute(local) ? absolutePath : local)
 }

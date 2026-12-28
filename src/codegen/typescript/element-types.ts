@@ -927,6 +927,11 @@ export function renderTypescriptElementTypes(
     }[abilities(printed).operators]
     const base = typescriptDomainBase(domain.baseTypeName, catalog)
     const text = ['text', 'varchar'].includes(builtinTypeName(base))
+    // A list of numbers takes one as well as its text.
+    const reader = (read: ts.Expression): ts.Expression =>
+      kind === 'string'
+        ? read
+        : takingNumber(settings, kind, `${domain.schema}.${domain.name}`, read)
     const listed = refusals
       ? factory.createCallExpression(
           literalMaker(text ? 'listedTextParser' : 'listedParser'),
@@ -969,17 +974,30 @@ export function renderTypescriptElementTypes(
             exported(
               own.parse!,
               undefined,
-              listed ??
-                factory.createCallExpression(
-                  domainMaker(settings ? 'domainParserWithSettings' : 'domainParser'),
-                  undefined,
-                  [factory.createIdentifier(own.constant)],
-                ),
+              reader(
+                listed ??
+                  factory.createCallExpression(
+                    domainMaker(settings ? 'domainParserWithSettings' : 'domainParser'),
+                    undefined,
+                    [factory.createIdentifier(own.constant)],
+                  ),
+              ),
             ),
           ]
         : []),
     ]
   }
+  const takingNumber = (
+    settings: boolean,
+    kind: Exclude<LiteralKind, 'string'>,
+    name: string,
+    read: ts.Expression,
+  ): ts.Expression =>
+    factory.createCallExpression(
+      literalMaker(settings ? 'takingNumberWithSettings' : 'takingNumber'),
+      undefined,
+      [string(kind), string(name), read],
+    )
   // The reader of a column's values.
   const columnDeclaration = ({
     table,
@@ -988,22 +1006,25 @@ export function renderTypescriptElementTypes(
     set: { kind, members },
     value,
     parse,
-  }: ColumnValues): ts.Statement =>
-    exported(
+  }: ColumnValues): ts.Statement => {
+    const name = `${schema}.${table}.${column}`
+    const read = factory.createCallExpression(
+      literalMaker(kind === 'string' ? 'columnReader' : 'numberColumnReader'),
+      [value],
+      [
+        ...(kind === 'string' ? [] : [use(type).value]),
+        string(name),
+        factory.createArrayLiteralExpression(
+          members.map((member) => literalValue(kind, member.value)),
+        ),
+      ],
+    )
+    return exported(
       parse,
       undefined,
-      factory.createCallExpression(
-        literalMaker(kind === 'string' ? 'columnReader' : 'numberColumnReader'),
-        [value],
-        [
-          ...(kind === 'string' ? [] : [use(type).value]),
-          string(`${schema}.${table}.${column}`),
-          factory.createArrayLiteralExpression(
-            members.map((member) => literalValue(kind, member.value)),
-          ),
-        ],
-      ),
+      kind === 'string' ? read : takingNumber(false, kind, name, read),
     )
+  }
   // An enum's constant, the object of its labels, its parser and its order.
   const enumDeclarations = (
     item: DeclaredElementType,

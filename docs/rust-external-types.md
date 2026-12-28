@@ -2,7 +2,8 @@
 
 A database has base types that generation knows nothing of beside their names:
 those of extensions, those a project makes with CREATE TYPE, and a few the
-server keeps for itself, such as its stored expressions. Each has a type of its
+server keeps for itself, such as its stored expressions. An extension that is
+declared by a stub has its types here like any other. Each has a type of its
 own, in the module of its schema or, for the server's own, in the runtime crate,
 so a value of one is no string and no value of another.
 
