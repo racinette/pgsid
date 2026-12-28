@@ -47,7 +47,9 @@ reads a number of its own type the same way, as a domain of them does.
   a set operation has that of the first branch whose list is the whole union,
   and where no branch's is, a type of the query's own. Stored rows meet the
   table's validated CHECKs, including its inheritance tree's, so a `NOT VALID`
-  CHECK narrows nothing here: older rows may break it.
+  CHECK narrows nothing here: older rows may break it. A foreign table's CHECKs
+  do narrow, although no server enforces them: PostgreSQL has them as the user's
+  promise about the remote rows, and its planner relies on it.
 - **Values written**: query parameters written straight to a column, and
   table insert and update types, meet the enforced CHECKs, `NOT VALID` ones
   included. A parameter takes its column's literals, and parameters written to
@@ -101,19 +103,53 @@ does not by a number that carries a mark, as integers do, so a test of one
 leaves the other columns as they are, while the members still refuse a row they
 do not have.
 
-Without such a column, which columns are NULL may tell the members apart, as
-for `num_nonnulls(a, b, c) = 1`. Without either, members are merged
-combinations of values, which may overlap. A query that selects a group's
-columns but not its discriminant gets merged members over what it selected.
+Without such a column, which columns are NULL tells the members apart, as for
+`num_nonnulls(a, b, c) = 1`. Without either, a member is a set of combinations
+that one shape describes, and the members may overlap. A query that selects some
+of a group's columns gets the members of what it selected.
+
+## Few members, nothing lost
+
+A union says all that the CHECKs say of its columns, and says it in few members:
+
+- Columns that are NULL together are one shape, however many they are:
+  `num_nulls(p1, …, p10) IN (0, 10)` has two members.
+- Columns that say nothing of each other are separate unions, never their
+  product, also where one CHECK ties two groups by `AND`.
+- A union that excludes no combination is not there, as with
+  `num_nulls(p1, …, p10) >= 0`.
+- Where many combinations are left, a member leaves columns open that may be
+  either way, and the members together admit the combinations and no other. At
+  least one of ten columns is ten members, not a thousand:
+
+```ts
+| { p1: string; p2: string | null; p3: string | null }
+| { p1: null; p2: string; p3: string | null }
+| { p1: null; p2: null; p3: string }
+```
+
+These members are disjoint, so that a test of a column for NULL narrows a row
+read and one member is the row in Rust and Go. For values written in TypeScript
+they overlap, `p1` being open in the second and the third: a value whose other
+columns may or may not be NULL is then assignable by the one column it sets.
+
+What a union takes has technical limits: the combinations the analysis holds, and
+for TypeScript the product of the unions of one row, which its compiler expands.
+Past one, the columns have the types they have by themselves, which is sound,
+and generation reports a warning that names the table or the type and the
+columns.
 
 ## What is read
 
 Each CHECK is evaluated over a small set of abstract states per column: NULL,
 each literal the CHECKs compare it with, and any other value (an enum's labels,
-a boolean's two values and a domain's list instead of "other"). Equality, `IN`,
+a boolean's two values and a domain's list instead of "other"). A row value's
+states are NULL, all its fields NULL, some of them and none, since null tests ask
+about the fields; its type says no more than whether it is NULL. Equality, `IN`,
 `= ANY` and `<> ALL` over literal lists, `IS [NOT] DISTINCT FROM`, null tests,
-boolean connectives, `CASE`, boolean columns, comparisons of truth values and
-`num_nulls`/`num_nonnulls` counts are read. Anything else may be TRUE, FALSE or
+boolean connectives, `CASE`, boolean columns and comparisons of truth values are
+read, and the counts of `num_nulls` and `num_nonnulls`, compared by any operator,
+`IN`, `ANY`, `ALL` or `BETWEEN` with whole numbers or with another count. Anything else may be TRUE, FALSE or
 NULL, so it never excludes a case. A combination survives when every CHECK may
 be TRUE or NULL for it, as PostgreSQL accepts a row whose CHECK is NULL; the
 types describe at least every row PostgreSQL accepts.

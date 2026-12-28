@@ -1,4 +1,5 @@
 import type { Node } from 'libpg-query'
+import { nullTestOf, type NullTest, type NullTestKind } from './null-tests.js'
 
 // ---------------------------------------------------------------------------
 // CHECK-constraint entailment kernel.
@@ -107,6 +108,8 @@ export interface CheckEntailmentInput {
    * unknown. Consulted only for literal-cast compatibility.
    */
   columnTypeName(alias: string, column: string): string | null
+  /** What a NullTest of the column asks: its value, or its fields where it is of a row type. */
+  columnKind(alias: string, column: string): NullTestKind
   /**
    * Whether unequal literal tokens provably denote unequal values for this
    * column — the collation-gated distinctness relaxation (text-family OID
@@ -270,7 +273,7 @@ interface TypeRef {
 type Atom =
   | { t: 'cmpLit'; col: string; op: string; lit: Lit }
   | { t: 'cmpCol'; a: string; op: string; b: string }
-  | { t: 'nullTest'; col: string; isNotNull: boolean }
+  | { t: 'nullTest'; col: string; isNotNull: boolean; of: NullTestKind }
   | { t: 'boolCol'; col: string }
 
 /** Canonical spellings of the closed comparison-operator list. */
@@ -867,12 +870,10 @@ class EntailmentKernel {
   private harvestCheckFacts(expr: Node): void {
     const node = expr as Record<string, unknown>
 
-    if ('NullTest' in node) {
-      const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
-      const col = nt.arg ? this.columnKey(nt.arg) : null
-      if (col) {
-        this.addTrueFact({ t: 'nullTest', col, isNotNull: nt.nulltesttype === 'IS_NOT_NULL' })
-      }
+    const nullTest = nullTestOf(expr)
+    if (nullTest) {
+      const atom = this.nullTestAtom(nullTest)
+      if (atom) this.addTrueFact(atom)
       return
     }
 
@@ -919,6 +920,8 @@ class EntailmentKernel {
       return
     }
 
+    if (this.harvestEquivalence(node)) return
+
     // Comparison promotion (Wave 11c's harvest counterpart): a builtin
     // total+strict comparison whose every column the facts already pin
     // cannot evaluate NULL — its notFALSE is TRUE outright, and joins the
@@ -940,6 +943,32 @@ class EntailmentKernel {
       this.addNotFalseFact(atom)
       if (this.atomOperandsPinned(atom)) this.addTrueFact(atom)
     }
+  }
+
+  /**
+   * `(a IS NULL) = (b IS NULL)`, and the same with a condition on one side: what the facts say of one
+   * side holds of the other. A NullTest is never NULL, so beside a TRUE one the other side is not
+   * FALSE, and beside a side known FALSE a NullTest is FALSE.
+   */
+  private harvestEquivalence(node: Record<string, unknown>): boolean {
+    const equality = node['A_Expr'] as
+      { kind?: string; name?: Node[]; lexpr?: Node; rexpr?: Node } | undefined
+    const { lexpr, rexpr } = equality ?? {}
+    if (equality?.kind !== 'AEXPR_OP' || bareOpName(equality.name) !== '=' || !lexpr || !rexpr)
+      return false
+    if (!nullTestOf(lexpr) && !nullTestOf(rexpr)) return false
+    for (const [known, other] of [
+      [lexpr, rexpr],
+      [rexpr, lexpr],
+    ] as const) {
+      if (this.isTrue(known)) this.harvestCheckFacts(other)
+      else if (this.isFalse(known)) {
+        const test = nullTestOf(other)
+        const atom = test && this.nullTestAtom(test)
+        if (atom) this.addFalseFact(atom)
+      }
+    }
+    return true
   }
 
   /** Whether every column an atom reads is already pinned non-null. */
@@ -1360,6 +1389,12 @@ class EntailmentKernel {
   private atomsOf(pred: Node): Atom[] {
     const node = pred as Record<string, unknown>
 
+    const nullTest = nullTestOf(pred)
+    if (nullTest) {
+      const atom = this.nullTestAtom(nullTest)
+      return atom && !this.maskedKey(atom.col) ? [atom] : []
+    }
+
     if ('A_Expr' in node) {
       const ae = node['A_Expr'] as { kind?: string; name?: Node[]; lexpr?: Node; rexpr?: Node }
       if (ae.kind === 'AEXPR_OP' && ae.lexpr && ae.rexpr) {
@@ -1385,13 +1420,6 @@ class EntailmentKernel {
         return atom ? [atom] : []
       }
       return []
-    }
-
-    if ('NullTest' in node) {
-      const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
-      const col = nt.arg ? this.columnKey(nt.arg) : null
-      if (!col || this.maskedKey(col)) return []
-      return [{ t: 'nullTest', col, isNotNull: nt.nulltesttype === 'IS_NOT_NULL' }]
     }
 
     // A bare boolean column used as a predicate (`WHERE active`).
@@ -1534,11 +1562,8 @@ class EntailmentKernel {
     // A TRUE strict comparison involving `col` proves col IS NOT NULL —
     // the same inference WHERE promotion makes, folded into the kernel so a
     // CHECK's own `col IS NOT NULL` guard matches comparison evidence.
-    if ('NullTest' in node) {
-      const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
-      const col = nt.arg ? this.columnKey(nt.arg) : null
-      if (col && nt.nulltesttype === 'IS_NOT_NULL' && this.colKnownNonNull(col)) return true
-    }
+    const nullTest = this.nullTestTruth(expr)
+    if (nullTest !== null) return nullTest
 
     const atom = this.atomsOf(expr)
     return atom.length > 0 && atom.every((a) => this.atomIsTrue(a))
@@ -1581,11 +1606,8 @@ class EntailmentKernel {
     }
 
     // FALSE(col IS NULL) when a TRUE strict comparison pins col non-null.
-    if ('NullTest' in node) {
-      const nt = node['NullTest'] as { arg?: Node; nulltesttype?: string }
-      const col = nt.arg ? this.columnKey(nt.arg) : null
-      if (col && nt.nulltesttype === 'IS_NULL' && this.colKnownNonNull(col)) return true
-    }
+    const nullTest = this.nullTestTruth(expr)
+    if (nullTest !== null) return !nullTest
 
     const atoms = this.atomsOf(expr)
     return atoms.length > 0 && atoms.every((a) => this.atomIsFalse(a))
@@ -1623,6 +1645,35 @@ class EntailmentKernel {
     return this.orFacts.some((fact) =>
       fact.every((arm) => arm.some((a) => checkArms.some((c) => this.atomsMatch(c, a)))),
     )
+  }
+
+  private nullTestAtom(test: NullTest): Extract<Atom, { t: 'nullTest' }> | null {
+    const col = this.columnKey(test.arg)
+    if (!col) return null
+    const dot = col.indexOf('.')
+    return {
+      t: 'nullTest',
+      col,
+      isNotNull: test.isNotNull,
+      of: test.ofValue ? 'value' : this.input.columnKind(col.slice(0, dot), col.slice(dot + 1)),
+    }
+  }
+
+  /**
+   * What the facts say of a NullTest beyond a fact of the same test, or null. A value that is NULL
+   * passes `IS NULL` and fails `IS NOT NULL` whatever its type; one that is not decides the tests of
+   * a scalar alone. Fields none of which is NULL are not all NULL.
+   */
+  private nullTestTruth(expr: Node): boolean | null {
+    const test = nullTestOf(expr)
+    const atom = test && this.nullTestAtom(test)
+    if (!atom) return null
+    if (this.colKnownNull(atom.col)) return !atom.isNotNull
+    if (atom.of === 'value') return this.colKnownNonNull(atom.col) ? atom.isNotNull : null
+    const opposite: Atom = { ...atom, isNotNull: !atom.isNotNull }
+    return atom.of === 'fields' && this.trueFacts.some((fact) => this.atomsMatch(opposite, fact))
+      ? false
+      : null
   }
 
   private atomIsTrue(atom: Atom): boolean {
@@ -1998,7 +2049,7 @@ class EntailmentKernel {
         return neg ? { ...atom, op: neg } : null
       }
       case 'nullTest':
-        return { ...atom, isNotNull: !atom.isNotNull }
+        return atom.of === 'value' ? { ...atom, isNotNull: !atom.isNotNull } : null
       case 'boolCol':
         // FALSE(col) would need `NOT col` in the evidence, which arrives as
         // a falseFacts entry already; there is no single negated atom.
@@ -2022,7 +2073,11 @@ class EntailmentKernel {
       }
       case 'nullTest': {
         const o = b as Extract<Atom, { t: 'nullTest' }>
-        return a.col === o.col && a.isNotNull === o.isNotNull
+        return (
+          a.col === o.col &&
+          a.isNotNull === o.isNotNull &&
+          (a.of === 'value') === (o.of === 'value')
+        )
       }
       case 'boolCol':
         return a.col === (b as Extract<Atom, { t: 'boolCol' }>).col
@@ -2099,14 +2154,20 @@ class EntailmentKernel {
    * its operands non-null by strictness. No atom shape has the dual
    * property: nothing is TRUE *because* a column is NULL. So a NullTest
    * saying so, in one of the three polarities the stores can carry, is the
-   * only evidence there is.
+   * only evidence there is, and one of a row type's fields says nothing of
+   * the value.
    */
   private colKnownNull(col: string): boolean {
-    const saysNull = (a: Atom): boolean => a.t === 'nullTest' && a.col === col && !a.isNotNull
+    const saysNull = (a: Atom): boolean =>
+      a.t === 'nullTest' && a.col === col && !a.isNotNull && a.of === 'value'
     // TRUE `col IS NULL`.
     if (this.trueFacts.some(saysNull)) return true
     // FALSE `col IS NOT NULL` — total either way, so the negation is TRUE.
-    if (this.falseFacts.some((a) => a.t === 'nullTest' && a.col === col && a.isNotNull)) {
+    if (
+      this.falseFacts.some(
+        (a) => a.t === 'nullTest' && a.col === col && a.isNotNull && a.of === 'value',
+      )
+    ) {
       return true
     }
     // Every arm of a disjunction concludes it, so whichever arm held did.

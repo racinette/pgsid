@@ -67,9 +67,17 @@ export interface ColumnInfo {
   isRowType?: boolean
   /** Type modifier (`atttypmod`), e.g. length for varchar; -1/null when none. */
   typeMod: number | null
-  notNull: boolean
   /**
-   * `attnotnull` held across the relation's entire inheritance subtree —
+   * Whether no stored row holds a NULL: `attnotnull`, but for a constraint that is NOT VALID, under
+   * which rows stored before it may.
+   */
+  notNull: boolean
+  /** Whether each row written is held to a NOT NULL, validated or not. */
+  notNullWritten: boolean
+  /** `notNullWritten` of every relation of the inheritance subtree. */
+  notNullWrittenTree: boolean
+  /**
+   * `notNull` held across the relation's entire inheritance subtree —
    * equal to `notNull` for a childless relation. `FROM p` scans the whole
    * tree, and `ALTER TABLE ONLY p … ADD/SET NOT NULL` is legal (measured),
    * so a child may store the NULL the parent's own flag forbids. A
@@ -1242,11 +1250,9 @@ export interface CatalogSnapshot {
    * renders with `any…` (`anyarray`, `anycompatiblearray`, `anyelement`,
    * `anyrange`), so the actual type comes from the call's arguments.
    *
-   * 65 of PG18's 2726 function names, keyed on the `any…` type NAMES. Not
-   * `typtype = 'p'`, which is PSEUDO-type and admits `trigger`, `void`,
-   * `cstring`, `record` and `internal` — that spelling made this set 572
-   * names wide against a comment claiming 68, in the safe direction but
-   * silently (found by the catalog-feature census).
+   * Keyed on the `any…` type NAMES. Not `typtype = 'p'`, which is
+   * PSEUDO-type and admits `trigger`, `void`, `cstring`, `record` and
+   * `internal`.
    *
    * A builtin whose return type is
    * concrete can never yield an array of a USER composite type, which is

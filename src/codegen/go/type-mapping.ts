@@ -853,10 +853,11 @@ export const nullableGoValue = (value: GoExpression, type: GoExpression): GoExpr
     go.keyValue('Valid', go.ident('true')),
   ])
 
-// A read of a table reads every row of its inheritance tree, which holds a column NOT NULL only
-// where every relation of the tree does.
-export const storedGoColumnNotNull = (column: ColumnInfo, catalog: CatalogSnapshot): boolean => {
-  if (column.notNullTree) return true
+// Whether each value written to a column is held not to be NULL, by the column in every relation of
+// the tree or by its domain, which checks a value of any other type. A row read may hold a NULL
+// under such a domain all the same: one that was of the domain already is stored unchecked.
+export const writtenGoColumnNotNull = (column: ColumnInfo, catalog: CatalogSnapshot): boolean => {
+  if (column.notNullWrittenTree) return true
   let oid = column.typeOid
   const seen = new Set<number>()
   while (!seen.has(oid)) {

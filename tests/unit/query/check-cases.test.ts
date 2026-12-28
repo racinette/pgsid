@@ -292,3 +292,113 @@ describe('CHECK case derivation', () => {
     })
   })
 })
+
+// Six nullable columns under a CHECK over which of them are NULL: the unions admit the rows the
+// server takes and no other, in the number of members written beside it.
+const all = 'p1, p2, p3, p4, p5, p6'
+const COUNTED: readonly (readonly [check: string, members: readonly number[]])[] = [
+  [`num_nulls(${all}) IN (0, 6)`, [2]],
+  [`num_nonnulls(${all}) IN (0, 6)`, [2]],
+  [`num_nulls(${all}) NOT IN (1, 2, 3, 4, 5)`, [2]],
+  [`num_nulls(${all}) NOT BETWEEN 1 AND 5`, [2]],
+  [`num_nulls(${all}) = ANY (ARRAY[0, 6])`, [2]],
+  [`num_nulls(${all}) = 1`, [6]],
+  [`1 = num_nonnulls(${all})`, [6]],
+  [`num_nulls(${all}) = 1::bigint`, [6]],
+  [`num_nulls(${all}) < 6`, [6]],
+  [`num_nonnulls(${all}) > 0`, [6]],
+  [`num_nulls(${all}) <> 0`, [6]],
+  [`num_nulls(${all}) IS DISTINCT FROM 0`, [6]],
+  [`num_nulls(${all}) <= 1`, [7]],
+  [`num_nulls(${all}) >= 5`, [7]],
+  [`num_nulls(${all}) < ANY (ARRAY[1, 2])`, [7]],
+  [`num_nulls(${all}) = 3`, [20]],
+  [`num_nulls(${all}) BETWEEN 2 AND 4`, [22]],
+  [`num_nulls(${all}) >= ALL (ARRAY[1, 4])`, [15]],
+  [`num_nulls(${all}) >= 0`, []],
+  ['num_nulls(p1, p2) = num_nulls(p3, p4)', [6]],
+  ['num_nulls(p1, p2) < num_nonnulls(p3, p4, p5)', [10]],
+  ['num_nulls(p1, p2) IN (0, 2) AND num_nulls(p3, p4, p5) IN (0, 3)', [2, 2]],
+  ['(p1 IS NULL) = (p2 IS NULL) AND (p2 IS NULL) = (p3 IS NULL)', [2]],
+  [`NOT (num_nulls(${all}) > 0 AND num_nonnulls(${all}) > 0)`, [2]],
+  ['(num_nulls(p1, p2) = 0) = (p3 IS NULL)', [4]],
+]
+
+describe('unions over which columns are NULL', () => {
+  const names = all.split(', ')
+  const rows = Array.from({ length: 2 ** names.length }, (_, bits) =>
+    Object.fromEntries(names.map((name, index) => [name, bits & (1 << index) ? 'x' : null])),
+  )
+  const columnsOf = (columns: readonly string[]) => columns.map((name) => `${name} text`).join(', ')
+  let counted: CheckCaseCatalog
+
+  beforeAll(async () => {
+    const wide = Array.from({ length: 14 }, (_, index) => `w${index}`)
+    await pg.exec(
+      [
+        `CREATE TABLE every_row (${columnsOf(names)});`,
+        ...COUNTED.map(
+          ([check], index) =>
+            `CREATE TABLE counted_${index} (${columnsOf(names)}, CHECK (${check}));`,
+        ),
+        `CREATE TABLE too_wide (${columnsOf(wide)}, CHECK (num_nulls(${wide.join(', ')}) < 14));`,
+        `CREATE TABLE untied (${columnsOf(wide)}, ${wide
+          .slice(1)
+          .map(
+            (column) =>
+              `CHECK (CASE WHEN ${wide[0]} = 'x' THEN true ELSE lower(${column}) = 'x' END)`,
+          )
+          .join(', ')}, CHECK (num_nulls(${wide[1]}, ${wide[2]}) IN (0, 2)));`,
+      ].join('\n'),
+    )
+    for (const row of rows)
+      await pg.query(
+        `INSERT INTO every_row VALUES (${names.map((_, index) => `$${index + 1}`).join(', ')})`,
+        Object.values(row),
+      )
+    counted = await buildNullabilityCatalog(await snapshotCatalog(pg))
+  })
+
+  it.each(COUNTED.map(([check, members], index) => ({ check, members, index })))(
+    '$check',
+    async ({ check, members, index }) => {
+      const cases = tableCheckCases(counted, 'public', `counted_${index}`, 'stored')
+      expect(cases.unread).toEqual([])
+      expect(cases.groups.map((group) => group.cases.length)).toEqual(members)
+      const taken = new Set(
+        (
+          await pg.query<Record<string, unknown>>(
+            `SELECT * FROM every_row WHERE (${check}) IS NOT FALSE`,
+          )
+        ).rows.map((row) => JSON.stringify(row)),
+      )
+      for (const row of rows) {
+        const holding = cases.groups.map(
+          (group) =>
+            group.cases.filter((member) =>
+              group.columns.every((name, at) => covers(member[at]!, row[name])),
+            ).length,
+        )
+        expect(
+          holding.every((count) => count > 0),
+          JSON.stringify(row),
+        ).toBe(taken.has(JSON.stringify(row)))
+        // A row read is of one member.
+        expect(Math.max(0, ...holding)).toBeLessThanOrEqual(1)
+      }
+    },
+  )
+
+  it('names the columns whose combinations are too many to read', () => {
+    const { groups, unread } = tableCheckCases(counted, 'public', 'too_wide', 'stored')
+    expect(groups).toEqual([])
+    expect(unread).toHaveLength(1)
+    expect(unread[0]).toHaveLength(14)
+  })
+
+  it('ties no columns by a CHECK that excludes nothing', () => {
+    const { groups, unread } = tableCheckCases(counted, 'public', 'untied', 'stored')
+    expect(unread).toEqual([])
+    expect(groups.map(({ columns }) => columns)).toEqual([['w1', 'w2']])
+  })
+})

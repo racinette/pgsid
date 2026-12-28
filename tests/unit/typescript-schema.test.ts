@@ -168,7 +168,9 @@ describe('renderTypescriptSchemaArtifacts', () => {
       '"payload"?: _PgsidPg.Jsonb<import("../jsonschemas/index.js").EventPayload> | null;',
     )
     expect(tables).toContain('"label": string;')
-    expect(tables.match(/"external_id": import\("\.\/domains\.js"\)\.EventId;/gu)).toHaveLength(2)
+    // A NOT NULL domain refuses what a write converts to it; a NULL of its own may be stored.
+    expect(tables.match(/"external_id": import\("\.\/domains\.js"\)\.EventId;/gu)).toHaveLength(1)
+    expect(tables).toContain('"external_id": import("./domains.js").EventId | null;')
     expect(tables).toContain('"default_id"?: import("./domains.js").DefaultEventId;')
     expect(tables).toContain('"state"?: import("./enums.js").EventState;')
     expect(tables).toContain(

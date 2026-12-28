@@ -170,6 +170,7 @@ interface ColumnRow {
   is_row_type: boolean
   type_mod: number | null
   not_null: boolean
+  not_null_written: boolean
   has_default: boolean
   default_expr: string | null
   generated: string // 'a' | 's' | ''
@@ -815,6 +816,8 @@ async function readCatalog(
       typeMod: c.type_mod,
       notNull: c.not_null,
       notNullTree: c.not_null,
+      notNullWritten: c.not_null_written,
+      notNullWrittenTree: c.not_null_written,
       hasDefault: c.has_default,
       defaultExpr: c.default_expr,
       generated: mapGenerated(c.generated),
@@ -848,16 +851,22 @@ async function readCatalog(
   // capture did not see — a temp child, say — makes the conjunction false:
   // its rows are in the scan and nothing is known about them.
   {
-    const descendantNotNull = (relid: number, column: string): boolean => {
+    const descendantsHold = (
+      relid: number,
+      column: string,
+      flag: 'notNull' | 'notNullWritten',
+    ): boolean => {
       const kids = childrenOf.get(relid) ?? []
       return kids.every((kid) => {
         const col = columnsByRel.get(kid)?.find((c) => c.name === column)
-        return (col?.notNull ?? false) && descendantNotNull(kid, column)
+        return (col?.[flag] ?? false) && descendantsHold(kid, column, flag)
       })
     }
     for (const parent of childrenOf.keys()) {
       for (const col of columnsByRel.get(parent) ?? []) {
-        col.notNullTree = col.notNull && descendantNotNull(parent, col.name)
+        col.notNullTree = col.notNull && descendantsHold(parent, col.name, 'notNull')
+        col.notNullWrittenTree =
+          col.notNullWritten && descendantsHold(parent, col.name, 'notNullWritten')
       }
     }
   }
@@ -1936,7 +1945,10 @@ async function queryColumns(pg: PGlite): Promise<ColumnRow[]> {
             format_type(a.atttypid, a.atttypmod) AS type_name,
             shape.is_row_type,
             a.atttypmod AS type_mod,
-            a.attnotnull AS not_null,
+            a.attnotnull AND NOT EXISTS (SELECT 1 FROM pg_constraint nn
+              WHERE nn.conrelid = a.attrelid AND nn.contype = 'n' AND nn.conkey = ARRAY[a.attnum]
+                AND NOT nn.convalidated) AS not_null,
+            a.attnotnull AS not_null_written,
             (ad.adbin IS NOT NULL) AS has_default,
             pg_get_expr(ad.adbin, ad.adrelid) AS default_expr,
             a.attgenerated AS generated,
@@ -2304,8 +2316,7 @@ async function queryBuiltinPolymorphicFunctions(pg: PGlite): Promise<string[]> {
      FROM pg_proc p
      JOIN pg_namespace n ON n.oid = p.pronamespace
      JOIN pg_type rt ON rt.oid = p.prorettype
-     WHERE n.nspname = 'pg_catalog' AND p.prokind = 'f'
-       AND rt.typname LIKE 'any%'
+     WHERE n.nspname = 'pg_catalog' AND rt.typname LIKE 'any%'
      ORDER BY p.proname;`,
   )
   return res.rows.map((r) => r.name)

@@ -26,8 +26,9 @@ INSERT INTO v (id, u_id, amount) VALUES (1, 1, NULL);
 -- The conflict seed: an ON CONFLICT (id) statement inserting id 1 takes its
 -- DO UPDATE arm here and its plain-insert arm under `empty` — the two paths
 -- a conditional rejection site needs both of. NULL name keeps the nullable
--- column witnessable through the conflict path too.
-INSERT INTO ck (id, name, val) VALUES (1, NULL, 'sv');
+-- column witnessable through the conflict path too. `tag` is of a NOT NULL
+-- domain, which takes a NULL that is of the domain already.
+INSERT INTO ck (id, name, val, tag) VALUES (1, NULL, 'sv', (SELECT tag FROM ck WHERE false));
 
 -- Generated-column rows: one with b NULL (witnesses `label`'s NULL — the
 -- strict || propagates it) and one with b present (liveness for fixtures

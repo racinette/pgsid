@@ -111,8 +111,8 @@ const PINS = {
   //       along and the harness was asking without `evaluate`.
   //
   // The register carries no `pgsid-imprecision` entries after this.
-  minerAgree: 512,
-  minerPgsidStronger: 14,
+  minerAgree: 510,
+  minerPgsidStronger: 16,
   minerSqlcStronger: 15,
   // No row shape (:exec family), sqlc-refused cases, queries missing from
   // the IR.

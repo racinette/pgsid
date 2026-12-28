@@ -258,14 +258,14 @@ const INVENTORY: Record<string, FallbackEntry> = {
       ),
   },
 
-  'funccall:domain-by-consensus': {
-    site: 'nullability-walk.ts resolveFuncCallTraced — NOT NULL domain return by consensus',
+  'funccall:bodies-by-consensus': {
+    site: 'nullability-walk.ts resolveFuncCallTraced — bodies by consensus',
     trigger:
       'resolveFunctionMetadata and resolveUserFunctionTyped both declined (an ' +
       'overloaded name over unreadable operand types), and every arity-compatible ' +
-      'candidate returns a NOT NULL domain',
+      'candidate is a SQL or PL/pgSQL function whose body is read',
     direction: 'claims',
-    detect: (o) => hasFact(o, 'priority', '1 (NOT NULL domain return, by consensus)'),
+    detect: (o) => hasFact(o, 'priority', '5 (bodies, by consensus)'),
   },
   'funccall:strict-by-consensus': {
     site: 'nullability-walk.ts resolveFuncCallTraced — priority 4 by consensus',
@@ -461,7 +461,7 @@ const WITNESSES: Record<string, Witness[]> = {
     { file: 'cte-self-join.sql' },
   ],
   'promotion-strictness:operator-metadata': [{ file: 'computed-cast-closure.sql' }],
-  'funccall:domain-by-consensus': [
+  'funccall:bodies-by-consensus': [
     {
       file: 'fallback-overload-consensus.sql',
       check: (o) => columnNotNull(o, 'tagged'),

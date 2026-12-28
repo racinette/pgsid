@@ -11,9 +11,9 @@
 -- on one name, so `fb_tag` / `fb_req` exist for exactly this
 -- (schema.sql, "the fallback census's overload pool").
 --
---   tagged    every fb_tag candidate returns the NOT NULL domain fb_label and
---             neither is STRICT, so no call can short-circuit past the domain
---             and the consensus claims notNull whichever overload PostgreSQL
+--   tagged    every fb_tag candidate's body gives a value, and neither is
+--             STRICT, so no call can short-circuit past the body and the
+--             consensus claims notNull whichever overload PostgreSQL
 --             picks. Kill the consensus rung and this column goes nullable —
 --             the annotation is the mutation gate.
 --   required  every fb_req candidate is STRICT and o.a is nullable, so the

@@ -1,5 +1,7 @@
-// The columns a function call in FROM declares, read from the catalog alone. Which of them can be
-// NULL on a given row, and what a function's body adds to that, is the caller's question.
+// The columns a function call in FROM declares, read from the catalog alone: names and types. A
+// declaration says nothing of NULL, a NOT NULL domain's included, since a value that is NULL
+// already is returned under that domain unchecked; what a function's body proves is the caller's
+// question.
 
 import { splitQualifiedName } from '../catalog/qualified-name.js'
 import type { FunctionInfo } from '../catalog/types.js'
@@ -7,8 +9,6 @@ import type { NullabilityCatalog } from './types.js'
 
 export interface DeclaredColumn {
   name: string
-  /** A NOT NULL domain types the column, which function output still enforces. */
-  notNull: boolean
   /** The type declared for the column, or null where candidates declare several. */
   type: string | null
 }
@@ -16,11 +16,8 @@ export interface DeclaredColumn {
 export type FunctionColumnsCatalog = Pick<
   NullabilityCatalog,
   | 'resolveTable'
-  | 'resolveColumnTypeOid'
   | 'resolveColumnTypeName'
   | 'resolveCompositeType'
-  | 'isNotNullDomain'
-  | 'isNotNullDomainByName'
   | 'resolveFunctionMetadata'
   | 'resolveFunctionShapes'
   | 'resolveFunctionCandidates'
@@ -100,10 +97,7 @@ const agree = (shapes: readonly DeclaredColumn[][]): boolean => {
   return shapes.every(
     (shape) =>
       shape.length === first.length &&
-      shape.every(
-        (column, index) =>
-          column.name === first[index]!.name && column.notNull === first[index]!.notNull,
-      ),
+      shape.every((column, index) => column.name === first[index]!.name),
   )
 }
 
@@ -127,18 +121,13 @@ export function functionOutputColumns(
   }
   if (outs.length === 1) {
     const only = outs[0]!
-    return (
-      rowTypeColumns(catalog, only.typeName) ?? [
-        { name: only.name, notNull: catalog.isNotNullDomain(only.typeOid), type: only.typeName },
-      ]
-    )
+    return rowTypeColumns(catalog, only.typeName) ?? [{ name: only.name, type: only.typeName }]
   }
   // Two or more OUT positions are two or more columns whether or not the author named them:
   // `f(out int, out int)` is PostgreSQL's column1, column2. An unnamed position keeps the empty
   // name, and the consumer's RowDescription names it.
   return outs.map((arg) => ({
     name: arg.name ?? '',
-    notNull: catalog.isNotNullDomain(arg.typeOid),
     type: arg.typeName,
   }))
 }
@@ -154,22 +143,10 @@ export function returnTypeColumns(
   if (table) {
     return splitTopLevel(table[1]!).flatMap((part) => {
       const definition = splitColumnDefinition(part)
-      return definition
-        ? [
-            {
-              name: definition.name,
-              notNull: isNotNullDomainType(catalog, definition.type),
-              type: definition.type,
-            },
-          ]
-        : []
+      return definition ? [definition] : []
     })
   }
-  return (
-    rowTypeColumns(catalog, type) ?? [
-      { name: scalarName, notNull: isNotNullDomainType(catalog, type), type },
-    ]
-  )
+  return rowTypeColumns(catalog, type) ?? [{ name: scalarName, type }]
 }
 
 /**
@@ -187,29 +164,18 @@ export function rowTypeColumns(
   if (schema === undefined) return null
   const table = catalog.resolveTable(schema, name)
   if (table) {
-    return table.columns.map((column) => {
-      const oid = catalog.resolveColumnTypeOid(table.schema, table.name, column)
-      return {
-        name: column,
-        notNull: oid != null && catalog.isNotNullDomain(oid),
-        type: catalog.resolveColumnTypeName(table.schema, table.name, column),
-      }
-    })
+    return table.columns.map((column) => ({
+      name: column,
+      type: catalog.resolveColumnTypeName(table.schema, table.name, column),
+    }))
   }
   const composite = catalog.resolveCompositeType(schema, name)
   return composite
     ? composite.fields.map((field) => ({
         name: field.name,
-        notNull: catalog.isNotNullDomain(field.typeOid),
         type: field.typeName,
       }))
     : null
-}
-
-/** Whether a type name as PostgreSQL prints it is a NOT NULL domain. */
-export function isNotNullDomainType(catalog: FunctionColumnsCatalog, typeName: string): boolean {
-  const { schema, name } = splitQualifiedName(typeName.replace(/\[\]$/, '').trim())
-  return catalog.isNotNullDomainByName(schema, name)
 }
 
 /**

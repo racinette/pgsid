@@ -161,6 +161,33 @@ describe('SchemaBuilder: deferred validation with forward references', () => {
       'public',
     )
   })
+
+  it('checks each function by itself, whatever its signature', async () => {
+    const builder = new SchemaBuilder()
+    const mig = Buffer.from(
+      `CREATE FUNCTION public.listed(n int) RETURNS TABLE (a int, b text) LANGUAGE plpgsql AS $$
+BEGIN RETURN QUERY SELECT n, 'b'::text; END $$;
+CREATE FUNCTION public."Odd ""name"(OUT a int, INOUT b int, VARIADIC c text[]) LANGUAGE plpgsql AS $$
+BEGIN a := 1; END $$;
+CREATE FUNCTION public.broken() RETURNS TABLE (a int) LANGUAGE plpgsql AS $$
+BEGIN PERFORM 1 FROM public.never_created; END $$;
+CREATE FUNCTION public.also_broken() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN PERFORM 1 FROM public.nor_this; END $$;
+CREATE TABLE public.kept (id int);
+`,
+      'utf8',
+    )
+    expect((await builder.applyMigration(pg, mig, 0)).success).toBe(true)
+
+    const messages = (await builder.validate(pg))
+      .filter(({ severity }) => severity === 'error')
+      .map(({ message }) => message)
+    expect(messages).toHaveLength(2)
+    expect(messages.join('\n')).toMatch(/never_created[^]*nor_this|nor_this[^]*never_created/)
+    // What was read afterwards is there: a check that fails leaves no transaction aborted.
+    const { rows } = await pg.query(`SELECT 'public.kept'::regclass::text AS name`)
+    expect(rows).toHaveLength(1)
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -196,6 +223,23 @@ describe('SchemaBuilder: DO block inline validation', () => {
     const result = await builder.applyMigration(pg, source, 0)
     expect(result.success).toBe(true)
     expect(result.diagnostics).toEqual([])
+  })
+
+  it('checks a DO block whose body holds a dollar quote of its own', async () => {
+    const builder = new SchemaBuilder()
+    const source = Buffer.from(
+      `DO $outer$
+BEGIN
+  EXECUTE $$INSERT INTO public.do_test VALUES (1)$$;
+END;
+$outer$;
+CREATE TABLE public.do_after (id int);
+`,
+      'utf8',
+    )
+    const result = await builder.applyMigration(pg, source, 0)
+    expect(result.diagnostics).toEqual([])
+    expect(result.success).toBe(true)
   })
 
   it('broken DO block halts with plpgsql-check diagnostic', async () => {

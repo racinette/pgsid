@@ -56,6 +56,8 @@
 
 import type { Node } from 'libpg-query'
 import { STRICT_OPERATORS } from './operators.js'
+import { printQualifiedName } from '../catalog/qualified-name.js'
+import { domainRefusesNull } from './nullability-walk.js'
 import type { NullabilityCatalog } from './types.js'
 
 /**
@@ -147,6 +149,17 @@ function columnRejection(
 ): 'domain' | 'constraint' | null {
   const typeOid = c.catalog.resolveColumnTypeOid(schema, table, column)
   if (typeOid !== null && c.catalog.isNotNullDomain(typeOid)) return 'domain'
+  return constraintRejects(c, schema, table, column, command) ? 'constraint' : null
+}
+
+/** Whether a NOT NULL of the column itself refuses each NULL the statement writes to it. */
+function constraintRejects(
+  c: Collector,
+  schema: string,
+  table: string,
+  column: string,
+  command: 'insert' | 'update',
+): boolean {
   // UPDATE (and MERGE's update arm) targets the relation TREE, and the row
   // being written is checked against the flags of the relation it LIVES in
   // — a child left unconstrained by `ALTER TABLE ONLY … SET NOT NULL`
@@ -159,13 +172,10 @@ function columnRejection(
   // (routing is partitioned-only, where the flags provably agree). The
   // domain check above is untouched: a child cannot change an inherited
   // column's TYPE, so mechanism A is per-column everywhere in the tree.
-  const rejects =
-    command === 'update'
-      ? c.catalog.resolveColumnNotNullTree(schema, table, column)
-      : c.catalog.resolveColumnNotNull(schema, table, column)
+  const rejects = c.catalog.resolveWrittenColumnNotNull(schema, table, column, command === 'update')
   if (rejects) {
     // A row a foreign-data wrapper writes meets no NOT NULL of the relation.
-    if (c.catalog.resolveWriteReachesForeign(schema, table, command)) return null
+    if (c.catalog.resolveWriteReachesForeign(schema, table, command)) return false
     // The TREE hooks: a partition's or child's BEFORE ROW trigger rewrites
     // rows written through the parent (measured — a partition trigger
     // rescued a NULL binding routed through the parent), so the gate must
@@ -187,22 +197,44 @@ function columnRejection(
       wr.insteadOf.has(command) ||
       wr.insteadRules.has(command)
     ) {
-      return null
+      return false
     }
-    return 'constraint'
+    return true
   }
-  return null
+  return false
 }
 
-/** TypeCast target → is it a NOT NULL domain? Mirrors the output walk. */
-function castTargetIsNotNullDomain(c: Collector, typeName: unknown): boolean {
-  const names = (typeName as { names?: Node[] } | undefined)?.names
-  if (!names || names.length === 0) return false
-  const parts = names.map(stringVal)
-  if (parts.length >= 2) {
-    return c.catalog.isNotNullDomainByName(parts[parts.length - 2]!, parts[parts.length - 1]!)
-  }
-  return c.catalog.isNotNullDomainByName(undefined, parts[0]!)
+/**
+ * Whether writing a computed NULL to the column raises: a NOT NULL of its own refuses any, and that
+ * of its domain one of another type than the domain.
+ */
+function columnRefusesValue(
+  c: Collector,
+  schema: string,
+  table: string,
+  column: string,
+  command: 'insert' | 'update',
+  value: Node,
+): boolean {
+  if (constraintRejects(c, schema, table, column, command)) return true
+  const typeOid = c.catalog.resolveColumnTypeOid(schema, table, column)
+  const type = c.catalog.resolveColumnTypeName(schema, table, column)
+  return (
+    typeOid !== null &&
+    type !== null &&
+    c.catalog.isNotNullDomain(typeOid) &&
+    domainRefusesNull(c.catalog, value, type)
+  )
+}
+
+/** The NOT NULL domain a cast names, or null; an array of one is none. */
+function castNotNullDomain(c: Collector, typeName: unknown): string | null {
+  const { names, arrayBounds } = (typeName ?? {}) as { names?: Node[]; arrayBounds?: Node[] }
+  if (!names || names.length < 2 || arrayBounds?.length) return null
+  const [schema, name] = names.slice(-2).map(stringVal)
+  return c.catalog.isNotNullDomainByName(schema, name!)
+    ? printQualifiedName([schema!, name!])
+    : null
 }
 
 /**
@@ -1103,12 +1135,13 @@ export function rowSelectedSetValue(
 }
 
 function checkTypeCast(c: Collector, tc: { arg?: Node; typeName?: unknown }): void {
-  if (!castTargetIsNotNullDomain(c, tc.typeName)) return
+  const domain = castNotNullDomain(c, tc.typeName)
+  if (domain === null) return
   const num = paramNumberOf(tc.arg)
   // A direct operand is TYPED as the domain (mechanism A); an expression
   // operand stays base-typed and only its VALUE hits the coercion (C).
   if (num !== null) reject(c, num, 'domain')
-  else rejectFlow(c, tc.arg)
+  else if (tc.arg && domainRefusesNull(c.catalog, tc.arg, domain)) rejectFlow(c, tc.arg)
 }
 
 /**
@@ -1307,7 +1340,8 @@ function checkFuncCall(c: Collector, fc: { funcname?: Node[]; args?: Node[] }): 
     if (!allDomain) return
     const num = paramNumberOf(arg)
     if (num !== null) reject(c, num, 'domain')
-    else rejectFlow(c, arg)
+    else if (candidates.every((f) => domainRefusesNull(c.catalog, arg, inputsOf(f)[i]!.typeName)))
+      rejectFlow(c, arg)
   })
 }
 
@@ -1393,7 +1427,8 @@ function checkSetClause(
       const num = paramNumberOf(def)
       if (num !== null) {
         if (!unwritten([num])) reject(c, num, m)
-      } else rejectFlow(c, def, ctx, target, unwritten)
+      } else if (columnRefusesValue(c, schema, table, rt.name, 'update', def))
+        rejectFlow(c, def, ctx, target, unwritten)
       continue
     }
     const num = paramNumberOf(selected)
@@ -1402,7 +1437,8 @@ function checkSetClause(
       if ((mechanism === 'domain' && !rowQualFirst) || !unwritten([num])) {
         reject(c, num, mechanism)
       }
-    } else rejectFlow(c, selected, ctx, target, unwritten)
+    } else if (columnRefusesValue(c, schema, table, rt.name, 'update', selected))
+      rejectFlow(c, selected, ctx, target, unwritten)
   }
 }
 
@@ -1474,7 +1510,8 @@ function checkInsert(
     const num = paramNumberOf(val)
     if (num !== null) {
       if (!unwritten([num])) reject(c, num, mechanism)
-    } else rejectFlow(c, val, sourceCtx, undefined, unwritten)
+    } else if (columnRefusesValue(c, target.schema, target.table, column, 'insert', val))
+      rejectFlow(c, val, sourceCtx, undefined, unwritten)
   }
 
   if (select) {
@@ -1573,7 +1610,8 @@ function checkMerge(
         if (!mechanism) return
         const num = paramNumberOf(val)
         if (num !== null) reject(c, num, mechanism)
-        else rejectFlow(c, val, ctx)
+        else if (columnRefusesValue(c, table.schema, table.name, column, 'insert', val))
+          rejectFlow(c, val, ctx)
       })
     } else {
       // The update arm: SET col = value pairs.
@@ -1822,6 +1860,11 @@ export function returningRejectedParams(stmt: Node, catalog: NullabilityCatalog)
     for (const [column, val] of pairs) {
       if (!column || !val) continue
       if (!columnRejection(c, schema, table, column, command)) continue
+      if (
+        paramNumberOf(val) === null &&
+        !columnRefusesValue(c, schema, table, column, command, val)
+      )
+        continue
       for (const n of forcedNullParamsAnyRow(val, catalog, ctx)) out.add(n)
     }
     return out

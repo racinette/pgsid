@@ -105,7 +105,8 @@ export interface ReconcileProjectBuildOptions {
   // Query analysis's warnings are errors, which keep the build's files from being written.
   strict?: boolean
   analysis: ReconcileQueryAnalysisOptions
-  schemaDiagnostics?: readonly ProjectSchemaDiagnostic[]
+  /** Asked once the queries are analysed, which can find more. */
+  schemaDiagnostics?: () => readonly ProjectSchemaDiagnostic[]
   schema?: {
     catalog: CatalogSnapshot
     relations: SchemaRelationAnalyses
@@ -144,7 +145,7 @@ export async function reconcileProjectBuild(
   const diagnostics = collectDiagnostics(
     batch.state,
     analysis.state,
-    options.schemaDiagnostics ?? [],
+    options.schemaDiagnostics?.() ?? [],
   )
   const artifacts: Record<string, ProjectArtifact> = {}
   const renderCache: Record<string, ProjectRenderCacheEntry> = {}

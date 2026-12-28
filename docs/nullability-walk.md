@@ -167,6 +167,27 @@ relation, and writing to it, read its own flag instead. Constraints need no
 such care: a parent's constraint is copied into every child and cannot be
 dropped or invalidated there.
 
+A constraint that is NOT VALID binds the rows written since and not those stored
+before, so a column under one is read as nullable and returned from a write as
+non-null. A foreign table's constraints are not enforced by the server: they are
+the user's promise about the remote rows, which PostgreSQL's planner relies on
+and the walk does too.
+
+**Is it of a NOT NULL domain?** That says nothing by itself. The server checks a
+domain as a value of another type is converted to it, and a NULL already of the
+domain passes unchecked: a scalar subquery without a row, an output parameter
+never assigned, an element or a field that is not there. Such a NULL can be
+stored. So a value is non-null where it is converted to the domain, and else
+only where its expression, or the body of the function that returns it, is.
+
+**Does the predicate test a row value?** `IS NULL` holds of one that is NULL and
+of one whose fields all are, `IS NOT NULL` of one whose fields are all set, and
+both may be false. So `IS NOT NULL` proves the value and each of its fields,
+`IS NULL` proves each field NULL and the value neither way, and a row for which
+`IS NULL` is false has a value. Only `IS DISTINCT FROM NULL`, and the functions
+that count NULLs, ask whether the value itself is NULL. A whole-row reference and
+a row constructor are read the same way, field by field.
+
 **Is it a generated column?** Its generation expression is walked in the
 reading scope, which is sound because the stored row IS the row being read —
 and which lets predicates, branch guards and written values compose into it.
@@ -216,7 +237,9 @@ non-null. The derivation is purely syntactic — the kernel works in three
 valued logic over the constraint's structure and the statement's own
 predicates, and never evaluates an expression to reach a conclusion. This is
 the difference between reading a constraint and reimplementing PostgreSQL's
-expression semantics, and only the first is in scope.
+expression semantics, and only the first is in scope. Where a constraint
+equates a null test with another condition, what the predicates say of one side
+holds of the other.
 
 **Foreign keys.** A join whose condition is an equality on a non-null foreign
 key ALWAYS matches, so the referenced side never null-extends. The same
@@ -228,6 +251,11 @@ This entailment reads a validated, enforced, non-deferrable key as a
 guarantee. That trust is deliberate and its boundaries are recorded as an open
 item, because several operational states falsify it with no trace in the
 catalog.
+
+**Set-returning calls outside FROM decide the row count**, from the ORDER BY,
+GROUP BY and DISTINCT ON as much as from the target list. A query with one may
+have no row even without a FROM, and the calls that give fewer rows than the
+longest are padded with NULL.
 
 **Set-returning functions in FROM carry a NEGATIVE rule**, and it is the
 opposite of what the declaration suggests. A function returning a set of some

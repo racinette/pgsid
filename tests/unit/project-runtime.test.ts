@@ -432,6 +432,35 @@ sql:
     )
   })
 
+  it('names a function whose body takes too much work to follow', async () => {
+    const root = await project()
+    const statements = Array.from({ length: 5000 }, (_, at) => `v := v + ${at};`).join('\n')
+    await Promise.all([
+      writeFile(
+        join(root, 'migrations/001.sql'),
+        `CREATE FUNCTION long_sum(v integer) RETURNS integer
+       LANGUAGE plpgsql AS $$ BEGIN ${statements} RETURN 1; END $$;`,
+      ),
+      writeFile(join(root, 'queries/one.sql'), '-- name: One :one\nSELECT long_sum(1) AS one;'),
+    ])
+
+    const update = await buildProject({ baseDirectory: root })
+
+    expect(update.state.blocked).toBe(false)
+    expect(update.state.diagnostics).toMatchObject([
+      {
+        source: 'schema',
+        path: null,
+        diagnostic: {
+          severity: 'warning',
+          message: expect.stringMatching(
+            /^function public\.long_sum\(.*integer\) takes more work/u,
+          ),
+        },
+      },
+    ])
+  })
+
   it('reports deferred schema diagnostics with their migration path', async () => {
     const root = await project()
     await Promise.all([

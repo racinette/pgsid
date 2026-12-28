@@ -281,6 +281,13 @@ const EXTRA_RUNGS: string[] = [
 ]
 
 const FLOOR: Record<string, Outcome> = {
+  'a set-returning call outside FROM can return no row -> nullable': 'false',
+  'a candidate body may give NULL → nullable': 'false',
+  'a predicate that holds here proves the field non-null → notNull': 'true',
+  'a trigger can suppress the inserted row -> nullable': 'false',
+  'first column: notNull': 'true',
+  'first column: nullable': 'false',
+  'the cast to a NOT NULL domain checks its operand → raises on NULL': 'true',
   '$⟨*⟩ rejects NULL at Bind, so any returned row proves it non-null': 'true',
   '$⟨*⟩ rejects NULL on every path that returns a row, so this row proves it non-null': 'true',
   "'⟨*⟩' carries a recorded non-total signature and the operand types did not narrow it away → nullable":
@@ -318,13 +325,9 @@ const FLOOR: Record<string, Outcome> = {
   'NULLIF returns NULL when the operands are equal': 'false',
   'NamedArgExpr → recurse into arg': 'both',
   'ROW constructor → never NULL': 'true',
-  'SELECT first column: notNull': 'true',
-  'SELECT first column: nullable': 'false',
   'SQL value function is always defined': 'true',
   'SQL/JSON value-list constructor always produces a container → notNull': 'true',
   'UPDATE can match zero rows -> nullable': 'false',
-  'VALUES first column: notNull': 'true',
-  'VALUES first column: nullable': 'false',
   'VARIADIC passes the parameter as one array, and a NULL array yields NULL → nullable': 'false',
   'WHEN[⟨*⟩] guard evaluated TRUE → later arms and ELSE never run; every reachable branch non-null → CASE non-null':
     'true',
@@ -350,7 +353,6 @@ const FLOOR: Record<string, Outcome> = {
   'branch condition guarantees this column is non-null → notNull': 'true',
   'can return zero rows -> nullable': 'false',
   'cast preserves arg nullability': 'both',
-  'cast to NOT NULL domain → never NULL (throws instead)': 'true',
   'catalog.notNull=⟨*⟩ && join ⟨*⟩ (OPTIONAL → nullable)': 'false',
   'catalog.notNull=⟨*⟩ && join ⟨*⟩': 'both',
   'closed subtree evaluated non-null': 'true',
@@ -366,7 +368,7 @@ const FLOOR: Record<string, Outcome> = {
     'false',
   'empty group, NULL sort input or NULL direct arg can yield NULL → nullable': 'false',
   'every branch and ELSE non-null → CASE non-null': 'true',
-  'every candidate returns a NOT NULL domain → notNull whichever runs': 'true',
+  'every candidate body proves a value → notNull whichever runs': 'true',
   'every returned row passed a WHERE conjunct that is only TRUE with $⟨*⟩ non-null': 'true',
   "every surviving candidate of '⟨*⟩' is total and all operands non-null → non-null": 'true',
   "every surviving candidate of '⟨*⟩' is total and the operand non-null → non-null": 'true',
@@ -381,6 +383,7 @@ const FLOOR: Record<string, Outcome> = {
   'no derivation reaches `col IS NOT NULL`': 'false',
   'no derivation reaches the origin column': 'false',
   'no schema on the analysis search path exists → CURRENT_SCHEMA is NULL': 'false',
+  'no way through the body returns NULL': 'true',
   'non-empty group, non-null sort input and direct args → notNull': 'true',
   "operand of '⟨*⟩' is nullable → nullable": 'false',
   "operator '⟨*⟩' keeps a non-total or unvouched candidate for these operand types → nullable":
@@ -392,7 +395,6 @@ const FLOOR: Record<string, Outcome> = {
   'origin CHECK entailment through the view → notNull': 'true',
   'query-level param → conservative nullable': 'false',
   'required alternative + non-null per stored row': 'true',
-  'returns NOT NULL domain -> PG enforces at call boundary': 'true',
   'single-row subquery propagates inner result: notNull': 'true',
   'single-row subquery propagates inner result: nullable': 'false',
   'slice of a non-null array with non-null bounds clamps, never NULLs → notNull': 'true',
@@ -401,6 +403,7 @@ const FLOOR: Record<string, Outcome> = {
   'strict: at least one arg nullable': 'false',
   "table-function column '⟨*⟩' notNull (domain) + join ⟨*⟩": 'both',
   "table-function column '⟨*⟩' nullable (row type carries no constraints) + join ⟨*⟩": 'false',
+  'the body may return NULL → nullable': 'false',
   'the cast to ⟨*⟩ can return NULL for non-null input': 'false',
   "the origin table's validated CHECK plus this scope's evidence entails non-null": 'true',
   'the written value is non-null → notNull in RETURNING': 'true',
@@ -447,7 +450,7 @@ const FLOOR: Record<string, Outcome> = {
  *
  * INSTRUMENT-BLIND — the branch IS corpus-reached, and only under the
  * untraced inner analysis: `analyzeSqlFunctionReturnTraced` concludes a
- * traced SUMMARY rung ("SELECT first column: …") over an inner statement
+ * traced SUMMARY rung ("first column: …") over an inner statement
  * walk that runs with the noop trace (measured: concat_val's `SELECT $2`
  * body and pass_two's named-param body both conclude with no function-arg
  * reason anywhere in the tree). The trace channel structurally cannot see
