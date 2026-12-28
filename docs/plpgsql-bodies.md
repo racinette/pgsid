@@ -139,7 +139,7 @@ The relations of a function that the body calls are there too, directly or
 through further calls, because they remain when it returns. The other direction
 does not hold: a function that reads what its caller created is checked by itself
 and reported. The table it reads can be declared for it, in a file of what the
-migrations do not hold, and is then there for every body.
+migrations do not hold, and is then there for every body and every query.
 
 A relation is left out where its statement fails outside the body, such as an
 `AS SELECT` that reads a field of a record or the variable of an integer loop. The

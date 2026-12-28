@@ -371,6 +371,11 @@ CREATE TABLE shipments (
   delivered_at timestamptz
 );
 
+-- The one view with a check option: a row written through it still meets its WHERE.
+CREATE VIEW tracked_shipments AS
+  SELECT id, carrier, tracking_no FROM shipments WHERE tracking_no IS NOT NULL
+  WITH CASCADED CHECK OPTION;
+
 -- Application tables carrying the catalog features that used to exist only on
 -- single-purpose probe relations (`sw4_*`, `fk_*`). Those stay for the
 -- fixtures that pin them and are excluded from generation; these are what a

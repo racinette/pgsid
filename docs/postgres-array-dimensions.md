@@ -12,6 +12,14 @@ CREATE TABLE measurements (
 );
 ```
 
+A domain over an array has a CHECK or a note of its own, over `VALUE`. It holds for
+every column, element and field of the domain, and a column's own note must agree:
+
+```sql
+-- @check array_ndims(VALUE) = 2
+CREATE DOMAIN matrix AS integer[];
+```
+
 For its own parameters and results, a query or an expression says it. An entry
 declares depths under its name line, before its statement, naming a
 parameter as the statement writes it and a result column by its name:

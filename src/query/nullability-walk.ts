@@ -54,7 +54,11 @@ import {
 } from './check-grounder.js'
 import type { ValueLineageCatalog } from './value-lineage.js'
 import { outputCheckCases, type OutputCheckCases } from './check-cases.js'
-import { columnsNotNull, presenceGroupsOf } from '../plpgsql/conclusions.js'
+import {
+  columnsNotNull,
+  presenceGroupsOf,
+  type FunctionConclusions,
+} from '../plpgsql/conclusions.js'
 import type {
   CheckCaseCatalog,
   ColumnOrigin,
@@ -119,6 +123,7 @@ import {
   mergeJoinColumns,
   oldImageScope,
   qualifyColumnRefs,
+  readsRereadRow,
   registerCtes,
   resolveAlias,
   resolveStarRelation,
@@ -152,6 +157,8 @@ import {
   isNullLiteral,
   isStarColumn,
   leftmostBranch,
+  lockedAliases,
+  lockedStatement,
   nodeTag,
   qualifiedColumnRef,
   sameColumnRef,
@@ -993,6 +1000,10 @@ class NullabilityEngine {
    * statement inside the expression has rows of its own.
    */
   private dmlOldRowRead: Scope | null = null
+  /** What notes claim of a view's rows, by the statement that reads them again. */
+  private readonly rereadClaims = new WeakMap<object, FunctionConclusions>()
+  /** References to a view whose definition does not say what its row is, a trigger having made it. */
+  private readonly unreadViews = new WeakSet<RangeVar>()
   /** Whether tracing is enabled. */
   private readonly tracing: boolean
   /** The catalog. */
@@ -1094,8 +1105,8 @@ class NullabilityEngine {
     this.materializedViews = materializedViews
   }
 
-  private materializedViewMode(): MaterializedViewNullabilityMode {
-    return this.materializedViews?.default ?? 'definition'
+  private materializedViewMode(view: ResolvedTable): MaterializedViewNullabilityMode {
+    return view.mode ?? this.materializedViews?.default ?? 'definition'
   }
 
   /**
@@ -1356,6 +1367,7 @@ class NullabilityEngine {
     if (!strictSrf) return
 
     for (const arg of args) {
+      if (readsRereadRow(arg, scope)) continue
       scope.impliedQuals.push(isDistinctFromNull(arg))
     }
   }
@@ -1496,16 +1508,16 @@ class NullabilityEngine {
           e.kind !== 'view' &&
           e.kind !== 'materialized-view' &&
           e.kind !== 'function') ||
-        ((e.kind === 'function' || !e.ast) && this.entryGroups(e).length === 0)
+        ((e.kind === 'function' || !this.bodyOf(e, scope)) && this.entryGroups(e).length === 0)
       )
         continue
       const innerResults =
         e.kind === 'function'
           ? this.resolveTableFunctionColumns(e, scope, depth)
-          : !e.ast
+          : !this.bodyOf(e, scope)
             ? e.table!.columns.map((name) => ({ name, notNull: false }))
             : e.kind === 'view' || e.kind === 'materialized-view'
-              ? this.analyzeStatement(e.ast, scope, depth + 1)
+              ? this.analyzeStatement(this.bodyOf(e, scope)!, scope, depth + 1)
               : this.innerRelationColumns(e, scope, depth)
       // Star-expanded producers carry their position; a name lookup would
       // first-match the wrong column when the entry exports duplicates.
@@ -1525,7 +1537,9 @@ class NullabilityEngine {
     )
     for (const [e, map] of byEntry) {
       const inner =
-        e.kind === 'function' || !e.ast ? this.entryGroups(e) : this.groupsOfStatement(e.ast)
+        e.kind === 'function' || !this.bodyOf(e, scope)
+          ? this.entryGroups(e)
+          : this.groupsOfStatement(this.bodyOf(e, scope)!)
       for (const g of inner) {
         const cols: number[] = []
         const discs: number[] = []
@@ -1638,7 +1652,7 @@ class NullabilityEngine {
    */
   private entryGroups(entry: RelationEntry): readonly OutputPresenceGroup[] {
     if (entry.kind !== 'function') {
-      const claims = entry.table && this.catalog.resolveViewClaims?.(entry.table)
+      const claims = this.unreadClaims(entry)
       return claims ? presenceGroupsOf(claims) : []
     }
     const functions = entry.rangeFunction?.functions ?? []
@@ -1703,11 +1717,12 @@ class NullabilityEngine {
     outerNames: (string | undefined)[],
     scope: Scope,
   ): string | null {
-    if (!entry.ast || index < 0) return null
+    const body = this.bodyOf(entry, scope)
+    if (!body || index < 0) return null
     const duplicated = new Set(
       outerNames.filter((n, i) => n !== undefined && outerNames.indexOf(n) !== i),
     )
-    for (const group of this.groupsOfStatement(entry.ast)) {
+    for (const group of this.groupsOfStatement(body)) {
       if (!group.discriminants.includes(index)) continue
       for (const j of group.columns) {
         if (j === index) continue
@@ -1773,9 +1788,21 @@ class NullabilityEngine {
     }
   }
 
-  /** The columns of a view's definition, with what the notes above the view say of them. */
+  /**
+   * What notes claim of a view whose definition is not read. Of a row that a write or a lock reads
+   * again nothing tells there what it is.
+   */
+  private unreadClaims({ kind, ast, table, reread }: RelationEntry): FunctionConclusions | null {
+    const known = (kind === 'view' || kind === 'materialized-view') && !ast && !reread && table
+    return (known && this.catalog.resolveViewClaims?.(table)) || null
+  }
+
+  /**
+   * The columns of a view's definition, with what the notes above the view say of them. A note is of
+   * the rows read through the view. The row of a write is another statement's, without a note.
+   */
   private withViewClaims(select: SelectStmt, columns: OutputNullability[]): OutputNullability[] {
-    const claims = this.catalog.resolveViewClaims?.(select)
+    const claims = this.rereadClaims.get(select) ?? this.catalog.resolveViewClaims?.(select)
     if (!claims || claims.columns.length !== columns.length) return columns
     const notNull = columnsNotNull(claims, [])
     const result = columns.map((column, index) =>
@@ -2132,6 +2159,7 @@ class NullabilityEngine {
         : !selectEmitsRowsWithoutInput(this.catalog, stmt),
       groupGuaranteesNonEmpty: groupingGuaranteesNonEmptyGroups(stmt),
       groupingSetColumns: EMPTY_STRING_SET,
+      locked: lockedAliases(stmt),
       outer: outerScope,
       results: null,
     }
@@ -2602,6 +2630,7 @@ class NullabilityEngine {
         instance: this.nextInstance(),
       }
       scope.aliases.set(aliasName, subEntry)
+      if (scope.locked === null || scope.locked?.has(aliasName)) this.readAnew(subEntry)
       this.recordRowWitness(sub, joinState, scope)
       return this.visibleColumnsOf(subEntry, scope, depth)
     } else if ('JoinExpr' in node) {
@@ -2838,6 +2867,52 @@ class NullabilityEngine {
     return entry.functionColumns!.map((c) => ({ name: c.name, entry, merged: null }))
   }
 
+  /** Mark a relation as one whose rows are read again; a lock on a subquery or view is one on what it reads. */
+  private readAnew(entry: RelationEntry): void {
+    if (entry.kind === 'cte') return
+    entry.reread = true
+    if (!entry.ast) return
+    const { SelectStmt: select } = entry.ast as { SelectStmt?: SelectStmt }
+    entry.ast = lockedStatement(entry.ast)
+    const claims =
+      select && (this.rereadClaims.get(select) ?? this.catalog.resolveViewClaims?.(select))
+    if (claims && this.readsOneRow(select))
+      this.rereadClaims.set((entry.ast as { SelectStmt: SelectStmt }).SelectStmt, claims)
+  }
+
+  /**
+   * Whether each row of a view is computed from one stored row alone, so that a newer version of
+   * that is a row of the view as well. Another relation, a subquery or a function that is not
+   * IMMUTABLE may speak of the version before.
+   */
+  private readsOneRow(select: SelectStmt): boolean {
+    const from = select.fromClause ?? []
+    const rv = (from[0] as { RangeVar?: RangeVar } | undefined)?.RangeVar
+    if (from.length !== 1 || !rv) return false
+    const beneath = this.catalog.viewAsts.get(`${rv.schemaname}.${rv.relname}`) as
+      { SelectStmt?: SelectStmt } | undefined
+    if (beneath && !(beneath.SelectStmt && this.readsOneRow(beneath.SelectStmt))) return false
+    const alone = (value: unknown): boolean => {
+      if (!value || typeof value !== 'object') return true
+      if ('SubLink' in value) return false
+      const { FuncCall: call, A_Expr: operation } = value as {
+        FuncCall?: FuncCall
+        A_Expr?: { name?: Node[] }
+      }
+      if (
+        call &&
+        this.catalog
+          .resolveFunctionShapes(funcSchema(call), funcName(call))
+          .some((fn) => fn.volatile !== 'immutable')
+      )
+        return false
+      // The server writes an operator of pg_catalog alone without its schema.
+      if ((operation?.name?.length ?? 0) > 1) return false
+      return Object.values(value).every(alone)
+    }
+    return alone(select.targetList) && alone(select.whereClause)
+  }
+
   private addRangeVar(
     rv: RangeVar,
     joinState: JoinState,
@@ -2874,7 +2949,8 @@ class NullabilityEngine {
       // its parsed definition when we have one and analyze it as a subquery.
       const definitionAst = this.catalog.viewAsts.get(`${table.schema}.${table.name}`)
       const ast =
-        table.kind !== 'materialized-view' || this.materializedViewMode() === 'definition'
+        !this.unreadViews.has(rv) &&
+        (table.kind !== 'materialized-view' || this.materializedViewMode(table) === 'definition')
           ? definitionAst
           : undefined
       const entry: RelationEntry = {
@@ -2894,6 +2970,7 @@ class NullabilityEngine {
         instance: this.nextInstance(),
       }
       scope.aliases.set(aliasName, entry)
+      if (scope.locked === null || scope.locked?.has(aliasName)) this.readAnew(entry)
       return entry
     }
 
@@ -2934,10 +3011,159 @@ class NullabilityEngine {
     insteadOf: ReadonlySet<string>
     insteadRules: ReadonlySet<string>
   } {
-    const rv = relation as unknown as RangeVar | undefined
-    return rv?.inh === true
-      ? this.catalog.resolveWriteRewritesTree(rv?.schemaname ?? undefined, rv?.relname ?? '')
-      : this.catalog.resolveWriteRewrites(rv?.schemaname ?? undefined, rv?.relname ?? '')
+    const beforeRow = new Set<string>()
+    const insteadOf = new Set<string>()
+    const insteadRules = new Set<string>()
+    for (const rv of this.writeRelations(relation)) {
+      const wr =
+        rv.inh === true
+          ? this.catalog.resolveWriteRewritesTree(rv.schemaname, rv.relname)
+          : this.catalog.resolveWriteRewrites(rv.schemaname, rv.relname)
+      // A trigger that stands in for the write ends its way.
+      const ended = new Set(insteadOf)
+      for (const cmd of wr.beforeRow) if (!ended.has(cmd)) beforeRow.add(cmd)
+      for (const cmd of wr.insteadRules) if (!ended.has(cmd)) insteadRules.add(cmd)
+      for (const cmd of wr.insteadOf) insteadOf.add(cmd)
+    }
+    return { beforeRow, insteadOf, insteadRules }
+  }
+
+  /** What a write goes through: the relation it names, and under a view the one the view reads. */
+  private writeRelations(relation: Node | undefined): RangeVar[] {
+    const relations: RangeVar[] = []
+    let rv = relation as unknown as RangeVar | undefined
+    while (rv?.relname) {
+      relations.push(rv)
+      const table = this.catalog.resolveTable(rv.schemaname, rv.relname)
+      rv = table?.kind === 'view' ? this.viewSource(table)?.rv : undefined
+    }
+    return relations
+  }
+
+  /** The definition of a view that reads one relation, and that relation; null for any other. */
+  private viewSource(view: ResolvedTable): { select: SelectStmt; rv: RangeVar } | null {
+    const definition = this.catalog.viewAsts.get(`${view.schema}.${view.name}`)
+    const select = (definition as { SelectStmt?: SelectStmt } | undefined)?.SelectStmt
+    const from = select?.fromClause?.length === 1 ? select.fromClause[0] : undefined
+    const rv = (from as { RangeVar?: RangeVar } | undefined)?.RangeVar
+    return select && rv ? { select, rv } : null
+  }
+
+  private standsIn(rv: RangeVar, commands: readonly string[]): boolean {
+    const { insteadOf } = this.catalog.resolveWriteRewrites(rv.schemaname, rv.relname)
+    return commands.some((cmd) => insteadOf.has(cmd))
+  }
+
+  /**
+   * A view's definition as a row written through it meets it. PostgreSQL finds the rows of a write
+   * by the view's WHERE and lets the write leave it, unless a check option asks: a local one for
+   * its own view, a cascaded one for the views beneath too. With `asked` null no WHERE holds.
+   */
+  private writtenDefinition(
+    view: ResolvedTable,
+    commands: readonly string[],
+    asked: boolean | null,
+  ): Node | undefined {
+    const source = this.viewSource(view)
+    if (!source) return undefined
+    const { select, rv } = source
+    const option =
+      asked === null
+        ? null
+        : asked
+          ? 'cascaded'
+          : this.catalog.resolveViewCheckOption(view.schema, view.name)
+    let from = { RangeVar: rv } as unknown as Node
+    const table = this.catalog.resolveTable(rv.schemaname, rv.relname)
+    if (table?.kind === 'view') {
+      const beneath = this.standsIn(rv, commands)
+        ? undefined
+        : this.writtenDefinition(table, commands, asked === null ? null : option === 'cascaded')
+      if (beneath) {
+        const colnames = table.columns.map(
+          (sval, i) => rv.alias?.colnames?.[i] ?? { String: { sval } },
+        )
+        const alias = { aliasname: rv.alias?.aliasname ?? rv.relname, colnames }
+        from = { RangeSubselect: { subquery: beneath, alias } } as unknown as Node
+      } else {
+        const unread = { ...rv }
+        this.unreadViews.add(unread)
+        from = { RangeVar: unread } as unknown as Node
+      }
+    }
+    const whereClause = option ? select.whereClause : undefined
+    return lockedStatement({
+      SelectStmt: { ...select, fromClause: [from], whereClause },
+    } as unknown as Node)
+  }
+
+  /**
+   * Read a view that is written through as the written row meets it. A trigger in place of the
+   * write returns the row it likes, so that nothing its view says holds of it.
+   */
+  private writeThroughView(
+    scope: Scope,
+    relation: Node | undefined,
+    commands: readonly string[],
+    keeps: (column: string) => boolean,
+    onConflict = false,
+  ): void {
+    const entry: RelationEntry | undefined = scope.aliases.values().next().value
+    if (entry?.kind !== 'view' || !entry.ast || !entry.table) return
+    const { table } = entry
+    if (this.standsIn(relation as unknown as RangeVar, commands)) {
+      entry.ast = undefined
+      return
+    }
+    // A row in conflict is found by its key, whether or not the view shows it.
+    const before = onConflict ? this.writtenDefinition(table, commands, null) : entry.ast
+    entry.ast = this.writtenDefinition(table, commands, false)
+    if (before) entry.before = { ast: before, kept: new Set(table.columns.filter(keeps)) }
+  }
+
+  /**
+   * Add to what a written view is read by the columns that hold no NULL: those the write gives a
+   * value, and those it leaves alone that held one before.
+   */
+  private addWrittenFacts(scope: Scope, depth: number): void {
+    const entry: RelationEntry | undefined = scope.aliases.values().next().value
+    const select = (entry?.ast as { SelectStmt?: SelectStmt } | undefined)?.SelectStmt
+    if (!entry?.before || !select) return
+    const columns = this.viewColumns(entry, scope, depth)
+    const facts = entry.table!.columns.flatMap((name, i) => {
+      const arg = unwrapResTarget(select.targetList![i]!).val
+      const held = columns[i]?.notNull || scope.dmlWrittenColumns?.columns.get(name)
+      if (!held || !arg || !('ColumnRef' in arg)) return []
+      return [{ NullTest: { arg, nulltesttype: 'IS_NOT_NULL' } } as unknown as Node]
+    })
+    if (facts.length === 0) return
+    const args = [...(select.whereClause ? [select.whereClause] : []), ...facts]
+    const whereClause = { BoolExpr: { boolop: 'AND_EXPR', args } } as unknown as Node
+    entry.ast = { SelectStmt: { ...select, whereClause } } as unknown as Node
+  }
+
+  /** The query a relation is read by, which for a view may differ between the old row and the new. */
+  private bodyOf(entry: RelationEntry, scope: Scope): Node | undefined {
+    const old = entry.returningImage === 'old' || scope.oldImage || this.dmlOldRowRead === scope
+    return old && entry.before ? entry.before.ast : entry.ast
+  }
+
+  /** The columns of a view, with what its row of before still says of those the write left alone. */
+  private viewColumns(entry: RelationEntry, scope: Scope, depth: number): OutputNullability[] {
+    const body = this.bodyOf(entry, scope)
+    const results = body ? this.analyzeStatement(body, scope, depth + 1) : []
+    const { before, table } = entry
+    if (!before?.kept.size || body === before.ast) return results
+    const old = this.analyzeStatement(before.ast, scope, depth + 1)
+    return table!.columns.map((name, i) => {
+      const now = results[i] ?? { name, notNull: false }
+      if (!before.kept.has(name)) return now
+      return {
+        ...now,
+        notNull: now.notNull || !!old[i]?.notNull,
+        ...(now.alwaysNull || old[i]?.alwaysNull ? { alwaysNull: true } : {}),
+      }
+    })
   }
 
   /**
@@ -2957,10 +3183,11 @@ class NullabilityEngine {
     wr: { beforeRow: ReadonlySet<string> },
   ): boolean {
     if (wr.beforeRow.has('update')) return true
-    const rv = relation as unknown as RangeVar | undefined
     return (
       wr.beforeRow.has('insert') &&
-      this.catalog.resolveIsPartitioned(rv?.schemaname ?? undefined, rv?.relname ?? '')
+      this.writeRelations(relation).some((rv) =>
+        this.catalog.resolveIsPartitioned(rv.schemaname, rv.relname),
+      )
     )
   }
 
@@ -3028,13 +3255,12 @@ class NullabilityEngine {
     const conflictUpdates = !!(stmt.onConflictClause as { targetList?: Node[] } | undefined)
       ?.targetList
     const commands = ['insert', ...(conflictUpdates ? ['update'] : [])]
-    if (commands.some((cmd) => wr.insteadOf.has(cmd))) {
-      for (const entry of scope.aliases.values()) entry.ast = undefined
-    }
+    this.writeThroughView(scope, stmt.relation, commands, () => false, conflictUpdates)
     if (commands.some((cmd) => wr.beforeRow.has(cmd) || wr.insteadOf.has(cmd))) {
       return scope
     }
     this.attachInsertWrittenColumns(stmt, scope, depth)
+    this.addWrittenFacts(scope, depth)
     return scope
   }
 
@@ -3261,9 +3487,6 @@ class NullabilityEngine {
     // passes its constraints.
     const wr = this.targetWriteRewrites(stmt.relation)
     const rewriting = this.updateBeforeRowHazard(stmt.relation, wr) || wr.insteadOf.has('update')
-    if (wr.insteadOf.has('update')) {
-      for (const entry of scope.aliases.values()) entry.ast = undefined
-    }
     const targetAlias = [...scope.aliases.keys()][0]
     const targetEntry = targetAlias !== undefined ? scope.aliases.get(targetAlias) : undefined
     const target =
@@ -3289,6 +3512,8 @@ class NullabilityEngine {
         columns: targetEntry ? this.changedColumns(targetEntry, setColumns) : setColumns,
       }
     }
+    const changed = scope.dmlSetColumns?.columns
+    this.writeThroughView(scope, stmt.relation, ['update'], (column) => !changed?.has(column))
     this.resolveJoinImplications(scope)
 
     // RETURNING reports the NEW row, so a SET column's returned value IS its
@@ -3332,6 +3557,7 @@ class NullabilityEngine {
         scope.dmlWrittenConstants = { alias: targetAlias, columns: constants }
       }
     }
+    this.addWrittenFacts(scope, depth)
     return scope
   }
 
@@ -3472,8 +3698,24 @@ class NullabilityEngine {
     const targetRewriting =
       rewriteCmds.some((cmd) => wrTarget.beforeRow.has(cmd) || wrTarget.insteadOf.has(cmd)) ||
       (armCommands.has('update') && this.updateBeforeRowHazard(stmt.relation, wrTarget))
-    if (rewriteCmds.some((cmd) => wrTarget.insteadOf.has(cmd))) {
-      for (const entry of scope.aliases.values()) entry.ast = undefined
+    const [targetAlias, targetEntry] = [...scope.aliases][0] ?? []
+    const setColumns = new Set<string>()
+    if (targetRewriting) {
+      // The trigger may replace ANY column of NEW, so the evidence
+      // transfers through none of them — same as UPDATE.
+      for (const col of targetEntry?.table?.columns ?? []) setColumns.add(col)
+    } else {
+      for (const a of arms) {
+        for (const item of a.targetList ?? []) {
+          const name = (item as { ResTarget?: { name?: string } }).ResTarget?.name
+          if (name) setColumns.add(name)
+        }
+      }
+    }
+    const changed = targetEntry && this.changedColumns(targetEntry, setColumns)
+    if (rewriteCmds.length > 0) {
+      const keeps = (column: string) => !armCommands.has('insert') && !changed?.has(column)
+      this.writeThroughView(scope, stmt.relation, rewriteCmds, keeps)
     }
 
     // An arm that WRITES NOTHING returns nothing, so it cannot supply a
@@ -3535,27 +3777,8 @@ class NullabilityEngine {
     // NEW one. Idempotent, so the two producers below may each ask for it
     // without an ordering between them.
     const applyDmlSetMask = (): void => {
-      const [targetAlias, targetEntry] = [...scope.aliases][0] ?? []
-      if (targetAlias === undefined || !targetEntry || scope.dmlSetColumns) return
-      const setColumns = new Set<string>()
-      if (targetRewriting) {
-        // The trigger may replace ANY column of NEW, so the evidence
-        // transfers through none of them — same as UPDATE.
-        for (const col of targetEntry.table?.columns ?? []) {
-          setColumns.add(col)
-        }
-      } else {
-        for (const a of arms) {
-          for (const item of a.targetList ?? []) {
-            const name = (item as { ResTarget?: { name?: string } }).ResTarget?.name
-            if (name) setColumns.add(name)
-          }
-        }
-      }
-      scope.dmlSetColumns = {
-        alias: targetAlias,
-        columns: this.changedColumns(targetEntry, setColumns),
-      }
+      if (targetAlias === undefined || !changed) return
+      scope.dmlSetColumns = { alias: targetAlias, columns: changed }
     }
 
     const allMatched =
@@ -3703,6 +3926,7 @@ class NullabilityEngine {
         scope.dmlWrittenConstants = { alias: targetAliasW, columns: constants }
       }
     }
+    this.addWrittenFacts(scope, depth)
     // A join written directly as the MERGE source with a BY SOURCE arm is
     // walked OPTIONAL, so the fixpoint's incoming-presence condition keeps
     // its quals un-implied — deliberate, not an oversight.
@@ -3733,6 +3957,7 @@ class NullabilityEngine {
       const rv = relation as unknown as RangeVar
       if (rv.relname) {
         const entry = this.addRangeVar(rv, REQUIRED, scope, this.nextNullGroup())
+        if (entry) this.readAnew(entry)
         if (entry) scope.visible.push(...this.visibleColumnsOf(entry, scope, depth))
       }
     }
@@ -4519,10 +4744,11 @@ class NullabilityEngine {
       }
     }
 
-    if ((entry.kind === 'view' || entry.kind === 'materialized-view') && entry.ast && entry.table) {
+    const body = this.bodyOf(entry, scope)
+    if ((entry.kind === 'view' || entry.kind === 'materialized-view') && body && entry.table) {
       const idx = ordinal ?? entryColumnNames(entry).indexOf(colName)
       if (idx < 0) return undefined
-      return lift(this.analyzeStatement(entry.ast, scope, depth + 1)[idx])
+      return lift(this.analyzeStatement(body, scope, depth + 1)[idx])
     }
 
     if ((entry.kind === 'cte' || entry.kind === 'subquery') && entry.ast) {
@@ -5060,7 +5286,15 @@ class NullabilityEngine {
     depth: number,
   ): boolean {
     const exprs = this.unnestColumnExpressions(entry, ordinal, scope, depth)
-    return !!exprs && exprs.every((e) => this.walkExpr(e, scope, depth))
+    if (!exprs) return false
+    const guards = this.guards
+    // The branch tested the row as it is, and the elements may be of the one it was.
+    if (readsRereadRow(exprs, scope)) this.guards = []
+    try {
+      return exprs.every((e) => this.walkExpr(e, scope, depth))
+    } finally {
+      this.guards = guards
+    }
   }
 
   /**
@@ -5201,7 +5435,7 @@ class NullabilityEngine {
     depth: number,
   ): OriginResolution | undefined {
     const exprs = this.unnestColumnExpressions(entry, ordinal, scope, depth)
-    if (!exprs || exprs.length === 0) return undefined
+    if (!exprs || exprs.length === 0 || readsRereadRow(exprs, scope)) return undefined
     const hereUnits = entry.unitChain.map((unit) => ({ depth: 0, unit }))
     const optionalHere = entry.joinState === OPTIONAL
     const origins: (ColumnOrigin | null)[] = []
@@ -6241,6 +6475,7 @@ class NullabilityEngine {
     scope: Scope,
     depth: number,
   ): OutputNullability[] {
+    if (entry.before) return this.viewColumns(entry, scope, depth)
     if (!entry.ast) return []
     const results = this.analyzeStatement(entry.ast, scope, depth + 1)
     const all = entry.extraColumns?.length ? [...results, ...entry.extraColumns] : results
@@ -6273,7 +6508,7 @@ class NullabilityEngine {
     // A view's catalog columns are all attnotnull=false, so its definition is
     // the only source of truth — the same path a named reference takes.
     if ((entry.kind === 'view' || entry.kind === 'materialized-view') && entry.ast && entry.table) {
-      const inner = this.analyzeStatement(entry.ast, scope, depth + 1)
+      const inner = this.viewColumns(entry, scope, depth)
       return entryColumnNames(entry).map((col, i) => ({
         name: col,
         notNull: inner[i]?.notNull ?? false,
@@ -6376,6 +6611,8 @@ class NullabilityEngine {
    */
   private entryColumnNotNull(entry: RelationEntry, col: string): boolean {
     const t = entry.table!
+    const claims = this.unreadClaims(entry)
+    if (claims && columnsNotNull(claims, [])[t.columns.indexOf(col)]) return true
     return entry.scanInh === false
       ? this.catalog.resolveColumnNotNull(t.schema, t.name, col)
       : this.catalog.resolveColumnNotNullTree(t.schema, t.name, col)
@@ -7021,7 +7258,7 @@ class NullabilityEngine {
       entry.kind === 'view' ||
       entry.kind === 'materialized-view'
     ) {
-      if (!entry.ast) return false
+      if (!this.bodyOf(entry, scope)) return false
       const inner = this.innerRelationColumns(entry, scope, depth)
       const idx =
         ordinal !== undefined && ordinal >= 0 && ordinal < inner.length
@@ -8356,8 +8593,9 @@ class NullabilityEngine {
     // For views: analyze the stored definition and map its output columns onto
     // the view's column list by position. The catalog's attnotnull is useless
     // here — PostgreSQL reports false for every view column.
-    if ((entry.kind === 'view' || entry.kind === 'materialized-view') && entry.ast && entry.table) {
-      const innerResults = this.analyzeStatement(entry.ast, scope, depth + 1)
+    const viewed = entry.kind === 'view' || entry.kind === 'materialized-view'
+    if (viewed && this.bodyOf(entry, scope) && entry.table) {
+      const innerResults = this.viewColumns(entry, scope, depth)
       const colIndex = ordinal ?? entryColumnNames(entry).indexOf(colName)
       const inner = colIndex >= 0 ? innerResults[colIndex] : undefined
       if (inner) {

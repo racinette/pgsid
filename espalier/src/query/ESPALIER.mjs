@@ -46,7 +46,8 @@ there.
 
 Start with a failing fixture in \`tests/unit/query/fixtures/\`, or in a world when it needs a schema of
 its own, whose contract is derived from PostgreSQL before the engine is asked. The model is in
-\`docs/nullability-walk.md\`, \`docs/argument-nullability.md\` and \`docs/output-contract.md\`.
+\`docs/nullability-walk.md\`, \`docs/row-versions.md\`, \`docs/argument-nullability.md\` and
+\`docs/output-contract.md\`.
 
 A shape the analysis does not cover widens to nullable or refuses the statement. It never guesses.
 `

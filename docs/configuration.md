@@ -145,10 +145,11 @@ as those of `migrations[].paths` do. Example: `schema: [stubs/schema/*.sql]`.
 A file declares and does nothing else: schemas, types, domains, sequences, tables,
 views, functions, aggregates, operators, collations and casts, with changes to
 tables such files declare. What the body of a declared function or view says is not
-read, as in the stub of an extension: a note says more. Any other statement is an error, and so is an object
-that the migrations make too, with both places. A temporary table is known to the
-check of every PL/pgSQL body, so a body that reads one its caller creates is
-checked against its columns.
+read, as in the stub of an extension: a note says more. Any other statement is an
+error, and so is an object that the migrations make too, with both places, unless
+the declaration has notes: it then gives them to that object and is not applied. A
+temporary table is known to every query and to the check of every PL/pgSQL body, so
+one that reads what the session creates is checked against its columns.
 
 ### `jsonSchemas`
 
@@ -228,8 +229,9 @@ How the nullability of result columns is inferred.
 Type: object. Optional.
 
 How a query reading a materialized view infers nullability. Ordinary views are
-always analyzed through their definitions. A note above one materialized view says
-what holds of its rows in either mode.
+always analyzed through their definitions. Above one materialized view,
+`-- @definition` or `-- @conservative` chooses its mode, and other notes say what
+holds of its rows in either.
 
 ### `sql.analysis.nullability.materializedViews.default`
 

@@ -119,6 +119,7 @@ import {
   nullableGoType,
   addGoNullImport,
   resolveGoColumnType,
+  goArrayChoice,
   resolveGoDomainBase,
   goBeneathDomains,
   resolveGoPgType,
@@ -284,6 +285,7 @@ const domainDeclarations = (
         base: base.type,
         bottom: bottom.type,
         of: domainBottom(chain.at(-1)!, bottom, catalog),
+        layered: chain.length > 1,
         text: text
           ? {
               type: text,
@@ -337,6 +339,7 @@ export const goListDeclarations = (
       base: type,
       bottom: type,
       of: { kind: 'plain' },
+      layered: false,
       text: null,
       modifier: null,
       null: 'accepts',
@@ -372,12 +375,12 @@ export function goColumnSets(
 // What the type beneath every domain is, by what its values are compared and written with.
 const domainBottom = (
   { baseTypeName }: DomainInfo,
-  { type, enumeration, arrayDimensions }: ResolvedGoType,
+  { type, enumeration, ...array }: ResolvedGoType,
   catalog: CatalogSnapshot,
 ): GoDomainBottom => {
   if (enumeration) return { kind: 'enum' }
   if (externalType(baseTypeName, catalog)) return { kind: 'external' }
-  if (arrayDimensions) return { kind: 'array' }
+  if (array.arrayDimensions) return { kind: 'array', choice: goArrayChoice(array) }
   if (goComposites(catalog).some((item) => printedTypeName(item) === baseTypeName))
     return { kind: 'composite' }
   const { schema, name } = splitQualifiedName(baseTypeName)

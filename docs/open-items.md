@@ -66,23 +66,6 @@ sorts differently could diverge.
 is to gate text-ORDER facts on a declared host default; distinctness needs
 only that the host default is deterministic, which is the overwhelming case.
 
-### Queries over a declared temporary table
-
-A temporary table that a file of declarations holds is known to the check of every
-PL/pgSQL body, and not to the analysis of queries: the catalog that queries are
-read against has no temporary schema. A query over one is planned and typed by the
-server, all its columns can be NULL, and a warning says so.
-
-**Trigger.** A project whose application queries a table its session creates.
-
-### Dimensions of a domain over an array
-
-A domain's CHECK over `array_ndims(VALUE)` is not read for the number of
-dimensions, and a note beside a column of such a domain is refused, since the
-column's type is no array. The domain's values are typed with one dimension.
-
-**Trigger.** A project with a domain over an array of several dimensions.
-
 ### Where the search path comes from
 
 The engine already takes a search path as an argument. What is missing is the

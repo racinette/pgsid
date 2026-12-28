@@ -26,6 +26,10 @@ CREATE TABLE bounded (
   words varchar(3)[] COLLATE "C" CONSTRAINT short CHECK (words[1] < 'c' AND cardinality(words) < 3),
   level positive[]
 );
+-- @check array_ndims(VALUE) = 2
+CREATE DOMAIN matrix AS integer[];
+CREATE DOMAIN layers AS integer[] CONSTRAINT layered CHECK (array_ndims(VALUE) IN (1, 2));
+CREATE TABLE plots (id integer PRIMARY KEY, m matrix, l layers, many matrix[]);
 `
 export const thingColumns =
   'levels, digits, sizes, labels, corners, tag, pairs, spans, multi, names, padded, dates, documents, numbers'
@@ -35,4 +39,8 @@ INSERT INTO bounded (id, counts, words, level) VALUES (@id, @counts, @words, @le
 SELECT two, either, cube, string_to_array(cube[1][1][1], ',') AS computed FROM grids WHERE id = @id;
 -- name: Regrid :exec
 UPDATE grids SET either = @either, two = @two WHERE id = @id;
+-- name: Plot :one
+SELECT m, l, many, m::integer[] AS beneath, l[1:1] AS sliced FROM plots WHERE id = @id;
+-- name: AddPlot :exec
+INSERT INTO plots (id, m, l, many) VALUES (@id, @m, @l, @many);
 `

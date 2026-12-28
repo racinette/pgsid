@@ -111,7 +111,8 @@ export function goDomainNames(
 export type GoDomainBottom =
   /** A type of the runtime package, by its name, or an array of it. */
   | { readonly kind: 'runtime'; readonly name: string }
-  | { readonly kind: 'array' }
+  /** With the array type of each number of dimensions, where it has one of several. */
+  | { readonly kind: 'array'; readonly choice: readonly GoExpression[] }
   | { readonly kind: 'enum' }
   | { readonly kind: 'composite' }
   | { readonly kind: 'range'; readonly checked: boolean }
@@ -215,6 +216,8 @@ export interface GoDomainType {
   readonly base: GoExpression
   readonly bottom: GoExpression
   readonly of: GoDomainBottom
+  /** Whether it is over another domain. */
+  readonly layered: boolean
   /** The text type of the values, or of their elements, with their collation. */
   readonly text: { readonly type: string; readonly collation: GoExpression } | null
   readonly modifier: number | null
@@ -287,6 +290,9 @@ export function goDomainDeclarations(
         receiver,
       )
     const base = go.call(go.selector(id('value'), 'Base'), [])
+    // The arrays of a choice are compared by functions: their interface has no method of two of its values.
+    const choice = domain.of.kind === 'array' && domain.of.choice.length > 0
+    const other = called === 'Key' ? [] : [go.call(go.selector(id('other'), 'Base'), [])]
     const result = { Equal: 'bool', Compare: 'int', Key: 'string', IsIdentical: 'bool' }[called]
     return go.function(
       called,
@@ -298,10 +304,9 @@ export function goDomainDeclarations(
       ],
       [
         go.return(
-          go.call(
-            go.selector(base, called),
-            called === 'Key' ? [] : [go.call(go.selector(id('other'), 'Base'), [])],
-          ),
+          choice && !domain.layered
+            ? go.call(runtime(`ArrayChoice${called}`), [base, ...other])
+            : go.call(go.selector(base, called), other),
         ),
       ],
       receiver,
@@ -489,6 +494,17 @@ export function goDomainDeclarations(
               go.keyValue('Message', go.string(domain.message)),
               go.keyValue('Quoted', go.string(domain.quoted)),
               go.keyValue('Beneath', beneath),
+              ...(domain.of.kind === 'array' && domain.of.choice.length > 0
+                ? [
+                    go.keyValue(
+                      'Arrays',
+                      go.composite(
+                        go.slice(bottom),
+                        domain.of.choice.map((array) => go.composite(array)),
+                      ),
+                    ),
+                  ]
+                : []),
               go.keyValue('Null', runtime(nulls[domain.null])),
               ...(domain.planned && constraints ? [go.keyValue('Planned', id('true'))] : []),
               ...(set

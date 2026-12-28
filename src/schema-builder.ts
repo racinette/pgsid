@@ -212,7 +212,7 @@ export class SchemaBuilder {
   ) {
     this.checkPlpgsql = options.checkPlpgsql ?? true
     this.stubs = options.stubs ?? []
-    this.notes = new NoteBook(this.stubs)
+    this.notes = new NoteBook(this.stubs, options.pathOf)
     this.declarations = new Declarations(this.migrations, options.pathOf)
   }
 
@@ -380,6 +380,17 @@ export class SchemaBuilder {
         // --- Before: pre-checks, snapshots ---
         let before: BeforeState
         try {
+          if (declaring && ctx.notes) {
+            const again = await this.declarations.again(pg, ctx)
+            if (again !== null && typeof again !== 'number') {
+              if (again.severity === 'error') throw new StmtDiagnosticsError([again])
+              this.notes.add(again)
+            }
+            if (typeof again === 'number') {
+              await this.notes.noteAgain(pg, again, ctx.stmt, ctx.notes, { migrationIndex })
+              continue
+            }
+          }
           const refused = declaring ? await this.declarations.refusal(pg, ctx) : null
           if (refused) throw new StmtDiagnosticsError([refused])
           before = await this.onBeforeStatementApplied(ctx)

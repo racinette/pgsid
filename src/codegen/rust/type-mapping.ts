@@ -664,7 +664,13 @@ export const rustDomainBase = (
   domain: DomainInfo,
   catalog: CatalogSnapshot,
   context: RustTypeContext,
-): RustType => resolveRustType(domain.baseTypeName, catalog, context, domain.baseTypeOid)
+): RustType =>
+  resolveRustColumnType(
+    { typeName: domain.baseTypeName, typeOid: domain.baseTypeOid },
+    domain.arrayDimensions,
+    catalog,
+    context,
+  )
 
 /**
  * How a reference to a value of a domain gives one to the value beneath it: through the type of each domain it

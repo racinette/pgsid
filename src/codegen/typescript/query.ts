@@ -11,6 +11,7 @@ import {
   planArrayDimensionInputs,
   assertDeclaredDimensionTargets,
   declaredDimensions,
+  describedDimensions,
   entryDimensions,
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
@@ -651,8 +652,13 @@ const renderQuery = (
     codec: collatedArray(
       typescriptArrayDimensions(
         typescriptCodec(outputTypes?.[index] ?? 'text', options.catalog),
-        entryDimensions(definition, { column: name }, outputTypes?.[index], outputs[index], columns)
-          ?.dimensions,
+        describedDimensions(
+          definition,
+          { column: name },
+          outputTypes?.[index],
+          outputs[index],
+          columns,
+        )?.dimensions,
         entryDimensionsSetting(definition, { column: name }, outputs[index], columns),
       ),
       outputCollation(outputs[index], options.catalog),

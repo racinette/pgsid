@@ -26,8 +26,8 @@ use db::pgsid::{
     Array1Or2, ArrayDimension, ArrayNulls, Bound, Box as PgBox, Client, Int2vector, Int4Multirange, Int4Range, Json, Jsonb, Numeric, Date, Aclitem,
     OrderedElement, ParsedElement, PgArray, Point, Settings, SqlError, Regclass,
 };
-use db::public::{Corner, Digit, Grids, Held, Label, Level, Little, Pair, PairFields, Positive, Size, Span, Tags, Things};
-use queries::arrays::{bound, grid, regrid, BoundParams, GridParams, RegridParams};
+use db::public::{Corner, Digit, Grids, Held, Label, Layers, Level, Little, Matrix, Pair, PairFields, Positive, Size, Span, Tags, Things};
+use queries::arrays::{add_plot, bound, grid, plot, regrid, AddPlotParams, BoundParams, GridParams, PlotParams, RegridParams};
 
 type Failures = Vec<String>;
 type Db = tokio_postgres::Client;
@@ -104,6 +104,22 @@ async fn grids(failures: &mut Failures, client: &Client<Db>, settings: &Settings
     let error = Grids::from_row(client, &row).unwrap_err();
     let cause = std::error::Error::source(&error).unwrap().to_string();
     check(failures, "undeclared", cause.as_str(), "array has 1 dimensions, but its column is declared to have [2]");
+}
+
+// A domain over an array has the counts its note or its CHECK leaves, whichever way its values go.
+async fn plots(failures: &mut Failures, client: &Client<Db>) {
+    let matrix = Matrix::new(PgArray::new(vec![some(&[1, 2]), some(&[3, 4])]).unwrap());
+    let layers = Layers::new(Array1Or2::D2(PgArray::new(vec![some(&[5]), some(&[6])]).unwrap())).unwrap();
+    let many = PgArray::new(vec![Some(matrix.clone()), None]).unwrap();
+    add_plot(client, &AddPlotParams { id: 1, m: Some(matrix.clone()), l: Some(layers.clone()), many: Some(many.clone()) }).await.unwrap();
+    let row = plot(client, &PlotParams { id: Some(1) }).await.unwrap().unwrap();
+    check(failures, "a matrix", &row.m, &Some(matrix.clone()));
+    check(failures, "layers", &row.l, &Some(layers));
+    check(failures, "matrices", &row.many, &Some(many));
+    let beneath: Option<PgArray<i32, 2>> = row.beneath;
+    check(failures, "beneath", beneath.map(|value| value.to_string()), Some("{{1,2},{3,4}}".to_owned()));
+    let sliced: Option<Array1Or2<i32>> = row.sliced;
+    check(failures, "sliced", sliced.map(|value| value.to_string()), Some("{{5}}".to_owned()));
 }
 
 ${rustDecoded}
@@ -316,6 +332,7 @@ async fn main() {
     let settings = Settings { array_nulls: Some(ArrayNulls::new(true)), ..client.settings().clone() };
     let mut failures = Vec::new();
     grids(&mut failures, &client, &settings).await;
+    plots(&mut failures, &client).await;
     things(&mut failures, &client, &settings).await;
     elements(&mut failures, &client, &settings).await;
     bounds(&mut failures, &client, &settings).await;

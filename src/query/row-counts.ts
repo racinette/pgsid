@@ -459,14 +459,20 @@ export function unionArmEntailsNonEmpty(catalog: NullabilityCatalog, select: Sel
  *     equality — an extra conjunct there could exclude the very row the
  *     EXISTS witnessed, and then non-emptiness is not entailed at all.
  *
+ * A subquery that locks the row may lose it: it can be deleted, or be skipped.
+ *
  * `rowsImplyWhere` is required because that is the flag saying every
  * emitted row passed this WHERE. Without it the WHERE is a filter applied
  * somewhere else in the statement and proves nothing about these rows.
  */
 export function existsWitnessEntailsSubquery(select: SelectStmt, scope: Scope): boolean {
   if (!scope.rowsImplyWhere || !scope.whereClause) return false
+  if (select.lockingClause?.length) return false
   const want = correlatedScanWitness(select)
   if (!want) return false
+  // The WHERE tested the row before the write.
+  const set = scope.dmlSetColumns
+  if (set?.alias === want.outerAlias && set.columns.has(want.outerColumn)) return false
 
   const conjuncts: Node[] = []
   const flatten = (n: Node | undefined): void => {
@@ -596,6 +602,8 @@ export function subqueryKeyEntailedNonEmpty(
   if (select.limitCount || select.limitOffset) return false
   if (select.havingClause || select.groupClause?.length) return false
   if ((select.fromClause?.length ?? 0) !== 1 || !select.whereClause) return false
+  // A row that is locked may be gone by then, or skipped.
+  if (select.lockingClause?.length) return false
 
   const from = subqueryFromTree(select.fromClause![0]!)
   if (!from) return false
@@ -617,7 +625,7 @@ export function subqueryKeyEntailedNonEmpty(
   for (const anchor of rels) {
     for (const [outerAlias, outer] of scope.aliases) {
       if (outer.kind !== 'table' || !outer.table) continue
-      if (outer.joinState !== REQUIRED) continue
+      if (outer.joinState !== REQUIRED || outer.reread) continue
       const oriented = equalities.map((eq) => {
         if (eq[0].alias === anchor.alias && eq[1].alias === outerAlias) {
           return { inner: eq[0], outer: eq[1] }

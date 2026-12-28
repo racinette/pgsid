@@ -424,19 +424,22 @@ impl<T: EqualElement> Held<T> {
         self.key_under(None)
     }
     #[track_caller]
-    fn key_under(&self, given: Option<Compared<'_>>) -> String {
+    #[doc(hidden)]
+    pub fn key_under(&self, given: Option<Compared<'_>>) -> String {
         let under = self.compared_under(self, "array_eq", given);
         self.text(|value| quoted(&value.element_key(under)))
     }
     #[track_caller]
-    fn equals(&self, other: &Self, given: Option<Compared<'_>>) -> bool {
+    #[doc(hidden)]
+    pub fn equals(&self, other: &Self, given: Option<Compared<'_>>) -> bool {
         let under = self.compared_under(other, "array_eq", given);
         self.compared(other, "array_eq", true, |left, right| i32::from(!left.equals_element(right, under))).is_eq()
     }
 }
 impl<T: OrderedElement> Held<T> {
     #[track_caller]
-    fn order(&self, other: &Self, given: Option<Compared<'_>>) -> Ordering {
+    #[doc(hidden)]
+    pub fn order(&self, other: &Self, given: Option<Compared<'_>>) -> Ordering {
         let under = self.compared_under(other, "btarraycmp", given);
         self.compared(other, "btarraycmp", false, |left, right| left.compare_element(right, under) as i32)
     }
@@ -1148,6 +1151,97 @@ macro_rules! array_union {
                     Self::$low(array) => $crate::CarriesSettings::carry_collation(array, collation),
                     $(Self::$variant(array) => $crate::CarriesSettings::carry_collation(array, collation),)*
                 }
+            }
+        }
+        // It is an element as the type beneath a domain is.
+        impl<T: $crate::Element> $crate::Element for $name<T> {
+            const DELIMITER: char = <T as $crate::Element>::DELIMITER;
+            const CARRIES: bool = true;
+            fn element_text(&self) -> ::std::string::String {
+                $crate::array::AnyArray::held(self).printed()
+            }
+            fn is_identical_element(&self, other: &Self) -> bool {
+                self.is_identical(other)
+            }
+            fn carry(&mut self, settings: &$crate::Settings) {
+                $crate::CarriesSettings::carry_settings(self, settings);
+            }
+            fn hold(
+                &mut self,
+                field: &$crate::composite::FieldType,
+                settings: &$crate::Settings,
+            ) -> ::core::result::Result<(), $crate::SqlError> {
+                match self {
+                    Self::$low(array) => $crate::Element::hold(array, field, settings),
+                    $(Self::$variant(array) => $crate::Element::hold(array, field, settings),)*
+                }
+            }
+            fn modify(
+                &mut self,
+                kind: $crate::element::TextKind,
+                modifier: i32,
+                settings: &$crate::Settings,
+            ) -> ::core::result::Result<(), $crate::SqlError> {
+                match self {
+                    Self::$low(array) => $crate::Element::modify(array, kind, modifier, settings),
+                    $(Self::$variant(array) => $crate::Element::modify(array, kind, modifier, settings),)*
+                }
+            }
+            fn under_collation(&mut self, collation: &$crate::Collation) {
+                match self {
+                    Self::$low(array) => $crate::Element::under_collation(array, collation),
+                    $(Self::$variant(array) => $crate::Element::under_collation(array, collation),)*
+                }
+            }
+            fn readable(
+                ty: &$crate::array::postgres_types::Type,
+            ) -> ::core::result::Result<(), $crate::array::BoxError> {
+                <$crate::PgArray<T, $lowest> as $crate::Element>::readable(ty)
+            }
+            fn may_refuse() -> bool {
+                <T as $crate::Element>::may_refuse()
+            }
+        }
+        impl<T: $crate::Element> $crate::PlainElement for $name<T> {}
+        impl<T: $crate::PrintedElement> $crate::PrintedElement for $name<T> {}
+        impl<T: $crate::EqualElement> $crate::EqualElement for $name<T> {
+            fn equals_element(
+                &self,
+                other: &Self,
+                under: ::core::option::Option<$crate::element::Compared<'_>>,
+            ) -> bool {
+                $crate::array::AnyArray::held(self).equals($crate::array::AnyArray::held(other), under)
+            }
+            fn element_key(
+                &self,
+                under: ::core::option::Option<$crate::element::Compared<'_>>,
+            ) -> ::std::string::String {
+                $crate::array::AnyArray::held(self).key_under(under)
+            }
+        }
+        impl<T: $crate::OrderedElement> $crate::OrderedElement for $name<T> {
+            fn compare_element(
+                &self,
+                other: &Self,
+                under: ::core::option::Option<$crate::element::Compared<'_>>,
+            ) -> ::core::cmp::Ordering {
+                $crate::array::AnyArray::held(self).order($crate::array::AnyArray::held(other), under)
+            }
+        }
+        impl<T: $crate::ParsedElement> $crate::ParsedElement for $name<T> {
+            fn parse_element(
+                settings: &$crate::Settings,
+                text: &str,
+            ) -> ::core::result::Result<Self, $crate::SqlError> {
+                let read = $crate::PgArray::<T, $lowest>::parse(settings, text).map(Self::$low);
+                $(let read = match read {
+                    // It has another number of dimensions.
+                    ::core::result::Result::Err(error) if error.code() == "22023" => {
+                        $crate::PgArray::<T, $count>::parse(settings, text).map(Self::$variant)
+                    }
+                    read => read,
+                };)*
+                read
             }
         }
         impl<'a, T> $crate::array::postgres_types::FromSql<'a> for $name<T>

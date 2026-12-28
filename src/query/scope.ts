@@ -155,6 +155,20 @@ export interface RelationEntry {
    * unit present.
    */
   unitChain: number[]
+  /**
+   * Whether its row may be newer than the statement's snapshot, by which every other row is read:
+   * at READ COMMITTED a row the statement locks or changes is read again once a concurrent change
+   * of it commits, and a row it writes was never in the snapshot. The conditions of the query are
+   * tested on that version too, and the constraints on one row hold of any. What one relation
+   * says of another, a key above all, holds only within the snapshot.
+   */
+  reread?: boolean
+  /**
+   * For a view the statement writes through, whose `ast` is its definition as the written row
+   * meets it: the definition as the row of before met it, and the columns the write leaves alone,
+   * of which that one holds as well.
+   */
+  before?: { ast: Node; kept: ReadonlySet<string> }
   /** Synthetic producer used only for PG18 RETURNING old/new presence groups. */
   returningImage?: 'old' | 'new'
 }
@@ -399,6 +413,8 @@ export interface Scope {
    * in neither map far more often than it is in either.
    */
   dmlWrittenNullColumns?: { alias: string; columns: ReadonlyMap<string, boolean> }
+  /** The FROM items whose rows the query locks, or null for all of them. */
+  locked?: ReadonlySet<string> | null
   /** Whether the scope reads the row as it was before the statement wrote it. */
   oldImage?: boolean
   /**
@@ -684,6 +700,20 @@ export function columnRefOwner(
     }
   }
   return owner && colName ? { owner, colName } : null
+}
+
+/**
+ * Whether an expression reads a row that is read again. A FROM item computed from one may keep the
+ * value it had of the version before, though both passed the query's conditions.
+ */
+export function readsRereadRow(expr: unknown, scope: Scope): boolean {
+  if (!expr || typeof expr !== 'object') return false
+  if ('ColumnRef' in expr) {
+    const found = columnRefOwner(expr as Node, scope)
+    if (found) return !!found.owner.reread
+    return [...scope.aliases.values()].some((entry) => entry.reread)
+  }
+  return Object.values(expr).some((child) => readsRereadRow(child, scope))
 }
 
 /**

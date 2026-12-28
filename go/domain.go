@@ -43,7 +43,9 @@ type DomainParts[D, V any] struct {
 	// How the server reads a value of V for the domain: the text type and the collation of text or of an array
 	// of it, and the type modifier.
 	Beneath FieldType[V]
-	Null    DomainNull
+	// Where V is a choice of arrays, an empty one of each number of dimensions, that of the fewest first.
+	Arrays []V
+	Null   DomainNull
 	// Whether the server may fail as it plans the constraints, which it does before it reads a value.
 	Planned bool
 	// The constraints of the domain and of those it is over, in the server's order; nil where there is none.
@@ -80,11 +82,15 @@ type DomainType struct {
 	column string
 	// Whether the type beneath is a string.
 	stringly bool
+	// Of a domain over a choice of arrays, what it is over as the type of an element, and where one is read into.
+	choice func() elementType
+	read   func(held any) any
 }
 
 // DomainTypeOf is the domain of these parts.
 func DomainTypeOf[D, V any](parts DomainParts[D, V]) DomainType {
 	field := parts.Beneath
+	field.arrays = parts.Arrays
 	member := func(bottom V) bool {
 		return slices.ContainsFunc(parts.Members, func(value V) bool { return any(value) == any(bottom) })
 	}
@@ -166,6 +172,15 @@ func DomainTypeOf[D, V any](parts DomainParts[D, V]) DomainType {
 		column:      parts.Column,
 	}
 	_, kind.stringly = any(*new(V)).(string)
+	if len(parts.Arrays) > 0 {
+		kind.choice = field.valueType
+		kind.read = func(held any) any {
+			if target, ok := held.(*V); ok {
+				return &arrayChoice[V]{target, parts.Arrays}
+			}
+			return held
+		}
+	}
 	if parts.Members != nil {
 		kind.member = func(bottom any) bool {
 			value, ok := bottom.(V)
@@ -287,6 +302,9 @@ func (d Domain[D, B]) kept() any            { return (*B)(nil) }
 
 func (d *Domain[D, B]) target() any {
 	*d = Domain[D, B]{}
+	if kind := domainTypeOf[D](); kind.read != nil {
+		return kind.read(&d.held)
+	}
 	return &d.held
 }
 func (d *Domain[D, B]) holds() { d.made = true }
@@ -418,17 +436,26 @@ func IsDomain(value any) bool {
 }
 
 func (d *Domain[D, B]) carryCollation(collation Collation) {
-	if array, ok := any(&d.held).(interface{ dropCollation() }); ok {
+	held := any(&d.held)
+	if choice, ok := any(d.held).(choiceArray); ok {
+		held = choice
+	}
+	if array, ok := held.(interface{ dropCollation() }); ok {
 		// What the domain gave it gives way to that of the column.
 		array.dropCollation()
 	}
-	CarryCollation(&d.held, collation)
+	CarryCollation(held, collation)
 }
 
 // arrayElement is a domain as the type of an array's elements, of a range's bounds and of a composite's fields:
 // the type it is over, of values the domain has made.
 func (d Domain[D, B]) arrayElement() elementType {
-	kind, base := domainTypeOf[D](), elementOf[B]()
+	kind, base := domainTypeOf[D](), elementType{}
+	if kind.choice != nil && any(*new(B)) == nil {
+		base = kind.choice()
+	} else {
+		base = elementOf[B]()
+	}
 	of := func(value any) any {
 		held, _ := value.(anyDomain).beneath()
 		return held

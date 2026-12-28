@@ -99,9 +99,12 @@ const gauge = `SET LOCAL pgsid.extension_version = '1.1';
 CREATE TYPE level AS ENUM ('low', 'high');
 `
 
-// A function no migration makes.
+// A function no migration makes, and the tables of a session.
 const declaration = (returns: string) =>
-  `CREATE FUNCTION made(n integer) RETURNS ${returns} LANGUAGE sql RETURN n;\n`
+  `CREATE FUNCTION made(n integer) RETURNS ${returns} LANGUAGE sql RETURN n;
+CREATE TEMPORARY TABLE basket (id integer NOT NULL, item ${returns});
+CREATE TEMPORARY TABLE spare_basket (id integer);
+`
 
 // A CHECK for each setting the evaluator reads.
 const readings = `CREATE TABLE readings (
@@ -144,6 +147,8 @@ SELECT nextval('serials') AS next;
 SELECT * FROM shadowed;
 -- name: Labelled :many
 SELECT labelled(id) AS label, made(id) AS made FROM items;
+-- name: Basket :many
+SELECT id, item FROM basket;
 `
 
 const readingQueries = `-- name: Readings :many
@@ -458,6 +463,14 @@ const files: Change[] = [
     '-- @notnull note\nCREATE VIEW open',
   ),
   edit('a declaration', 'stubs/schema/made.sql', 'CREATE', '-- @notnull\nCREATE'),
+  edit(
+    'the tables of a session',
+    'stubs/schema/made.sql',
+    `item integer);
+CREATE TEMPORARY TABLE spare_basket (id integer);`,
+    `item bigint NOT NULL);
+CREATE TEMPORARY TABLE extra_basket (id integer);`,
+  ),
   edit('an extension stub', 'stubs/gauge.sql', "'1.1'", "'1.2'"),
   edit('a type of an extension stub', 'stubs/gauge.sql', "'low'", "'none', 'low'"),
   edit('the Go module path', 'go.mod', 'example.com/app', 'example.com/other'),
@@ -536,7 +549,7 @@ const steps: Step[] = [
         named(files, name),
       ),
     ),
-    named(files, 'a declaration'),
+    together(...['a declaration', 'the tables of a session'].map((name) => named(files, name))),
     fields('stubs.extensions'),
     fields('stubs.schema'),
     fields('migrations'),

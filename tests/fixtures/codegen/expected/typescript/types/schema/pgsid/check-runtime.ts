@@ -423,7 +423,7 @@ export function checkRustEvaluate(owner: string, constraint: string, row: object
         return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }), ...(value.check === undefined ? {} : { readCheck: value.check }) };
     return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, absent, checkRustLengthReason(value, refused)) };
 }
-export function checkRustElementH2ie180(value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
+export function checkRustElementHbmu771(value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
     if (value === null)
         return { kind: "Null" };
     const read0 = checkRustInt8({ [name]: value }, name);
@@ -520,9 +520,9 @@ function checkRustDepthFault(name: string): CheckReadFault {
     return new CheckReadFault({ kind: "database", waits: [], message: "Whether the server reads the document given for " + name + ", which is nested deeper than 500 levels, depends on the stack of the server." }, name);
 }
 export function checkRustArrayH628hzc(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayValue | CheckReadFault {
-    return checkRustPublicArray(value, name, "enum:[\"public\",\"event_state\"]", 6, (value: unknown, name: string) => checkRustElementHj32iob(settings, value, name), [1], "checkRustElementHj32iob", settings);
+    return checkRustPublicArray(value, name, "enum:[\"public\",\"event_state\"]", 6, (value: unknown, name: string) => checkRustElementH74khpu(settings, value, name), [1], "checkRustElementH74khpu", settings);
 }
-function checkRustElementHj32iob(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
+function checkRustElementH74khpu(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
     if (value === null)
         return { kind: "Null" };
     const read0 = checkRustEnum({ [name]: value }, name, _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings), ["ready", "in-progress", "done"]);
@@ -531,9 +531,9 @@ function checkRustElementHj32iob(settings: _CheckSettings, value: unknown, name:
     return _checkRust.arrayElementFromEnum(read0);
 }
 export function checkRustCompositeH5gdr26(settings: _CheckSettings, value: unknown, name: string): _checkRust.CompositeValue | CheckReadFault {
-    return checkRustPublicComposite(value, name, "public.event_metadata", "public.event_metadata", [(value: unknown, name: string) => checkRustElementH2pi7g1(settings, value, name), checkRustElementH3ns6w0], () => ({ kind: "Value", value: { nodes: [{ typeName: "public.event_metadata", kind: 44, elementType: "", child: 0, fields: [1, 2], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.text", kind: 8, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.text", kind: 8, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }, { typeName: "pg_catalog.\"numeric\"", kind: 10, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.\"numeric\"", kind: 10, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } }), "checkRustElementH2pi7g1 checkRustElementH3ns6w0", settings);
+    return checkRustPublicComposite(value, name, "public.event_metadata", "public.event_metadata", [(value: unknown, name: string) => checkRustElementHniybj2(settings, value, name), checkRustElementHlf9c3a], () => ({ kind: "Value", value: { nodes: [{ typeName: "public.event_metadata", kind: 44, elementType: "", child: 0, fields: [1, 2], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.text", kind: 8, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.text", kind: 8, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }, { typeName: "pg_catalog.\"numeric\"", kind: 10, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.\"numeric\"", kind: 10, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } }), "checkRustElementHniybj2 checkRustElementHlf9c3a", settings);
 }
-function checkRustElementH2pi7g1(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
+function checkRustElementHniybj2(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
     if (value === null)
         return { kind: "Null" };
     const read0 = checkRustText({ [name]: value }, name, _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings));
@@ -541,6 +541,6 @@ function checkRustElementH2pi7g1(settings: _CheckSettings, value: unknown, name:
         return read0;
     return _checkRust.arrayElementFromText(read0);
 }
-function checkRustElementH3ns6w0(value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
+function checkRustElementHlf9c3a(value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
     return value === null ? { kind: "Null" } : _checkRust.arrayElementFromNumeric(checkRustNumeric({ [name]: value }, name));
 }

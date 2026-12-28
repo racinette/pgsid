@@ -9,10 +9,10 @@ import type { Settings as _CheckSettings } from "@pgsid/runtime/settings";
 import * as _checkSettings from "@pgsid/runtime/internal/setting-arguments";
 import * as _pgsidCheck from "../pgsid/check-runtime.js";
 function checkRustCompositeH8a3xpx(settings: _CheckSettings, value: unknown, name: string): _checkRust.CompositeValue | _pgsidCheck.CheckReadFault {
-    return _pgsidCheck.checkRustPublicComposite(value, name, "billing.event_metadata", "billing.event_metadata", [(value: unknown, name: string) => checkRustDomainHx31bef(settings, value, name)], () => ({ kind: "Value", value: { nodes: [{ typeName: "billing.event_metadata", kind: 44, elementType: "", child: 0, fields: [1], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.int8", kind: 3, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.int8", kind: 3, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } }));
+    return _pgsidCheck.checkRustPublicComposite(value, name, "billing.event_metadata", "billing.event_metadata", [(value: unknown, name: string) => checkRustDomainHvm0qnc(settings, value, name)], () => ({ kind: "Value", value: { nodes: [{ typeName: "billing.event_metadata", kind: 44, elementType: "", child: 0, fields: [1], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.int8", kind: 3, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.int8", kind: 3, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } }));
 }
-function checkRustDomainHx31bef(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayElement | _pgsidCheck.CheckReadFault {
-    return _pgsidCheck.checkRustDomainCell(value, name, _checkSettings.messageName(settings, "event_id", "\"event_id\""), true, _pgsidCheck.checkRustElementH2ie180, () => evaluatePublicEventIdDomainChecks(settings, { value } as never), 0);
+function checkRustDomainHvm0qnc(settings: _CheckSettings, value: unknown, name: string): _checkRust.ArrayElement | _pgsidCheck.CheckReadFault {
+    return _pgsidCheck.checkRustDomainCell(value, name, _checkSettings.messageName(settings, "event_id", "\"event_id\""), true, _pgsidCheck.checkRustElementHbmu771, () => evaluatePublicEventIdDomainChecks(settings, { value } as never), 0);
 }
 export type BillingEventsCheckInput = {
     [K in keyof InferSelect<tables.Events>]?: InferSelect<tables.Events>[K] | null;

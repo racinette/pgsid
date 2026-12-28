@@ -16,13 +16,15 @@ const facts = async (...migrations: string[]) => {
     expect(await builder.validate(pg)).toEqual([])
     const catalog = await snapshotCatalog(pg, builder.stubObjects, builder.noted!.facts)
     return Object.fromEntries(
-      [...catalog.tables, ...catalog.views].flatMap((relation) =>
-        relation.columns.flatMap(({ name, arrayDimensions, jsonSchema }) =>
-          arrayDimensions || jsonSchema
-            ? [[`${relation.name}.${name}`, jsonSchema ?? arrayDimensions]]
-            : [],
+      [
+        ...catalog.domains.map(({ name, arrayDimensions }) => [`domain ${name}`, arrayDimensions]),
+        ...[...catalog.tables, ...catalog.views].flatMap((relation) =>
+          relation.columns.map(({ name, arrayDimensions, jsonSchema }) => [
+            `${relation.name}.${name}`,
+            jsonSchema ?? arrayDimensions,
+          ]),
         ),
-      ),
+      ].filter(([, said]) => said !== undefined),
     )
   } finally {
     await pg.close()
@@ -78,6 +80,62 @@ ALTER TABLE t ALTER COLUMN e SET NOT NULL; -- @json Three
 ALTER TABLE t RENAME TO u;`,
       ),
     ).toEqual({ 'u.renamed': 'One', 'u.b': 'Two', 'u.e': 'Three' })
+  })
+
+  it('reads those of a domain over an array, which its columns share', async () => {
+    expect(
+      await facts(`-- @check array_ndims(VALUE) = 2
+CREATE DOMAIN noted AS integer[];
+CREATE DOMAIN checked AS integer[] CHECK (array_ndims(VALUE) IN (1, 2));
+-- @check array_ndims(value) > 1
+CREATE DOMAIN both_say AS integer[] CHECK (array_ndims(VALUE) < 4);
+CREATE DOMAIN over AS checked CHECK (array_ndims(VALUE) = 2);
+-- @check array_ndims(VALUE) = 1
+CREATE DOMAIN noted_over AS checked;
+CREATE DOMAIN plain AS integer[];
+CREATE DOMAIN later AS integer[];
+ALTER DOMAIN later ADD CHECK (array_ndims(VALUE) = 3) NOT VALID;
+CREATE TABLE t (
+  a noted, -- @check array_ndims(a) = 2
+  b checked);`),
+    ).toEqual({
+      'domain noted': [2],
+      'domain checked': [1, 2],
+      'domain both_say': [2, 3],
+      'domain over': [2],
+      'domain noted_over': [1],
+    })
+  })
+
+  it('refuses a note that a domain cannot have, or that does not agree with it', async () => {
+    const { diagnostics } = await buildNotes({
+      'pgsid.yaml': `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
+sql: { paths: [queries/*.sql] }
+`,
+      'queries/ping.sql': '-- name: Ping :one\nSELECT 1 AS one;',
+      'migrations/1.sql': `-- @check VALUE > 0
+CREATE DOMAIN positive AS integer;
+-- @check cardinality(VALUE) = 2
+CREATE DOMAIN pair AS integer[];
+-- @check array_ndims(VALUE) = 2
+CREATE DOMAIN flat AS integer[] CHECK (array_ndims(VALUE) = 1);
+-- @check array_ndims(VALUE) = 2
+CREATE DOMAIN matrix AS integer[];
+CREATE DOMAIN silent AS integer[];
+CREATE TABLE t (
+  a matrix, -- @check array_ndims(a) = 2
+  b matrix, -- @check array_ndims(b) = 1
+  c silent -- @check array_ndims(c) = 2
+);`,
+    })
+    const own = 'a condition on the values of a domain is a CHECK constraint of it'
+    expect(diagnostics.map((item) => item.replace('error migrations/1.sql ', ''))).toEqual([
+      `"@check VALUE > 0": @check of domain public.positive: the note tells how many dimensions an array has, and the domain is over integer: ${own}`,
+      `"@check cardinality(VALUE) = 2": @check of domain public.pair: it tells no number of dimensions: here it compares array_ndims(VALUE) with one or several, and ${own}`,
+      '"@check array_ndims(VALUE) = 2": @check of domain public.flat: its CHECK constraints, or a domain beneath it, refuse such arrays',
+      '"@check array_ndims(b) = 1": @check of column public.t.b: the column has the type of domain public.matrix, whose arrays have 2 dimensions: how many they have is said above CREATE DOMAIN',
+      '"@check array_ndims(c) = 2": @check of column public.t.c: the column has the type of domain public.silent, of whose arrays nothing is said: how many they have is said above CREATE DOMAIN',
+    ])
   })
 
   it('refuses a note its column cannot have', async () => {

@@ -557,24 +557,26 @@ function arrayType(
   }
 }
 
+/** The array type of each number of dimensions that a type of several has; none for any other. */
+export const goArrayChoice = ({
+  arrayDimensions = [],
+  arrayElementType,
+}: Pick<ResolvedGoType, 'arrayDimensions' | 'arrayElementType'>): readonly GoExpression[] =>
+  arrayElementType && arrayDimensions.length > 1
+    ? arrayDimensions.map((count) =>
+        go.index(go.selector(go.ident('pgsid'), goArrayName([count])), arrayElementType),
+      )
+    : []
+
 /** What an array column is read with, given the names an error has and what declares its dimensions. */
 export const goArrayColumn = (
-  { type, arrayDimensions = [], arrayElementType }: ResolvedGoType,
+  { type, ...array }: ResolvedGoType,
   names: { query: string; column: string; setting: string },
   collation: ColumnCollation | null,
 ): NonNullable<GoField['arrayColumn']> => ({
   ...names,
   ...(collation ? { collation: goCollation(collation) } : {}),
-  ...(arrayDimensions.length > 1
-    ? {
-        choice: {
-          type,
-          members: arrayDimensions.map((count) =>
-            go.index(go.selector(go.ident('pgsid'), goArrayName([count])), arrayElementType!),
-          ),
-        },
-      }
-    : {}),
+  ...(goArrayChoice(array).length ? { choice: { type, members: goArrayChoice(array) } } : {}),
 })
 
 /** A collation, as the runtime package makes it. */
@@ -608,7 +610,14 @@ export const resolveGoDomainBase = (
   config: Config,
   context?: GoTypeContext,
 ): ResolvedGoType =>
-  resolveGoPgType(domain.baseTypeName, config, catalog, domain.baseTypeOid, context)
+  resolveGoPgType(
+    domain.baseTypeName,
+    config,
+    catalog,
+    domain.baseTypeOid,
+    context,
+    domain.arrayDimensions,
+  )
 
 /** The type beneath every domain a type is of. */
 export const goBeneathDomains = (type: ResolvedGoType): ResolvedGoType =>

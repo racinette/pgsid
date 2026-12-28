@@ -15,7 +15,7 @@ the default, matching projects that refresh materialized views after relevant
 schema changes. Conservative analysis treats the materialized relation as a
 storage boundary. It makes no nullability claim inherited from the definition.
 
-The choice is one for the project:
+The project has a default:
 
 ```yaml
 sql:
@@ -25,10 +25,11 @@ sql:
         default: conservative
 ```
 
-What holds of one materialized view is said above its statement, and holds under
-either choice:
+One materialized view is given another choice above its statement, and what holds
+of its rows under either is said there too:
 
 ```sql
+-- @definition
 -- @notnull day, total
 CREATE MATERIALIZED VIEW daily_totals AS SELECT …
 ```

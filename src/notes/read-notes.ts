@@ -2,6 +2,7 @@ import type { Node } from 'libpg-query'
 import type { ScanToken } from 'libpg-query-scanner'
 import { scanSql } from '../sql-scanner.js'
 import {
+  excludes,
   isNoteWord,
   misspelledNote,
   noteKind,
@@ -70,6 +71,7 @@ export function notedStatement(stmt: Node): NotedStatement {
   if ('CreateTableAsStmt' in stmt)
     return stmt.CreateTableAsStmt.objtype === 'OBJECT_MATVIEW' ? 'materialized view' : 'table'
   if ('CreateStmt' in stmt || 'CreateForeignTableStmt' in stmt) return 'table'
+  if ('CreateDomainStmt' in stmt) return 'domain'
   return 'DoStmt' in stmt ? 'DO block' : 'other'
 }
 
@@ -152,15 +154,17 @@ export async function readNotes(
   }
 
   const several = (notes: readonly Note[]) => {
-    for (const [index, note] of notes.entries())
-      if (
-        !noteKind(note.word).several &&
-        notes.slice(0, index).some((item) => item.word === note.word)
+    for (const [index, note] of notes.entries()) {
+      const other = notes.slice(0, index).find((item) => excludes(item.word, note.word))
+      if (!other) continue
+      const of = noteKind(note.word).beside ? 'column' : 'statement'
+      fault(
+        note.range,
+        other.word === note.word
+          ? `A second @${note.word} of one ${of}`
+          : `@${note.word} and @${other.word} of one ${of}: one of them holds`,
       )
-        fault(
-          note.range,
-          `A second @${note.word} of one ${noteKind(note.word).beside ? 'column' : 'statement'}`,
-        )
+    }
   }
   for (const index of new Set([...above.keys(), ...beside.keys()])) {
     const columns = beside.get(index) ?? []

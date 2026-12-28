@@ -1,5 +1,5 @@
 // Builds the project in the directory it is given, as a process of its own, and prints as JSON
-// what the build reports and the catalog its migrations make, entity by entity, by the snapshot
+// what the build reports and the catalog its migrations and declarations make, entity by entity, by the snapshot
 // section each entity comes from.
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -9,7 +9,11 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { findConfigPath, loadConfig } from '../../src/config/loader.js'
 import { installExtensionStubs, readExtensionStub } from '../../src/extensions/stub-file.js'
-import { discoverMigrationFiles, migrationUpSection } from '../../src/migration-discovery.js'
+import {
+  discoverMigrationFiles,
+  discoverSchemaStubs,
+  migrationUpSection,
+} from '../../src/migration-discovery.js'
 import { buildProject } from '../../src/project-runtime.js'
 
 const root = process.argv[2]!
@@ -34,7 +38,16 @@ for (const migration of await discoverMigrationFiles(config, { baseDirectory: ro
       migration.path,
     ).toString(),
   )
-const snapshot = await snapshotCatalog(pg)
+for (const { absolutePath } of await discoverSchemaStubs(config, root))
+  await pg.exec(await readFile(absolutePath, 'utf8'))
+// A session's tables are part of the catalog where a file declares them.
+const relations = await pg.query<{ oid: number }>(
+  'SELECT oid::int4 AS oid FROM pg_class WHERE relnamespace = pg_my_temp_schema()',
+)
+const snapshot = await snapshotCatalog(pg, {
+  functions: new Set(),
+  relations: new Set(relations.rows.map(({ oid }) => oid)),
+})
 await pg.close()
 const sections = Object.fromEntries(
   Object.keys(snapshot).map((key) => [

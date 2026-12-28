@@ -1,5 +1,8 @@
 -- @null-groups none
 -- @param-rejections none
+-- @unwitnessable 9: the order of a row inserted here was read by the same
+--   statement, so its snapshot holds it. The key alone does not say so: it
+--   would hold as well of an order that the snapshot has not seen.
 -- Extreme fixture: INSERT...SELECT from a CTE chain with complex RETURNING.
 --
 -- Tests: DML with CTEs that reference each other, INSERT...SELECT from a
@@ -99,7 +102,7 @@ RETURNING
     FROM orders o
     JOIN customers c ON c.id = o.customer_id
     WHERE o.id = shipments.order_id
-  )                                          AS customer_email,   -- @notNull
+  )                                          AS customer_email,   -- @nullable
   (
     SELECT COALESCE(sum(oi.quantity * oi.unit_price), 0)
     FROM order_items oi

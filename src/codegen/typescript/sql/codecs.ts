@@ -6,6 +6,7 @@ import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
 import type { DescribedType } from '../../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
 import { catalogComposite } from '../../shared/catalog-composites.js'
+import { domainDimensionsSetting } from '../../shared/array-dimensions.js'
 import type { ColumnCollation } from '../../shared/column-collations.js'
 import { externalType } from '../../shared/external-types.js'
 import { printedTypeName, rangeSupport } from '../../shared/range-support.js'
@@ -494,10 +495,14 @@ export function typescriptCodec(
   const { schema, name: plain } = splitQualifiedName(type.replace(/\([^)]*\)$/u, ''))
   const domain = catalog?.domains.find((item) => item.name === plain && item.schema === schema)
   if (domain && !seen.has(`${domain.schema}.${domain.name}`))
-    return typescriptCodec(
-      domain.baseTypeName,
-      catalog,
-      new Set([...seen, `${domain.schema}.${domain.name}`]),
+    return typescriptArrayDimensions(
+      typescriptCodec(
+        domain.baseTypeName,
+        catalog,
+        new Set([...seen, `${domain.schema}.${domain.name}`]),
+      ),
+      domain.arrayDimensions,
+      domainDimensionsSetting(printedTypeName(domain)),
     )
   const enumeration = catalog?.enums.find((item) => item.name === plain && item.schema === schema)
   if (enumeration)

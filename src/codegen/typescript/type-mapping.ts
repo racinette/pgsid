@@ -272,7 +272,14 @@ export function resolveTypescriptDomainBase(
   ): ResolvedTypescriptType => {
     const beneath = catalog.domains.find((item) => item.oid === layer.baseTypeOid)
     const base = !beneath
-      ? resolveTypescriptPgType(layer.baseTypeName, config, catalog, layer.baseTypeOid, context)
+      ? resolveTypescriptPgType(
+          layer.baseTypeName,
+          config,
+          catalog,
+          layer.baseTypeOid,
+          context,
+          domain.arrayDimensions,
+        )
       : writtenOut
         ? over(beneath)
         : beneath.schema === layer.schema

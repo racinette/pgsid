@@ -392,19 +392,30 @@ export function renderTypescriptElementTypes(
   // What is given for a value of a type: of a type of the project's, a value its constructor made.
   const givenFor = (type: string): Given | undefined =>
     type.endsWith('[]') || find(unmodified(type)) ? undefined : givenTypes[builtinTypeName(type)]
+  const arrayMaker = (element: ts.Expression, dimensions?: readonly number[]): ts.Expression =>
+    factory.createCallExpression(
+      imported('arrayType', `${typescriptValuesModule}/array`),
+      undefined,
+      [
+        element,
+        ...(dimensions
+          ? [
+              factory.createArrayLiteralExpression(
+                dimensions.map((count) => factory.createNumericLiteral(count)),
+              ),
+            ]
+          : []),
+      ],
+    )
   const abilities = (type: string): Omit<ElementTypeUse, 'value'> => ({
     operators: typeOperators(type, rules),
     given: givenFor(type),
   })
-  const use = (type: string): ElementTypeUse => {
+  const use = (type: string, dimensions?: readonly number[]): ElementTypeUse => {
     if (type.endsWith('[]'))
       return {
         ...abilities(type),
-        value: factory.createCallExpression(
-          imported('arrayType', `${typescriptValuesModule}/array`),
-          undefined,
-          [use(type.slice(0, -2)).value],
-        ),
+        value: arrayMaker(use(type.slice(0, -2)).value, dimensions),
       }
     const bare = unmodified(type)
     const own = find(bare)
@@ -438,14 +449,13 @@ export function renderTypescriptElementTypes(
       ...(delimiter === ',' ? [] : [string(delimiter)]),
     ])
   // The type of a value the server reads under a type modifier, which for an array's is its elements'.
-  const modified = (type: string, typeMod: number): ts.Expression => {
-    if (typeMod < 0) return use(type).value
-    if (type.endsWith('[]'))
-      return factory.createCallExpression(
-        imported('arrayType', `${typescriptValuesModule}/array`),
-        undefined,
-        [modified(type.slice(0, -2), typeMod)],
-      )
+  const modified = (
+    type: string,
+    typeMod: number,
+    dimensions?: readonly number[],
+  ): ts.Expression => {
+    if (typeMod < 0) return use(type, dimensions).value
+    if (type.endsWith('[]')) return arrayMaker(modified(type.slice(0, -2), typeMod), dimensions)
     const name = builtinTypeName(type)
     // A type pgsid knows nothing of is read by the server alone, its modifier with it.
     if (find(unmodified(type)) || (!typeModifiers.has(name) && name !== 'name'))
@@ -614,7 +624,7 @@ export function renderTypescriptElementTypes(
         const base = typescriptDomainBase(type.base, catalog)
         const modifier = domainModifier(domain, catalog)
         const modifiedBase = modifier
-          ? modified(base, modifier.typeMod)
+          ? modified(base, modifier.typeMod, domain.arrayDimensions)
           : builtinTypeName(base) === 'name'
             ? modified(base, 0)
             : undefined
@@ -622,7 +632,10 @@ export function renderTypescriptElementTypes(
           factory.createObjectLiteralExpression(
             [
               factory.createPropertyAssignment('name', string(printed)),
-              factory.createPropertyAssignment('base', thunk(use(base).value)),
+              factory.createPropertyAssignment(
+                'base',
+                thunk(use(base, domain.arrayDimensions).value),
+              ),
               ...(modifiedBase
                 ? [factory.createPropertyAssignment('modified', thunk(modifiedBase))]
                 : []),
@@ -856,8 +869,8 @@ export function renderTypescriptElementTypes(
     printed: string,
   ): ts.Statement[] => {
     const own = names.get(item)!
-    const resolved = (type: string): ts.TypeNode =>
-      resolveTypescriptPgType(type, config, catalog, undefined, context).type
+    const resolved = (type: string, dimensions?: readonly number[]): ts.TypeNode =>
+      resolveTypescriptPgType(type, config, catalog, undefined, context, dimensions).type
     const set = domainSet(domain, catalog)
     if (set) return setDeclarations(item, domain, set, printed)
     const interfaceName = {
@@ -883,7 +896,7 @@ export function renderTypescriptElementTypes(
         own.constant,
         pgType(interfaceName, [
           resolved(printed),
-          ...(given ? givenType(given) : [resolved(bottom)]),
+          ...(given ? givenType(given) : [resolved(bottom, domain.arrayDimensions)]),
         ]),
         made(item, printed),
       ),

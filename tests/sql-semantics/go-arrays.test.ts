@@ -204,6 +204,35 @@ func TestGrids(t *testing.T) {
 	}
 }
 
+// A domain over an array has the counts its note or its CHECK leaves, whichever way its values go.
+func TestPlots(t *testing.T) {
+	ctx, conn, q, settings := connect(t)
+	matrix := public.NewMatrix(pgsid.MustNewArray2([][]pgsid.Null[int32]{list[int32](1, 2), list[int32](3, 4)}))
+	layers := public.MustNewLayers(settings, pgsid.MustNewArray2([][]pgsid.Null[int32]{list[int32](5), list[int32](6)}))
+	many := pgsid.MustNewArray1([]pgsid.Null[public.Matrix]{some(matrix), {}})
+	if _, err := conn.Exec(ctx, "DELETE FROM plots"); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.AddPlot(ctx, AddPlotParams{Id: 1, M: some(matrix), L: some(layers), Many: some(many)}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := q.Plot(ctx, PlotParams{Id: some[int32](1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var beneath pgsid.Array2[int32] = row.Beneath.V
+	var sliced pgsid.Array1Or2[int32] = row.Sliced.V
+	check(t, "plot", []string{shown(row.M), shown(row.L), shown(row.Many), shown(beneath), shown(sliced)},
+		[]string{"{{1,2},{3,4}}", "{{5},{6}}", \`{"{{1,2},{3,4}}",NULL}\`, "{{1,2},{3,4}}", "{{5}}"})
+	// The server holds nothing to a note, and an array it does not allow is an error naming it.
+	if _, err := conn.Exec(ctx, "UPDATE plots SET m = '{1,2}'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Plot(ctx, PlotParams{Id: some[int32](1)}); err == nil || !strings.Contains(err.Error(), "note or the CHECK of domain public.matrix allows 2") {
+		t.Errorf("an array the domain does not allow: %v", err)
+	}
+}
+
 func things(settings pgsid.Settings) public.Things {
 	words := func(words ...string) pgsid.Array1[string] {
 		return pgsid.MustNewTextArray1WithCollation(settings, list(words...), pgsid.CollationC())

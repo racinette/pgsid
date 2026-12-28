@@ -24,6 +24,7 @@ import type {
   BuiltinOperatorSignature,
   CompositeTypeGraph,
   LocaleCollation,
+  MaterializedViewMode,
   DomainInfo,
   EnumInfo,
   FunctionInfo,
@@ -44,6 +45,8 @@ export interface ResolvedTable {
   /** Column names of the table/view. Used to resolve unqualified ColumnRefs
    *  (which table owns this column?) and to expand `SELECT *`. */
   columns: string[]
+  /** How a note says a materialized view is to be read. */
+  mode?: MaterializedViewMode
 }
 
 /**
@@ -903,6 +906,12 @@ export interface NullabilityCatalog {
    * keeps the per-command question. False for views and unknown relations.
    */
   resolveIsPartitioned(schema: string | undefined, table: string): boolean
+
+  /**
+   * A view's WITH CHECK OPTION, null without one. A row written through the view meets its WHERE
+   * then alone, and with `cascaded` that of the views beneath.
+   */
+  resolveViewCheckOption(schema: string, name: string): 'local' | 'cascaded' | null
 
   /**
    * Domain metadata: whether the type identified by `typeOid` is a domain with

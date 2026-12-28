@@ -149,6 +149,8 @@ function viewState(v: ViewInfo): {
   definition: string
   writeRewrites: ViewInfo['writeRewrites']
   claims: readonly string[]
+  mode: ViewInfo['mode']
+  checkOption: ViewInfo['checkOption']
 } {
   return {
     schema: v.schema,
@@ -156,6 +158,8 @@ function viewState(v: ViewInfo): {
     definition: v.definition,
     writeRewrites: v.writeRewrites,
     claims: v.claims ?? [],
+    mode: v.mode,
+    checkOption: v.checkOption,
   }
 }
 
@@ -238,6 +242,7 @@ function domainState(d: DomainInfo): Omit<DomainInfo, 'oid' | 'baseTypeOid' | 'q
     collation: d.collation ?? null,
     ...(d.valueCollation ? { valueCollation: d.valueCollation } : {}),
     notNull: d.notNull,
+    ...(d.arrayDimensions ? { arrayDimensions: d.arrayDimensions } : {}),
     default: d.default,
     checks: d.checks,
   }
@@ -334,12 +339,12 @@ export function comparableStates(snapshot: CatalogSnapshot): Map<EntityId, unkno
   const out = new Map<EntityId, unknown>()
 
   // Tables (+ columns).
-  for (const t of snapshot.tables) {
+  for (const t of [...snapshot.tables, ...(snapshot.temporary?.tables ?? [])]) {
     emitRelationEntities(out, tableState(t), `${t.schema}.${t.name}`, t.columns)
   }
 
   // Views (+ columns).
-  for (const v of snapshot.views) {
+  for (const v of [...snapshot.views, ...(snapshot.temporary?.views ?? [])]) {
     emitRelationEntities(out, viewState(v), `${v.schema}.${v.name}`, v.columns)
   }
 

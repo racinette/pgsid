@@ -381,6 +381,8 @@ export interface ColumnShape {
   readonly name: string
   readonly type: string
   readonly array: boolean
+  /** The domain over an array that the type is, or null. */
+  readonly domain: { readonly oid: number; readonly name: string } | null
   readonly json: boolean
 }
 
@@ -393,6 +395,8 @@ export async function columnShape(
     `SELECT n.nspname || '.' || c.relname || '.' || a.attname AS label, a.attname::text AS name,
             pg_catalog.format_type(a.atttypid, a.atttypmod) AS type,
             t.typcategory = 'A' AND t.typtype = 'b' AS array,
+            CASE WHEN t.typcategory = 'A' AND t.typtype = 'd' THEN pg_catalog.json_build_object(
+              'oid', t.oid::int, 'name', pg_catalog.format_type(t.oid, NULL)) END AS domain,
             EXISTS (
               WITH RECURSIVE beneath AS (
                 SELECT t.oid, t.typbasetype
@@ -409,34 +413,59 @@ export async function columnShape(
   return { ...rows[0]!, relation }
 }
 
+interface ArrayCondition {
+  /** The name the array had where the note was written, and the one it has. */
+  readonly written: string
+  readonly name: string
+  readonly type: string
+  /** What the server holds the note's object to, for a refusal of any other condition. */
+  readonly own: string
+}
+
+/** The numbers of dimensions a note allows an array. */
+async function arrayDimensions(
+  pg: PGlite,
+  { written, name, type, own }: ArrayCondition,
+  note: Note,
+  searchPath: string,
+): Promise<readonly number[]> {
+  const pieces = await conditionOf(note, [])
+  const { condition } = await checked(pg, [{ then: written, now: name, type }], pieces, searchPath)
+  const parsed = await parseSql(`SELECT ${condition}`)
+  const select = parsed.stmts![0]!.stmt!
+  const target = 'SelectStmt' in select ? select.SelectStmt.targetList?.[0] : undefined
+  const node = target && 'ResTarget' in target ? target.ResTarget.val : undefined
+  const dimensions = node ? admittedDimensions(node, name) : null
+  if (!dimensions)
+    throw new ClaimError(
+      `it tells no number of dimensions: here it compares array_ndims(${name === VALUE ? 'VALUE' : name}) with one or several, and ${own}`,
+    )
+  return dimensions
+}
+
 /** The numbers of dimensions a note allows the arrays of a column. */
 export async function columnDimensions(
   pg: PGlite,
   column: ColumnShape & { readonly written: string },
   note: Note,
   searchPath: string,
+  domains: ReadonlyMap<number, readonly number[]>,
 ): Promise<readonly number[]> {
   const own = 'a condition on a column is a CHECK constraint of its table'
-  if (!column.array)
+  const { domain } = column
+  if (!column.array && !domain)
     throw new ClaimError(
       `the note tells how many dimensions an array has, and the column is of type ${column.type}: ${own}`,
     )
-  const pieces = await conditionOf(note, [])
-  const { condition } = await checked(
-    pg,
-    [{ then: column.written, now: column.name, type: column.type }],
-    pieces,
-    searchPath,
-  )
-  const parsed = await parseSql(`SELECT ${condition}`)
-  const select = parsed.stmts![0]!.stmt!
-  const target = 'SelectStmt' in select ? select.SelectStmt.targetList?.[0] : undefined
-  const node = target && 'ResTarget' in target ? target.ResTarget.val : undefined
-  const dimensions = node ? admittedDimensions(node, column.name) : null
-  if (!dimensions)
-    throw new ClaimError(
-      `it tells no number of dimensions: here it compares array_ndims(${column.name}) with one or several, and ${own}`,
-    )
+  const dimensions = await arrayDimensions(pg, { ...column, own }, note, searchPath)
+  if (domain) {
+    const all = await heldDimensions(pg, domain.oid, domains)
+    if (all?.join() !== dimensions.join())
+      throw new ClaimError(
+        `the column has the type of domain ${domain.name}, ${all ? `whose arrays have ${all.join(' or ')} dimensions` : 'of whose arrays nothing is said'}: how many they have is said above CREATE DOMAIN`,
+      )
+    return dimensions
+  }
   const { rows: checks } = await pg.query<{ name: string; definition: string }>(
     `SELECT conname::text AS name, pg_catalog.pg_get_constraintdef(oid) AS definition FROM pg_catalog.pg_constraint
      WHERE conrelid = $1 AND contype = 'c' AND convalidated`,
@@ -447,5 +476,61 @@ export async function columnDimensions(
     if (held && !held.some((count) => dimensions.includes(count)))
       throw new ClaimError(`the CHECK constraint ${name} of the table refuses such arrays`)
   }
+  return dimensions
+}
+
+/** A domain and those beneath it, the outermost first, with the type beneath them all. */
+const domainShape = async (pg: PGlite, oid: number) => {
+  const { rows } = await pg.query<{ oid: number; type: string; array: boolean; checks: string[] }>(
+    `WITH RECURSIVE chain(oid, depth) AS (
+       SELECT $1::oid, 0
+       UNION ALL
+       SELECT t.typbasetype, depth + 1 FROM chain JOIN pg_catalog.pg_type t ON t.oid = chain.oid
+       WHERE t.typtype = 'd')
+     SELECT t.oid::int AS oid, pg_catalog.format_type(t.typbasetype, t.typtypmod) AS type,
+            b.typcategory = 'A' AND b.typtype = 'b' AS array,
+            ARRAY(SELECT pg_catalog.pg_get_constraintdef(c.oid) FROM pg_catalog.pg_constraint c
+                  WHERE c.contypid = t.oid AND c.contype = 'c' AND c.convalidated ORDER BY c.conname) AS checks
+     FROM chain JOIN pg_catalog.pg_type t ON t.oid = chain.oid
+     JOIN pg_catalog.pg_type b ON b.oid = t.typbasetype
+     WHERE t.typtype = 'd' ORDER BY chain.depth`,
+    [oid],
+  )
+  const { type, array } = rows.at(-1)!
+  return { type, array, domains: rows }
+}
+
+// The numbers of dimensions that the CHECKs of a domain, those beneath it and their notes leave.
+async function heldDimensions(
+  pg: PGlite,
+  oid: number,
+  noted: ReadonlyMap<number, readonly number[]>,
+): Promise<readonly number[] | null> {
+  let left: readonly number[] | null = null
+  for (const domain of (await domainShape(pg, oid)).domains)
+    for (const own of [await checkedDimensions(VALUE, domain.checks), noted.get(domain.oid)])
+      if (own) left = left ? left.filter((count) => own.includes(count)) : own
+  return left
+}
+
+/** The numbers of dimensions a note allows the arrays of a domain. */
+export async function domainDimensions(
+  pg: PGlite,
+  oid: number,
+  note: Note,
+  searchPath: string,
+  domains: ReadonlyMap<number, readonly number[]>,
+): Promise<readonly number[]> {
+  const own = 'a condition on the values of a domain is a CHECK constraint of it'
+  const { type, array } = await domainShape(pg, oid)
+  if (!array)
+    throw new ClaimError(
+      `the note tells how many dimensions an array has, and the domain is over ${type}: ${own}`,
+    )
+  const value = { written: VALUE, name: VALUE, type, own }
+  const dimensions = await arrayDimensions(pg, value, note, searchPath)
+  const held = await heldDimensions(pg, oid, domains)
+  if (held && !held.some((count) => dimensions.includes(count)))
+    throw new ClaimError('its CHECK constraints, or a domain beneath it, refuse such arrays')
   return dimensions
 }

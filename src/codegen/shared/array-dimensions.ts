@@ -6,7 +6,7 @@ import {
   type WriteValueLineage,
 } from '../../query/value-lineage.js'
 import type { ArrayDimensions, QueryDefinition } from '../../query-file.js'
-import { columnKey, type ColumnFactsByKey } from './column-facts.js'
+import { columnKey, domainKey, type ColumnFactsByKey } from './column-facts.js'
 import { InvalidTypeMappingError } from './invalid-type-mapping.js'
 
 const dimensionsOf = (
@@ -51,9 +51,24 @@ export function arrayDimensionsSetting(value: ValueLineage | undefined): string 
     : 'the array dimensions declared for its source columns'
 }
 
+/** Where the dimensions of a domain over an array are declared. */
+export const domainDimensionsSetting = (domain: string): string =>
+  `the \`-- @check array_ndims(VALUE)\` note or the CHECK of domain ${domain}`
+
 /** Where the dimensions of a table's column are declared. */
 export const columnDimensionsSetting = (column: string): string =>
   `the \`-- @check array_ndims(…)\` note or the CHECK of ${column}`
+
+// The dimensions of a value taken as an array, which is the one beneath where its type is a domain.
+const asArray = (
+  value: ValueLineage | undefined,
+  columns: ColumnFactsByKey,
+): ArrayDimensions | null => {
+  const own = resolveArrayDimensions(value, columns)
+  if (own || !value) return own
+  const dimensions = columns[domainKey(value.resolvedType ?? '')]?.dimensions
+  return dimensions ? { dimensions: dimensions.length === 1 ? dimensions[0]! : dimensions } : null
+}
 
 export function resolveArrayDimensions(
   value: ValueLineage | undefined,
@@ -66,18 +81,18 @@ export function resolveArrayDimensions(
   if (value.operation.kind === 'assignment')
     return (
       dimensionsOf(columns, value.operation.target, value.resolvedType) ??
-      resolveArrayDimensions(value.inputs[0], columns)
+      (value.resolvedType?.endsWith('[]')
+        ? asArray(value.inputs[0], columns)
+        : resolveArrayDimensions(value.inputs[0], columns))
     )
   if (
-    (value.operation.kind === 'cast' &&
-      typeBeneath(value)?.endsWith('[]') &&
-      typeBeneath(value.inputs[0])?.endsWith('[]')) ||
+    (value.operation.kind === 'cast' && value.resolvedType?.endsWith('[]')) ||
     (value.operation.kind === 'array-access' && value.operation.slice)
   )
-    return resolveArrayDimensions(value.inputs[0], columns)
+    return asArray(value.inputs[0], columns)
   if (value.operation.kind !== 'choice' || !value.resolvedType?.endsWith('[]')) return null
   const inputs = value.inputs.filter((input) => !(input.kind === 'literal' && input.value === null))
-  const resolved = inputs.map((input) => resolveArrayDimensions(input, columns))
+  const resolved = inputs.map((input) => asArray(input, columns))
   if (!resolved.some(Boolean)) return null
   if (inputs.some((input, index) => !resolved[index] && input.kind !== 'column')) return null
   const dimensions = [...new Set(resolved.flatMap((item) => item?.dimensions ?? 1))].sort(
@@ -153,6 +168,15 @@ export function entryDimensions(
   return declaredDimensions(definition, target, type) ?? resolveArrayDimensions(value, columns)
 }
 
+/** The dimensions of an entry's parameter or result column as the server gives it, never as a domain. */
+export const describedDimensions = (
+  definition: Pick<QueryDefinition, 'name' | 'dimensions'>,
+  target: DimensionTarget,
+  type: string | undefined,
+  value: ValueLineage | undefined,
+  columns: ColumnFactsByKey,
+): ArrayDimensions | null => declaredDimensions(definition, target, type) ?? asArray(value, columns)
+
 // The setting a message about a value's dimensions names: the entry's declaration, the columns
 // lineage took them from, or, where nothing declared them, the declaration that would.
 export function entryDimensionsSetting(
@@ -166,8 +190,9 @@ export function entryDimensionsSetting(
       ? definition.dimensions.parameters.has(target.parameter)
       : definition.dimensions.columns.has(target.column)
   if (declared) return `the dimensions declared for ${declaredTargetName(definition, target)}`
-  return resolveArrayDimensions(value, columns)
-    ? arrayDimensionsSetting(value)
+  if (resolveArrayDimensions(value, columns)) return arrayDimensionsSetting(value)
+  return asArray(value, columns)
+    ? domainDimensionsSetting(value!.resolvedType!)
     : `a dimensions declaration for ${declaredTargetName(definition, target)}`
 }
 

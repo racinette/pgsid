@@ -252,6 +252,10 @@ guarantee. That trust is deliberate and its boundaries are recorded as an open
 item, because several operational states falsify it with no trace in the
 catalog.
 
+A fact found in one of these ways holds of some version of a row: the one that
+was read, or the one a write leaves behind. The claim is made only of the
+version that has it.
+
 **Set-returning calls outside FROM decide the row count**, from the ORDER BY,
 GROUP BY and DISTINCT ON as much as from the target list. A query with one may
 have no row even without a FROM, and the calls that give fewer rows than the

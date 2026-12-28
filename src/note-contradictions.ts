@@ -21,7 +21,7 @@ export async function noteContradictions(
   catalog: Catalog,
   claims: readonly PlacedClaim[],
   ofBodies: ReadonlyMap<FunctionInfo, readonly Contradiction[]>,
-  options: Pick<WalkOptions, 'evaluate' | 'resolveColumnTypes'>,
+  options: Pick<WalkOptions, 'evaluate' | 'materializedViews' | 'resolveColumnTypes'>,
 ): Promise<readonly SqlDiagnostic[]> {
   const found: SqlDiagnostic[] = []
   const report = (
@@ -88,7 +88,9 @@ export async function noteContradictions(
     ['materialized view', snapshot.materializedViews],
   ] as const)
     for (const view of views) {
-      if (!view.claims) continue
+      // The rows of a snapshot that is not trusted come of its definition as of some other time.
+      const mode = view.mode ?? options.materializedViews?.default
+      if (!view.claims || (kind === 'materialized view' && mode === 'conservative')) continue
       const said = claimedOfView(snapshot, catalog, view)!
       const of = `${view.schema}.${view.name}`
       const contradictions = await byDefinition(

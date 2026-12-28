@@ -142,6 +142,12 @@ const USER_SCHEMA_EXCLUDE = `('pg_catalog', 'information_schema', 'pg_toast')`
 const NOT_TEMP = `n.nspname NOT LIKE 'pg_temp_%' AND n.nspname NOT LIKE 'pg_toast_temp_%'`
 const USER_NS = `n.nspname NOT IN ${USER_SCHEMA_EXCLUDE} AND ${NOT_TEMP}`
 
+// A temporary relation is one of the session's, named by `pg_temp` in every session. Those that a
+// file of declarations made are captured, and no other.
+const SCHEMA = `CASE WHEN n.oid = pg_my_temp_schema() THEN 'pg_temp' ELSE n.nspname END`
+const userRelations = (declared: ReadonlySet<number> | undefined): string =>
+  declared?.size ? `(${USER_NS} OR c.oid = ANY('{${[...declared].join()}}'::oid[]))` : USER_NS
+
 const TYPE_SHAPES = `WITH RECURSIVE type_shapes AS (
   SELECT oid, (typtype = 'c' OR (typtype = 'p' AND typname = 'record')) AS is_row_type
   FROM pg_type WHERE typtype <> 'd'
@@ -207,6 +213,7 @@ interface ViewRow {
   schemaname: string
   viewname: string
   definition: string
+  check_option: 'local' | 'cascaded' | null
 }
 
 interface IndexRow {
@@ -772,9 +779,9 @@ async function readCatalog(
     externalTypes,
   ] = await Promise.all([
     readConstantStorageTypes(pg),
-    queryTables(pg),
-    queryColumns(pg),
-    queryConstraints(pg),
+    queryTables(pg, stubs?.relations),
+    queryColumns(pg, stubs?.relations),
+    queryConstraints(pg, stubs?.relations),
     queryViews(pg),
     queryMatViews(pg),
     queryIndexes(pg),
@@ -1423,10 +1430,11 @@ async function readCatalog(
   // For views/matviews we need their column lists. The view-definition
   // queries (pg_views/pg_matviews) don't expose the OID, so look up the
   // relid per (schema, name, relkind) in a single query each.
-  const viewRelIds = await queryRelIdsByKind(pg, 'v')
-  const matviewRelIds = await queryRelIdsByKind(pg, 'm')
+  const viewRelIds = await queryRelIdsByKind(pg, 'v', stubs?.relations)
+  const matviewRelIds = await queryRelIdsByKind(pg, 'm', undefined)
 
   const views: ViewInfo[] = viewRows
+    .filter((v) => v.schemaname !== 'pg_temp' || viewRelIds.has(`pg_temp.${v.viewname}`))
     .map((v) => {
       const relid = viewRelIds.get(`${v.schemaname}.${v.viewname}`)
       return {
@@ -1436,6 +1444,7 @@ async function readCatalog(
         definition: relid !== undefined && stubs?.relations.has(relid) ? '' : v.definition,
         writeRewrites: writeRewritesFor(relid),
         ...claimsOf(noted?.relations, relid),
+        ...(v.check_option ? { checkOption: v.check_option } : {}),
       }
     })
     .sort(bySchemaName)
@@ -1443,6 +1452,7 @@ async function readCatalog(
   const materializedViews: ViewInfo[] = matviewRows
     .map((v) => {
       const relid = matviewRelIds.get(`${v.schemaname}.${v.viewname}`)
+      const mode = relid === undefined ? undefined : noted?.modes.get(relid)
       return {
         schema: v.schemaname,
         name: v.viewname,
@@ -1450,6 +1460,7 @@ async function readCatalog(
         definition: relid !== undefined && stubs?.relations.has(relid) ? '' : v.definition,
         writeRewrites: writeRewritesFor(relid),
         ...claimsOf(noted?.relations, relid),
+        ...(mode ? { mode } : {}),
       }
     })
     .sort(bySchemaName)
@@ -1589,6 +1600,28 @@ async function readCatalog(
     .sort(bySchemaName)
 
   // --- Domains. ---
+  const dimensionsOfDomain = new Map<number, readonly number[]>()
+  const domainsByOid = new Map(domainRows.map((d) => [d.oid, d]))
+  const domainDimensions = async (oid: number): Promise<readonly number[] | undefined> => {
+    const row = domainsByOid.get(oid)
+    if (!row) return undefined
+    const known = dimensionsOfDomain.get(oid)
+    if (known) return known
+    const checks = (row.check_exprs ?? [])
+      .map(({ definition }) => definition)
+      .filter((definition) => !definition.endsWith(' NOT VALID'))
+    let left: readonly number[] | undefined
+    for (const own of [
+      await domainDimensions(row.base_type_oid),
+      await checkedDimensions('value', checks),
+      noted?.domains.get(oid),
+    ])
+      if (own) left = left ? left.filter((count) => own.includes(count)) : own
+    if (!left?.length) return undefined
+    dimensionsOfDomain.set(oid, left)
+    return left
+  }
+  for (const { oid } of domainRows) await domainDimensions(oid)
   const domains: DomainInfo[] = domainRows
     .map((d) => ({
       schema: d.schema,
@@ -1611,6 +1644,7 @@ async function readCatalog(
         collationIsDefault: d.value_collation_is_default,
       },
       notNull: d.not_null,
+      ...(dimensionsOfDomain.has(d.oid) ? { arrayDimensions: dimensionsOfDomain.get(d.oid)! } : {}),
       default: d.default_expr,
       checks: (d.check_exprs ?? []).map((check) => {
         const arrayConstants = captureArrayConstantContext(
@@ -1769,9 +1803,16 @@ async function readCatalog(
     canMerge: o.can_merge,
   }))
 
+  const permanent = (relation: { schema: string }) => relation.schema !== 'pg_temp'
+  const temporary = {
+    tables: tables.filter((table) => !permanent(table)),
+    views: views.filter((view) => !permanent(view)),
+  }
+
   return {
-    tables,
-    views,
+    tables: tables.filter(permanent),
+    views: views.filter(permanent),
+    ...(temporary.tables.length || temporary.views.length ? { temporary } : {}),
     materializedViews,
     indexes,
     functions,
@@ -1838,12 +1879,16 @@ function resolveIndexColumns(
  * schemas, in a single query. Used to attach the right column list to each
  * view/matview (the view-definition queries don't expose the OID).
  */
-async function queryRelIdsByKind(pg: PGlite, relkind: string): Promise<Map<string, number>> {
+async function queryRelIdsByKind(
+  pg: PGlite,
+  relkind: string,
+  declared: ReadonlySet<number> | undefined,
+): Promise<Map<string, number>> {
   const res = await pg.query<{ oid: number; schema: string; name: string }>(
-    `SELECT c.oid, n.nspname AS schema, c.relname AS name
+    `SELECT c.oid, ${SCHEMA} AS schema, c.relname AS name
      FROM pg_class c
      JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE c.relkind = $1 AND ${USER_NS};`,
+     WHERE c.relkind = $1 AND ${userRelations(declared)};`,
     [relkind],
   )
   const out = new Map<string, number>()
@@ -1863,12 +1908,15 @@ async function queryRelIdsByKind(pg: PGlite, relkind: string): Promise<Map<strin
  * expansion over an unknown relation would silently drop its columns — so
  * the capture set is the resolution set.
  */
-async function queryTables(pg: PGlite): Promise<TableRow[]> {
+async function queryTables(
+  pg: PGlite,
+  declared: ReadonlySet<number> | undefined,
+): Promise<TableRow[]> {
   const res = await pg.query<TableRow>(
-    `SELECT c.oid, n.nspname AS schema, c.relname AS name, c.relkind, c.reloptions
+    `SELECT c.oid, ${SCHEMA} AS schema, c.relname AS name, c.relkind, c.reloptions
      FROM pg_class c
      JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE c.relkind IN ('r', 'p', 'f', 'S') AND ${USER_NS}
+     WHERE c.relkind IN ('r', 'p', 'f', 'S') AND ${userRelations(declared)}
      ORDER BY n.nspname, c.relname;`,
   )
   return res.rows
@@ -2029,7 +2077,10 @@ const collationColumns = (row: string, prefix = ''): string =>
  * (relid, attnum). Sorted by relid then attnum so grouping preserves
  * column order.
  */
-async function queryColumns(pg: PGlite): Promise<ColumnRow[]> {
+async function queryColumns(
+  pg: PGlite,
+  declared: ReadonlySet<number> | undefined,
+): Promise<ColumnRow[]> {
   const res = await pg.query<ColumnRow>(
     `${TYPE_SHAPES}
      SELECT a.attrelid, a.attname AS name, a.attnum,
@@ -2053,7 +2104,7 @@ async function queryColumns(pg: PGlite): Promise<ColumnRow[]> {
      LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
      LEFT JOIN pg_collation co ON co.oid = a.attcollation
      WHERE c.relkind IN ('r', 'p', 'f', 'v', 'm', 'S')
-       AND ${USER_NS}
+       AND ${userRelations(declared)}
        AND a.attnum > 0 AND NOT a.attisdropped
      ORDER BY a.attrelid, a.attnum;`,
   )
@@ -2107,10 +2158,13 @@ async function queryRewriteRules(pg: PGlite): Promise<RewriteRuleRow[]> {
   return res.rows
 }
 
-async function queryConstraints(pg: PGlite): Promise<ConstraintRow[]> {
+async function queryConstraints(
+  pg: PGlite,
+  declared: ReadonlySet<number> | undefined,
+): Promise<ConstraintRow[]> {
   const res = await pg.query<ConstraintRow>(
     `SELECT con.conname AS name, con.contype, con.conrelid, con.confrelid,
-            tn.nspname AS foreign_schema,
+            CASE WHEN tn.oid = pg_my_temp_schema() THEN 'pg_temp' ELSE tn.nspname END AS foreign_schema,
             tc.relname AS foreign_table,
             con.conkey, con.confkey,
             pg_get_constraintdef(con.oid) AS definition, con.conbin::text AS coercion_tree,
@@ -2124,7 +2178,7 @@ async function queryConstraints(pg: PGlite): Promise<ConstraintRow[]> {
      JOIN pg_namespace n ON n.oid = c.relnamespace
      LEFT JOIN pg_class tc ON tc.oid = con.confrelid
      LEFT JOIN pg_namespace tn ON tn.oid = tc.relnamespace
-     WHERE ${USER_NS}
+     WHERE ${userRelations(declared)}
        -- A constraint trigger's row names a trigger and states no condition on rows.
        AND con.contype <> 't';`,
   )
@@ -2133,10 +2187,17 @@ async function queryConstraints(pg: PGlite): Promise<ConstraintRow[]> {
 
 async function queryViews(pg: PGlite): Promise<ViewRow[]> {
   const res = await pg.query<ViewRow>(
-    `SELECT schemaname, viewname, definition
-     FROM pg_views
+    `SELECT CASE WHEN schemaname = t.nspname THEN 'pg_temp' ELSE schemaname END AS schemaname,
+            viewname, definition,
+            (SELECT lower(option_value)
+             FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace,
+             LATERAL pg_options_to_table(c.reloptions)
+             WHERE n.nspname = schemaname AND c.relname = viewname
+               AND option_name = 'check_option') AS check_option
+     FROM pg_views LEFT JOIN pg_namespace t ON t.oid = pg_my_temp_schema()
      WHERE schemaname NOT IN ${USER_SCHEMA_EXCLUDE}
-       AND schemaname NOT LIKE 'pg_temp_%'
+       AND (schemaname NOT LIKE 'pg_temp_%' OR schemaname = t.nspname)
        AND schemaname NOT LIKE 'pg_toast_temp_%'
      ORDER BY schemaname, viewname;`,
   )

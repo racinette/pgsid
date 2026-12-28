@@ -115,7 +115,10 @@ function valueOf(node: Node, column: string, count: number): number | null {
   if (!('FuncCall' in node)) return null
   const { funcname = [], args = [] } = node.FuncCall
   const names = funcname.map((part) => ('String' in part ? part.String.sval : ''))
-  const [arg] = args
+  // A cast from one array type to another, or from a domain over one, keeps the dimensions.
+  let [arg] = args
+  while (arg && 'TypeCast' in arg && arg.TypeCast.typeName?.arrayBounds?.length)
+    arg = arg.TypeCast.arg
   const own =
     names.at(-1) === 'array_ndims' &&
     (names.length === 1 || names[0] === 'pg_catalog') &&

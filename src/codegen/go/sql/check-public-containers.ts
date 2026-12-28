@@ -453,54 +453,69 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     const typeMod = domainChainTypeMod(reachDomain(domain).chain)
     return domainConverter(
       domain,
-      typeMod === null ? undecidedFor('ArrayElement') : elementConverter(baseType, typeMod),
+      typeMod === null
+        ? undecidedFor('ArrayElement')
+        : elementConverter(baseType, typeMod, domain.arrayDimensions),
     )
   }
-  const elementConverter = (type: string, typeMod = -1): string => {
+  const elementConverter = (
+    type: string,
+    typeMod = -1,
+    counts: readonly number[] = [1],
+  ): string => {
     const definition = domainElementDefinition(type)
-    if (!definition) return plainElementConverter(type, typeMod)
+    if (!definition) return plainElementConverter(type, typeMod, counts)
     if (typeMod >= 0) return undecidedFor('ArrayElement')
     const domain = domainNamed(type)
     return domain ? domainElement(domain, definition.base) : undecidedFor('ArrayElement')
   }
   // Containers hand every cell to its converter, NULL included, as array and record input do.
-  const plainElementConverter = (type: string, typeMod: number): string =>
-    define(`element\0${typeMod}\0${type}`, 'checkPublicElement', 'ArrayElement', () => {
-      const steps = partSteps('ArrayElement')
-      const cellBody = (
-        read: GoExpression | null,
-        message: GoExpression = noMessage,
-      ): GoStatement[] | string => {
-        if (!read) return undecidedFor('ArrayElement')
-        helpers.add('checkPublicCell')
-        return [
-          go.assign([cell, go.ident('null')], [go.call(go.ident('checkPublicCell'), [value])]),
-          go.if(go.ident('null'), [
-            go.return(go.call(go.ident('checkPublicNullElement')), noMessage, go.ident('true')),
-          ]),
-          ...steps.statements,
-          go.return(read, message, go.ident('true')),
-        ]
-      }
-      // A part the conversion cannot decide may be one the server rejects, so the whole value is
-      // undecided rather than read around it.
-      const container = (member: string, convert: string): GoStatement[] | string => {
-        if (undecided(convert) || (typeMod >= 0 && member !== 'ArrayElementFromArray'))
-          return undecidedFor('ArrayElement')
-        const converted = steps.converted(go.call(go.ident(convert), [cell]))
-        return cellBody(go.call(runtime(member), [converted.value]), converted.message)
-      }
-      if (compositeProfile(type))
-        return container('ArrayElementFromComposite', compositeConverter(type))
-      if (multirangeTypeProfile(type) && !isArrayLikeType(type))
-        return container('ArrayElementFromMultirange', multirangeConverter(type))
-      if (rangeTypeProfile(type) && !isArrayLikeType(type))
-        return container('ArrayElementFromRange', rangeConverter(type))
-      if (arrayLikeElementType(type) && !isCatalogVectorType(type))
-        return container('ArrayElementFromArray', arrayConverter(type, [1], typeMod))
-      const read = scalar(type, typeMod, steps)
-      return cellBody(read, steps.message)
-    })
+  const plainElementConverter = (
+    type: string,
+    typeMod: number,
+    counts: readonly number[],
+  ): string =>
+    define(
+      `element\0${counts.join(',')}\0${typeMod}\0${type}`,
+      'checkPublicElement',
+      'ArrayElement',
+      () => {
+        const steps = partSteps('ArrayElement')
+        const cellBody = (
+          read: GoExpression | null,
+          message: GoExpression = noMessage,
+        ): GoStatement[] | string => {
+          if (!read) return undecidedFor('ArrayElement')
+          helpers.add('checkPublicCell')
+          return [
+            go.assign([cell, go.ident('null')], [go.call(go.ident('checkPublicCell'), [value])]),
+            go.if(go.ident('null'), [
+              go.return(go.call(go.ident('checkPublicNullElement')), noMessage, go.ident('true')),
+            ]),
+            ...steps.statements,
+            go.return(read, message, go.ident('true')),
+          ]
+        }
+        // A part the conversion cannot decide may be one the server rejects, so the whole value is
+        // undecided rather than read around it.
+        const container = (member: string, convert: string): GoStatement[] | string => {
+          if (undecided(convert) || (typeMod >= 0 && member !== 'ArrayElementFromArray'))
+            return undecidedFor('ArrayElement')
+          const converted = steps.converted(go.call(go.ident(convert), [cell]))
+          return cellBody(go.call(runtime(member), [converted.value]), converted.message)
+        }
+        if (compositeProfile(type))
+          return container('ArrayElementFromComposite', compositeConverter(type))
+        if (multirangeTypeProfile(type) && !isArrayLikeType(type))
+          return container('ArrayElementFromMultirange', multirangeConverter(type))
+        if (rangeTypeProfile(type) && !isArrayLikeType(type))
+          return container('ArrayElementFromRange', rangeConverter(type))
+        if (arrayLikeElementType(type) && !isCatalogVectorType(type))
+          return container('ArrayElementFromArray', arrayConverter(type, counts, typeMod))
+        const read = scalar(type, typeMod, steps)
+        return cellBody(read, steps.message)
+      },
+    )
   // Whether a value alone decides how it reads under given settings: a domain's checks may read more, so
   // an array or a range of values that hold a domain's keeps nothing it was read as.
   const readAlike = (type: string): boolean => {

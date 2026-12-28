@@ -77,7 +77,7 @@ import {
 } from '../../shared/check-rust-source.js'
 import { checkRustValueTypeOrNull } from '../../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
-import { columnFacts, columnKey } from '../../shared/column-facts.js'
+import { columnDimensions, columnFacts } from '../../shared/column-facts.js'
 import { goDeclaredNames, translateGoEvaluatorChecks } from '../../shared/check-rust-transpile.js'
 import { combineCheckRustParts } from '../../typescript/sql/check-rust-parts.js' // espalier-debt: import_against_direction (joining the checks' Rust knows nothing of TypeScript; it belongs in the shared part)
 import { shippedGoEvaluator } from '../evaluator.js'
@@ -882,14 +882,13 @@ export function renderGoSchemaCheckArtifacts(
   }
   const unreadReadSpecs = new Map<string, Map<string, GoUnreadReadSpec>>()
   const unreadUnsupportedColumns = new Map<string, Set<string>>()
-  // The dimension counts a group's array input has: a table column's declared ones, else one.
-  const columnDimensions = (group: (typeof groups)[number], name: string): readonly number[] => {
-    const { schema, name: relation } = group.source
-    return (
-      (group.kind === 'table'
-        ? columnFacts(catalog)[columnKey({ schema, relation, column: name })]?.dimensions
-        : undefined) ?? [1]
-    )
+  // The dimension counts a group's array input has: those said of the domain or the column, else one.
+  const inputDimensions = (group: (typeof groups)[number], name: string): readonly number[] => {
+    const named = ({ schema, name }: { schema: string; name: string }) =>
+      schema === group.source.schema && name === group.source.name
+    if (group.kind === 'domain') return domains.find(named)?.arrayDimensions ?? [1]
+    const column = tables.find(named)?.columns.find((item) => item.name === name)
+    return column ? columnDimensions(columnFacts(catalog), group.source, column) : [1]
   }
   // The type modifier the server applies as it reads a group's input: the column's own or the one
   // its domain chain declares for the base type.
@@ -995,7 +994,7 @@ export function renderGoSchemaCheckArtifacts(
               ? containers.compositeConverter(type)
               : containers.arrayConverter(
                   type,
-                  columnDimensions(group, name),
+                  inputDimensions(group, name),
                   inputTypeMod(group, name),
                 )
       return {

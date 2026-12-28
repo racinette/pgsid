@@ -104,7 +104,7 @@ CREATE TYPE mood AS ENUM ('calm');`
       const line = of.startsWith('table') ? 1 : of.startsWith('function') ? 3 : 4
       expect(diagnostics, statement).toEqual([
         expect.stringContaining(
-          `${of} is declared here and is made by the migrations too, at migrations/1.sql:${line}: a file of stubs.schema declares only what they do not make`,
+          `${of} is declared here and is made by the migrations too, at migrations/1.sql:${line}: a file of stubs.schema declares only what they do not make, or gives notes to what they do`,
         ),
       ])
       expect(diagnostics[0]).toMatch(/^error stubs\/1\.sql /u)

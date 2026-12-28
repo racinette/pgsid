@@ -20,6 +20,10 @@ const pg = (await import(
 const settings = settingsOf({ serverEncoding: 'UTF8', arrayNulls: true })
 
 const schema = `CREATE DOMAIN ints AS integer[];
+-- @check array_ndims(VALUE) = 2
+CREATE DOMAIN matrix AS integer[];
+CREATE DOMAIN layers AS integer[] CONSTRAINT layered CHECK (array_ndims(VALUE) IN (1, 2));
+CREATE TABLE plots (id integer PRIMARY KEY, m matrix, l layers, many matrix[]);
 CREATE TABLE grids (
   id integer PRIMARY KEY, plain integer[],
   matrix integer[], -- @check array_ndims(matrix) = 2
@@ -42,6 +46,10 @@ WHERE id = @id;
 SELECT plain, days, boxes, labels, floats FROM grids WHERE id = @id;
 -- name: GetGrid :one
 SELECT id, plain, matrix, flexible, nested, spans, docs FROM grids WHERE id = @id;
+-- name: AddPlot :exec
+INSERT INTO plots (id, m, l, many) VALUES (@id, @m, @l, @many);
+-- name: GetPlot :one
+SELECT m, l, many, m::integer[] AS beneath, l[1:1] AS sliced FROM plots WHERE id = @id;
 -- name: GetMixed :one
 SELECT CASE WHEN @two::boolean THEN matrix ELSE plain END AS mixed FROM grids WHERE id = @id;
 `
@@ -118,7 +126,15 @@ sql:
   })
   expect(built.state.diagnostics).toEqual([])
   const exported = {}
-  for (const name of ['InsertGrid', 'GetGrid', 'GetMixed', 'UpdateOthers', 'GetOthers'])
+  for (const name of [
+    'InsertGrid',
+    'GetGrid',
+    'GetMixed',
+    'UpdateOthers',
+    'GetOthers',
+    'AddPlot',
+    'GetPlot',
+  ])
     Object.assign(exported, await import(join(root, `generated/runtime/grids/${name}.ts`)))
   runtime = succeeding(exported)
   const helpers = (await import(typescriptRuntimeModule('queryable'))) as {
@@ -348,6 +364,34 @@ void docs
       await db.exec(`UPDATE grids SET plain = NULL, matrix = '{1,2}' WHERE id = 3`)
       await expect(runtime['getGrid']!(queryable, { id: 3 })).rejects.toThrow(
         'the `-- @check array_ndims(…)` note or the CHECK of public.grids.matrix allows 2',
+      )
+    } finally {
+      await db.exec('ROLLBACK')
+    }
+  })
+
+  it('gives a domain over an array the dimensions of its note or its CHECK', async () => {
+    const types = (await import(join(root, 'generated/schema/public/types.ts'))) as {
+      matrix(value: unknown): unknown
+      matrixType: pgTypes.ElementType<unknown>
+      layers(value: unknown): { value: unknown }
+    }
+    const m = types.matrix(arrayOf([[1, 2]], 2))
+    const l = types.layers(arrayOf([[5], [6]], 2)).value
+    const many = pg.must(pg.array(types.matrixType, [m, null]))
+    await db.exec('BEGIN')
+    try {
+      await runtime['addPlot']!(queryable, { id: 1, m, l, many })
+      expect(await runtime['getPlot']!(queryable, { id: 1 })).toEqual({
+        m,
+        l,
+        many,
+        beneath: m,
+        sliced: arrayOf([[5]], 2),
+      })
+      await db.exec(`UPDATE plots SET m = '{1,2}'`)
+      await expect(runtime['getPlot']!(queryable, { id: 1 })).rejects.toThrow(
+        'the `-- @check array_ndims(VALUE)` note or the CHECK of domain public.matrix allows 2',
       )
     } finally {
       await db.exec('ROLLBACK')

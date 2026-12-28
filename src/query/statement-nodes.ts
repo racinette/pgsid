@@ -78,6 +78,11 @@ export interface SelectStmt {
   limitOption?: string
 }
 
+export interface LockingClause {
+  /** The FROM items an OF names; absent for all of them. */
+  lockedRels?: Node[]
+}
+
 export interface InsertStmt {
   withClause?: WithClause
   relation?: Node
@@ -630,4 +635,33 @@ function collectColumnRefKeys(node: Node, out: Set<string>): void {
       collectColumnRefKeys(value as Node, out)
     }
   }
+}
+
+const lockedStatements = new WeakMap<object, Node>()
+
+/** The statement with a lock on every row it reads, which is what one from outside comes to. */
+export function lockedStatement(statement: Node): Node {
+  const select = (statement as { SelectStmt?: SelectStmt }).SelectStmt
+  if (!select) return statement
+  let locked = lockedStatements.get(select)
+  if (!locked) {
+    const lockingClause = [...(select.lockingClause ?? []), { LockingClause: {} }]
+    locked = { SelectStmt: { ...select, lockingClause } } as unknown as Node
+    lockedStatements.set(select, locked)
+  }
+  return locked
+}
+
+/**
+ * The names of the FROM items whose rows a SELECT locks, or null for all of them. A lock of a
+ * name that is none, or on no table, changes nothing.
+ */
+export function lockedAliases(select: SelectStmt): ReadonlySet<string> | null {
+  const names = new Set<string>()
+  for (const node of select.lockingClause ?? []) {
+    const { lockedRels } = (node as { LockingClause: LockingClause }).LockingClause
+    if (!lockedRels?.length) return null
+    for (const rel of lockedRels) names.add((rel as { RangeVar: RangeVar }).RangeVar.relname)
+  }
+  return names
 }

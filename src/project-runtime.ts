@@ -294,7 +294,13 @@ export class ProjectRuntime {
     const generation = this.#generation!
     validateRoleSchemaNames(config, generation.snapshot)
     validateSchemaNames(config, generation.snapshot, this.configPath)
-    const catalogKey = hash(stableJson([schemaKey, config.sql.searchPath]))
+    const catalogKey = hash(
+      stableJson([
+        schemaKey,
+        config.sql.searchPath,
+        config.sql.analysis.nullability.materializedViews,
+      ]),
+    )
     await setSearchPath(generation.pg, config.sql.searchPath)
     if (generation.catalogKey !== catalogKey) {
       // The server's messages print a domain as the project's search path shows it.
@@ -314,7 +320,10 @@ export class ProjectRuntime {
           generation.catalog,
           generation.claims,
           contradicted,
-          { evaluate: createExpressionEvaluator() },
+          {
+            evaluate: createExpressionEvaluator(),
+            materializedViews: config.sql.analysis.nullability.materializedViews,
+          },
         )
       ).map(generation.placed)
       generation.catalogKey = catalogKey

@@ -6,7 +6,7 @@ import {
   compositeProfile,
 } from '../../../sql-semantics/composite-profiles.js'
 import { compositeNodes } from '../../shared/check-composite-types.js'
-import { columnKey, type ColumnFactsByKey } from '../../shared/column-facts.js'
+import { columnDimensions, type ColumnFactsByKey } from '../../shared/column-facts.js'
 import {
   multirangeTypeProfile,
   rangeContainerKind,
@@ -265,14 +265,13 @@ export function renderTypescriptSchemaCheckArtifacts(
     ...catalogGroups.filter((group) => group.kind === 'domain'),
   ]
   if (!groups.length) return { checks: '', rust: null, rustFiles: null, undecidedColumns: [] }
-  // The dimension counts a group's array input has: a table column's declared ones, else one.
-  const columnDimensions = (group: (typeof groups)[number], name: string): readonly number[] => {
-    const { schema, name: relation } = group.source
-    return (
-      (group.kind === 'table'
-        ? options.columns?.[columnKey({ schema, relation, column: name })]?.dimensions
-        : undefined) ?? [1]
-    )
+  // The dimension counts a group's array input has: those said of the domain or the column, else one.
+  const inputDimensions = (group: (typeof groups)[number], name: string): readonly number[] => {
+    const named = ({ schema, name }: { schema: string; name: string }) =>
+      schema === group.source.schema && name === group.source.name
+    if (group.kind === 'domain') return domains.find(named)?.arrayDimensions ?? [1]
+    const column = tables.find(named)?.columns.find((item) => item.name === name)
+    return column ? columnDimensions(options.columns ?? {}, group.source, column) : [1]
   }
   // The type modifier the server applies as it reads a group's input: the column's own or the one
   // its domain chain declares for the base type.
@@ -803,7 +802,9 @@ export function renderTypescriptSchemaCheckArtifacts(
     const typeMod = domainChainTypeMod(domainChain(domain))
     return domainConverter(
       domain,
-      typeMod === null ? 'checkRustUnsupportedElement' : elementConverter(baseType, typeMod),
+      typeMod === null
+        ? 'checkRustUnsupportedElement'
+        : elementConverter(baseType, typeMod, domain.arrayDimensions),
     )
   }
   const domainConverter = (domain: DomainInfo, base: string): string => {
@@ -882,53 +883,67 @@ export function renderTypescriptSchemaCheckArtifacts(
       },
     )
   }
-  const elementConverter = (type: string, typeMod = -1): string => {
+  const elementConverter = (
+    type: string,
+    typeMod = -1,
+    dimensions: readonly number[] = [1],
+  ): string => {
     const definition = domainElementDefinition(type)
-    if (!definition) return plainElementConverter(type, typeMod)
+    if (!definition) return plainElementConverter(type, typeMod, dimensions)
     if (typeMod >= 0) return 'checkRustUnsupportedElement'
     const domain = domainNamed(type)
     return domain ? domainElement(domain, definition.base) : 'checkRustUnsupportedElement'
   }
   // Containers hand every cell to its converter, NULL included, as array and record input do.
-  const plainElementConverter = (type: string, typeMod: number): string =>
-    defineConverter(`element\0${typeMod}\0${type}`, 'checkRustElement', 'ArrayElement', () => {
-      const steps = readSteps()
-      const isNull = factory.createStrictEquality(identifier('value'), factory.createNull())
-      const nullCell = factory.createObjectLiteralExpression([
-        factory.createPropertyAssignment('kind', factory.createStringLiteral('Null')),
-      ])
-      const cell = (body: ts.Expression | string): ts.ConciseBody | string =>
-        typeof body === 'string'
-          ? body
-          : steps.statements.length
-            ? factory.createBlock(
-                [
-                  factory.createIfStatement(isNull, factory.createReturnStatement(nullCell)),
-                  ...steps.statements,
-                  factory.createReturnStatement(body),
-                ],
-                true,
+  const plainElementConverter = (
+    type: string,
+    typeMod: number,
+    dimensions: readonly number[],
+  ): string =>
+    defineConverter(
+      `element\0${dimensions.join(',')}\0${typeMod}\0${type}`,
+      'checkRustElement',
+      'ArrayElement',
+      () => {
+        const steps = readSteps()
+        const isNull = factory.createStrictEquality(identifier('value'), factory.createNull())
+        const nullCell = factory.createObjectLiteralExpression([
+          factory.createPropertyAssignment('kind', factory.createStringLiteral('Null')),
+        ])
+        const cell = (body: ts.Expression | string): ts.ConciseBody | string =>
+          typeof body === 'string'
+            ? body
+            : steps.statements.length
+              ? factory.createBlock(
+                  [
+                    factory.createIfStatement(isNull, factory.createReturnStatement(nullCell)),
+                    ...steps.statements,
+                    factory.createReturnStatement(body),
+                  ],
+                  true,
+                )
+              : factory.createConditionalExpression(isNull, undefined, nullCell, undefined, body)
+        // A part the conversion cannot decide may be one the server rejects, so the whole value is
+        // undecided rather than read around it.
+        const call = (member: string, convert: string) =>
+          undecided(convert) || (typeMod >= 0 && member !== 'arrayElementFromArray')
+            ? 'checkRustUnsupportedElement'
+            : cell(
+                runtimeCall(member, [
+                  steps.value(helperCall(convert, [identifier('value'), identifier('name')])),
+                ]),
               )
-            : factory.createConditionalExpression(isNull, undefined, nullCell, undefined, body)
-      // A part the conversion cannot decide may be one the server rejects, so the whole value is
-      // undecided rather than read around it.
-      const call = (member: string, convert: string) =>
-        undecided(convert) || (typeMod >= 0 && member !== 'arrayElementFromArray')
-          ? 'checkRustUnsupportedElement'
-          : cell(
-              runtimeCall(member, [
-                steps.value(helperCall(convert, [identifier('value'), identifier('name')])),
-              ]),
-            )
-      if (compositeProfile(type)) return call('arrayElementFromComposite', compositeConverter(type))
-      if (multirangeTypeProfile(type) && !isArrayLikeType(type))
-        return call('arrayElementFromMultirange', multirangeConverter(type))
-      if (rangeTypeProfile(type) && !isArrayLikeType(type))
-        return call('arrayElementFromRange', rangeConverter(type))
-      if (arrayLikeElementType(type) && !isCatalogVectorType(type))
-        return call('arrayElementFromArray', arrayConverter(type, [1], typeMod))
-      return cell(scalarElement(type, typeMod, steps) ?? 'checkRustUnsupportedElement')
-    })
+        if (compositeProfile(type))
+          return call('arrayElementFromComposite', compositeConverter(type))
+        if (multirangeTypeProfile(type) && !isArrayLikeType(type))
+          return call('arrayElementFromMultirange', multirangeConverter(type))
+        if (rangeTypeProfile(type) && !isArrayLikeType(type))
+          return call('arrayElementFromRange', rangeConverter(type))
+        if (arrayLikeElementType(type) && !isCatalogVectorType(type))
+          return call('arrayElementFromArray', arrayConverter(type, dimensions, typeMod))
+        return cell(scalarElement(type, typeMod, steps) ?? 'checkRustUnsupportedElement')
+      },
+    )
   // An array's type modifier is its elements': array input reads each element through the
   // coercion an assignment uses, which refuses a value too long where an explicit cast cuts it.
   const arrayConverter = (
@@ -1144,7 +1159,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               ? compositeConverter(item.type)
               : arrayConverter(
                   item.type,
-                  columnDimensions(group, item.name),
+                  inputDimensions(group, item.name),
                   inputTypeMod(group, item.name),
                 )
             const column = composite ? 'checkRustCompositeColumn' : 'checkRustArrayColumn'
@@ -2114,7 +2129,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     const steps = readSteps()
     let rawExpr: ts.Expression | null = null
     if (isArrayLikeType(type) && !isCatalogVectorType(type)) {
-      const convert = arrayConverter(type, columnDimensions(group, column.name), typeMod)
+      const convert = arrayConverter(type, inputDimensions(group, column.name), typeMod)
       rustInputAdapters.add('checkRustArrayColumn')
       rustInputAdapters.add(convert)
       rawExpr = factory.createCallExpression(identifier('checkRustArrayColumn'), undefined, [

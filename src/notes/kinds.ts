@@ -6,6 +6,7 @@ export type NotedStatement =
   | 'procedure'
   | 'view'
   | 'materialized view'
+  | 'domain'
   | 'DO block'
   | 'table'
   | 'other'
@@ -24,13 +25,15 @@ export interface NoteKind {
   readonly beside: boolean
   /** Whether an object may have several. */
   readonly several: boolean
+  /** The note that says the opposite, which one object cannot have beside this one. */
+  readonly rival?: string
 }
 
 const RESULTS = ['function', 'aggregate', 'view', 'materialized view'] as const
 
 /** Every note there is, by its word. */
 export const noteKinds = {
-  check: { text: 'condition', above: RESULTS, beside: true, several: true },
+  check: { text: 'condition', above: [...RESULTS, 'domain'], beside: true, several: true },
   notnull: { text: 'columns', above: RESULTS, beside: false, several: true },
   json: { text: 'name', above: [], beside: true, several: false },
   unchecked: {
@@ -39,11 +42,29 @@ export const noteKinds = {
     beside: false,
     several: false,
   },
+  conservative: {
+    text: 'reason',
+    above: ['materialized view'],
+    beside: false,
+    several: false,
+    rival: 'definition',
+  },
+  definition: {
+    text: 'reason',
+    above: ['materialized view'],
+    beside: false,
+    several: false,
+    rival: 'conservative',
+  },
 } as const satisfies Record<string, NoteKind>
 
 export type NoteWord = keyof typeof noteKinds
 
 export const noteKind = (word: NoteWord): NoteKind => noteKinds[word]
+
+/** Whether one object cannot have both notes. */
+export const excludes = (one: NoteWord, other: NoteWord): boolean =>
+  (one === other && !noteKind(one).several) || noteKind(one).rival === other
 
 export const isNoteWord = (word: string): word is NoteWord => Object.hasOwn(noteKinds, word)
 
@@ -54,6 +75,7 @@ const written: Record<NotedStatement, string> = {
   procedure: 'CREATE PROCEDURE',
   view: 'CREATE VIEW',
   'materialized view': 'CREATE MATERIALIZED VIEW',
+  domain: 'CREATE DOMAIN',
   'DO block': 'DO',
   table: 'CREATE TABLE',
   other: '',

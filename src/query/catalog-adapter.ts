@@ -22,7 +22,7 @@ import type {
 } from './value-lineage.js'
 import { parseSql } from '../ast.js'
 import { claimedOfView, type Contradiction } from './claims.js'
-import { columnsNotNull, type FunctionConclusions } from '../plpgsql/conclusions.js'
+import type { FunctionConclusions } from '../plpgsql/conclusions.js'
 import { domainCheckFacts } from './domain-check-facts.js'
 import { sameTypeName, splitQualifiedName } from '../catalog/qualified-name.js'
 import {
@@ -100,6 +100,9 @@ async function catalogUnderPath(
   snapshot: CatalogSnapshot,
   options?: { searchPath?: readonly string[] },
 ): Promise<SnapshotCatalog> {
+  // A temporary relation is found before any other, and is in no schema of the deployment's.
+  const tables = [...snapshot.tables, ...(snapshot.temporary?.tables ?? [])]
+  const views = [...snapshot.views, ...(snapshot.temporary?.views ?? [])]
   // The search path an UNQUALIFIED name resolves under — the contract the
   // interface has documented all along, now actually true (adversarial-2
   // finding 5: the adapter hardcoded "public", so under a real search path
@@ -121,14 +124,13 @@ async function catalogUnderPath(
       .map(([printed]) => splitQualifiedName(printed).name),
   )
   const relationNames = new Set(
-    [
-      ...snapshot.tables,
-      ...snapshot.views,
-      ...snapshot.materializedViews,
-      ...snapshot.sequences,
-    ].map((relation) => JSON.stringify([relation.schema, relation.name])),
+    [...tables, ...views, ...snapshot.materializedViews, ...snapshot.sequences].map((relation) =>
+      JSON.stringify([relation.schema, relation.name]),
+    ),
   )
   const inPath = <T>(map: { get(key: string): T | undefined }, name: string): T | undefined => {
+    const temporary = map.get(`pg_temp.${name}`)
+    if (temporary) return temporary
     const schema = relationSchema(
       name,
       searchPath,
@@ -146,6 +148,7 @@ async function catalogUnderPath(
     string,
     {
       kind: ResolvedTable['kind']
+      mode?: ResolvedTable['mode']
       schema: string
       name: string
       columns: string[]
@@ -193,7 +196,7 @@ async function catalogUnderPath(
   // A column's own NOT NULL is what its rows are held to. That of its type is not: a value of a NOT
   // NULL domain that is NULL already is stored unchecked, as a subquery without a row and an outer
   // join make one (measured).
-  for (const t of snapshot.tables) {
+  for (const t of tables) {
     const columns = t.columns.map((c) => c.name)
     const notNullCols = new Set(t.columns.filter((c) => c.notNull).map((c) => c.name))
     tableMap.set(`${t.schema}.${t.name}`, {
@@ -215,7 +218,7 @@ async function catalogUnderPath(
   // Views have columns too — treat them like tables for resolution. A view
   // has no inheritance children, so its tree flags are its plain flags.
   for (const [kind, relations] of [
-    ['view', snapshot.views],
+    ['view', views],
     ['materialized-view', snapshot.materializedViews],
   ] as const) {
     for (const v of relations) {
@@ -226,6 +229,7 @@ async function catalogUnderPath(
         schema: v.schema,
         name: v.name,
         columns,
+        ...(v.mode ? { mode: v.mode } : {}),
         notNullCols,
         notNullTreeCols: notNullCols,
         writtenNotNullCols: notNullCols,
@@ -327,7 +331,7 @@ async function catalogUnderPath(
   // measured), so a tree scan never evaluates a formula the row it reads
   // was not computed with.
   const generationExprTreeAsts = new Map<string, Node>()
-  for (const t of snapshot.tables) {
+  for (const t of tables) {
     for (const col of t.columns) {
       if (!col.defaultExpr) continue
       // Unparseable → the column falls back to the catalog flag.
@@ -369,7 +373,7 @@ async function catalogUnderPath(
   // belongs here while contributing no stored-row fact above; NOT ENFORCED
   // (enforced=false) belongs nowhere. Pinned in check-constraint-pins.test.ts.
   const enforcedCheckAsts = new Map<string, Node[]>()
-  for (const t of snapshot.tables) {
+  for (const t of tables) {
     const exprs: Node[] = []
     const treeExprs: Node[] = []
     const enforcedExprs: Node[] = []
@@ -473,7 +477,7 @@ async function catalogUnderPath(
   // The comparison oracle's collation trichotomy, straight off the capture.
   const columnCollationDeterministic = new Map<string, boolean | null>()
   const columnCollationIsDefault = new Map<string, boolean | null>()
-  for (const t of snapshot.tables) {
+  for (const t of tables) {
     for (const c of t.columns) {
       columnCollationDeterministic.set(`${t.schema}.${t.name}.${c.name}`, c.collationDeterministic)
       columnCollationIsDefault.set(`${t.schema}.${t.name}.${c.name}`, c.collationIsDefault ?? null)
@@ -577,7 +581,7 @@ async function catalogUnderPath(
   // clones, and a partition whose only key IS a clone still gets one.
   const declared = new Set<string>()
   for (const pass of ['declared', 'clone'] as const) {
-    for (const t of snapshot.tables) {
+    for (const t of tables) {
       for (const con of t.constraints) {
         if (con.type !== 'foreign' || !con.validated || con.deferrable) continue
         if (con.inheritedClone !== (pass === 'clone')) continue
@@ -610,7 +614,7 @@ async function catalogUnderPath(
   // Pre-parse view definitions. `pg_views.definition` is the rewritten SELECT
   // without a trailing semicolon in some versions — parseSql handles both.
   const viewAsts = new Map<string, Node>()
-  for (const v of [...snapshot.views, ...snapshot.materializedViews]) {
+  for (const v of [...views, ...snapshot.materializedViews]) {
     if (!v.definition) continue
     const parsed = await parseSql(v.definition)
     const stmt = parsed.stmts?.[0]?.stmt
@@ -619,7 +623,9 @@ async function catalogUnderPath(
 
   const resolveTable = (schema: string | undefined, name: string): ResolvedTable | null => {
     const t = schema ? tableMap.get(`${schema}.${name}`) : inPath(tableMap, name)
-    return t ? { kind: t.kind, schema: t.schema, name: t.name, columns: t.columns } : null
+    if (!t) return null
+    const { kind, columns, mode } = t
+    return { kind, schema: t.schema, name: t.name, columns, ...(mode ? { mode } : {}) }
   }
 
   // A function is identified by name AND argument types, so `inPath`'s
@@ -751,13 +757,11 @@ async function catalogUnderPath(
   // parent changes the row in whichever relation of its tree stores it.
   const foreignWrites = {
     insert: new Set(
-      snapshot.tables
+      tables
         .filter((t) => t.relkind === 'f' || (t.relkind === 'p' && t.foreignInTree))
         .map((t) => `${t.schema}.${t.name}`),
     ),
-    update: new Set(
-      snapshot.tables.filter((t) => t.foreignInTree).map((t) => `${t.schema}.${t.name}`),
-    ),
+    update: new Set(tables.filter((t) => t.foreignInTree).map((t) => `${t.schema}.${t.name}`)),
   }
   const resolveWriteReachesForeign = (
     schema: string,
@@ -819,13 +823,13 @@ async function catalogUnderPath(
       : null
   const writeRewriteMap = new Map<string, RewriteSets>()
   const writeRewriteTreeMap = new Map<string, RewriteSets>()
-  for (const rel of snapshot.tables) {
+  for (const rel of tables) {
     const own = toSets(rel.writeRewrites)
     if (own) writeRewriteMap.set(`${rel.schema}.${rel.name}`, own)
     const tree = toSets(rel.writeRewritesTree)
     if (tree) writeRewriteTreeMap.set(`${rel.schema}.${rel.name}`, tree)
   }
-  for (const rel of [...snapshot.views, ...snapshot.materializedViews]) {
+  for (const rel of [...views, ...snapshot.materializedViews]) {
     const own = toSets(rel.writeRewrites)
     if (!own) continue
     writeRewriteMap.set(`${rel.schema}.${rel.name}`, own)
@@ -868,13 +872,17 @@ async function catalogUnderPath(
   // default-schema fallback as the hook maps — the UPDATE row-movement
   // question is asked about the same target the hooks are.
   const partitionedRels = new Set<string>()
-  for (const t of snapshot.tables) {
+  for (const t of tables) {
     if (t.relkind === 'p') partitionedRels.add(`${t.schema}.${t.name}`)
   }
   const resolveIsPartitioned = (schema: string | undefined, table: string): boolean => {
     const t = schema ? tableMap.get(`${schema}.${table}`) : inPath(tableMap, table)
     return !!t && partitionedRels.has(`${t.schema}.${t.name}`)
   }
+
+  const checkOptions = new Map(views.map((v) => [`${v.schema}.${v.name}`, v.checkOption ?? null]))
+  const resolveViewCheckOption = (schema: string, name: string) =>
+    checkOptions.get(`${schema}.${name}`) ?? null
 
   const compositeTypes = new Map<
     string,
@@ -2391,6 +2399,7 @@ async function catalogUnderPath(
     resolveWriteRewrites,
     resolveWriteRewritesTree,
     resolveIsPartitioned,
+    resolveViewCheckOption,
     resolveColumnTypeOid,
     resolveColumnTypeName,
     resolveLiteralDistinctnessSound,
@@ -2454,17 +2463,13 @@ async function catalogUnderPath(
 
   // A view's rows hold what a note says of them, whether its definition is read or not.
   const viewClaims = new Map<string | object, FunctionConclusions>()
-  for (const view of [...snapshot.views, ...snapshot.materializedViews]) {
+  for (const view of [...views, ...snapshot.materializedViews]) {
     const claims = claimedOfView(snapshot, catalog, view)
     if (!claims) continue
     const key = `${view.schema}.${view.name}`
     viewClaims.set(key, claims)
     const definition = viewAsts.get(key)
     if (definition && 'SelectStmt' in definition) viewClaims.set(definition.SelectStmt, claims)
-    const notNull = columnsNotNull(claims, [])
-    view.columns.forEach(({ name }, index) => {
-      if (notNull[index]) tableMap.get(key)!.notNullCols.add(name)
-    })
   }
   return {
     ...catalog,

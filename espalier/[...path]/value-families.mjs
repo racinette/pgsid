@@ -23,7 +23,15 @@ const families = {
   },
   arrays: {
     rust: ['array'],
-    go: ['array', 'array_codec', 'array_element', 'array_types', 'array_unions', 'boxarray'],
+    go: [
+      'array',
+      'array_choice',
+      'array_codec',
+      'array_element',
+      'array_types',
+      'array_unions',
+      'boxarray',
+    ],
     typescript: ['array'],
     suites: [
       parity('go-arrays'),

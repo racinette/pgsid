@@ -498,6 +498,9 @@ export interface TableInfo {
 // Views + materialized views
 // ---------------------------------------------------------------------------
 
+/** Whether the rows of a materialized view are those its definition gives now, or of any time. */
+export type MaterializedViewMode = 'definition' | 'conservative'
+
 export interface ViewInfo {
   schema: string
   name: string
@@ -508,6 +511,10 @@ export interface ViewInfo {
   writeRewrites: WriteRewriteInfo
   /** What a note claims of every row, as a function's `claims` are. */
   claims?: readonly string[]
+  /** How a note says a materialized view is to be read, absent where the project's default holds. */
+  mode?: MaterializedViewMode
+  /** WITH CHECK OPTION, absent without one: whether it asks the views beneath as well. */
+  checkOption?: 'local' | 'cascaded'
 }
 
 // ---------------------------------------------------------------------------
@@ -705,6 +712,10 @@ export interface NotedFacts {
   /** The claims of functions, and those of views. */
   readonly functions: ReadonlyMap<number, readonly string[]>
   readonly relations: ReadonlyMap<number, readonly string[]>
+  /** The materialized views whose mode a note chooses. */
+  readonly modes: ReadonlyMap<number, MaterializedViewMode>
+  /** The numbers of dimensions of domains over arrays. */
+  readonly domains: ReadonlyMap<number, readonly number[]>
   /** By the OID of the relation and the column's number in it, `oid.number`. */
   readonly columns: ReadonlyMap<
     string,
@@ -843,6 +854,11 @@ export interface DomainInfo {
     'collation' | 'collationByCodePoint' | 'collationDeterministic' | 'collationIsDefault'
   >
   notNull: boolean
+  /**
+   * The numbers of dimensions of a domain over an array, which its CHECKs, a note and the domains
+   * beneath it leave; absent where they leave every one.
+   */
+  arrayDimensions?: readonly number[]
   /** Default expression from `pg_get_expr(typdefaultbin, oid)`, or null. */
   default: string | null
   /**
@@ -1173,6 +1189,11 @@ export interface CatalogSnapshot {
   tables: TableInfo[]
   views: ViewInfo[]
   materializedViews: ViewInfo[]
+  /**
+   * The temporary relations that a file of declarations makes, which a session of the project's has,
+   * under the schema name `pg_temp`: queries name them, and the database has none of them.
+   */
+  temporary?: { readonly tables: readonly TableInfo[]; readonly views: readonly ViewInfo[] }
   indexes: IndexInfo[]
   functions: FunctionInfo[]
   operators: OperatorInfo[]

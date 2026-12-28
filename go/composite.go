@@ -67,6 +67,8 @@ type FieldType[T any] struct {
 	collation  Collation
 	modifier   Null[int32]
 	constraint func(settings Settings, value Null[T]) error
+	// Where T is a choice of arrays, an empty one of each number of dimensions, that of the fewest first.
+	arrays []T
 }
 
 // FieldOf is a field of a name.
@@ -94,10 +96,13 @@ func (f FieldType[T]) Constrained(refuse func(settings Settings, value Null[T]) 
 func (f FieldType[T]) fieldName() string { return f.name }
 func (f FieldType[T]) null() any         { return Null[T]{} }
 func (f FieldType[T]) valueType() elementType {
+	if len(f.arrays) > 0 {
+		return choiceElement(f.arrays)
+	}
 	return elementOf[T]()
 }
 func (f FieldType[T]) strings() bool {
-	if f.kind == noText {
+	if f.kind == noText || len(f.arrays) > 0 {
 		return false
 	}
 	var zero T
@@ -114,6 +119,13 @@ func (f FieldType[T]) present(cell any) (any, bool) {
 
 // parsed reads the text of a value as its type's reader does.
 func (f FieldType[T]) parsed(element elementType, settings Settings, text string) (any, error) {
+	if len(f.arrays) > 0 {
+		value, err := parsedChoice(f.arrays, settings, f.kind, text)
+		if err != nil {
+			return nil, err
+		}
+		return Null[T]{V: value.(T), Valid: true}, nil
+	}
 	var zero T
 	if array, ok := any(zero).(parsedArray); ok {
 		value, err := array.parsedAs(settings, f.kind, text)
@@ -153,6 +165,11 @@ func (f FieldType[T]) held(element elementType, settings Settings, value any) (a
 }
 
 func (f FieldType[T]) settle(element elementType, settings Settings, value *T) error {
+	if len(f.arrays) > 0 {
+		return heldChoice(value, func(array fieldArray) error {
+			return array.holdAs(settings, f.kind, f.collation, f.modifier)
+		})
+	}
 	if array, ok := any(value).(fieldArray); ok {
 		return array.holdAs(settings, f.kind, f.collation, f.modifier)
 	}

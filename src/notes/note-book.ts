@@ -4,7 +4,15 @@ import type { ExtensionStubSource, SqlDiagnostic } from '../errors.js'
 import type { NotedFacts } from '../catalog/types.js'
 import { getStatements, parseSql } from '../ast.js'
 import { quoteIdentifier, quoteLiteral } from '../extensions/stub-file.js'
-import { ClaimError, claimOf, columnDimensions, columnShape, resultShape } from './claims.js'
+import {
+  ClaimError,
+  claimOf,
+  columnDimensions,
+  columnShape,
+  domainDimensions,
+  resultShape,
+} from './claims.js'
+import { excludes } from './kinds.js'
 import { readNotes, type FileStatement, type Note, type StatementNotes } from './read-notes.js'
 
 /** The file a note stands in: a file applied as a migration is, or the stub of an extension. */
@@ -15,20 +23,28 @@ interface PlacedNote {
   readonly file: NotedFile
 }
 
-/** The notes of a function or a view, with what its conditions are read under. */
-interface Noted {
+/** Notes that were written together, with what their conditions are read under. */
+interface NoteSet {
   readonly notes: readonly PlacedNote[]
   /** The names the result's columns had where the notes were written, by their position. */
   readonly names: ReadonlyMap<number, string>
   readonly searchPath: string
+}
+
+/** The notes of a function or a view, one set for each place that declares it. */
+interface Noted {
+  readonly sets: readonly NoteSet[]
   state: string
 }
 
-interface NotedColumn {
-  readonly notes: readonly PlacedNote[]
-  /** The name the column had where the notes were written. */
+/** A note of a column or a domain, with the name the column had where it was written. */
+interface NoteUnder extends PlacedNote {
   readonly name: string
   readonly searchPath: string
+}
+
+interface NotedColumn {
+  readonly notes: readonly NoteUnder[]
   readonly type: string
 }
 
@@ -71,12 +87,16 @@ export class NoteBook {
   private readonly functions = new Map<number, Noted>()
   private readonly views = new Map<number, Noted>()
   private readonly columns = new Map<string, NotedColumn>()
+  private readonly domains = new Map<number, readonly NoteUnder[]>()
+  /** Where each note stands, for a message about two. */
+  private readonly places = new WeakMap<Note, string>()
   private readonly installed = new Set<string>()
   /** The functions of the name a statement creates, before it. */
   private before: ReadonlyMap<number, string> = new Map()
 
   constructor(
     private readonly stubs: readonly (ExtensionStubSource & { readonly text: Buffer })[],
+    private readonly pathOf: (index: number) => string = (index) => `file ${index}`,
   ) {}
 
   /** Reads the notes of a file, by the index of its statements. */
@@ -88,6 +108,12 @@ export class NoteBook {
     const notes = await readNotes(source, statements)
     for (const { start, end, message, severity } of notes.faults)
       this.report(file, { start, end }, message, severity)
+    const path = 'stub' in file ? file.stub.path : this.pathOf(file.migrationIndex)
+    for (const { above, beside } of notes.statements.values())
+      for (const note of [...above, ...beside.map((item) => item.note)]) {
+        const before = source.subarray(0, note.range.start).toString('latin1')
+        this.places.set(note, `${path}:${before.split('\n').length}`)
+      }
     return notes.statements
   }
 
@@ -120,26 +146,79 @@ export class NoteBook {
     }
     const table = notes.beside.length ? definedTable(stmt) : null
     if (table) await this.noteColumns(pg, table, notes.beside, file)
+    const domain = placed.length ? createdDomain(stmt) : null
+    const made = domain && (await domainOid(pg, domain))
+    if (made) await this.noteDomain(pg, made, placed)
   }
 
-  private async noteFunction(pg: PGlite, oid: number, notes: readonly PlacedNote[]) {
-    const shape = await resultShape(pg, 'function', oid)
+  /** Adds the notes of a statement that declares again an object that is there. */
+  async noteAgain(
+    pg: PGlite,
+    oid: number,
+    stmt: Node,
+    notes: StatementNotes,
+    file: NotedFile,
+  ): Promise<void> {
+    const placed = notes.above.map((note) => ({ note, file }))
+    if (placed.length && createdFunction(stmt)) await this.noteFunction(pg, oid, placed, true)
+    else if (placed.length && createdView(stmt)) await this.noteView(pg, oid, placed, true)
+    else if (placed.length && createdDomain(stmt)) await this.noteDomain(pg, oid, placed)
+    if (notes.beside.length) await this.noteColumns(pg, { oid }, notes.beside, file, true)
+  }
+
+  // The notes that go with those an object has, and an error for each of the others.
+  private compatible<T extends PlacedNote>(had: readonly PlacedNote[], added: readonly T[]): T[] {
+    return added.filter(({ note, file }) => {
+      const other = had.find((item) => excludes(item.note.word, note.word))
+      if (other)
+        this.report(
+          file,
+          note.range,
+          `@${note.word}: the object has ${other.note.word === note.word ? 'one' : `@${other.note.word}`} already, at ${this.places.get(other.note)}`,
+        )
+      return !other
+    })
+  }
+
+  private async noteFunction(pg: PGlite, oid: number, notes: readonly PlacedNote[], again = false) {
     this.functions.set(oid, {
-      notes,
-      names: new Map(shape.columns.map((column) => [column.position, column.name])),
-      searchPath: await searchPathOf(pg),
+      sets: await this.setsOf(pg, 'function', oid, notes, again ? this.functions.get(oid) : null),
       state: (await functionStates(pg, [oid])).get(oid) ?? '',
     })
   }
 
-  private async noteView(pg: PGlite, oid: number, notes: readonly PlacedNote[]) {
-    const shape = await resultShape(pg, 'view', oid)
+  private async noteView(pg: PGlite, oid: number, notes: readonly PlacedNote[], again = false) {
     this.views.set(oid, {
-      notes,
-      names: new Map(shape.columns.map((column) => [column.position, column.name])),
-      searchPath: await searchPathOf(pg),
+      sets: await this.setsOf(pg, 'view', oid, notes, again ? this.views.get(oid) : null),
       state: (await viewStates(pg, [oid])).get(oid) ?? '',
     })
+  }
+
+  private async setsOf(
+    pg: PGlite,
+    kind: 'function' | 'view',
+    oid: number,
+    added: readonly PlacedNote[],
+    before: Noted | null | undefined,
+  ): Promise<readonly NoteSet[]> {
+    const shape = await resultShape(pg, kind, oid)
+    const sets = before?.sets ?? []
+    const notes = this.compatible(
+      sets.flatMap((set) => set.notes),
+      added,
+    )
+    const names = new Map(shape.columns.map((column) => [column.position, column.name]))
+    return [...sets, { notes, names, searchPath: await searchPathOf(pg) }]
+  }
+
+  private async noteDomain(pg: PGlite, oid: number, added: readonly PlacedNote[]) {
+    const before = this.domains.get(oid) ?? []
+    const searchPath = await searchPathOf(pg)
+    const notes = this.compatible(before, added)
+    this.domains.set(oid, [
+      ...before,
+      ...notes.map((item) => ({ ...item, name: 'value', searchPath })),
+    ])
   }
 
   private async noteColumns(
@@ -147,6 +226,7 @@ export class NoteBook {
     table: TableName,
     beside: StatementNotes['beside'],
     file: NotedFile,
+    again = false,
   ) {
     const oid = await relationOid(pg, table)
     if (oid === null) return
@@ -162,12 +242,16 @@ export class NoteBook {
       const key = `${oid}.${column.position}`
       const notes = beside
         .filter((item) => item.column === name)
-        .map(({ note }) => ({ note, file }))
-      // A later note takes the place of an earlier one of its word.
-      const kept = (this.columns.get(key)?.notes ?? []).filter(
-        (item) => !notes.some(({ note }) => note.word === item.note.word),
-      )
-      this.columns.set(key, { notes: [...kept, ...notes], name, searchPath, type: column.type })
+        .map(({ note }) => ({ note, file, name, searchPath }))
+      const before = this.columns.get(key)?.notes ?? []
+      // A later note of a migration takes the place of an earlier one of its word.
+      const all = again
+        ? [...before, ...this.compatible(before, notes)]
+        : [
+            ...before.filter((item) => !notes.some(({ note }) => note.word === item.note.word)),
+            ...notes,
+          ]
+      this.columns.set(key, { notes: all, type: column.type })
     }
   }
 
@@ -191,6 +275,14 @@ export class NoteBook {
       const defined = named ? await relationOid(pg, named) : null
       for (const [oid, noted] of this.views)
         if (states.get(oid) !== noted.state || oid === defined) this.views.delete(oid)
+    }
+    if (this.domains.size) {
+      const { rows } = await pg.query<{ oid: number }>(
+        'SELECT oid FROM pg_catalog.pg_type WHERE oid = ANY($1::oid[])',
+        [[...this.domains.keys()]],
+      )
+      for (const oid of this.domains.keys())
+        if (!rows.some((row) => row.oid === oid)) this.domains.delete(oid)
     }
     if (this.columns.size) {
       const { rows } = await pg.query<{ key: string; type: string }>(
@@ -261,7 +353,8 @@ export class NoteBook {
 
   /** Whether the check of a function's body is silenced. */
   unchecked(oid: number): boolean {
-    return this.functions.get(oid)?.notes.some(({ note }) => note.word === 'unchecked') ?? false
+    const sets = this.functions.get(oid)?.sets ?? []
+    return sets.some(({ notes }) => notes.some(({ note }) => note.word === 'unchecked'))
   }
 
   /** What the notes of the objects that are left say. In a transaction that is the caller's to end. */
@@ -269,6 +362,8 @@ export class NoteBook {
     await pg.query(`SELECT pg_catalog.set_config('search_path', '', true)`)
     const functions = new Map<number, readonly string[]>()
     const relations = new Map<number, readonly string[]>()
+    const modes = new Map<number, 'conservative' | 'definition'>()
+    const domains = new Map<number, readonly number[]>()
     const columns = new Map<string, { arrayDimensions?: readonly number[]; jsonSchema?: string }>()
     const json: JsonNote[] = []
     const claims: PlacedClaim[] = []
@@ -288,16 +383,21 @@ export class NoteBook {
       ['view', this.views, relations],
     ] as const)
       for (const [oid, noted] of all) {
-        const conditions = noted.notes.filter(({ note }) =>
-          ['check', 'notnull'].includes(note.word),
-        )
+        const conditions: (PlacedNote & Omit<NoteSet, 'notes'>)[] = []
+        for (const { notes, names, searchPath } of noted.sets)
+          for (const placed of notes) {
+            const { word } = placed.note
+            if (word === 'check' || word === 'notnull')
+              conditions.push({ ...placed, names, searchPath })
+            else if (word === 'conservative' || word === 'definition') modes.set(oid, word)
+          }
         if (!conditions.length) continue
         const shape = await resultShape(pg, kind, oid)
         const said: string[] = []
         for (const placed of conditions) {
-          const { note } = placed
+          const { note, names, searchPath } = placed
           const read = await attempt(placed, shape.label, () =>
-            claimOf(pg, shape, note, noted.names, noted.searchPath),
+            claimOf(pg, shape, note, names, searchPath),
           )
           for (const claim of read ?? []) {
             said.push(claim)
@@ -307,18 +407,55 @@ export class NoteBook {
         }
         if (said.length) into.set(oid, said)
       }
+    // The numbers of dimensions that several notes leave, and an error for one that leaves none.
+    const dimensionsOf = async (
+      notes: readonly NoteUnder[],
+      of: string,
+      read: (note: NoteUnder) => Promise<readonly number[]>,
+    ) => {
+      let left: { dimensions: readonly number[]; at: NoteUnder } | undefined
+      for (const placed of notes.filter(({ note }) => note.word === 'check')) {
+        const own = await attempt(placed, of, async () => {
+          const dimensions = await read(placed)
+          const both = left ? left.dimensions.filter((n) => dimensions.includes(n)) : dimensions
+          if (!both.length)
+            throw new ClaimError(
+              `the note at ${this.places.get(left!.at.note)} refuses such arrays`,
+            )
+          return both
+        })
+        if (own) left = { dimensions: own, at: placed }
+      }
+      return left?.dimensions
+    }
+    // A domain is made after those beneath it.
+    for (const [oid, notes] of [...this.domains].sort(([a], [b]) => a - b)) {
+      const { rows } = await pg.query<{ label: string }>(
+        'SELECT pg_catalog.format_type($1::oid, NULL) AS label',
+        [oid],
+      )
+      const dimensions = await dimensionsOf(notes, `domain ${rows[0]!.label}`, (placed) =>
+        domainDimensions(pg, oid, placed.note, placed.searchPath, domains),
+      )
+      if (dimensions) domains.set(oid, dimensions)
+    }
     for (const [key, column] of this.columns) {
       const [relation, position] = key.split('.').map(Number) as [number, number]
       const said: { arrayDimensions?: readonly number[]; jsonSchema?: string } = {}
       const shape = await columnShape(pg, relation, position)
+      const dimensions = await dimensionsOf(column.notes, `column ${shape.label}`, (placed) =>
+        columnDimensions(
+          pg,
+          { ...shape, written: placed.name },
+          placed.note,
+          placed.searchPath,
+          domains,
+        ),
+      )
+      if (dimensions && shape.array) said.arrayDimensions = dimensions
       for (const placed of column.notes) {
         const { note } = placed
-        if (note.word === 'check') {
-          const dimensions = await attempt(placed, `column ${shape.label}`, () =>
-            columnDimensions(pg, { ...shape, written: column.name }, note, column.searchPath),
-          )
-          if (dimensions) said.arrayDimensions = dimensions
-        } else if (note.word === 'json') {
+        if (note.word === 'json') {
           await attempt(placed, `column ${shape.label}`, async () => {
             if (note.text === '') throw new ClaimError('it names no JSON Schema')
             if (!shape.json)
@@ -330,7 +467,17 @@ export class NoteBook {
       }
       columns.set(key, said)
     }
-    return { diagnostics: this.diagnostics, facts: { functions, relations, columns }, json, claims }
+    return {
+      diagnostics: this.diagnostics,
+      facts: { functions, relations, modes, domains, columns },
+      json,
+      claims,
+    }
+  }
+
+  /** Adds what was found of the notes elsewhere. */
+  add(diagnostic: SqlDiagnostic): void {
+    this.diagnostics.push(diagnostic)
   }
 
   private report(
@@ -441,6 +588,25 @@ function definedTable(stmt: Node): TableName | null {
   if ('CreateForeignTableStmt' in stmt)
     return relationName(stmt.CreateForeignTableStmt.base?.relation, false)
   return 'AlterTableStmt' in stmt ? relationName(stmt.AlterTableStmt.relation, true) : null
+}
+
+function createdDomain(stmt: Node): { schema: string | null; name: string } | null {
+  if (!('CreateDomainStmt' in stmt)) return null
+  const names = stmt.CreateDomainStmt.domainname ?? []
+  const [name, schema] = names.map((part) => ('String' in part ? part.String.sval : '')).reverse()
+  return name ? { schema: schema ?? null, name } : null
+}
+
+const domainOid = async (
+  pg: PGlite,
+  { schema, name }: { schema: string | null; name: string },
+): Promise<number | null> => {
+  const { rows } = await pg.query<{ oid: number }>(
+    `SELECT t.oid FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+     WHERE t.typname = $1 AND n.nspname = coalesce($2::text, pg_catalog.current_schema())`,
+    [name, schema],
+  )
+  return rows[0]?.oid ?? null
 }
 
 async function relationOid(pg: PGlite, relation: TableName): Promise<number | null> {
