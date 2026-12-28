@@ -1,22 +1,22 @@
-import { settingArguments, type SettingArgument } from '../codegen/shared/check-settings.js'
+import { settingArguments, type SettingArgument } from '../codegen/shared/check-settings.js' // espalier-debt: import_against_direction (folding passes the evaluator its settings as generated code does; the evaluator's interface belongs below both)
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import type { Node } from 'libpg-query'
-import { settingsDecide } from '../codegen/shared/check-atom-support.js'
-import { checkEvaluatorRuntime } from '../codegen/shared/check-evaluator-assets.js'
-import { checkRustAssetUrl } from '../codegen/shared/check-rust-assets.js'
-import { rustCallCanFail } from '../codegen/shared/check-rust-validity.js'
-import { checkRustValueEntryNames } from '../codegen/shared/check-rust-names.js'
+import { settingsDecide } from '../codegen/shared/check-atom-support.js' // espalier-debt: import_against_direction (whether settings decide a routine's value is a fact of the routine, not of generated code)
+import { checkEvaluatorRuntime } from '../codegen/shared/check-evaluator-assets.js' // espalier-debt: import_against_direction (folding runs the evaluator inside the compiler, on the runtime generated code gets)
+import { checkRustAssetUrl } from '../codegen/shared/check-rust-assets.js' // espalier-debt: import_against_direction (folding loads the built evaluator; a loader below both layers pays it)
+import { rustCallCanFail } from '../codegen/shared/check-rust-validity.js' // espalier-debt: import_against_direction (whether a routine can fail is a fact of the routine, not of generated code)
+import { checkRustValueEntryNames } from '../codegen/shared/check-rust-names.js' // espalier-debt: import_against_direction (folding calls the entries by the names lowering gives them)
 import {
   prepareCheckRustGroupParts,
   prepareCheckRustValueGroup,
-} from '../codegen/shared/check-rust-source.js'
-import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
+} from '../codegen/shared/check-rust-source.js' // espalier-debt: import_against_direction (folding lowers an expression to Rust as generated code does; lowering belongs below both)
+import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js' // espalier-debt: import_against_direction (the context of an evaluation is declared where Rust is written; it belongs with the settings)
 import {
   translateCheckRustTypescriptChecks,
   typescriptRuntimeName,
-} from '../codegen/shared/check-rust-transpile.js'
+} from '../codegen/shared/check-rust-transpile.js' // espalier-debt: import_against_direction (folding runs the TypeScript form of what it lowered; lowering belongs below both)
 import { builtinCallable, builtinMetadata } from '../postgres/builtins/inventory.js'
 import { bindCatalogValue, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'

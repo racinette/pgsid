@@ -37,7 +37,6 @@ export default tseslint.config(
       // Producer output compared byte for byte. A finding here is fixed by regenerating.
       'tests/fixtures/codegen/**',
       'tests/fixtures/sql-semantics/projects/*',
-      '!tests/fixtures/sql-semantics/projects/espalier/',
     ],
   },
   {

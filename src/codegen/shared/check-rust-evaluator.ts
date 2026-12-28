@@ -95,7 +95,7 @@ import {
   type OperandLike,
   type Value,
 } from './check-rust-block.js'
-import type { RustFunction, RustItem, RustStatement } from '../rust/ast.js'
+import type { RustFunction, RustItem, RustStatement } from '../rust/ast.js' // espalier-debt: import_against_direction (the evaluator is Rust for every target, and its items are typed by the Rust target's tree)
 import {
   isXmlOptionPredicate,
   isXmlPreparationCallable,

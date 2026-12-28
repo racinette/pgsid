@@ -15,9 +15,9 @@ import {
   type SimplificationFacts,
   type Simplified,
 } from '../sql-semantics/expression-simplification.js'
-import type { LoweringChoices } from '../codegen/shared/check-settings.js'
+import type { LoweringChoices } from '../codegen/shared/check-settings.js' // espalier-debt: import_against_direction (an engine is made for one choice of settings, whose type lowering declares)
 import { builtinCallable } from '../postgres/builtins/inventory.js'
-import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js'
+import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js' // espalier-debt: import_against_direction (folding asks whether the evaluator's call can fail; that is a fact of the routine, not of generated code)
 import { functionNullability, operatorNullability } from '../sql-semantics/nullability.js'
 import {
   evaluateBound,

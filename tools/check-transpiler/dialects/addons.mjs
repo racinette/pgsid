@@ -66,10 +66,16 @@ export function createParser(wasm) {
   }
 }
 
-export function prepare() {
-  return { wasm: parserWasm(), generated: generatedTables() }
-}
-
-export function setup(prepared) {
-  return { parse: createParser(prepared.wasm), generated: prepared.generated }
+// Built on first use, because most rules, and a lint of one of them, need neither.
+export function setup() {
+  let parse
+  let generated
+  return {
+    get parse() {
+      return (parse ??= createParser(parserWasm()))
+    },
+    get generated() {
+      return (generated ??= generatedTables())
+    },
+  }
 }

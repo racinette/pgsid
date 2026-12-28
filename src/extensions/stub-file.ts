@@ -1,16 +1,14 @@
 import type { PGlite } from '@electric-sql/pglite'
 import type { Node } from 'libpg-query'
 import { getStatements, parseSql } from '../ast.js'
-import { DatabaseError, extractParseDiagnostic, type SqlDiagnostic } from '../errors.js'
+import {
+  DatabaseError,
+  extractParseDiagnostic,
+  type ExtensionStubSource,
+  type SqlDiagnostic,
+} from '../errors.js'
 import { tokenAtCharacter } from '../query-file.js'
 import { extensionNameProblem } from './extension-name.js'
-
-/** The file a project gives for an extension, as it was read. */
-export interface ExtensionStubSource {
-  readonly name: string
-  readonly path: string
-  readonly content: Buffer
-}
 
 interface ByteRange {
   readonly start: number

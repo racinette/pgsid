@@ -79,7 +79,7 @@ import { checkRustValueTypeOrNull } from '../../shared/check-rust-value-types.js
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
 import { arrayDimensionsMapping } from '../../shared/array-dimensions.js'
 import { goDeclaredNames, translateGoEvaluatorChecks } from '../../shared/check-rust-transpile.js'
-import { combineCheckRustParts } from '../../typescript/sql/check-rust-parts.js'
+import { combineCheckRustParts } from '../../typescript/sql/check-rust-parts.js' // espalier-debt: import_against_direction (joining the checks' Rust knows nothing of TypeScript; it belongs in the shared part)
 import { shippedGoEvaluator } from '../evaluator.js'
 import { goRuntimeModule } from '../runtime-source.js'
 import {

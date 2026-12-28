@@ -1,4 +1,4 @@
-import { checkRustAsset } from '../codegen/shared/check-rust-assets.js'
+import { checkRustAsset } from '../codegen/shared/check-rust-assets.js' // espalier-debt: import_against_direction (the grammar module lies among the evaluator's assets; a loader below both layers pays it)
 
 interface GrammarBridge {
   memory: { buffer: ArrayBufferLike }

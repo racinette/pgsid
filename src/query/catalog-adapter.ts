@@ -1,5 +1,5 @@
 import { SqlError, type Node } from 'libpg-query'
-import { plpgsqlConclusions } from '../plpgsql/index.js'
+import { plpgsqlConclusions } from '../plpgsql/index.js' // espalier-debt: import_against_direction (the catalog of the queries also holds what PL/pgSQL bodies conclude, and reading a body needs the analysis of queries; whoever makes the catalog should hand the conclusions in)
 import type { NullTestKind } from './null-tests.js'
 import type { CatalogSnapshot } from '../catalog/types.js'
 import type {

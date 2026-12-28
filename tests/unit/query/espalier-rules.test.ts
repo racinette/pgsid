@@ -5,17 +5,17 @@ import { check, runAggregate, runRule } from 'espalier'
 import { worldPurpose } from './world-purpose.js'
 // Espalier rules are runtime JavaScript modules, not TypeScript sources.
 // @ts-expect-error -- this in-repository .mjs rule intentionally has no declaration file
-import * as fixtureRule from './espalier/worlds/[world]/[fixture].sql.mjs'
+import * as fixtureRule from '../../../espalier/tests/unit/query/worlds/[world]/[fixture].sql.mjs'
 // @ts-expect-error -- this in-repository .mjs rule intentionally has no declaration file
-import * as healthRule from './espalier/worlds/[...world]/world-health.mjs'
+import * as healthRule from '../../../espalier/tests/unit/query/worlds/[...world]/world-health.mjs'
 // @ts-expect-error -- this in-repository .mjs rule intentionally has no declaration file
-import * as rungReachRule from './espalier/worlds/[...world]/rung-reach.mjs'
+import * as rungReachRule from '../../../espalier/tests/unit/query/worlds/[...world]/rung-reach.mjs'
 // @ts-expect-error -- this in-repository .mjs rule intentionally has no declaration file
-import * as sharedFixtureRule from './espalier/fixtures/[fixture].sql.mjs'
+import * as sharedFixtureRule from '../../../espalier/tests/unit/query/fixtures/[fixture].sql.mjs'
 // @ts-expect-error -- this in-repository .mjs rule intentionally has no declaration file
-import * as checkSeedRule from './espalier/worlds/[world]/check-seed.sql.mjs'
+import * as checkSeedRule from '../../../espalier/tests/unit/query/worlds/[world]/check-seed.sql.mjs'
 
-const PATH = 'worlds/example/contract.sql'
+const PATH = 'tests/unit/query/worlds/example/contract.sql'
 const GROUPED = `-- @args [1, 2]
 -- @param 1 nullable
 -- @param 2 nullable
@@ -35,7 +35,7 @@ async function codes(source: string) {
 }
 
 async function sharedCodes(source: string) {
-  const path = 'fixtures/example.sql'
+  const path = 'tests/unit/query/fixtures/example.sql'
   const issues = await runRule(sharedFixtureRule, {
     path,
     tree: { [path]: source },
@@ -48,10 +48,10 @@ function worldCorpus(sourceWorld = '001_shipping', targetWorld = sourceWorld) {
   const sourcePaths = readdirSync(directory)
     .filter((name) => name.endsWith('.sql'))
     .sort()
-  const paths = sourcePaths.map((name) => `worlds/${targetWorld}/${name}`)
+  const paths = sourcePaths.map((name) => `tests/unit/query/worlds/${targetWorld}/${name}`)
   const tree = Object.fromEntries(
     sourcePaths.map((name) => [
-      `worlds/${targetWorld}/${name}`,
+      `tests/unit/query/worlds/${targetWorld}/${name}`,
       readFileSync(join(directory, name), 'utf8'),
     ]),
   )
@@ -62,7 +62,7 @@ function worldCorpus(sourceWorld = '001_shipping', targetWorld = sourceWorld) {
 describe('Espalier query-fixture rule', () => {
   const checkOptions = {
     cwd: process.cwd(),
-    config: 'tests/unit/query/espalier.config.yaml',
+    config: 'espalier.config.yaml',
   } as const
 
   it('accepts the complete governed non-world query test tree', async () => {
@@ -74,15 +74,16 @@ describe('Espalier query-fixture rule', () => {
       paths,
     })
 
-    expect(issues.filter((issue) => issue.severity !== 'info')).toEqual([])
+    // A constraint over the whole repository reports its recorded debt here too.
+    expect(issues.filter((issue) => issue.severity !== 'info' && !issue.debt)).toEqual([])
   })
 
   it('accepts every governed world declaration', async () => {
     const rules = [
-      'worlds/[world]/[fixture].sql.mjs',
-      'worlds/[world]/data.sql.mjs',
-      'worlds/[world]/check-seed.sql.mjs',
-      'worlds/[world]/schema.sql.mjs',
+      'tests/unit/query/worlds/[world]/[fixture].sql.mjs',
+      'tests/unit/query/worlds/[world]/data.sql.mjs',
+      'tests/unit/query/worlds/[world]/check-seed.sql.mjs',
+      'tests/unit/query/worlds/[world]/schema.sql.mjs',
     ]
     const checks = await Promise.all(
       rules.map((rule) => check({ ...checkOptions, paths: ['tests/unit/query/worlds'], rule })),
@@ -94,7 +95,7 @@ describe('Espalier query-fixture rule', () => {
     const issues = await check({
       ...checkOptions,
       paths: ['tests/unit/query/worlds'],
-      rule: 'worlds/[...world]/world-health.mjs',
+      rule: 'tests/unit/query/worlds/[...world]/world-health.mjs',
     })
     expect(issues.filter((issue) => issue.severity !== 'info')).toEqual([])
     const foundCodes = issues.map((issue) => issue.code)
@@ -111,7 +112,7 @@ describe('Espalier query-fixture rule', () => {
     const issues = await check({
       ...checkOptions,
       paths: ['tests/unit/query/worlds'],
-      rule: 'worlds/[...world]/rung-reach.mjs',
+      rule: 'tests/unit/query/worlds/[...world]/rung-reach.mjs',
     })
     expect(issues.filter((issue) => issue.severity !== 'info')).toEqual([])
     const foundCodes = issues.map((issue) => issue.code)
@@ -196,7 +197,7 @@ describe('Espalier CHECK input policy', () => {
     ["timezone(interval '1 hour', (SELECT timetz '12:00+02'))", false],
     ["other.timezone(interval '1 hour', timetz '12:00+02')", false],
   ])('checks constant construction for %s', async (input, allowed) => {
-    const path = 'worlds/example/check-seed.sql'
+    const path = 'tests/unit/query/worlds/example/check-seed.sql'
     const issues = await runRule(checkSeedRule, {
       path,
       tree: { [path]: `-- name: input\nINSERT INTO example (value) VALUES (${input});` },
@@ -279,9 +280,9 @@ describe('Espalier world-health aggregate', () => {
     seed = '-- name: accepted\nINSERT INTO arrivals (id,local_at,instant_at) VALUES (1,1,1);\n-- name: rejected\nINSERT INTO arrivals (id,local_at,instant_at) VALUES (2,1,2);\n',
   ) => {
     const tree = {
-      'worlds/001_arrivals/schema.sql': schema,
-      'worlds/001_arrivals/data.sql': 'INSERT INTO arrivals VALUES (0,0,0);',
-      'worlds/001_arrivals/check-seed.sql': seed,
+      'tests/unit/query/worlds/001_arrivals/schema.sql': schema,
+      'tests/unit/query/worlds/001_arrivals/data.sql': 'INSERT INTO arrivals VALUES (0,0,0);',
+      'tests/unit/query/worlds/001_arrivals/check-seed.sql': seed,
     }
     return {
       tree,
@@ -294,7 +295,11 @@ CREATE TABLE arrivals (id int PRIMARY KEY, local_at int, instant_at int,
 
   it('accepts a CHECK world without query fixtures or join quotas', async () => {
     const corpus = checkCorpus(checkSchema)
-    const options = { ...corpus, pattern: 'worlds/**/*.sql', at: 'worlds/' }
+    const options = {
+      ...corpus,
+      pattern: 'tests/unit/query/worlds/**/*.sql',
+      at: 'tests/unit/query/worlds/',
+    }
     const health = await runAggregate(healthRule, options)
     const reach = await runAggregate(rungReachRule, options)
     expect([...health, ...reach].filter((issue) => issue.severity !== 'info')).toEqual([])
@@ -311,8 +316,8 @@ CREATE TABLE arrivals (id int PRIMARY KEY, local_at int, instant_at int,
     const corpus = checkCorpus(checkSchema.replace('-- @world checks\n', ''))
     const issues = await runAggregate(healthRule, {
       ...corpus,
-      patterns: ['worlds/**/*.sql'],
-      at: 'worlds/',
+      patterns: ['tests/unit/query/worlds/**/*.sql'],
+      at: 'tests/unit/query/worlds/',
     })
     expect(
       issues.some(
@@ -330,8 +335,8 @@ CREATE TABLE arrivals (id int PRIMARY KEY, local_at int, instant_at int,
     ]) {
       const issues = await runAggregate(healthRule, {
         ...corpus,
-        patterns: ['worlds/**/*.sql'],
-        at: 'worlds/',
+        patterns: ['tests/unit/query/worlds/**/*.sql'],
+        at: 'tests/unit/query/worlds/',
       })
       expect(issues.some((issue) => issue.code === 'world_health_violation')).toBe(true)
     }
@@ -339,12 +344,12 @@ CREATE TABLE arrivals (id int PRIMARY KEY, local_at int, instant_at int,
 
   it('rejects CHECK declarations that hide query fixtures', async () => {
     const corpus = checkCorpus(checkSchema)
-    const path = 'worlds/001_arrivals/question.sql'
+    const path = 'tests/unit/query/worlds/001_arrivals/question.sql'
     const issues = await runAggregate(healthRule, {
       tree: { ...corpus.tree, [path]: 'SELECT * FROM arrivals;' },
       matches: [...corpus.matches, { path, captures: { world: ['001_arrivals'] } }],
-      patterns: ['worlds/**/*.sql'],
-      at: 'worlds/',
+      patterns: ['tests/unit/query/worlds/**/*.sql'],
+      at: 'tests/unit/query/worlds/',
     })
     expect(
       issues.some(
@@ -369,19 +374,19 @@ CREATE TABLE arrivals (id int PRIMARY KEY, local_at int, instant_at int,
 
   it('rejects a world whose schema loses its required shape', async () => {
     const { matches, tree } = worldCorpus()
-    tree['worlds/001_shipping/schema.sql'] = 'SELECT 1;\n'
+    tree['tests/unit/query/worlds/001_shipping/schema.sql'] = 'SELECT 1;\n'
 
     const issues = await runAggregate(healthRule, {
       matches,
-      patterns: ['worlds/**/*.sql'],
-      at: 'worlds/',
+      patterns: ['tests/unit/query/worlds/**/*.sql'],
+      at: 'tests/unit/query/worlds/',
       tree,
     })
 
     expect(issues).toContainEqual(
       expect.objectContaining({
         code: 'world_health_violation',
-        path: 'worlds/001_shipping/schema.sql',
+        path: 'tests/unit/query/worlds/001_shipping/schema.sql',
       }),
     )
     expect(issues).toContainEqual(
@@ -395,15 +400,16 @@ CREATE TABLE arrivals (id int PRIMARY KEY, local_at int, instant_at int,
   it('requires composition growth as worlds are added', async () => {
     const shipping = worldCorpus()
     const flat = worldCorpus('001_shipping', '002_flat')
-    flat.tree['worlds/002_flat/schema.sql'] = `CREATE TABLE parent (id int PRIMARY KEY);
+    flat.tree['tests/unit/query/worlds/002_flat/schema.sql'] =
+      `CREATE TABLE parent (id int PRIMARY KEY);
 CREATE TABLE child (id int PRIMARY KEY, parent_id int NOT NULL REFERENCES parent (id));
 CREATE TABLE sibling (id int PRIMARY KEY, parent_id int NOT NULL REFERENCES parent (id));
 `
 
     const issues = await runAggregate(healthRule, {
       matches: [...shipping.matches, ...flat.matches],
-      patterns: ['worlds/**/*.sql'],
-      at: 'worlds/',
+      patterns: ['tests/unit/query/worlds/**/*.sql'],
+      at: 'tests/unit/query/worlds/',
       tree: { ...shipping.tree, ...flat.tree },
     })
 
@@ -416,7 +422,7 @@ CREATE TABLE sibling (id int PRIMARY KEY, parent_id int NOT NULL REFERENCES pare
     expect(issues).toContainEqual(
       expect.objectContaining({
         code: 'world_composition_marginal_below_floor',
-        path: 'worlds/002_flat/schema.sql',
+        path: 'tests/unit/query/worlds/002_flat/schema.sql',
       }),
     )
   })
@@ -431,8 +437,8 @@ describe('Espalier world rung-reach aggregate', () => {
 
     const issues = await runAggregate(rungReachRule, {
       matches,
-      patterns: ['worlds/**/*.sql'],
-      at: 'worlds/',
+      patterns: ['tests/unit/query/worlds/**/*.sql'],
+      at: 'tests/unit/query/worlds/',
       tree,
     })
 
@@ -452,15 +458,15 @@ describe('Espalier world rung-reach aggregate', () => {
 
     const issues = await runAggregate(rungReachRule, {
       matches: [...shipping.matches, ...library.matches, ...duplicate.matches],
-      patterns: ['worlds/**/*.sql'],
-      at: 'worlds/',
+      patterns: ['tests/unit/query/worlds/**/*.sql'],
+      at: 'tests/unit/query/worlds/',
       tree: { ...shipping.tree, ...library.tree, ...duplicate.tree },
     })
 
     expect(issues).toContainEqual(
       expect.objectContaining({
         code: 'world_pair_marginal_below_floor',
-        path: 'worlds/003_shipping-copy/schema.sql',
+        path: 'tests/unit/query/worlds/003_shipping-copy/schema.sql',
         message: '003_shipping-copy: adds 0 rung pairs beyond its predecessors; 4 required',
       }),
     )
@@ -474,15 +480,15 @@ describe('Espalier world rung-reach aggregate', () => {
 
     const issues = await runAggregate(rungReachRule, {
       matches: corpus.matches,
-      patterns: ['worlds/**/*.sql'],
-      at: 'worlds/',
+      patterns: ['tests/unit/query/worlds/**/*.sql'],
+      at: 'tests/unit/query/worlds/',
       tree: corpus.tree,
     })
 
     expect(issues).toContainEqual(
       expect.objectContaining({
         code: 'world_admission_order_invalid',
-        path: 'worlds/shipping/schema.sql',
+        path: 'tests/unit/query/worlds/shipping/schema.sql',
       }),
     )
   })
@@ -492,8 +498,8 @@ describe('Espalier world rung-reach aggregate', () => {
 
     const issues = await runAggregate(rungReachRule, {
       matches: corpus.matches,
-      patterns: ['worlds/**/*.sql'],
-      at: 'worlds/',
+      patterns: ['tests/unit/query/worlds/**/*.sql'],
+      at: 'tests/unit/query/worlds/',
       tree: corpus.tree,
     })
 

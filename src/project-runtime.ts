@@ -8,8 +8,8 @@ import {
   ExtensionStubError,
   readExtensionStub,
   type ExtensionStub,
-  type ExtensionStubSource,
 } from './extensions/stub-file.js'
+import type { ExtensionStubSource } from './errors.js'
 import { shippedExtensions } from './postgres/shipped-extensions.js'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'

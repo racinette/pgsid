@@ -75,7 +75,7 @@ keeps a foreign table's NOT NULL, which the server's planner also takes as
 holding for the rows it reads.
 
 The inferred types are the flat field types; the case unions CHECKs derive
-(see `check-unions.md`) are checked by the refinement, not carried by zod's
+(see `check-unions.md`) are checked by the refinement, not carried by zod's <!-- espalier-debt: names_document (the sentence stands without the reference; the unions are named before it) -->
 types.
 
 ## Query parameters and rows

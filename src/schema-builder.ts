@@ -12,6 +12,7 @@ import {
   type MigrationFile,
   type ParsedStatement,
 } from './ast.js'
+import type { StubObjects } from './catalog/snapshot.js'
 import { createTemporaryRelations } from './plpgsql/temporary-relations.js'
 import {
   type SqlDiagnostic,
@@ -135,12 +136,6 @@ class StmtDiagnosticsError extends Error {
     super(diagnostics.map((d) => d.message).join('; '))
     this.name = 'StmtDiagnosticsError'
   }
-}
-
-/** The functions and relations the scripts of extension stubs made, by their OIDs. */
-export interface StubObjects {
-  readonly functions: ReadonlySet<number>
-  readonly relations: ReadonlySet<number>
 }
 
 // ---------------------------------------------------------------------------

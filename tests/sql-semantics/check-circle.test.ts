@@ -1,6 +1,6 @@
 import { parse } from 'libpg-query'
 // @ts-expect-error -- Espalier input policy is a runtime JavaScript rule.
-import { constantInput } from '../unit/query/espalier/worlds/[world]/check-seed.sql.mjs'
+import { constantInput } from '../../espalier/tests/unit/query/worlds/[world]/check-seed.sql.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'

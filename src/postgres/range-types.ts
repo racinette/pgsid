@@ -1,25 +1,25 @@
-import { tsqueryContainerTypes } from '../catalog/tsquery-container-constants.js'
-import { tsqueryConstantTypes } from '../catalog/tsquery-constant-storage.js'
-import { arrayStorageContainerTypes } from '../catalog/array-constant-storage.js'
+import { tsqueryContainerTypes } from '../catalog/tsquery-container-constants.js' // espalier-debt: import_against_direction (reading default arguments finds the containers of tsquery; that part belongs in the catalog)
+import { tsqueryConstantTypes } from '../catalog/tsquery-constant-storage.js' // espalier-debt: import_against_direction (reading default arguments decodes stored tsquery constants; that part belongs in the catalog)
+import { arrayStorageContainerTypes } from '../catalog/array-constant-storage.js' // espalier-debt: import_against_direction (reading default arguments decodes stored array constants; that part belongs in the catalog)
 import {
   catalogIdentifierSql as identifier,
   collationByCodePointSql,
   collationOrderSql,
 } from './catalog-identities.js'
 import { readCatalogCompositeTypes } from './composite-types.js'
-import { compositeTypeDependencies } from '../catalog/composite-dependencies.js'
+import { compositeTypeDependencies } from '../catalog/composite-dependencies.js' // espalier-debt: import_against_direction (the composite types a range reaches are gathered here; the walk over the graph needs only the graph)
 import { readConstantStorageTypes } from './constant-storage-types.js'
 import {
   captureTsvectorDefaultContexts,
   captureTsqueryDefaultContexts,
   captureArrayDefaultContexts,
   captureRowDefaultContexts,
-} from '../catalog/coercion-context.js'
+} from '../catalog/coercion-context.js' // espalier-debt: import_against_direction (the contexts of default arguments are captured here; that part belongs in the catalog)
 import {
   storageRowIdentities,
   type ConstantStorageType,
-} from '../catalog/container-constant-storage.js'
-import { tsvectorConstantTypes } from '../catalog/tsvector-container-constants.js'
+} from '../catalog/container-constant-storage.js' // espalier-debt: import_against_direction (default arguments may hold rows in stored form; reading them belongs in the catalog)
+import { tsvectorConstantTypes } from '../catalog/tsvector-container-constants.js' // espalier-debt: import_against_direction (reading default arguments decodes stored tsvector constants; that part belongs in the catalog)
 import type { PGlite } from '@electric-sql/pglite'
 import { readDefaultComparisons } from './default-comparisons.js'
 
@@ -30,8 +30,8 @@ import type {
   RangeCallResolution,
   RangeSubtypeDefinition,
   CompositeTypeGraph,
-} from '../catalog/types.js'
-export type { RangeTypeMetadata } from '../catalog/types.js'
+} from '../catalog/types.js' // espalier-debt: import_against_direction (this reader fills the snapshot's own types; the types or the reader has to move)
+export type { RangeTypeMetadata } from '../catalog/types.js' // espalier-debt: import_against_direction (passed on for the readers of builtins; they could take it from where it is declared)
 
 const typeIdentity = `SELECT ${identifier('n.nspname')}||'.'||${identifier('t.typname')}
   FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.oid=`

@@ -208,12 +208,6 @@ flag would therefore make every view column nullable. Instead the view's
 stored definition is analysed like a subquery and its results mapped
 positionally onto the view's columns.
 
-The view's own WHERE says which rows are READ through it: those of a query, and
-the OLD row of a write. It says nothing of the row a write leaves behind, which
-may be one the view no longer shows, unless a check option of the view, or a
-cascaded one above it, refuses such a row. What the write leaves alone is still
-what was read.
-
 ## Combining upward
 
 An internal node is non-null when its result cannot be NULL given non-null
@@ -258,17 +252,9 @@ guarantee. That trust is deliberate and its boundaries are recorded as an open
 item, because several operational states falsify it with no trace in the
 catalog.
 
-**What relates two rows holds within one snapshot.** A key promises that the
-referenced row is there when both rows are seen as of one moment. A row the
-statement locks or changes is not: at READ COMMITTED PostgreSQL waits for a
-concurrent change of it, reads the new version, and keeps every other row as it
-was. A row the statement writes was never in the snapshot, and nor is what the
-same statement wrote elsewhere. So a key entails nothing from such a row, and
-nor does another FROM item computed from it, which may be kept from the version
-before. What is asked of the version itself stays: PostgreSQL tests the WHERE
-and the join conditions again and drops a row that fails, and the constraints on
-one row hold of each version. A lock on a subquery or a view is one on the
-tables it reads; it does not reach into a common table expression.
+A fact found in one of these ways holds of some version of a row: the one that
+was read, or the one a write leaves behind. The claim is made only of the
+version that has it.
 
 **Set-returning calls outside FROM decide the row count**, from the ORDER BY,
 GROUP BY and DISTINCT ON as much as from the target list. A query with one may

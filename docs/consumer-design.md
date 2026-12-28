@@ -129,7 +129,7 @@ non-nullable; otherwise it admits null. Joint rejection sets add one local
 union per set, intersected with the flat object type.
 
 **CHECK-derived types.** Parameters and rows also take what the tables' CHECKs
-say; see `check-unions.md`.
+say; see `check-unions.md`. <!-- espalier-debt: names_document (how a CHECK becomes a union is told in a document of its own; this one needs only that it does) -->
 
 **Rows.** Column names come from the database's own description of the result,
 verbatim. The engine's best-effort names stay diagnostic-only. **Duplicate

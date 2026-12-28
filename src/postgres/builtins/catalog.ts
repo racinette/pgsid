@@ -1,5 +1,5 @@
 import type { PGlite } from '@electric-sql/pglite'
-import type { BuiltinFunctionSignature, BuiltinOperatorSignature } from '../../catalog/types.js'
+import type { BuiltinFunctionSignature, BuiltinOperatorSignature } from '../../catalog/types.js' // espalier-debt: import_against_direction (the signatures of builtins are declared with the snapshot; they are facts of the server)
 import { assertUniqueRustCallableNames, rustCallableName } from './rust-name.js'
 import { readRangeTypes, type RangeTypeMetadata } from '../range-types.js'
 import { withRolledBackProbe } from '../rolled-back-probe.js'

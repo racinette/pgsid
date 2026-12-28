@@ -1,7 +1,7 @@
 import type { CheckExecutionContext } from './check-rust-evaluator.js'
 import { moneyContextFractionDigits, moneyTextCLocale } from './check-money-context.js'
 import { validRegexCharacterProfile } from './check-regex-profile.js'
-import { rust, type RustExpression } from '../rust/ast.js'
+import { rust, type RustExpression } from '../rust/ast.js' // espalier-debt: import_against_direction (settings become Rust arguments for every target, built with the Rust target's tree)
 
 // The settings a lowered expression reads, as the parameters its entry takes them by. A value of
 // the parameter's type stands for a setting that is not known, which leaves undecided what turns

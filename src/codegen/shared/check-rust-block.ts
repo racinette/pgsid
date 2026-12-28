@@ -1,4 +1,4 @@
-import { rust, type RustExpression, type RustFunction, type RustStatement } from '../rust/ast.js'
+import { rust, type RustExpression, type RustFunction, type RustStatement } from '../rust/ast.js' // espalier-debt: import_against_direction (blocks for every target are built with the Rust target's tree; the tree belongs in the shared part)
 
 // Builds the statements of generated CHECK evaluators. It can express only the evaluator dialect:
 // `let`, typed `let mut`, assignment, `if`/`else` and `while`, whose values are a call of a named

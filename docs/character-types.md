@@ -36,7 +36,7 @@ database's own and has no source.
 ## How the tables are packed
 
 `vendor/character-types` has one text file for each library, measured from the
-release's source. `tools/character-types/generate.mjs` packs them into
+release's source. `tools/character-types/generate.mjs` packs them into <!-- espalier-debt: names_source (which program packs the tables is a fact of the code; the text has to say what packing does) -->
 `ctype_tables.generated.rs`. The common tables form a chain: the first is empty,
 and each other is written as what it changes in the one it is nearest to, whatever
 source that is of. A version that changed nothing costs a name. The evaluator
@@ -108,7 +108,7 @@ PGSID_TEST_LOCALE_SERVER_URL=postgres://… pnpm vitest run tests/sql-semantics/
 
 ## Adding a source
 
-1. A header in `tools/character-types/sources` that gives `measure.c` the
+1. A header in `tools/character-types/sources` that gives `measure.c` the <!-- espalier-debt: names_source (the steps for a new source name its files; they belong with the guidance of the tools) -->
    source's class and case functions, and a script beside the others that fetches
    a release and names its locales.
 2. The source's name in `generate.mjs`, which gives its libraries their places

@@ -1,4 +1,4 @@
-PostgreSQL array declarations do not enforce nesting depth. Generated types
+PostgreSQL array declarations do not enforce nesting depth. Generated types <!-- espalier-debt: missing_title (the text opens without a heading; it needs one) -->
 assume one dimension unless a declaration says otherwise: a target's column
 mapping for a column's values, or a line beside a query or expression entry for
 that entry's parameters and result columns. A declaration describes the

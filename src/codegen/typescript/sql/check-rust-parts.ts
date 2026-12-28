@@ -3,7 +3,7 @@ import {
   type CheckRustParts,
   type CheckRustSource,
 } from '../../shared/check-rust-source.js'
-import type { RustFunction } from '../../rust/ast.js'
+import type { RustFunction } from '../../rust/ast.js' // espalier-debt: import_against_direction (the parts to join are typed by the Rust target's tree; both belong in the shared part)
 
 /**
  * One evaluator source for several groups' checks: an entry two groups both evaluate, such as a

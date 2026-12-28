@@ -3,7 +3,6 @@ import { SqlError, hasSqlDetails } from 'libpg-query'
 import type { ScanToken } from 'libpg-query-scanner'
 import { tokenAtCharacter } from './query-file.js'
 import { scanSql } from './sql-scanner.js'
-import type { ExtensionStubSource } from './extensions/stub-file.js'
 
 // `DatabaseError` is exported inside the `messages` namespace in PGlite's
 // type declarations. Pull it out for `instanceof` checks.
@@ -39,6 +38,13 @@ export interface PlpgsqlCheckRow {
   position: number | null
   query: string | null
   context: string | null
+}
+
+/** The file a project gives for an extension, as it was read. */
+export interface ExtensionStubSource {
+  readonly name: string
+  readonly path: string
+  readonly content: Buffer
 }
 
 /**

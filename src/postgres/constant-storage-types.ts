@@ -1,5 +1,5 @@
 import type { PGlite } from '@electric-sql/pglite'
-import type { ConstantStorageType } from '../catalog/container-constant-storage.js'
+import type { ConstantStorageType } from '../catalog/container-constant-storage.js' // espalier-debt: import_against_direction (the row this query gives is declared beside its consumer; the declaration belongs with the query)
 import { catalogIdentifierSql } from './catalog-identities.js'
 
 export async function readConstantStorageTypes(

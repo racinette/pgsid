@@ -1,4 +1,4 @@
-import { splitQualifiedName } from '../../catalog/qualified-name.js'
+import { splitQualifiedName } from '../../catalog/qualified-name.js' // espalier-debt: import_against_direction (splitting a printed name needs no catalog; it belongs with the server's facts)
 import type { FunctionMetadata, OperatorMetadata } from './catalog.js'
 
 export type BuiltinCallable = FunctionMetadata | OperatorMetadata
