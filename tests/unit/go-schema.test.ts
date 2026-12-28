@@ -2,8 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
-import { loadJsonSchemaDocuments } from '../../src/codegen/shared/json-schema-loader.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import type { JsonSchemaDocument } from '../../src/config/schema.js'
+import { withColumnFacts } from '../support/column-facts.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { analyzeSchemaRelations } from '../../src/schema-analysis.js'
 
@@ -38,40 +39,25 @@ describe('renderGoSchemaArtifacts', () => {
   it('emits domains, enums, JSON Schema types, relations, and imports', async () => {
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [migrations/*.sql] }]
-      types:
-        jsonSchemas:
-          EventPayload:
-            schema:
-              type: object
-              required: [actor]
-              properties:
-                actor: { type: integer }
-                note: { type: string }
-              additionalProperties: false
-          UnusedPayload:
-            schema:
-              type: object
-              properties:
-                ignored: { type: string }
       sql:
         codegen:
           go:
-            package: db
-            mappings:
-              pgType:
-                pg_catalog.numeric:
-                  type: decimal.Decimal
-                  imports:
-                    - path: github.com/shopspring/decimal
-                      as: decimal
-              column:
-                public.events.payload:
-                  jsonSchema: EventPayload
             schema:
               outDir: generated
     `)
-    const catalog = await snapshotCatalog(pg)
-    const schemas = await loadJsonSchemaDocuments(config)
+    const catalog = withColumnFacts(
+      { 'public.events.payload': { jsonSchema: 'EventPayload' } },
+      await snapshotCatalog(pg),
+    )
+    const schemas: Record<string, JsonSchemaDocument> = {
+      EventPayload: {
+        type: 'object',
+        required: ['actor'],
+        properties: { actor: { type: 'integer' }, note: { type: 'string' } },
+        additionalProperties: false,
+      },
+      UnusedPayload: { type: 'object', properties: { ignored: { type: 'string' } } },
+    }
     const analysisCatalog = await buildNullabilityCatalog(catalog)
     const relations = await analyzeSchemaRelations(catalog, analysisCatalog)
     const result = renderGoSchemaArtifacts(catalog, config, schemas, '/generated', 'db', relations)
@@ -86,7 +72,6 @@ describe('renderGoSchemaArtifacts', () => {
       '/generated/public/internal/evaluator/checks.go',
     ])
     const source = result.artifacts.map((artifact) => artifact.content).join('\n')
-    expect(source).toContain('"github.com/shopspring/decimal"')
     expect(
       result.artifacts.find((artifact) => artifact.path === '/generated/public/schema.go')!.content,
     ).not.toContain('"time"')
@@ -107,7 +92,7 @@ describe('renderGoSchemaArtifacts', () => {
     expect(source).toContain('func (value EventMeta) Source() pgsid.Null[string] {')
     expect(source).toContain('func (value EventMeta) Score() pgsid.Null[int32] {')
     expect(source).toMatch(/Payload\s+pgsid\.Null\[pgsid\.JSONB\[jsonschemas\.EventPayload\]\]/u)
-    expect(source).toContain('Amount    decimal.Decimal')
+    expect(source).toContain('Amount    pgsid.Numeric')
     expect(source).toMatch(/Meta\s+pgsid\.Null\[EventMeta\]/u)
     expect(source).toMatch(/CreatedAt\s+pgsid\.Timestamptz/u)
     expect(source).toMatch(/Actor\s+pgsid\.Null\[pgsid\.JSONB\[int64\]\]/u)

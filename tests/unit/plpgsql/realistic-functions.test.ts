@@ -82,7 +82,7 @@ describe('realistic functions', () => {
     const snapshot = await snapshotCatalog(pg)
     functions = snapshot.functions
     const catalog = await buildNullabilityCatalog(snapshot)
-    for (const fn of functions) concluded.set(fn.name, catalog.resolvePlpgsqlConclusions(fn))
+    for (const fn of functions) concluded.set(fn.name, catalog.resolveFunctionConclusions(fn))
   })
   afterAll(() => pg.close())
 

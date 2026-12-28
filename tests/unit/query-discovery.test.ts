@@ -30,7 +30,7 @@ const fixture = async (): Promise<string> => {
 }
 
 describe('discoverQueryFiles', () => {
-  it('discovers deterministically, excludes generation, and uses the longest output root', async () => {
+  it('discovers deterministically and uses the longest output root', async () => {
     const root = await fixture()
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [migrations/*.sql] }]
@@ -39,7 +39,6 @@ describe('discoverQueryFiles', () => {
         codegen:
           typescript:
             queries:
-              exclude: ["**/*_test.sql"]
               out:
                 sql: generated/all
                 sql/accounts:
@@ -66,7 +65,6 @@ describe('discoverQueryFiles', () => {
         root: join(root, 'generated/account-runtime'),
       },
     ])
-    expect(files[2]!.routes).toEqual([])
     expect(files[3]!.routes[0]!.outputs).toEqual([
       { kind: 'types', path: join(root, 'generated/all/reporting/report') },
     ])

@@ -29,7 +29,6 @@ CREATE TYPE beta.pair AS (left_side integer, right_side text);
         join(root, 'pgsid.yaml'),
         `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
-  typecheck: { plpgsql: false }
   codegen:
     rust:
       schema: { outDir: src/db }

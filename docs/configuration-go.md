@@ -38,15 +38,8 @@ writes shared helpers under `<out>/pgsid/`.
 
 Type: object. Optional.
 
-Present, even empty, generates Go. Example: `go: {}`.
-
-### `sql.codegen.go.package`
-
-Type: Go identifier, not a keyword. Optional.
-
-The package name of every query and expression package. Unset, each takes its
-directory's name. Schema packages are named after their directories. Example:
-`package: db`.
+Present, even empty, generates Go. A package is named after its directory.
+Example: `go: {}`.
 
 ### `sql.codegen.go.jsonSchemas`
 
@@ -58,7 +51,7 @@ The JSON Schema types and validators.
 
 Type: object. Optional.
 
-Generates `Validate<Name>` functions for the mapped JSON Schemas, constructors
+Generates `Validate<Name>` functions for the JSON Schemas that columns name, constructors
 that check a value as they make it, `New<Name>JSON` and `New<Name>JSONB`, in the
 `jsonvalues` package beneath, and validation in query methods. Example:
 `runtime: { validate: true }`.
@@ -67,9 +60,9 @@ that check a value as they make it, `New<Name>JSON` and `New<Name>JSONB`, in the
 
 Type: boolean. Default: `true`.
 
-Whether query methods validate mapped columns that do not set their own
-`runtime.validate`, on input and output. Without `jsonSchemas.runtime`, no
-column is validated unless it sets its own. Example: `validate: false`.
+Whether query methods validate the JSON of a column that names a schema, on input
+and output. Without `jsonSchemas.runtime`, none is validated. Example:
+`validate: false`.
 
 ### `sql.codegen.go.schema`
 
@@ -119,13 +112,6 @@ Example: `提供: supplied`.
 Type: object. Optional.
 
 Which query files generate code, and where.
-
-### `sql.codegen.go.queries.exclude`
-
-Type: list of globs. Default: `[]`.
-
-Query files, by path relative to the config file, that generate no Go. They
-are still analyzed. Example: `exclude: [queries/legacy/**]`.
 
 ### `sql.codegen.go.queries.out`
 

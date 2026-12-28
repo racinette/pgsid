@@ -299,7 +299,6 @@ it('handles SQL_ASCII and LATIN1 unread query parameters in TypeScript and Go', 
         `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       queries:

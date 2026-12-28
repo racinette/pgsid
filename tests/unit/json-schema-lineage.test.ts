@@ -311,32 +311,26 @@ describe('JSON Schema lineage', () => {
     ).toEqual({ anyOf: [{ type: 'integer' }, { type: 'string' }] })
   })
 
-  it('applies the target runtime-validation default and column override', () => {
+  it('applies the runtime validation of the target to each column that names a schema', () => {
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [schema.sql] }]
-      types:
-        jsonSchemas:
-          EventPayload:
-            schema: true
       sql:
         codegen:
           typescript:
-            mappings:
-              column:
-                public.events.payload:
-                  jsonSchema: EventPayload
-                public.events.fallback_payload:
-                  jsonSchema: EventPayload
-                  runtime: {validate: false}
             jsonSchemas:
               runtime: {outDir: generated/validation, validate: true}
     `)
-    expect(typescriptJsonSchemaBindings(config, { EventPayload: true }).columns).toEqual({
+    expect(
+      typescriptJsonSchemaBindings(
+        config,
+        {
+          'public.events.payload': { jsonSchema: 'EventPayload' },
+          'public.events.grid': { dimensions: [2] },
+        },
+        { EventPayload: true },
+      ).columns,
+    ).toEqual({
       'public.events.payload': { schemaName: 'EventPayload', runtimeValidation: true },
-      'public.events.fallback_payload': {
-        schemaName: 'EventPayload',
-        runtimeValidation: false,
-      },
     })
   })
 })

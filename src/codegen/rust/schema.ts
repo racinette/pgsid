@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
+import { columnFacts } from '../shared/column-facts.js'
 import type { OutputCheckCases } from '../../query/check-cases.js'
 import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { enumType } from '../../sql-semantics/expressions.js'
@@ -1573,7 +1574,7 @@ export function renderRustSchemaArtifacts(
   parameterTypes?: readonly { typeName: string; typeOid: number }[],
 ): { artifacts: Artifact[]; domains: RenderedDomain[] } {
   const domains: RenderedDomain[] = []
-  const mappings = config?.sql.codegen?.rust?.mappings.column ?? {}
+  const columns = columnFacts(catalog)
   const checkPlan = planRustChecks(catalog)
   const checkGroup = (kind: 'table' | 'domain', schema: string, name: string) =>
     checkPlan.groups.find(
@@ -1581,7 +1582,7 @@ export function renderRustSchemaArtifacts(
         group.kind === kind && group.source.schema === schema && group.source.name === name,
     )
   const modules = config?.sql.codegen?.rust?.schema?.names ?? {}
-  const dimensions = (column: string) => mappings[column]?.dimensions
+  const dimensions = (column: string) => columns[column]?.dimensions
   const casesOf = (table: TableInfo) => relations[`${table.schema}.${table.name}`]?.outputCases
   const rowTypes = rustRowTypeRelations(catalog).filter((relation) =>
     rustRowTypeDeclared(relation, catalog),

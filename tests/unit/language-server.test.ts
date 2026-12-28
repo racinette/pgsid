@@ -237,15 +237,15 @@ describe('PgsidLanguageServer', () => {
   }, 20_000)
 
   it('builds from the unsaved text of an open JSON Schema the config names', async () => {
-    const naming = `${config('queries/*.sql')}types:\n  jsonSchemas:\n    Payload: { file: schemas/payload.json }\n`
+    const naming = `${config('queries/*.sql')}jsonSchemas: [schemas/Payload.json]\n`
     const root = await project({
       'pgsid.yaml': config('queries/*.sql'),
       'migrations/001.sql': 'CREATE TABLE values_ (value integer);',
       'queries/fine.sql': '-- name: Fine :one\nSELECT value FROM values_;',
-      'schemas/payload.json': '{ "type": "object" }',
+      'schemas/Payload.json': '{ "type": "object" }',
     })
     const configUri = pathToFileURL(join(root, 'pgsid.yaml')).href
-    const schemaUri = pathToFileURL(join(root, 'schemas/payload.json')).href
+    const schemaUri = pathToFileURL(join(root, 'schemas/Payload.json')).href
     const languageServer = await start(root)
     await languageServer.server.drain()
     const loadFailure = ({ diagnostics }: { diagnostics: readonly { message?: string }[] }) =>
@@ -523,7 +523,6 @@ const config = (paths: string): string => `
 migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [${paths}]
-  typecheck: { plpgsql: false }
 `
 
 // A query PostgreSQL refuses, not at the start of its file, with a parameter rewritten to a

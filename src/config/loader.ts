@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs'
 import { parse as parseYaml } from 'yaml'
 import type { ZodIssue } from 'zod'
-import { configSchema, removedSettings, type Config } from './schema.js'
+import { configSchema, type Config } from './schema.js'
 
 export interface LoadConfigOptions {
   configPath?: string
@@ -18,29 +18,12 @@ export function parseConfigString(raw: string, path = '<string>'): Config {
   const result = configSchema.safeParse(yaml)
   if (!result.success) {
     const issues = result.error.issues
-      .flatMap((i) => [
-        ...removed(i).map((key) => `  at ${key}: ${removedSettings[key]!}`),
-        ...(unrecognized(i)
-          ? []
-          : [`  at ${i.path.length ? i.path.join('.') : 'the top level'}: ${issueMessage(i)}`]),
-      ])
+      .map((i) => `  at ${i.path.length ? i.path.join('.') : 'the top level'}: ${issueMessage(i)}`)
       .join('\n')
     throw new ConfigError(`Invalid config in ${path}:\n${issues}`)
   }
   return result.data
 }
-
-// The removed settings among the keys an issue does not recognize, by their paths.
-const removed = (issue: ZodIssue): string[] =>
-  issue.code === 'unrecognized_keys'
-    ? issue.keys
-        .map((key) => [...issue.path, key].join('.'))
-        .filter((key) => removedSettings[key] !== undefined)
-    : []
-
-// Whether an issue is only that it does not recognize removed settings, each already told.
-const unrecognized = (issue: ZodIssue): boolean =>
-  issue.code === 'unrecognized_keys' && removed(issue).length === issue.keys.length
 
 // A key written with nothing after its colon is null in YAML, not an empty object.
 const issueMessage = (issue: ZodIssue): string => {

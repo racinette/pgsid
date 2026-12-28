@@ -7,8 +7,7 @@ import { PGlite, type Extensions, type PGliteOptions } from '@electric-sql/pglit
 import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
 
 // What a fresh database depends on besides the PostgreSQL build: whether the PL/pgSQL checker is
-// loaded into it. Loading it writes nothing to the data directory, so both kinds start from one;
-// the extension is created in a started database.
+// loaded into it. Loading it writes nothing to the data directory, so both kinds start from one.
 export type FreshDatabaseKind = 'plain' | 'plpgsql-check'
 
 // What the prebuilt data directory was made from. It stands in for initdb only where all of it
@@ -42,26 +41,15 @@ export const freshDatabaseOriginFile = 'datadir.json'
 export const freshDatabaseVersionQuery = 'SELECT version() AS version'
 
 // A fresh database, started from the prebuilt data directory where one matches and created by
-// initdb otherwise, with the extension its kind loads created. The other extensions are loaded, for
-// the project's migrations to create.
+// initdb otherwise, with the extensions loaded and none created.
 export async function createFreshDatabase(
   kind: FreshDatabaseKind,
   extensions: Extensions = {},
 ): Promise<PGlite> {
-  const pg =
+  return (
     (await startPrebuiltDatabase(kind, extensions)) ??
     (await PGlite.create(freshDatabaseOptions(kind, extensions)))
-  try {
-    await prepareFreshDatabase(pg, kind)
-    return pg
-  } catch (error) {
-    await pg.close()
-    throw error
-  }
-}
-
-export async function prepareFreshDatabase(pg: PGlite, kind: FreshDatabaseKind): Promise<void> {
-  if (kind === 'plpgsql-check') await pg.exec('CREATE EXTENSION plpgsql_check')
+  )
 }
 
 // The database the prebuilt data directory starts with the options of a kind, or undefined where

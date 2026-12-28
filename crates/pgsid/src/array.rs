@@ -49,7 +49,7 @@ impl ArrayDimension {
 }
 
 /// An array whose dimension count is not one the column declares. The count is declared by the
-/// column's dimensions mapping, one when it has none.
+/// column's CHECK or note, one when it has none.
 #[derive(Debug)]
 pub struct DimensionError {
     pub found: usize,
@@ -59,7 +59,7 @@ impl fmt::Display for DimensionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "array has {} dimensions, but the column's dimensions mapping declares {:?}",
+            "array has {} dimensions, but its column is declared to have {:?}",
             self.found, self.declared
         )
     }

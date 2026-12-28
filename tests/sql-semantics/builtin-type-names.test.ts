@@ -274,7 +274,6 @@ describe('generated types for relations named after built-in types', () => {
 sql:
   searchPath: ${searchPath}
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       schema: { outDir: generated/ts }

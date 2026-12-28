@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, posix, resolve, sep, relative, join } from 'node:path'
-import picomatch from 'picomatch'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import type {
@@ -18,7 +17,7 @@ import {
   assertUniqueGoPackageNames,
   GeneratedGoNameCollisionError,
 } from './names.js'
-import { goJsonSchemaBindings } from './json-schema-bindings.js'
+import { columnFacts, namedJsonSchemas } from '../shared/column-facts.js'
 import { renderGoValidation } from './json-schema-validation.js'
 import {
   goRegisteredTypeNames,
@@ -40,14 +39,11 @@ import {
 import { goVersionArtifact } from './version.js'
 import {
   goJsonSchemasOutDir,
-  referencedGoJsonSchemas,
   renderGoJsonSchemaArtifacts,
-  runtimeGoJsonSchemas,
   goJsonSchemasImportPath,
 } from './jsonschemas.js'
 import {
   createGoTypeContext,
-  goExternalTypeReports,
   goValueTypes,
   type GoTypeContext,
   type GoValueTypes,
@@ -63,7 +59,7 @@ import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import { storedCases } from '../shared/literal-sets.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
-import { usedExternalTypes } from '../shared/external-types.js'
+import { externalTypeReports, usedExternalTypes } from '../shared/external-types.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 export interface CreateGoCodegenTargetOptions {
@@ -90,16 +86,14 @@ export function createGoCodegenTarget(
   const target = config.sql.codegen?.go
   if (!target) return undefined
   const baseDirectory = resolve(options.baseDirectory)
-  const excluded = picomatch(target.queries.exclude, { dot: true })
+  const named = namedJsonSchemas(columnFacts(options.catalog))
+  const validated = target.jsonSchemas.runtime ? named : []
   const routes = outputRoutes(config)
   const expressionRoutes = expressionOutputRoutes(config)
   const schemaOutDir = target.schema ? resolve(baseDirectory, target.schema.outDir) : undefined
   const roots = outputRoots(config, baseDirectory)
   const manifests = new Set<string>()
-  const jsonOutDir =
-    schemaOutDir && referencedGoJsonSchemas(config).length
-      ? goJsonSchemasOutDir(schemaOutDir)
-      : undefined
+  const jsonOutDir = schemaOutDir && named.length ? goJsonSchemasOutDir(schemaOutDir) : undefined
   const schemaModule = schemaOutDir
     ? (target.schema?.importPath ?? findGoImportPath(schemaOutDir, manifests))
     : undefined
@@ -113,7 +107,7 @@ export function createGoCodegenTarget(
         options.catalog,
         undefined,
         options.catalog && options.checkCases
-          ? goColumnSets(options.catalog, config, storedCases(options.checkCases))
+          ? goColumnSets(options.catalog, storedCases(options.checkCases))
           : undefined,
       )
     : undefined
@@ -215,7 +209,6 @@ export function createGoCodegenTarget(
       return [...manifests]
     },
     routeQuery(path) {
-      if (excluded(path)) return undefined
       const output = outputFor(path, routes, baseDirectory)
       return output ? { target: 'go', outputs: [output] } : undefined
     },
@@ -278,7 +271,7 @@ export function createGoCodegenTarget(
           config,
           schemaOutDir ? options.catalog : undefined,
           {
-            packageName: target.package ?? goPackageName(basename(directory)),
+            packageName: goPackageName(basename(directory)),
             importPath,
             valueImportPath,
             context:
@@ -437,9 +430,7 @@ export function createGoCodegenTarget(
                           },
                         ]
                       : []),
-                    ...(Object.values(goJsonSchemaBindings(config, schemas).columns).some(
-                      (binding) => binding.runtimeValidation,
-                    )
+                    ...(named.length && target.jsonSchemas.runtime?.validate
                       ? [
                           {
                             kind: 'helpers',
@@ -455,12 +446,12 @@ export function createGoCodegenTarget(
                     ...values.map((artifact) => ({ kind: 'helpers' as const, ...artifact })),
                     ...(!schemaOutDir
                       ? renderGoJsonSchemaArtifacts(
-                          referencedGoJsonSchemas(config),
+                          named,
                           schemas,
                           join(dirname(dirname(dirname(helper.path))), 'jsonschemas'),
                           {
                             nullsImportPath: helper.importPath.replace(/\/pgx$/u, ''),
-                            validationNames: runtimeGoJsonSchemas(config),
+                            validationNames: validated,
                             validationImportPath: `${helper.importPath.replace(/\/pgsid\/pgx$/u, '')}/jsonschemas/pgsid`,
                           },
                         ).map((item) => ({ ...item, kind: 'helpers' }))
@@ -515,7 +506,7 @@ export function createGoCodegenTarget(
         .concat(jsonOutDir ? [jsonOutDir] : [])
         .concat(schemaOutDir ? [goNullsOutDir(schemaOutDir)] : [])
         .concat(
-          !schemaOutDir && referencedGoJsonSchemas(config).length
+          !schemaOutDir && named.length
             ? [...helpers.values()].map((helper) =>
                 join(dirname(dirname(dirname(helper.path))), 'jsonschemas'),
               )
@@ -594,7 +585,7 @@ export function createGoCodegenTarget(
           config,
           schemas,
           schemaOutDir ? options.catalog : undefined,
-          target.package ?? goPackageName(basename(directory)),
+          goPackageName(basename(directory)),
           queryContext,
           {
             executor: true,
@@ -648,7 +639,7 @@ export function createGoCodegenTarget(
                   kind: 'executor',
                   path: join(directory, 'queries.go'),
                   content: renderGoExecutorBundle(
-                    target.package ?? goPackageName(basename(directory)),
+                    goPackageName(basename(directory)),
                     helpers.get(routeRoot!)!.importPath,
                   ),
                 },
@@ -711,7 +702,7 @@ export function createGoCodegenTarget(
                   ...diagnostic,
                   queryId: '<schema>',
                 })),
-                ...goExternalTypeReports(usedExternalTypes(input.catalog), config),
+                ...externalTypeReports(usedExternalTypes(input.catalog)),
               ],
             }
           },

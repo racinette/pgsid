@@ -77,7 +77,6 @@ async function generate({ schema = integerSchema, go, modules }: Project) {
 sql:
   paths: [queries/*.sql, more/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
 ${go}`,

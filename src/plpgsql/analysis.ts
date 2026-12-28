@@ -233,8 +233,10 @@ class Analysis {
     // The end of the body returns where the function has nothing to say by RETURN.
     if (!fn.returnsSet && (out.length > 0 || fn.returnType === 'void')) this.returnState(flow.next)
     const single = out.length === 0 && this.columns.length === 1 && !this.returnsRow()
-    const returned = [...joinStates([this.returned], MAXIMUM_OUTCOMES), ...this.notRun()]
+    const notRun = this.notRun()
+    const returned = [...joinStates([this.returned], MAXIMUM_OUTCOMES), ...notRun]
     return concluded(this.columns, returned, {
+      notRun,
       single: single && !/^table\b/iu.test(fn.returnType),
       argumentNames: fn.args.map((arg) => arg.name ?? ''),
       literal: this.types.literal,

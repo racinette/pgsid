@@ -21,7 +21,10 @@ const settings = settingsOf({ serverEncoding: 'UTF8', arrayNulls: true })
 
 const schema = `CREATE DOMAIN ints AS integer[];
 CREATE TABLE grids (
-  id integer PRIMARY KEY, plain integer[], matrix integer[], flexible integer[], nested ints[],
+  id integer PRIMARY KEY, plain integer[],
+  matrix integer[], -- @check array_ndims(matrix) = 2
+  flexible integer[], -- @check array_ndims(flexible) IN (1, 2)
+  nested ints[],
   spans int4multirange[], docs jsonb[], days date[], boxes box[], labels text[], floats float8[],
   CONSTRAINT matrix_rows CHECK (array_length(matrix, 1) <= 3),
   CONSTRAINT flexible_size CHECK (cardinality(flexible) < 4),
@@ -95,13 +98,8 @@ beforeAll(async () => {
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
-      mappings:
-        column:
-          public.grids.matrix: { dimensions: 2 }
-          public.grids.flexible: { dimensions: [1, 2] }
       schema: { outDir: generated/schema }
       queries:
         out:
@@ -340,7 +338,7 @@ void docs
       expect(() => checks.evaluatePublicGridsChecks(row)).toThrow(TypeError)
   })
 
-  it('fails loudly naming the setting when the server returns other dimensions', async () => {
+  it('fails loudly naming the note when the server returns other dimensions', async () => {
     await db.exec('BEGIN')
     try {
       await db.exec(`INSERT INTO grids (id, plain) VALUES (3, '{{1},{2}}')`)
@@ -349,7 +347,7 @@ void docs
       )
       await db.exec(`UPDATE grids SET plain = NULL, matrix = '{1,2}' WHERE id = 3`)
       await expect(runtime['getGrid']!(queryable, { id: 3 })).rejects.toThrow(
-        'sql.codegen.typescript.mappings.column["public.grids.matrix"].dimensions allows 2',
+        'the `-- @check array_ndims(…)` note or the CHECK of public.grids.matrix allows 2',
       )
     } finally {
       await db.exec('ROLLBACK')

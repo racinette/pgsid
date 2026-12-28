@@ -55,7 +55,11 @@ NULL together are a presence group where the function is the only one of its
 A call of an overloaded function that may be any of several is NOT NULL where the
 body of each is. A set-returning call among the expressions has what its rows
 have, and a subquery or an expression of a body without a row is NULL. A
-composite result used as one value stays nullable.
+composite result used as one value is NOT NULL where one of its fields is.
+
+Where a body does not prove what its author knows, a note above the function says it,
+in the same form of a condition, and queries take it as a conclusion. A note that
+an outcome contradicts is an error that names the outcome.
 
 ## How a body is read
 
@@ -134,7 +138,8 @@ declared around it. `DO` blocks are treated alike.
 The relations of a function that the body calls are there too, directly or
 through further calls, because they remain when it returns. The other direction
 does not hold: a function that reads what its caller created is checked by itself
-and reported.
+and reported. The table it reads can be declared for it, in a file of what the
+migrations do not hold, and is then there for every body.
 
 A relation is left out where its statement fails outside the body, such as an
 `AS SELECT` that reads a field of a record or the variable of an integer loop. The

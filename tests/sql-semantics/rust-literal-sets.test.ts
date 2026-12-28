@@ -423,7 +423,6 @@ describe.skipIf(!serverUrl || !cargoAvailable)('literal sets in Rust', () => {
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     rust:
       schema: { outDir: src/db }

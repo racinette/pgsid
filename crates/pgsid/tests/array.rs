@@ -368,7 +368,7 @@ fn holds_one_of_several_dimension_counts() {
     assert!(matches!(read(&[]).unwrap(), Array1Or2::D1(array) if array.dimension_count() == 0));
     assert!(matches!(read(&[(1, 1), (1, 1)]).unwrap(), Array1Or2::D2(_)));
     let error = read(&[(1, 1); 3]).unwrap_err();
-    assert_eq!(error.to_string(), "array has 3 dimensions, but the column's dimensions mapping declares [1, 2]");
+    assert_eq!(error.to_string(), "array has 3 dimensions, but its column is declared to have [1, 2]");
     assert_ne!(read(&[(1, 1)]).unwrap(), read(&[(1, 1), (1, 1)]).unwrap());
     assert!(read(&[(1, 1)]).unwrap() < read(&[(1, 1), (1, 1)]).unwrap());
     let empty = Array1Or2::D2(PgArray::<i32, 2>::new(vec![]).unwrap());

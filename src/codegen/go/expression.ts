@@ -12,11 +12,10 @@ import {
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { goRuntimeModule, runtimeSourceBody } from './runtime-source.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
-import type { Config, GoTypeImport } from '../../config/schema.js'
+import type { Config } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
-  holdsPayload,
   plannedExpressionFunction,
   type ExpressionFunction,
   type PlannedExpressionFunction,
@@ -52,7 +51,7 @@ import {
 } from './ast.js'
 import type { GoEvaluatorUse } from './evaluator.js'
 import { goArrayTarget } from './executor.js'
-import { normalizeGoImports } from './imports.js'
+import { normalizeGoImports, type GoTypeImport } from './imports.js'
 import { goCallable } from './sql/check-public-inputs.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
 import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
@@ -62,7 +61,6 @@ import {
   goArrayColumn,
   goBeneathDomains,
   goEncodedReached,
-  goTypeIsMapped,
   nullableGoType,
   resolveGoPgType,
   type GoTypeContext,
@@ -422,12 +420,7 @@ export function renderGoExpressionPackage(
   }
   const bound: ExpressionFunction[] = []
   for (const analysis of ordered) {
-    // A payload type the config maps to a Go type of its own passes through that type's texts.
-    const described = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
-    const mapped = [...described.values()].some(
-      (type) => holdsPayload(type, described) && goTypeIsMapped(type.name, config),
-    )
-    const binding = analysis.expressionBindings?.[mapped ? 'text' : 'payload']
+    const binding = analysis.expressionBindings?.payload
     if (binding?.kind !== 'bound')
       return failure(
         'expression-unsupported',
@@ -965,12 +958,7 @@ export function renderGoExpressionPackage(
                     {
                       query: analysis.query.name,
                       column: valueName,
-                      setting: entryDimensionsSetting(
-                        definition,
-                        { column: valueName },
-                        undefined,
-                        'go',
-                      ),
+                      setting: entryDimensionsSetting(definition, { column: valueName }, undefined),
                     },
                     null,
                   ),

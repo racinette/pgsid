@@ -7,9 +7,6 @@ declared by a stub has its types here like any other. Each has a type of its
 own, in the package of its schema or, for the server's own, in the runtime
 package, so a value of one is no string and no value of another.
 
-A mapping of the SQL type or of a column in the configuration comes first, and
-the type mapped to is then the project's to make and to compare.
-
 ## What a value is
 
 A value is a struct holding the text the server gave for it, unexported. The

@@ -20,6 +20,6 @@ type ReturnFlexibleRow struct {
 
 func (q *Queries) ReturnFlexible(ctx context.Context, params ReturnFlexibleParams) (ReturnFlexibleRow, error) {
 	var row ReturnFlexibleRow
-	err := q.db.QueryRow(ctx, ReturnFlexibleSQL, pgsid.ArrayArgument(q.settings, params.Flexible), pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "ReturnFlexible", Column: "flexible", Setting: "sql.codegen.go.mappings.column[\"public.arrays.flexible\"].dimensions"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
+	err := q.db.QueryRow(ctx, ReturnFlexibleSQL, pgsid.ArrayArgument(q.settings, params.Flexible), pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "ReturnFlexible", Column: "flexible", Setting: "the `-- @check array_ndims(…)` note or the CHECK of public.arrays.flexible"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
 	return row, err
 }

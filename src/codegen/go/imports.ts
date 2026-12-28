@@ -1,6 +1,11 @@
-import type { GoTypeImport } from '../../config/schema.js'
 import type { GoImport } from './ast.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
+
+/** A package a type names, with the name its file gives it. */
+export interface GoTypeImport {
+  path: string
+  as?: string
+}
 
 export const normalizeGoImports = (imports: readonly GoTypeImport[]): GoImport[] => {
   const aliases = new Map<string, string | undefined>()
@@ -8,7 +13,7 @@ export const normalizeGoImports = (imports: readonly GoTypeImport[]): GoImport[]
     const previous = aliases.get(item.path)
     if (aliases.has(item.path) && previous !== item.as) {
       throw new InvalidTypeMappingError(
-        `Go import ${JSON.stringify(item.path)} is configured with conflicting aliases`,
+        `Go import ${JSON.stringify(item.path)} is given conflicting aliases`,
       )
     }
     aliases.set(item.path, item.as)

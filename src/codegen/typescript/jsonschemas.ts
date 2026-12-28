@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import ts from 'typescript'
-import type { Config, JsonSchemaDocument } from '../../config/schema.js'
+import type { JsonSchemaDocument } from '../../config/schema.js'
+import { namedJsonSchemas, type ColumnFactsByKey } from '../shared/column-facts.js'
 import { exportModifier, factory, printFile } from './ast.js'
 import {
   createTypescriptJsonSchemaTypes,
@@ -28,16 +29,11 @@ const constructorNames = (graph: TypescriptJsonSchemaTypes): string[] =>
   )
 
 export const createTypescriptJsonSchemaGraphs = (
-  config: Config,
+  columns: ColumnFactsByKey,
   schemas: Readonly<Record<string, JsonSchemaDocument>>,
 ) => {
-  const names = new Set(
-    Object.values(config.sql.codegen?.typescript?.mappings.column ?? {}).flatMap((mapping) =>
-      typeof mapping === 'object' && 'jsonSchema' in mapping ? [mapping.jsonSchema] : [],
-    ),
-  )
   const graphs = new Map(
-    [...names].sort().map((name) => {
+    namedJsonSchemas(columns).map((name) => {
       const schema = schemas[name]
       if (schema === undefined) throw new Error(`Missing JSON Schema ${JSON.stringify(name)}`)
       return [name, createTypescriptJsonSchemaTypes(schema, typeName(name))] as const
@@ -58,11 +54,11 @@ export const createTypescriptJsonSchemaGraphs = (
 }
 
 export const renderTypescriptJsonSchemaArtifacts = (
-  config: Config,
+  columns: ColumnFactsByKey,
   schemas: Readonly<Record<string, JsonSchemaDocument>>,
   directory: string,
 ) => {
-  const graphs = createTypescriptJsonSchemaGraphs(config, schemas)
+  const graphs = createTypescriptJsonSchemaGraphs(columns, schemas)
   if (!graphs.size) return []
   return [
     ...[...graphs].map(([name, graph]) => ({
@@ -90,12 +86,12 @@ export const renderTypescriptJsonSchemaArtifacts = (
 }
 
 export const renderTypescriptJsonSchemaRuntimeArtifacts = (
-  config: Config,
+  columns: ColumnFactsByKey,
   schemas: Readonly<Record<string, JsonSchemaDocument>>,
   typesDirectory: string,
   directory: string,
 ) => {
-  const graphs = createTypescriptJsonSchemaGraphs(config, schemas)
+  const graphs = createTypescriptJsonSchemaGraphs(columns, schemas)
   if (!graphs.size) return []
   const constructors = join(directory, 'jsonvalues', 'index.ts')
   return [

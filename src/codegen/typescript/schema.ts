@@ -7,7 +7,8 @@ import type {
   TableInfo,
   ViewInfo,
 } from '../../catalog/types.js'
-import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
+import type { Config, JsonSchemaDocument } from '../../config/schema.js'
+import { columnFacts, columnKey } from '../shared/column-facts.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { unreadCasesCode, unreadCasesMessages } from '../shared/unread-cases.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
@@ -25,7 +26,6 @@ import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   exportModifier,
   factory,
-  importDeclarations,
   intersectionType,
   nullableType,
   printFile,
@@ -116,7 +116,6 @@ export interface RenderTypescriptSchemaArtifactsOptions {
 export function renderTypescriptSchemaChecks(
   schema: string,
   catalog: CatalogSnapshot,
-  config: Config,
   // Where the module finds the evaluations its checks call.
   rustModuleSpecifier = './checks-rust/checks.js',
   // The module declaring the CHECK result types for every schema; by default the module declares
@@ -137,7 +136,7 @@ export function renderTypescriptSchemaChecks(
       compositeTypeGraph: catalog.compositeTypeGraph,
       functions: catalog.functions,
       catalogTables: catalog.tables,
-      columnMappings: config.sql.codegen?.typescript?.mappings.column,
+      columns: columnFacts(catalog),
       moduleSchema: schema,
       domainTypesModules: new Map(
         catalog.domains.map((domain) => [
@@ -187,10 +186,12 @@ export function renderTypescriptSchemaArtifacts(
           ),
           name,
         ),
-      jsonSchemaTypes: createTypescriptJsonSchemaGraphs(config, schemas),
+      jsonSchemaTypes: createTypescriptJsonSchemaGraphs(columnFacts(catalog), schemas),
     }
     if (options.emitJsonSchemaTypes !== false)
-      artifacts.push(...renderTypescriptJsonSchemaArtifacts(config, schemas, jsonSchemasDirectory))
+      artifacts.push(
+        ...renderTypescriptJsonSchemaArtifacts(columnFacts(catalog), schemas, jsonSchemasDirectory),
+      )
   } catch (error) {
     if (!(error instanceof InvalidTypeMappingError)) throw error
     return {
@@ -259,7 +260,6 @@ export function renderTypescriptSchemaArtifacts(
       renderTypescriptSchemaChecks(
         schema,
         catalog,
-        config,
         typescriptModuleSpecifier(checksModuleOf(schema), evaluatorEntry),
         typescriptModuleSpecifier(checksModuleOf(schema), resultTypesModule),
       )
@@ -316,7 +316,6 @@ export function renderTypescriptSchemaArtifacts(
       const enumFile = printFile(
         enums.sort(byName).flatMap((item) => enumDeclaration(item, typeName(item.name))),
       )
-      const domainImports: TypeImport[] = []
       const domainReferences = new Map<string, Set<string>>()
       const domainDeclarations = domains.sort(byName).flatMap((item): ts.Statement[] => {
         const listed = textSet(item, catalog)
@@ -324,7 +323,7 @@ export function renderTypescriptSchemaArtifacts(
         const resolved = resolveTypescriptDomainBase(item, catalog, config, {
           nativeModuleSpecifier: nativeModuleOf(schema),
         })
-        collectTypeDependencies(schema, [resolved], domainImports, domainReferences, 'domain')
+        collectTypeDependencies(schema, [resolved], domainReferences, 'domain')
         return [
           factory.createTypeAliasDeclaration(
             [exportModifier],
@@ -334,11 +333,7 @@ export function renderTypescriptSchemaArtifacts(
           ),
         ]
       })
-      const domainFile = printFile([
-        ...referenceImports(domainReferences),
-        ...importDeclarations(domainImports),
-        ...domainDeclarations,
-      ])
+      const domainFile = printFile([...referenceImports(domainReferences), ...domainDeclarations])
       const checksModule = checksModuleOf(schema)
       const checks = checksOf(schema)
       for (const domain of domains)
@@ -581,7 +576,6 @@ const renderRelations = (
   context: TypescriptTypeContext,
   report: (message: string) => void,
 ): string => {
-  const imports: TypeImport[] = []
   const references = new Map<string, Set<string>>()
   const declarations: ts.Statement[] = []
   for (const relation of [...tables].sort(byName)) {
@@ -603,7 +597,6 @@ const renderRelations = (
     collectTypeDependencies(
       schema,
       columns.map((item) => item.resolved),
-      imports,
       references,
     )
     const held = (hold: 'read' | 'written' | 'writtenTree' | 'domain') =>
@@ -644,12 +637,12 @@ const renderRelations = (
       ),
     )
   }
-  const bindings = typescriptJsonSchemaBindings(config, schemas)
+  const bindings = typescriptJsonSchemaBindings(config, columnFacts(catalog), schemas)
   for (const relation of [...views].sort(byName)) {
     const analysis = analyses[`${schema}.${relation.name}`]
     const columns = relation.columns.map((column, index) => {
-      const mapped =
-        config.sql.codegen?.typescript?.mappings.column[`${schema}.${relation.name}.${column.name}`]
+      const said =
+        columnFacts(catalog)[columnKey({ schema, relation: relation.name, column: column.name })]
       const catalogType = resolveTypescriptColumnType(
         schema,
         relation.name,
@@ -661,7 +654,7 @@ const renderRelations = (
       )
       const analyzed = analysis?.columns[index]
       const inferred =
-        mapped === undefined && analyzed?.value
+        said === undefined && analyzed?.value
           ? resolveTypescriptValueType(
               interpretValueLineage(analyzed.value),
               config,
@@ -681,7 +674,6 @@ const renderRelations = (
     collectTypeDependencies(
       schema,
       columns.map((item) => item.resolved),
-      imports,
       references,
     )
     declarations.push(
@@ -715,7 +707,6 @@ const renderRelations = (
       undefined,
     ),
     ...referenceImports(references),
-    ...importDeclarations(imports),
   ]
   return printFile([...generatedImports, ...declarations])
 }
@@ -857,12 +848,10 @@ const withoutNull = (type: ts.TypeNode): ts.TypeNode => {
 const collectTypeDependencies = (
   currentSchema: string,
   types: readonly ResolvedTypescriptType[],
-  imports: TypeImport[],
   references: Map<string, Set<string>>,
   localKind?: 'domain' | 'enum',
 ): void => {
   for (const resolved of types) {
-    imports.push(...resolved.imports)
     if (!resolved.reference) continue
     if (resolved.reference.schema === currentSchema && resolved.reference.kind === localKind) {
       continue

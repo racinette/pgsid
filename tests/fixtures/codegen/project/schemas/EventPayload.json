@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "required": ["actor", "flags"],
+  "properties": {
+    "actor": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "displayName": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "flags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "score": {
+      "type": ["number", "null"]
+    },
+    "next": {
+      "$ref": "#"
+    }
+  },
+  "additionalProperties": false
+}

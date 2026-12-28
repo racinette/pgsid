@@ -53,9 +53,10 @@ is noticed as one of a migration is.
 ## What generated code says
 
 A stub's types, tables and views are generated like any others. Of a function
-only its declaration is known: the types it takes and gives, and whether it runs
-on a NULL. What its body says is never read, so a value that comes of one may be
-NULL in generated code, whatever it is given:
+its declaration is known, the types it takes and gives and whether it runs on a
+NULL, and what a note in the stub says. What its body says is never read, so
+without a note a value that comes of one may be NULL in generated code, whatever it
+is given:
 
 ```sql
 SELECT embedding, embedding <-> $1::text::vector AS distance FROM items;
@@ -67,6 +68,19 @@ of a stub's functions is left to the server, as one that calls any extension's i
 
 An index or a constraint is what its statement says, and tells nothing more for
 being of a stub's method.
+
+A note above the function's statement in the stub says more:
+
+```sql
+-- @notnull
+CREATE FUNCTION l2_distance(vector, vector) RETURNS float8
+  LANGUAGE sql IMMUTABLE STRICT AS 'SELECT NULL::float8';
+```
+
+Now `distance` is NULL only where an argument is. Notes are read as in a migration,
+for functions, aggregates, views and the columns of tables. They stay on the
+objects of the statements that carry them, so `pgsid stub --force`, which writes the
+file anew, loses them.
 
 ## Options of the extension
 

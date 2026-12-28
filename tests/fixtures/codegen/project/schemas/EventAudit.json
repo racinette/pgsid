@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "source": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

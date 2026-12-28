@@ -12,7 +12,6 @@ import {
   freshDatabaseAssetUrl,
   freshDatabaseKinds,
   freshDatabaseOptions,
-  prepareFreshDatabase,
 } from '../../../src/postgres/fresh-database.js'
 
 const prebuilt = vi.hoisted(() => ({ disabled: false, used: 0 }))
@@ -72,7 +71,6 @@ describe.each(freshDatabaseKinds)('the prebuilt built-in catalog of a %s databas
   it('is what a live read of a database made by initdb returns', async () => {
     const pg = await PGlite.create(freshDatabaseOptions(kind))
     try {
-      await prepareFreshDatabase(pg, kind)
       const live = await readSnapshotBuiltinCatalog(pg)
       expect(live.catalog.functions.length).toBeGreaterThan(3000)
       expect(sharedObjects(live.catalog)).toEqual([])

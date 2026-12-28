@@ -67,7 +67,6 @@ type FieldType[T any] struct {
 	collation  Collation
 	modifier   Null[int32]
 	constraint func(settings Settings, value Null[T]) error
-	mapped     bool
 }
 
 // FieldOf is a field of a name.
@@ -92,22 +91,10 @@ func (f FieldType[T]) Constrained(refuse func(settings Settings, value Null[T]) 
 	return f
 }
 
-// Mapped is the field where the application chose the Go type of its values, whose order is not that of the
-// server's type.
-func (f FieldType[T]) Mapped() FieldType[T] {
-	f.mapped = true
-	return f
-}
-
 func (f FieldType[T]) fieldName() string { return f.name }
 func (f FieldType[T]) null() any         { return Null[T]{} }
 func (f FieldType[T]) valueType() elementType {
-	element := elementOf[T]()
-	if f.mapped {
-		element.equal, element.key, element.compare = nil, nil, nil
-		element.session, element.uncompared = true, fmt.Sprintf(uncomparedContainer, reflect.TypeFor[T]())
-	}
-	return element
+	return elementOf[T]()
 }
 func (f FieldType[T]) strings() bool {
 	if f.kind == noText {

@@ -118,12 +118,6 @@ export type TextInput = {
 }
 const utf8: TextInputArgument = { setting: 'server_utf8' }
 
-export const checkRustJsonpathTextInput = (): TextInput => ({
-  module: 'operations',
-  callable: 'jsonpath_from_text',
-  args: [utf8],
-})
-
 export function checkRustTextInput(type: string): TextInput | null {
   if (type === 'pg_catalog.aclitem')
     return {

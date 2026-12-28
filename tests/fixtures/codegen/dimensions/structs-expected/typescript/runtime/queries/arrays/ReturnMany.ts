@@ -16,7 +16,7 @@ export async function returnMany(db: pgsid.Connection, params: ReturnManyParams)
         return result;
     const rows: ReturnManyRow[] = [];
     for (const values of result.value) {
-        const row = { "flexible": _pgsidArrayCodec.decodeArray(values[0], "int4", _pgsidCodecs.decodeInt4, [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
+        const row = { "flexible": _pgsidArrayCodec.decodeArray(values[0], "int4", _pgsidCodecs.decodeInt4, [1, 2], "the `-- @check array_ndims(\u2026)` note or the CHECK of public.arrays.flexible") };
         rows.push(row as ReturnManyRow);
     }
     return { ok: true, value: rows };

@@ -82,7 +82,7 @@ func ItemsRowTypeIsIdentical(left, right ItemsRowType) bool {
 type Items struct {
 	Id        int32                                        `db:"id"`
 	Payload   pgsid.JSONB[jsonschemas.Event]               `db:"payload"`
-	Unchecked pgsid.Null[pgsid.JSONB[jsonschemas.Event]]   `db:"unchecked"`
+	Unchecked pgsid.Null[pgsid.JSONB[any]]                 `db:"unchecked"`
 	Maybe     pgsid.Null[pgsid.JSONB[jsonschemas.Maybe]]   `db:"maybe"`
 	Literal   pgsid.JSON[jsonschemas.Maybe]                `db:"literal"`
 	Numbers   pgsid.Null[pgsid.JSONB[jsonschemas.Numbers]] `db:"numbers"`

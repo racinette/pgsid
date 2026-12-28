@@ -402,7 +402,6 @@ const config = `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
       schema: { outDir: generated/db }

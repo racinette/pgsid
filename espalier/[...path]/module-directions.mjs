@@ -35,6 +35,7 @@ const layers = [
   [{ name: 'the transpiler', holds: /^tools\/check-transpiler\/typescript\// }],
   [{ name: 'src/postgres', holds: /^src\/postgres\// }],
   [{ name: 'src/catalog', holds: /^src\/catalog\// }],
+  [{ name: 'src/notes', holds: /^src\/notes\// }],
   [{ name: 'src/sql-semantics', holds: /^src\/sql-semantics\// }],
   // What a body concludes is a form the queries read; how it is concluded takes the queries' analysis.
   [
@@ -49,7 +50,7 @@ const layers = [
     {
       name: 'analysis',
       holds:
-        /^src\/((contract-gate|query-analysis|query-batch|schema-analysis|schema-builder)\.ts$|codegen\/(target|generated-header)\.ts$)/,
+        /^src\/((contract-gate|note-contradictions|query-analysis|query-batch|schema-analysis|schema-builder|stub-declarations)\.ts$|codegen\/(target|generated-header)\.ts$)/,
     },
   ],
   [{ name: 'src/codegen/shared', holds: /^src\/codegen\/shared\// }],

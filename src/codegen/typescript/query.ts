@@ -2,7 +2,8 @@ import ts from 'typescript'
 import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { JsonSchemaAlternative, JsonSchemaLineage } from '../shared/json-schema-lineage.js'
 import { createTypescriptJsonSchemaGraphs } from './jsonschemas.js'
-import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
+import type { Config, JsonSchemaDocument } from '../../config/schema.js'
+import { columnFacts } from '../shared/column-facts.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import { outputCollation, type ColumnCollation } from '../shared/column-collations.js'
 import { outputValues } from '../shared/output-types.js'
@@ -59,7 +60,6 @@ import {
   exportModifier,
   factory,
   globalType,
-  importDeclarations,
   inlinedStatements,
   intersectionType,
   namespaceMembers,
@@ -181,7 +181,6 @@ const typescriptChecksNamespace = '_pgsidChecks'
 // The checks of the tables a module's statements write and of the domains its container
 // parameters hold, which those statements read their parameters and rows through.
 const queryCheckRuntime = (
-  config: Config,
   catalog: CatalogSnapshot | undefined,
   tables: readonly TableInfo[],
   containerDomains: readonly DomainInfo[],
@@ -199,7 +198,7 @@ const queryCheckRuntime = (
     ...(catalog ? { catalogTables: catalog.tables } : {}),
     parameterReads: tables.length > 0 || containerDomains.length > 0,
     parameterDomainReads: containerDomains.length > 0,
-    columnMappings: config.sql.codegen?.typescript?.mappings.column,
+    columns: columnFacts(catalog),
     embedded: true,
     ...(constructed && catalog ? { domainNull: (domain) => domainNull(domain, catalog) } : {}),
     ...(deferRust ? { deferRust: true } : {}),
@@ -239,7 +238,6 @@ export function renderTypescriptQueryChecksModule(
   if (tables.length !== tableKeys.size || domains.length !== domainOids.size)
     throw new Error('A query checks a table or domain the catalog does not hold')
   const rendered = queryCheckRuntime(
-    config,
     catalog,
     tables,
     domains,
@@ -279,7 +277,6 @@ interface RenderedQuery {
   typeDeclarations: ts.Statement[]
   runtimeDeclarations: ts.Statement[]
   wrapper: ts.FunctionDeclaration
-  imports: TypeImport[]
   typeNames: string[]
   usesJsonSchemaRuntime: boolean
   hasValidators: boolean
@@ -328,7 +325,7 @@ export function renderTypescriptQueryArtifacts(
   const diagnostics: TypescriptQueryDiagnostic[] = []
   const target = config.sql.codegen?.typescript
   if (!target) return { types: null, runtime: null, checkRust: null, diagnostics }
-  const bindings = typescriptJsonSchemaBindings(config, schemas)
+  const bindings = typescriptJsonSchemaBindings(config, columnFacts(options.catalog), schemas)
   const declaredEnums: DeclaredEnums = new Map()
   const context: TypescriptTypeContext = {
     ...(options.nativeModuleSpecifier
@@ -338,7 +335,7 @@ export function renderTypescriptQueryArtifacts(
       ? {
           jsonSchemaReference: (name: string) =>
             importedTypescriptType(options.jsonSchemasModuleSpecifier!, name),
-          jsonSchemaTypes: createTypescriptJsonSchemaGraphs(config, schemas),
+          jsonSchemaTypes: createTypescriptJsonSchemaGraphs(columnFacts(options.catalog), schemas),
         }
       : {}),
   }
@@ -418,22 +415,6 @@ export function renderTypescriptQueryArtifacts(
 
   const types = withTypescriptValueTypes(
     printFile([
-      ...importDeclarations(rendered.flatMap((query) => query.imports)).map((declaration) =>
-        factory.updateImportDeclaration(
-          declaration,
-          declaration.modifiers,
-          declaration.importClause
-            ? factory.updateImportClause(
-                declaration.importClause,
-                true,
-                declaration.importClause.name,
-                declaration.importClause.namedBindings,
-              )
-            : undefined,
-          declaration.moduleSpecifier,
-          declaration.attributes,
-        ),
-      ),
       ...enumDeclarations(declaredEnums, pascalCase(ordered[0]?.query.name ?? '')),
       ...rendered.flatMap((query) => query.typeDeclarations),
     ]),
@@ -459,7 +440,6 @@ export function renderTypescriptQueryArtifacts(
   const checkRuntime = sharedChecks
     ? { checks: '', rust: null, rustFiles: null, rustParts: null }
     : queryCheckRuntime(
-        config,
         options.catalog,
         checkTables,
         containerDomains,
@@ -647,10 +627,10 @@ const renderQuery = (
         : undefined,
   )
   // An array keeps the dimensions its column declares, both on the way in and on the way out.
-  const dimensionMappings = config.sql.codegen?.typescript?.mappings.column ?? {}
+  const columns = columnFacts(options.catalog)
   const parameterDestinations = planArrayDimensionInputs(
     analysis.writeLineage ?? [],
-    dimensionMappings,
+    columns,
     options.catalog,
   )
   const definition = analysis.query.definition
@@ -660,37 +640,20 @@ const renderQuery = (
     const target = { parameter: index + 1 }
     return typescriptArrayDimensions(
       typescriptCodec(parameterTypes?.[index] ?? 'text', options.catalog),
-      entryDimensions(definition, target, parameterTypes?.[index], destination, dimensionMappings)
+      entryDimensions(definition, target, parameterTypes?.[index], destination, columns)
         ?.dimensions,
-      entryDimensionsSetting(definition, target, destination, 'typescript', dimensionMappings),
+      entryDimensionsSetting(definition, target, destination, columns),
     )
   })
-  const outputs = outputValues(
-    analysis,
-    outputNames,
-    outputTypes,
-    dimensionMappings,
-    options.catalog,
-  )
+  const outputs = outputValues(analysis, outputNames, outputTypes, columns, options.catalog)
   const outputCodecs = outputNames.map((name, index) => ({
     name,
     codec: collatedArray(
       typescriptArrayDimensions(
         typescriptCodec(outputTypes?.[index] ?? 'text', options.catalog),
-        entryDimensions(
-          definition,
-          { column: name },
-          outputTypes?.[index],
-          outputs[index],
-          dimensionMappings,
-        )?.dimensions,
-        entryDimensionsSetting(
-          definition,
-          { column: name },
-          outputs[index],
-          'typescript',
-          dimensionMappings,
-        ),
+        entryDimensions(definition, { column: name }, outputTypes?.[index], outputs[index], columns)
+          ?.dimensions,
+        entryDimensionsSetting(definition, { column: name }, outputs[index], columns),
       ),
       outputCollation(outputs[index], options.catalog),
     ),
@@ -718,7 +681,6 @@ const renderQuery = (
       message:
         'The query exchanges money as text, which it reads and sends only where the connection has moneyLocale "C"; elsewhere, exchange the amount as numeric, as in amount::numeric and $1::numeric::money',
     })
-  const imports: TypeImport[] = []
   const validators: RenderedValidator[] = []
   let usesJsonSchemaRuntime = false
   // The checks of a value's schema: the generated schema's own object where the value has one schema,
@@ -776,7 +738,6 @@ const renderQuery = (
         undefined,
         context,
       )
-    imports.push(...resolved.imports)
     const claim = analysis.contract.outputs[index]
     const base = checkLiteralType(resolved, analysis.contract.outputCases?.literals[index])
     baseTypes.push({ ...resolved, type: base })
@@ -889,7 +850,7 @@ const renderQuery = (
   const inputPlan = planJsonSchemaInputs(analysis.writeLineage ?? [], bindings, parameterTypes)
   const arrayInputs = planArrayDimensionInputs(
     analysis.writeLineage ?? [],
-    config.sql.codegen?.typescript?.mappings.column ?? {},
+    columnFacts(options.catalog),
     options.catalog,
   )
   // Parameters written to CHECKed columns take the values those CHECKs admit.
@@ -933,7 +894,6 @@ const renderQuery = (
       : destinationTypes.length
         ? {
             type: intersectionType(destinationTypes.map((item) => item.type)),
-            imports: destinationTypes.flatMap((item) => item.imports),
             ...sharedLabels(destinationTypes),
           }
         : resolveTypescriptPgType(
@@ -943,7 +903,6 @@ const renderQuery = (
             undefined,
             context,
           )
-    imports.push(...resolved.imports)
     const base = checkLiteralType(resolved, parameterCases?.literals[index])
     parameterBases.push({ ...resolved, type: base })
     if (
@@ -1235,7 +1194,6 @@ const renderQuery = (
     containerDomains: wrapper.containerDomains,
     zod: { used: zodSchemas.length > 0 },
     wrapper: wrapper.declaration,
-    imports,
     typeNames: [
       `${queryName}Params`,
       ...(analysis.query.definition.command === 'exec' ||

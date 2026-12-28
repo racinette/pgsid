@@ -94,13 +94,6 @@ Type: object. Optional.
 
 Which query files generate code, and where.
 
-### `sql.codegen.rust.queries.exclude`
-
-Type: list of globs. Default: `[]`.
-
-Query files, by path relative to the config file, that generate no Rust. They
-are still analyzed. Example: `exclude: [queries/legacy/**]`.
-
 ### `sql.codegen.rust.queries.out`
 
 Type: map from a source path to an output directory. Default: `{}`, no query
@@ -134,32 +127,3 @@ Type: path.
 
 The directory a route writes its expression modules to. Example:
 `expressions: src/expr`.
-
-### `sql.codegen.rust.mappings`
-
-Type: object. Optional.
-
-Refinements of how columns are represented.
-
-### `sql.codegen.rust.mappings.column`
-
-Type: map from a column to a mapping. Optional.
-
-Per-column refinements, keyed `schema.table.column` with the schema always
-given, for a column of a table, view or materialized view. A key naming no
-column is an error. A query parameter
-written to the column and a result read from it take the refinement too.
-
-### `sql.codegen.rust.mappings.column.<column>`
-
-Type: object of `dimensions`.
-
-One column's mapping. Example: `public.grids.cells: { dimensions: 2 }`.
-
-### `sql.codegen.rust.mappings.column.<column>.dimensions`
-
-Type: integer from `1` to `6`, or a list of distinct ones. Required.
-
-The array column's dimension count, which PostgreSQL types do not record. A
-list types the column as an enum of those depths. The column must be an array.
-Example: `dimensions: [1, 2]`.

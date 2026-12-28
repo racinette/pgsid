@@ -38,6 +38,11 @@ it to make a suite pass.
     │  │  │  │
     │  │  │  └─ [file@kebab].sql 0+            a query file
     │  │  │
+    │  │  ├─ schemas/                          the JSON Schemas that notes in
+    │  │  │                                    the migrations name
+    │  │  │  │
+    │  │  │  └─ [name@Pascal].json 0+          one schema, named by its file
+    │  │  │
     │  │  ├─ Cargo.toml                        the Rust package the code lies in
     │  │  │
     │  │  ├─ go.mod                            the Go module the code lies in
@@ -77,6 +82,11 @@ it to make a suite pass.
     │     │  ├─ queries/                       the queries
     │     │  │  │
     │     │  │  └─ [file@kebab].sql 0+         a query file
+    │     │  │
+    │     │  ├─ schemas/                       the JSON Schemas that notes in
+    │     │  │                                 the migrations name
+    │     │  │  │
+    │     │  │  └─ [name@Pascal].json 0+       one schema, named by its file
     │     │  │
     │     │  ├─ go.mod                         the Go module the code lies in
     │     │  │
@@ -178,7 +188,7 @@ it to make a suite pass.
 
 A named file or directory must exist unless it is tagged `(optional)`. A count after a pattern, such as `0+` or `1+`, is the fewest matching names that must exist.
 
-In `[number=0(3)]`, the text after `=` is a mask: each character matches one character of the name. `0` matches a digit. `(n)` repeats the element before it exactly n times. `[subject@snake]` accepts a snake_case name: lowercase words of letters and digits joined by underscores, starting with a letter. `[file@kebab]` accepts a kebab-case name: lowercase words of letters and digits joined by dashes, starting with a letter. `espalier help matching` has the full grammar.
+In `[number=0(3)]`, the text after `=` is a mask: each character matches one character of the name. `0` matches a digit. `(n)` repeats the element before it exactly n times. `[subject@snake]` accepts a snake_case name: lowercase words of letters and digits joined by underscores, starting with a letter. `[file@kebab]` accepts a kebab-case name: lowercase words of letters and digits joined by dashes, starting with a letter. `[name@Pascal]` accepts a PascalCase name: letters and digits starting with a capital letter. `espalier help matching` has the full grammar.
 
 Before changing a rule, read which rules need approval in [`../../espalier/AGENTS.MD`](../../espalier/AGENTS.MD).
 

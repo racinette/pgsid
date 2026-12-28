@@ -943,7 +943,6 @@ describe.skipIf(!serverUrl || !goAvailable)('domains in Go', () => {
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
       schema: { outDir: generated/db }

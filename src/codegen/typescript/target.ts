@@ -1,6 +1,5 @@
 import { checkRustParses } from '../shared/check-rust-transpile.js'
 import { renderTypescriptEvaluations, type TypescriptEvaluationsConsumer } from './evaluator.js'
-import picomatch from 'picomatch'
 import ts from 'typescript'
 import { isAbsolute, posix, relative, resolve, sep, join } from 'node:path'
 import type { CatalogSnapshot } from '../../catalog/types.js'
@@ -27,6 +26,7 @@ import { typescriptEvaluationsModule, typescriptRuntimePackage } from './runtime
 import { generatorVersion } from '../shared/generator-version.js'
 import { typescriptJsonSchemaLocations } from './json-schema-validator-graph.js'
 import { UnsupportedJsonSchemaError } from './json-schema-validator.js'
+import { columnFacts } from '../shared/column-facts.js'
 import { externalTypeReports, usedExternalTypes } from '../shared/external-types.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import {
@@ -83,7 +83,7 @@ export function createTypescriptCodegenTarget(
   const target = config.sql.codegen?.typescript
   if (!target) return undefined
   const baseDirectory = resolve(options.baseDirectory)
-  const excluded = picomatch(target.queries.exclude, { dot: true })
+  const columns = columnFacts(options.catalog)
   const routes = outputRoutes(config)
   const expressionRoutes = expressionOutputRoutes(config)
   const schemaOutDir = target.schema ? resolve(baseDirectory, target.schema.outDir) : undefined
@@ -123,13 +123,13 @@ export function createTypescriptCodegenTarget(
         return failure('JSON Schema types and runtime must use different module destinations')
       return {
         artifacts: [
-          ...renderTypescriptJsonSchemaArtifacts(config, schemas, jsonTypes).map((artifact) => ({
+          ...renderTypescriptJsonSchemaArtifacts(columns, schemas, jsonTypes).map((artifact) => ({
             ...artifact,
             kind: 'types',
           })),
           ...(jsonRuntime
             ? renderTypescriptJsonSchemaRuntimeArtifacts(
-                config,
+                columns,
                 schemas,
                 jsonTypes,
                 jsonRuntime,
@@ -151,7 +151,6 @@ export function createTypescriptCodegenTarget(
     key: options.key,
     outputRoots: [...roots],
     routeQuery(path) {
-      if (excluded(path)) return undefined
       const outputs = outputFor(path, routes, baseDirectory)
       return outputs ? { target: 'typescript', outputs } : undefined
     },
@@ -243,7 +242,7 @@ export function createTypescriptCodegenTarget(
       if (runtimeDirectory && resolve(typesDirectory) === resolve(runtimeDirectory))
         return failure('TypeScript types and runtime must use different module destinations')
       try {
-        const graphs = createTypescriptJsonSchemaGraphs(config, schemas)
+        const graphs = createTypescriptJsonSchemaGraphs(columns, schemas)
         const locations = new Map(
           [...graphs.keys()].map((name) => [
             schemas[name]!,
@@ -388,7 +387,7 @@ export function createTypescriptCodegenTarget(
           artifacts: [
             ...results.flatMap((result) => result.artifacts),
             ...(!sharedJsonOutput && !schemaOutDir && analyses.length
-              ? renderTypescriptJsonSchemaArtifacts(config, schemas, jsonTypesDirectory).map(
+              ? renderTypescriptJsonSchemaArtifacts(columns, schemas, jsonTypesDirectory).map(
                   (artifact) => ({ ...artifact, kind: 'types' }),
                 )
               : []),

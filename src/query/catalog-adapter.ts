@@ -21,6 +21,8 @@ import type {
   ValueLineageCatalog,
 } from './value-lineage.js'
 import { parseSql } from '../ast.js'
+import { claimedOfView, type Contradiction } from './claims.js'
+import { columnsNotNull, type FunctionConclusions } from '../plpgsql/conclusions.js'
 import { domainCheckFacts } from './domain-check-facts.js'
 import { sameTypeName, splitQualifiedName } from '../catalog/qualified-name.js'
 import {
@@ -78,16 +80,19 @@ export async function buildNullabilityCatalog(
     searchPath?: readonly string[]
     /** Told of each PL/pgSQL function asked about that takes too much work to follow to its end. */
     pastLimit?: (fn: FunctionInfo) => void
+    /** Told of each function whose PL/pgSQL body returns a row against a note above it. */
+    contradicted?: (fn: FunctionInfo, contradiction: Contradiction) => void
   },
 ): Promise<SnapshotCatalog> {
   const catalog = await catalogUnderPath(snapshot, options)
-  const resolvePlpgsqlConclusions = await plpgsqlConclusions(
+  const resolveFunctionConclusions = await plpgsqlConclusions(
     snapshot,
     options?.searchPath ?? ['public'],
     (searchPath) => catalogUnderPath(snapshot, { searchPath }),
     options?.pastLimit ?? (() => {}),
+    options?.contradicted ?? (() => {}),
   )
-  return { ...catalog, resolvePlpgsqlConclusions }
+  return { ...catalog, resolveFunctionConclusions }
 }
 
 /** The catalog without what PL/pgSQL bodies conclude, which are themselves read under one. */
@@ -2371,7 +2376,7 @@ async function catalogUnderPath(
   const resolveBuiltinFunctionShape = (schema: string | undefined, name: string): string | null =>
     schema === undefined || schema === 'pg_catalog' ? (builtinTableFunctions[name] ?? null) : null
 
-  return {
+  const catalog: SnapshotCatalog = {
     resolveTable,
     resolveFunctions,
     resolveFunctionShapes,
@@ -2443,8 +2448,30 @@ async function catalogUnderPath(
     resolveDomainBaseTypeName,
     fnBodyAsts,
     fnBodyPreludeAsts,
-    resolvePlpgsqlConclusions: () => null,
+    resolveFunctionConclusions: () => null,
     viewAsts,
+  }
+
+  // A view's rows hold what a note says of them, whether its definition is read or not.
+  const viewClaims = new Map<string | object, FunctionConclusions>()
+  for (const view of [...snapshot.views, ...snapshot.materializedViews]) {
+    const claims = claimedOfView(snapshot, catalog, view)
+    if (!claims) continue
+    const key = `${view.schema}.${view.name}`
+    viewClaims.set(key, claims)
+    const definition = viewAsts.get(key)
+    if (definition && 'SelectStmt' in definition) viewClaims.set(definition.SelectStmt, claims)
+    const notNull = columnsNotNull(claims, [])
+    view.columns.forEach(({ name }, index) => {
+      if (notNull[index]) tableMap.get(key)!.notNullCols.add(name)
+    })
+  }
+  return {
+    ...catalog,
+    resolveViewClaims: (view) =>
+      viewClaims.get(view) ??
+      ('schema' in view && 'name' in view ? viewClaims.get(`${view.schema}.${view.name}`) : null) ??
+      null,
   }
 }
 

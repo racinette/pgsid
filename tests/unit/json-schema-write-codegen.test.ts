@@ -210,7 +210,7 @@ describe('generated TypeScript JSON write validation', () => {
     )
     expect(calls).toBe(0)
   })
-  it('keeps column opt-out and checks every schema bound to a shared parameter', async () => {
+  it('checks nothing of a column without a schema, and every schema bound to a shared parameter', async () => {
     let calls = 0
     const query = async () => {
       calls++

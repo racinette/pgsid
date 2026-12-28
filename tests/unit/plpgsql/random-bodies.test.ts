@@ -33,7 +33,7 @@ it.each([1, 2])(
     let conditions = 0
     for (const fn of snapshot.functions) {
       const source = sources.get(fn.name)
-      const conclusions = source && catalog.resolvePlpgsqlConclusions(fn)
+      const conclusions = source && catalog.resolveFunctionConclusions(fn)
       if (!conclusions) continue
       conditions += conclusions.conditions.length
       let seen = nothingObserved(conclusions)

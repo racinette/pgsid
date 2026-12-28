@@ -61,6 +61,8 @@ CREATE FUNCTION same_left(a pair, b pair) RETURNS boolean LANGUAGE sql IMMUTABLE
 CREATE FUNCTION same_right(a pair, b pair) RETURNS boolean LANGUAGE sql IMMUTABLE
   RETURN a.right_side = b.right_side;
 CREATE FUNCTION spare_function(n integer) RETURNS integer LANGUAGE sql IMMUTABLE RETURN n + 1;
+-- @check VALUE IS NOT NULL OR n IS NULL
+CREATE FUNCTION labelled(n integer) RETURNS text LANGUAGE sql AS 'SELECT nullif(n, 1)::text';
 CREATE OPERATOR === (LEFTARG = pair, RIGHTARG = pair, FUNCTION = same_left);
 CREATE OPERATOR ~~~ (LEFTARG = pair, RIGHTARG = pair, FUNCTION = same_right);
 CREATE TABLE items (
@@ -78,7 +80,7 @@ CREATE TABLE items (
   during span,
   ranked grades,
   tags integer[],
-  payload jsonb
+  payload jsonb -- @json Payload
 );
 CREATE TABLE notes (body text NOT NULL CHECK (body <> ''));
 CREATE EXTENSION gauge;
@@ -96,6 +98,10 @@ CREATE MATERIALIZED VIEW spare_sizes AS SELECT id FROM items;
 const gauge = `SET LOCAL pgsid.extension_version = '1.1';
 CREATE TYPE level AS ENUM ('low', 'high');
 `
+
+// A function no migration makes.
+const declaration = (returns: string) =>
+  `CREATE FUNCTION made(n integer) RETURNS ${returns} LANGUAGE sql RETURN n;\n`
 
 // A CHECK for each setting the evaluator reads.
 const readings = `CREATE TABLE readings (
@@ -136,6 +142,8 @@ SELECT id, size FROM item_sizes;
 SELECT nextval('serials') AS next;
 -- name: Shadowed :many
 SELECT * FROM shadowed;
+-- name: Labelled :many
+SELECT labelled(id) AS label, made(id) AS made FROM items;
 `
 
 const readingQueries = `-- name: Readings :many
@@ -153,16 +161,17 @@ SELECT @at::timestamptz::text;
 const initial: Inputs = {
   config: {
     migrations: [{ tool: 'sql', paths: ['migrations/*.sql'] }],
-    types: { jsonSchemas: { Payload: { file: 'schemas/payload.json' } } },
-    stubs: { extensions: { gauge: 'stubs/gauge.sql' } },
+    jsonSchemas: ['schemas/*.json'],
+    stubs: {
+      extensions: { gauge: 'stubs/gauge.sql', dial: 'stubs/dial.sql' },
+      schema: ['stubs/schema/*.sql'],
+    },
     sql: {
       paths: ['queries/*.sql'],
       expressions: ['expressions/*.sql'],
-      typecheck: { plpgsql: false },
       searchPath: ['public'],
       codegen: {
         typescript: {
-          mappings: { column: { 'public.items.payload': { jsonSchema: 'Payload' } } },
           jsonSchemas: { types: 'ts/jsonschemas', runtime: 'ts/runtime/jsonschemas' },
           schema: { outDir: 'ts/schema' },
           queries: { out: { queries: { types: 'ts/queries', runtime: 'ts/runtime/queries' } } },
@@ -171,7 +180,6 @@ const initial: Inputs = {
           },
         },
         go: {
-          mappings: { column: { 'public.items.payload': { jsonSchema: 'Payload' } } },
           jsonSchemas: { runtime: { validate: true } },
           schema: { outDir: 'go/schema' },
           queries: { out: { queries: 'go/queries' } },
@@ -188,9 +196,16 @@ const initial: Inputs = {
   files: {
     'go.mod': goModuleText('example.com/app'),
     'Cargo.toml': `[package]\nname = "app"\nversion = "0.0.0"\n\n[dependencies]\npgsid = "${generatorVersion()}"\n`,
-    'schemas/payload.json': JSON.stringify({ type: 'object', properties: { label: {} } }),
+    'schemas/Payload.json': JSON.stringify({ type: 'object', properties: { label: {} } }),
+    'others/Payload.json': JSON.stringify({
+      type: 'object',
+      properties: { label: { type: 'integer' } },
+    }),
     'stubs/gauge.sql': gauge,
+    'stubs/dial.sql': "CREATE TYPE dial AS ENUM ('left', 'right');",
     'stubs/fine.sql': gauge.replace("'high'", "'middle', 'high'"),
+    'stubs/schema/made.sql': declaration('integer'),
+    'stubs/other/made.sql': declaration('bigint'),
     'migrations/001.sql': core,
     'migrations/002.sql': readings,
     'queries/items.sql': itemQueries,
@@ -335,7 +350,7 @@ DROP TYPE spare_range;`,
 ALTER SEQUENCE serials INCREMENT 2;
 DROP SEQUENCE spare_serials;`,
   ),
-  migration('extensions', 'DROP EXTENSION plpgsql;'),
+  migration('extensions', 'DROP EXTENSION plpgsql;\nCREATE EXTENSION dial;'),
   migration(
     'base types',
     `CREATE TYPE token;
@@ -423,7 +438,26 @@ const files: Change[] = [
     '@size::integer > 10',
     '@size::integer  >  10',
   ),
-  edit('a JSON Schema file', 'schemas/payload.json', '"label":{}', '"label":{"type":"string"}'),
+  edit('a JSON Schema file', 'schemas/Payload.json', '"label":{}', '"label":{"type":"string"}'),
+  edit(
+    'a note beside a column',
+    'migrations/001.sql',
+    'tags integer[],',
+    'tags integer[], -- @check array_ndims(tags) = 2',
+  ),
+  edit(
+    'a note of a function',
+    'migrations/001.sql',
+    '-- @check VALUE IS NOT NULL OR n IS NULL\n',
+    '',
+  ),
+  edit(
+    'a note of a view',
+    'migrations/001.sql',
+    'CREATE VIEW open',
+    '-- @notnull note\nCREATE VIEW open',
+  ),
+  edit('a declaration', 'stubs/schema/made.sql', 'CREATE', '-- @notnull\nCREATE'),
   edit('an extension stub', 'stubs/gauge.sql', "'1.1'", "'1.2'"),
   edit('a type of an extension stub', 'stubs/gauge.sql', "'low'", "'none', 'low'"),
   edit('the Go module path', 'go.mod', 'example.com/app', 'example.com/other'),
@@ -433,19 +467,13 @@ const named = (changes: readonly Change[], name: string): Change =>
 
 const settings: Change[] = [
   setting(['migrations'], [{ tool: 'sql', paths: ['migrations/001.sql'] }]),
-  setting(['types', 'jsonSchemas', 'Payload'], {
-    schema: { type: 'object', properties: { label: { type: 'integer' } } },
-  }),
+  setting(['jsonSchemas'], ['others/*.json']),
   setting(['stubs', 'extensions'], { gauge: 'stubs/fine.sql' }),
+  setting(['stubs', 'schema'], ['stubs/other/*.sql']),
   setting(['sql', 'paths'], ['queries/items.sql']),
   setting(['sql', 'expressions'], []),
   setting(['sql', 'searchPath'], ['other', 'public']),
-  setting(['sql', 'typecheck', 'plpgsql'], true),
   setting(['sql', 'analysis', 'nullability', 'materializedViews', 'default'], 'conservative'),
-  setting(['sql', 'analysis', 'nullability', 'materializedViews', 'overrides'], {
-    'public.item_sizes': 'conservative',
-  }),
-  setting([...typescript, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),
   setting([...typescript, 'jsonSchemas', 'types'], 'ts/schemas'),
   setting([...typescript, 'jsonSchemas', 'runtime'], {
     outDir: 'ts/runtime/jsonschemas',
@@ -453,27 +481,20 @@ const settings: Change[] = [
   }),
   setting([...typescript, 'schema', 'outDir'], 'ts/tables'),
   setting([...typescript, 'schema', 'zod'], true),
-  setting([...typescript, 'queries', 'exclude'], ['queries/readings.sql']),
   setting([...typescript, 'queries', 'out', 'queries', 'types'], 'ts/statements'),
   setting([...typescript, 'queries', 'zod'], true),
   setting([...typescript, 'expressions', 'out', 'expressions', 'types'], 'ts/values'),
-  setting([...go, 'package'], 'db'),
   setting([...go, 'jsonSchemas', 'runtime', 'validate'], false),
-  setting([...go, 'mappings', 'pgType'], { 'pg_catalog.int8': 'int' }),
-  setting([...go, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),
   setting([...go, 'schema', 'outDir'], 'go/tables'),
   setting([...go, 'schema', 'importPath'], 'example.com/elsewhere/schema'),
   setting([...go, 'schema', 'names'], { other: 'elsewhere' }),
-  setting([...go, 'queries', 'exclude'], ['queries/readings.sql']),
   setting([...go, 'queries', 'out', 'queries'], 'go/statements'),
   setting([...go, 'expressions', 'out', 'expressions'], 'go/values'),
   setting([...rust, 'schema', 'outDir'], 'rust/tables'),
   setting([...rust, 'schema', 'module'], 'crate::database'),
   setting([...rust, 'schema', 'names'], { other: 'elsewhere' }),
-  setting([...rust, 'queries', 'exclude'], ['queries/readings.sql']),
   setting([...rust, 'queries', 'out', 'queries'], 'rust/statements'),
   setting([...rust, 'expressions', 'out', 'expressions'], 'rust/values'),
-  setting([...rust, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),
 ]
 const within = (path: readonly string[]): Change[] =>
   settings.filter((change) => change.name.startsWith(`${path.join('.')}.`))
@@ -510,12 +531,18 @@ const steps: Step[] = [
     together(
       ...['an extension stub', 'a type of an extension stub'].map((name) => named(files, name)),
     ),
+    together(
+      ...['a note beside a column', 'a note of a function', 'a note of a view'].map((name) =>
+        named(files, name),
+      ),
+    ),
+    named(files, 'a declaration'),
     fields('stubs.extensions'),
+    fields('stubs.schema'),
     fields('migrations'),
-    fields('types.jsonSchemas.Payload'),
+    fields('jsonSchemas'),
     fields('sql.paths', 'sql.expressions'),
     fields('sql.searchPath'),
-    fields('sql.typecheck.plpgsql'),
     together(...within(['sql', 'analysis'])),
     together(...within(typescript)),
     together(...within(go)),
@@ -524,7 +551,7 @@ const steps: Step[] = [
   { changes: [named(files, 'a migration rewritten alike')], reaches: false },
   { changes: [named(files, 'an expression rewritten alike')], reaches: false },
   // Two changes in a row, each kept while the next is made.
-  { changes: [together(...history.slice(0, 3)), fields('sql.codegen.go.package')] },
+  { changes: [together(...history.slice(0, 3)), fields('sql.codegen.go.schema.names')] },
   { changes: [fields('sql.searchPath'), together(...catalog.slice(9, 13))] },
   { changes: [named(files, 'a query rewritten alike'), named(files, 'a query added')] },
   { changes: [together(...within(go)), together(...within(typescript))] },

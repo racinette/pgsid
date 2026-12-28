@@ -30,7 +30,11 @@ CREATE TABLE parts (id int PRIMARY KEY, p1 text, p2 text, p3 text, p4 text, p5 t
   CHECK (num_nulls(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10) < 10));
 CREATE TABLE plans (id int PRIMARY KEY, tier text NOT NULL CHECK (tier IN ('free', 'pro')), price numeric NOT NULL,
   note text, CHECK ((tier = 'pro') = (note IS NOT NULL)));
-CREATE TABLE grids (id int PRIMARY KEY, cells int[], wide int[]);
+CREATE TABLE grids (
+  id int PRIMARY KEY,
+  cells int[], -- @check array_ndims(cells) IN (1, 2)
+  wide int[] -- @check array_ndims(wide) = 2
+);
 CREATE TABLE spans (id int PRIMARY KEY, low int NOT NULL, high int NOT NULL, label text,
   CONSTRAINT spans_ordered CHECK (low <= high), CONSTRAINT spans_label CHECK (length(label) < 4));
 CREATE TABLE products (name text PRIMARY KEY, price numeric NOT NULL CONSTRAINT products_price CHECK (price > 0));
@@ -387,17 +391,12 @@ it.skipIf(!cargoAvailable)(
       `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     rust:
       schema: { outDir: src/db }
       queries:
         out:
           queries: src/queries
-      mappings:
-        column:
-          public.grids.cells: { dimensions: [1, 2] }
-          public.grids.wide: { dimensions: 2 }
 `,
     )
     const built = await buildProject({ baseDirectory: root })

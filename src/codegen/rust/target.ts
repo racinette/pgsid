@@ -2,7 +2,6 @@ import { unreadCasesCode, unreadCasesMessages } from '../shared/unread-cases.js'
 import { domainSet } from '../shared/literal-sets.js'
 import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
-import picomatch from 'picomatch'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
@@ -38,7 +37,6 @@ export function createRustCodegenTarget(
   if (!target) return undefined
   const baseDirectory = resolve(options.baseDirectory)
   const schemaOutDir = target.schema ? resolve(baseDirectory, target.schema.outDir) : undefined
-  const excluded = picomatch(target.queries.exclude, { dot: true })
   const routes = Object.entries(target.queries.out)
     .map(([source, output]) => ({
       source: normalizePath(source).replace(/^\.$|\/$/gu, ''),
@@ -73,7 +71,6 @@ export function createRustCodegenTarget(
     ],
     manifests: [...manifests],
     routeQuery(path) {
-      if (excluded(path)) return undefined
       const output = outputFor(path, routes, baseDirectory)
       return output ? { target: 'rust', outputs: [output] } : undefined
     },
@@ -139,7 +136,7 @@ export function createRustCodegenTarget(
                 input.relations,
                 // Queries are rendered apart, so the project's module holds what they name.
                 queries
-                  ? { unions: rustDimensionUnions(config, input.declaredDimensions) }
+                  ? { unions: rustDimensionUnions(input.catalog, input.declaredDimensions) }
                   : undefined,
                 queries && Array.isArray(root)
                   ? rustParameterReads(

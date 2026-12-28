@@ -154,7 +154,6 @@ describe.skipIf(serverUrl === undefined)("domains under a server's locale", () =
       `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       schema: { outDir: generated/schema }

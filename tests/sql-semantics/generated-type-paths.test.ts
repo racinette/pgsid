@@ -1,3 +1,4 @@
+import { writeJsonSchemas } from '../support/json-schemas.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
@@ -65,28 +66,37 @@ interface Project {
   queries: string
   // One file per type, so that an expression a target refuses leaves the others.
   expressions: Map<string, string>
-  arrays: string[]
-  jsons: string[]
 }
 
 const project = (types: readonly string[]): Project => {
-  const columns: string[] = []
+  const columns: { sql: string; note?: string }[] = []
   let schema = declared
   types.forEach((type, index) => {
     schema += `CREATE DOMAIN d${index} AS ${type} CHECK (VALUE::text <> '');\n`
     columns.push(
-      `c${index} ${type} CHECK (c${index}::text <> '')`,
-      `a${index} ${type}[] CHECK (a${index}::text <> '')`,
-      `e${index} d${index}`,
+      {
+        sql: `c${index} ${type} CHECK (c${index}::text <> '')`,
+        ...(type === 'json' || type === 'jsonb' ? { note: '@json Doc' } : {}),
+      },
+      {
+        sql: `a${index} ${type}[] CHECK (a${index}::text <> '')`,
+        note: `@check array_ndims(a${index}) IN (1, 2)`,
+      },
+      { sql: `e${index} d${index}` },
     )
   })
   const names = types.flatMap((_, index) => [`c${index}`, `a${index}`, `e${index}`])
   const values = `(@id, ${names.map((name) => `@${name}`).join(', ')})`
-  // Table m has the same columns as t, its arrays and JSON columns mapped; a query a mapping fails
+  // Table m has the same columns as t, with notes on its arrays and JSON columns; a query a note fails
   // leaves t's.
   let queries = ''
   for (const table of ['t', 'm']) {
-    schema += `CREATE TABLE ${table} (id integer PRIMARY KEY, ${columns.join(', ')});\n`
+    schema += `CREATE TABLE ${table} (id integer PRIMARY KEY,\n${columns
+      .map(
+        ({ sql, note }, index) =>
+          `${sql}${index < columns.length - 1 ? ',' : ''}${table === 'm' && note ? ` -- ${note}` : ''}\n`,
+      )
+      .join('')});\n`
     queries += `-- name: Insert_${table} :exec
 INSERT INTO ${table} (id, ${names.join(', ')}) VALUES ${values};
 
@@ -127,35 +137,20 @@ SELECT @v::d${index};
     schema,
     queries,
     expressions,
-    arrays: types.map((_, index) => `public.m.a${index}`),
-    jsons: types.flatMap((type, index) =>
-      type === 'json' || type === 'jsonb' ? [`public.m.c${index}`] : [],
-    ),
   }
 }
 
 const config = (
-  input: Project,
   target: string,
   codegen: string,
 ): string => `migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Doc:
-      schema: { type: object, properties: { n: { type: integer } } }
+jsonSchemas: [schemas/*.json]
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     ${target}:
-      mappings:
-        column:
-${input.arrays.map((column) => `          ${column}: { dimensions: [1, 2] }\n`).join('')}${
-  target === 'rust'
-    ? ''
-    : input.jsons.map((column) => `          ${column}: { jsonSchema: Doc }\n`).join('')
-}${codegen}`
+${codegen}`
 
 // An expression of a regclass parameter alone, whose text the server reads as a relation's name through
 // its catalog, is refused, and in TypeScript one of a domain over it. The project is left without its file.
@@ -175,6 +170,9 @@ const withoutRegclass = async (directory: string, refused: readonly string[]): P
 const writeProject = async (directory: string, input: Project, yaml: string): Promise<void> => {
   await mkdir(join(directory, 'queries'), { recursive: true })
   await mkdir(join(directory, 'expressions'), { recursive: true })
+  await writeJsonSchemas(directory, {
+    Doc: { type: 'object', properties: { n: { type: 'integer' } } },
+  })
   await writeFile(join(directory, 'schema.sql'), input.schema)
   await writeFile(join(directory, 'queries/q.sql'), input.queries)
   for (const [name, text] of input.expressions)
@@ -220,7 +218,6 @@ describe.each([{ schema: true }, { schema: false }])(
         directory,
         input,
         config(
-          input,
           'go',
           `${schema ? '      schema: { outDir: go/schema }\n' : ''}      queries:
         out:
@@ -256,7 +253,6 @@ describe.each([
       directory,
       input,
       config(
-        input,
         'typescript',
         `${schema ? '      schema: { outDir: ts/schema }\n' : ''}      queries:
         out:
@@ -300,7 +296,7 @@ describe('Rust', () => {
   it('reports queries and expressions without a schema output in diagnostics', async () => {
     const directory = join(root, 'rust-unrooted')
     const input = project(types)
-    await writeProject(directory, input, config(input, 'rust', codegen(false)))
+    await writeProject(directory, input, config('rust', codegen(false)))
     await writeRuntimeDependency(directory)
     const built = await buildProject({ baseDirectory: directory })
     const messages = new Set(built.state.diagnostics.map((item) => item.diagnostic.message))
@@ -318,7 +314,7 @@ describe('Rust', () => {
       // of.
       const input = project(types.filter((type) => type !== 'aclitem'))
       await writeRustCrate(directory, 'pgsid-generated-type-paths')
-      await writeProject(directory, input, config(input, 'rust', codegen(true)))
+      await writeProject(directory, input, config('rust', codegen(true)))
       // An expression the evaluator cannot read or write a type for is refused in its own file,
       // which a build with any error does not write; without those files, everything is generated.
       const checked = await buildProject({ baseDirectory: directory, write: false })

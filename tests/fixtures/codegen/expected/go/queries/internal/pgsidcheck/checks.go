@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -211,27 +210,16 @@ func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure chec
 }
 func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.ArrayValue, checkReadNote, bool) {
 	held, own := value.(interface{ DimensionCount() int })
-	native := reflect.ValueOf(value)
-	if own {
-		if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) {
-			return checkruntime.ArrayValue{}, checkReadNote{}, false
-		}
-	} else if native.Kind() != reflect.Slice {
+	if !own {
+		return checkruntime.ArrayValue{}, checkReadNote{}, false
+	}
+	if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) {
 		return checkruntime.ArrayValue{}, checkReadNote{}, false
 	}
 	var parts checkPublicParts
 	wellFormed := true
 	form := func() (checkruntime.ArrayValue, bool) {
-		var dimensions []pgsid.ArrayDimension
-		var cells []any
-		if own {
-			dimensions, cells, _ = pgsid.ArrayCells(value)
-		} else if native.Len() > 0 {
-			dimensions = []pgsid.ArrayDimension{pgsid.NewArrayDimension(1, int32(native.Len()))}
-			for index := 0; index < native.Len(); index++ {
-				cells = append(cells, native.Index(index).Interface())
-			}
-		}
+		dimensions, cells, _ := pgsid.ArrayCells(value)
 		arguments := checkruntime.MakeArrayArguments(elementType, kind)
 		for _, dimension := range dimensions {
 			arguments = checkruntime.AppendArrayDimension(arguments, int(dimension.Lower()), int(dimension.Length()))
@@ -247,7 +235,7 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
 		return checkruntime.FinishArrayArguments(arguments), !parts.failed
 	}
 	var array checkruntime.ArrayValue
-	if own && kept != "" {
+	if kept != "" {
 		array = pgsid.ArrayForm(value, kept, settings, form)
 	} else {
 		array, _ = form()
@@ -2272,15 +2260,6 @@ func parameterBound(bound pgsid.Bound[any]) (pgtype.BoundType, any) {
 	}
 	return pgtype.Exclusive, value
 }
-func (p ParameterPart) slices() bool {
-	switch p.kind {
-	case 't', 'e', 'r', 'D', 'T', 'M', 'Z', 'I', 'N', 'L', 'C', 'P', 'G', 'U', 'W', 'X', 'B', 'R':
-		return false
-	case 'c', 'd':
-		return p.parts[0].slices()
-	}
-	return true
-}
 func parameterDomainFailure(checks []checkEvaluation, printed string) (error, bool) {
 	for _, check := range checks {
 		value, failure := check.Result()
@@ -2305,46 +2284,11 @@ func parameterDomainFailure(checks []checkEvaluation, printed string) (error, bo
 	return nil, true
 }
 func parameterDateDays(value any) (int32, bool, bool) {
-	switch raw := value.(type) {
-	case pgsid.Date:
+	if raw, ok := value.(pgsid.Date); ok {
 		days := int32(pgsid.WrapDate(raw).Value)
 		return days, days >= -2451545 || !raw.IsFinite(), true
-	case pgtype.DateValuer:
-		d, err := raw.DateValue()
-		if err != nil || !d.Valid {
-			return 0, false, false
-		}
-		switch d.InfinityModifier {
-		case pgtype.Infinity:
-			return 2147483647, true, true
-		case pgtype.NegativeInfinity:
-			return -2147483648, true, true
-		}
-		tUnix := time.Date(d.Time.Year(), d.Time.Month(), d.Time.Day(), 0, 0, 0, 0, time.UTC).Unix()
-		days := int32((tUnix - 946684800) / 86400)
-		if days == 2147483647 || days == -2147483648 {
-			return days, true, true
-		}
-		return days, days >= -2451545 && days <= 2145031948, true
-	case time.Time:
-		tUnix := time.Date(raw.Year(), raw.Month(), raw.Day(), 0, 0, 0, 0, time.UTC).Unix()
-		days := int32((tUnix - 946684800) / 86400)
-		if days == 2147483647 || days == -2147483648 {
-			return days, true, true
-		}
-		return days, days >= -2451545 && days <= 2145031948, true
 	}
 	return 0, false, false
-}
-func parameterInstantMicros(instant time.Time, discardZone bool) (int64, bool) {
-	if discardZone {
-		instant = time.Date(instant.Year(), instant.Month(), instant.Day(), instant.Hour(), instant.Minute(), instant.Second(), instant.Nanosecond(), time.UTC)
-	}
-	micros := instant.Unix()*1000000 + int64(instant.Nanosecond())/1000 - 946684800000000
-	if micros == 9223372036854775807 || micros == -9223372036854775808 {
-		return micros, true
-	}
-	return micros, micros >= -211813488000000000 && micros < 9223371331200000000
 }
 func parameterTimestampMicros(value any, discardZone bool) (int64, bool, bool) {
 	switch raw := value.(type) {
@@ -2358,41 +2302,6 @@ func parameterTimestampMicros(value any, discardZone bool) (int64, bool, bool) {
 			micros := pgsid.WrapTimestamptz(raw).Value
 			return micros, checkruntime.MakeTimestamptzValue(micros).Kind == checkruntime.TimestamptzValueValue, true
 		}
-	}
-	if discardZone {
-		if valuer, ok := value.(pgtype.TimestampValuer); ok {
-			v, err := valuer.TimestampValue()
-			if err != nil || !v.Valid {
-				return 0, false, false
-			}
-			switch v.InfinityModifier {
-			case pgtype.Infinity:
-				return 9223372036854775807, true, true
-			case pgtype.NegativeInfinity:
-				return -9223372036854775808, true, true
-			}
-			m, ok := parameterInstantMicros(v.Time, true)
-			return m, ok, true
-		}
-	} else {
-		if valuer, ok := value.(pgtype.TimestamptzValuer); ok {
-			v, err := valuer.TimestamptzValue()
-			if err != nil || !v.Valid {
-				return 0, false, false
-			}
-			switch v.InfinityModifier {
-			case pgtype.Infinity:
-				return 9223372036854775807, true, true
-			case pgtype.NegativeInfinity:
-				return -9223372036854775808, true, true
-			}
-			m, ok := parameterInstantMicros(v.Time, false)
-			return m, ok, true
-		}
-	}
-	if instant, ok := value.(time.Time); ok {
-		m, valid := parameterInstantMicros(instant, discardZone)
-		return m, valid, true
 	}
 	return 0, false, false
 }
@@ -2703,33 +2612,15 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 	case 'R':
 		var loType, hiType pgtype.BoundType
 		var loVal, hiVal any
-		empty, lower, upper, own := pgsid.RangeCells(rawVal)
-		if own {
-			if empty {
-				return nil, true
-			}
-			loType, loVal = parameterBound(lower)
-			hiType, hiVal = parameterBound(upper)
-		} else {
-			valuer, ok := rawVal.(pgtype.RangeValuer)
-			if !ok {
-				return nil, false
-			}
-			if valuer.IsNull() {
-				return nil, true
-			}
-			loType, hiType = valuer.BoundTypes()
-			if loType == pgtype.Empty || hiType == pgtype.Empty {
-				if loType != hiType {
-					return nil, false
-				}
-				return nil, true
-			}
-			if (loType != pgtype.Unbounded && loType != pgtype.Inclusive && loType != pgtype.Exclusive) || (hiType != pgtype.Unbounded && hiType != pgtype.Inclusive && hiType != pgtype.Exclusive) {
-				return nil, false
-			}
-			loVal, hiVal = valuer.Bounds()
+		empty, lower, upper, ok := pgsid.RangeCells(rawVal)
+		if !ok {
+			return nil, false
 		}
+		if empty {
+			return nil, true
+		}
+		loType, loVal = parameterBound(lower)
+		hiType, hiVal = parameterBound(upper)
 		if loType != pgtype.Unbounded {
 			if _, set := parameterValue(loVal); !set {
 				return nil, false
@@ -2748,7 +2639,7 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		switch p.compare {
 		case "own":
-			return nil, own
+			return nil, true
 		case "int4":
 			var lo, hi int32
 			if loType != pgtype.Unbounded {
@@ -2874,23 +2765,12 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		return nil, false
 	case 'm':
-		if ranges, ok := pgsid.MultirangeCells(rawVal); ok {
-			for _, item := range ranges {
-				if failure, _ := p.parts[0].read(item, binary, true, settings); failure != nil {
-					return failure, true
-				}
-			}
-			return nil, true
-		}
-		valuer, ok := rawVal.(pgtype.MultirangeGetter)
+		ranges, ok := pgsid.MultirangeCells(rawVal)
 		if !ok {
 			return nil, false
 		}
-		if valuer.IsNull() {
-			return nil, true
-		}
-		for i := 0; i < valuer.Len(); i++ {
-			if failure, _ := p.parts[0].read(valuer.Index(i), binary, true, settings); failure != nil {
+		for _, item := range ranges {
+			if failure, _ := p.parts[0].read(item, binary, true, settings); failure != nil {
 				return failure, true
 			}
 		}
@@ -2900,44 +2780,16 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		if element.kind == 'f' {
 			return nil, true
 		}
-		if _, cells, ok := pgsid.ArrayCells(rawVal); ok {
-			for _, cell := range cells {
-				if failure, _ := element.read(cell, binary, true, settings); failure != nil {
-					return failure, true
-				}
-			}
-			return nil, true
+		_, cells, ok := pgsid.ArrayCells(rawVal)
+		if !ok {
+			return nil, false
 		}
-		lengths := []int{}
-		var walk func(items reflect.Value, depth int) (error, bool)
-		walk = func(items reflect.Value, depth int) (error, bool) {
-			if items.Kind() != reflect.Slice && items.Kind() != reflect.Array || !parameterPlain(items) {
-				return nil, false
+		for _, cell := range cells {
+			if failure, _ := element.read(cell, binary, true, settings); failure != nil {
+				return failure, true
 			}
-			if len(lengths) == depth {
-				lengths = append(lengths, items.Len())
-			} else if lengths[depth] != items.Len() {
-				return nil, false
-			}
-			inner := items.Type().Elem().Kind()
-			for index := 0; index < items.Len(); index++ {
-				item := items.Index(index)
-				if !item.CanInterface() {
-					return nil, false
-				}
-				if (inner == reflect.Slice || inner == reflect.Array) && !element.slices() {
-					if failure, _ := walk(item, depth+1); failure != nil {
-						return failure, true
-					}
-					continue
-				}
-				if failure, _ := element.read(item.Interface(), binary, true, settings); failure != nil {
-					return failure, true
-				}
-			}
-			return nil, true
 		}
-		return walk(native, 0)
+		return nil, true
 	case 'r':
 		fields, ok := pgsid.CompositeCells(rawVal)
 		if !ok || len(fields) != len(p.parts) {

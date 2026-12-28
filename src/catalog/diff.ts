@@ -86,6 +86,9 @@ function columnState(c: ColumnInfo): Omit<ColumnInfo, 'typeOid'> {
     collationIsDefault: c.collationIsDefault,
     collationByCodePoint: c.collationByCodePoint ?? null,
     collation: c.collation ?? null,
+    // What a note or a CHECK says of the column's values.
+    arrayDimensions: c.arrayDimensions,
+    jsonSchema: c.jsonSchema,
   }
 }
 
@@ -145,12 +148,14 @@ function viewState(v: ViewInfo): {
   name: string
   definition: string
   writeRewrites: ViewInfo['writeRewrites']
+  claims: readonly string[]
 } {
   return {
     schema: v.schema,
     name: v.name,
     definition: v.definition,
     writeRewrites: v.writeRewrites,
+    claims: v.claims ?? [],
   }
 }
 
@@ -184,6 +189,7 @@ function functionState(f: FunctionInfo): {
   securityDefiner: boolean
   strict: boolean
   volatile: FunctionInfo['volatile']
+  claims: readonly string[]
 } {
   return {
     schema: f.schema,
@@ -209,6 +215,7 @@ function functionState(f: FunctionInfo): {
     securityDefiner: f.securityDefiner,
     strict: f.strict,
     volatile: f.volatile,
+    claims: f.claims ?? [],
   }
 }
 

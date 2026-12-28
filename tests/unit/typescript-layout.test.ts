@@ -1,19 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { parseConfigString } from '../../src/config/loader.js'
+import { withColumnFacts } from '../support/column-facts.js'
 import { createTypescriptCodegenTarget } from '../../src/codegen/typescript/target.js'
 
 const parse = (runtime: string) =>
   parseConfigString(`
 migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Payload: {schema: {type: object}}
 sql:
   codegen:
     typescript:
-      mappings:
-        column:
-          public.events.payload: {jsonSchema: Payload, runtime: {validate: false}}
       jsonSchemas:
         types: packages/types/jsonschemas
         ${runtime}
@@ -23,16 +18,14 @@ sql:
           queries/reports: {types: packages/types/reports}
 `)
 
+const catalog = withColumnFacts({ 'public.events.payload': { jsonSchema: 'Payload' } })
+
 describe('TypeScript declaration and runtime configuration', () => {
   it('normalizes validator runtime shorthand and inherits automatic checking by default', () => {
     const config = parse('runtime: packages/validation')
     expect(config.sql.codegen?.typescript?.jsonSchemas).toEqual({
       types: 'packages/types/jsonschemas',
       runtime: { outDir: 'packages/validation', validate: true },
-    })
-    expect(config.sql.codegen?.typescript?.mappings.column['public.events.payload']).toEqual({
-      jsonSchema: 'Payload',
-      runtime: { validate: false },
     })
   })
 
@@ -49,7 +42,7 @@ describe('TypeScript declaration and runtime configuration', () => {
     const target = createTypescriptCodegenTarget(
       config,
       {},
-      { baseDirectory: '/workspace', key: 'layout' },
+      { baseDirectory: '/workspace', catalog, key: 'layout' },
     )!
     expect(target.routeQuery('queries/admin/events.sql')?.outputs).toEqual([
       { kind: 'types', path: '/workspace/packages/types/queries/admin/events' },
@@ -67,7 +60,7 @@ describe('TypeScript declaration and runtime configuration', () => {
     const target = createTypescriptCodegenTarget(
       parse(''),
       { Payload: { type: 'object' } },
-      { baseDirectory: '/workspace', key: 'types' },
+      { baseDirectory: '/workspace', catalog, key: 'types' },
     )!
     const result = target.renderSupport!()
     expect(result.diagnostics).toEqual([])
@@ -78,7 +71,7 @@ describe('TypeScript declaration and runtime configuration', () => {
     expect(result.artifacts.every((artifact) => artifact.kind === 'types')).toBe(true)
   })
 
-  it('rejects obsolete config keys and checking without a validator destination', () => {
+  it('rejects keys it does not know', () => {
     expect(() =>
       parseConfigString(
         'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql: {codegen: {typescript: {queries: {out: {queries: {types: types, wrappers: runtime}}}}}}',
@@ -89,22 +82,6 @@ describe('TypeScript declaration and runtime configuration', () => {
         'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql: {codegen: {typescript: {jsonSchemas: {runtimeValidation: true}}}}',
       ),
     ).toThrow('runtimeValidation')
-    expect(() =>
-      parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Payload: {schema: true}
-sql:
-  codegen:
-    typescript:
-      queries:
-        out:
-          queries: {types: types, runtime: runtime}
-      mappings:
-        column:
-          public.events.payload: {jsonSchema: Payload, runtime: {validate: true}}
-`),
-    ).toThrow('requires jsonSchemas.runtime output')
   })
 
   it('reports declaration/runtime module collisions and unsupported shared validators', () => {
@@ -112,7 +89,7 @@ sql:
     const target = createTypescriptCodegenTarget(
       config,
       { Payload: { type: 'object' } },
-      { baseDirectory: '/workspace', key: 'collision' },
+      { baseDirectory: '/workspace', catalog, key: 'collision' },
     )!
     expect(target.renderSupport!().diagnostics[0]?.message).toContain(
       'different module destinations',
@@ -120,7 +97,7 @@ sql:
     const unsupported = createTypescriptCodegenTarget(
       parse('runtime: packages/validation'),
       { Payload: { unevaluatedProperties: false } },
-      { baseDirectory: '/workspace', key: 'unsupported' },
+      { baseDirectory: '/workspace', catalog, key: 'unsupported' },
     )!
     expect(unsupported.renderSupport!().diagnostics[0]?.message).toContain(
       'Unsupported JSON Schema assertion',

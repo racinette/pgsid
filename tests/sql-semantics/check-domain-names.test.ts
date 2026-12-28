@@ -191,7 +191,6 @@ it.each(paths.map((path) => [path.join(', '), path] as const))(
 sql:
   paths: [queries/*.sql]
   searchPath: [${path.join(', ')}]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       schema: { outDir: generated/schema }
@@ -381,7 +380,6 @@ INSERT INTO public.bags (req, items) VALUES (@req, @items);
 sql:
   paths: [queries/*.sql]
   searchPath: [public]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       schema: { outDir: generated/schema }

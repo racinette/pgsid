@@ -79,13 +79,26 @@ const sourceFiles = async (
   return files
 }
 
+/** The files that declare what a database has beside what the migrations make, in order. */
+export const discoverSchemaStubs = async (
+  config: Config,
+  baseDirectory: string,
+): Promise<readonly { readonly path: string; readonly absolutePath: string }[]> =>
+  config.stubs.schema.length === 0
+    ? []
+    : (await globFiles(config.stubs.schema, baseDirectory, 'stubs.schema entry')).map(
+        (absolutePath) => ({ absolutePath, path: displayPath(baseDirectory, absolutePath) }),
+      )
+
 const globFiles = async (
   paths: readonly string[],
   baseDirectory: string,
+  of = 'Migration source',
 ): Promise<readonly string[]> => {
   const exclusions = paths.filter((entry) => entry.startsWith('!'))
   const entries = paths.filter((entry) => !entry.startsWith('!'))
-  if (!entries.length) throw new MigrationDiscoveryError('A sql migration source names no files')
+  if (!entries.length)
+    throw new MigrationDiscoveryError(`${of} ${JSON.stringify(paths)} names no files`)
   const files: string[] = []
   for (const entry of entries) {
     const found = await fg([entry, ...exclusions], {
@@ -97,9 +110,7 @@ const globFiles = async (
       followSymbolicLinks: false,
     })
     if (!found.length) {
-      throw new MigrationDiscoveryError(
-        `Migration source ${JSON.stringify(entry)} matched no files`,
-      )
+      throw new MigrationDiscoveryError(`${of} ${JSON.stringify(entry)} matched no files`)
     }
     const matches = found
       .map((match) => {
@@ -114,7 +125,7 @@ const globFiles = async (
     for (const { absolutePath, path } of matches) {
       if (seen.has(absolutePath)) {
         throw new MigrationDiscoveryError(
-          `Migration sources ${JSON.stringify(paths)} include ${JSON.stringify(path)} twice`,
+          `${of}s ${JSON.stringify(paths)} include ${JSON.stringify(path)} twice`,
         )
       }
       files.push(absolutePath)

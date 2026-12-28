@@ -1,5 +1,8 @@
 export const description = "the project's config file: its schema and its loading"
 export const guidance = `
+The config says what pgsid reads, where output goes and how it is generated. A fact about one table,
+column, view or function is a note beside it in the SQL, never a key.
+
 A new key goes in \`schema.ts\` with its default and bounds, and in the page of \`docs/\` that documents
 its section: \`configuration.md\`, or the one of its language.
 The page has a heading for each key, its whole path, and the first line under it states type, default,

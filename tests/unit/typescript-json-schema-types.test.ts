@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import { factory, printFile, printNode } from '../../src/codegen/typescript/ast.js'
 import { createTypescriptJsonSchemaTypes } from '../../src/codegen/typescript/json-schema-types.js'
 import { createTypescriptJsonSchemaGraphs } from '../../src/codegen/typescript/jsonschemas.js'
-import { parseConfigString } from '../../src/config/loader.js'
 
 const errors = (source: string) => {
   const path = '/tmp/pgsid-json-schema-type-usage.ts'
@@ -176,24 +175,17 @@ describe('named TypeScript JSON Schema types', () => {
         properties: { actor_id: { type: 'object' }, actorId: { type: 'object' } },
       }),
     ).toThrow('collide')
-    const config = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Payload: {schema: {type: string}}
-    PAYLOAD: {schema: {type: string}}
-sql:
-  codegen:
-    typescript:
-      mappings:
-        column:
-          public.events.payload: {jsonSchema: Payload}
-          public.events.audit: {jsonSchema: PAYLOAD}
-`)
     expect(() =>
-      createTypescriptJsonSchemaGraphs(config, {
-        Payload: { type: 'string' },
-        PAYLOAD: { type: 'string' },
-      }),
+      createTypescriptJsonSchemaGraphs(
+        {
+          'public.events.payload': { jsonSchema: 'Payload' },
+          'public.events.audit': { jsonSchema: 'PAYLOAD' },
+        },
+        {
+          Payload: { type: 'string' },
+          PAYLOAD: { type: 'string' },
+        },
+      ),
     ).toThrow('filenames collide')
   })
 })

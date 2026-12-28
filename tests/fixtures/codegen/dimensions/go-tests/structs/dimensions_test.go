@@ -80,8 +80,8 @@ func TestReadsFixedShapesAndUnionCounts(t *testing.T) {
 	db.row = encoded(t, [][][]int32{{{1}}})
 	_, err = New(pgsidtest.Connection(db, pgsid.Settings{})).ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: flat(e(1)), Id: e(1)})
 	depthError(t, err, "ReturnFlexible", "flexible")
-	if !strings.Contains(err.Error(), `sql.codegen.go.mappings.column["public.arrays.flexible"].dimensions allows 1 or 2`) {
-		t.Fatalf("the error does not name the setting: %v", err)
+	if !strings.Contains(err.Error(), "note or the CHECK of public.arrays.flexible allows 1 or 2") {
+		t.Fatalf("the error does not name the note: %v", err)
 	}
 	db.row = encoded(t, [][]int32{{1}}, [][]int32{{1}}, [][][]int32{{{1}}}, []int32{1}, nil, []int32{1})
 	_, err = New(pgsidtest.Connection(db, pgsid.Settings{})).GetArrays(context.Background(), GetArraysParams{Id: e(1)})

@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { writeRuntimeDependency } from '../support/rust-crate.js'
 import { PGlite } from '@electric-sql/pglite'
 import { emptyCatalogSnapshot } from '../../src/catalog/diff.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { withColumnFacts } from '../support/column-facts.js'
 import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { renderRustExpressionModule } from '../../src/codegen/rust/expression.js'
 import { GeneratedRustNameCollisionError } from '../../src/codegen/rust/names.js'
@@ -233,40 +234,28 @@ const withDefect =
     }
   }
 
-const typescriptConfig = (mappings = '') =>
-  parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Payload: {schema: {type: object}}
-    PAYLOAD: {schema: {type: object}}
+const typescriptConfig = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     typescript:
       schema: {outDir: generated}
-${mappings}`)
-const typescript = (snapshot: CatalogSnapshot, mappings = '') =>
+`)
+const typescript = (snapshot: CatalogSnapshot) =>
   renderTypescriptSchemaArtifacts(
     snapshot,
-    typescriptConfig(mappings),
+    typescriptConfig,
     { Payload: { type: 'object' }, PAYLOAD: { type: 'object' } },
     '/generated',
   )
 
-const goConfig = (mappings = '') =>
-  parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
+const goConfig = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     go:
       schema: {outDir: generated}
-${mappings}`)
-const go = (snapshot: CatalogSnapshot, mappings = '') =>
-  renderGoSchemaArtifacts(
-    snapshot,
-    goConfig(mappings),
-    {},
-    '/generated',
-    'example.com/app/generated',
-  )
+`)
+const go = (snapshot: CatalogSnapshot) =>
+  renderGoSchemaArtifacts(snapshot, goConfig, {}, '/generated', 'example.com/app/generated')
 
 const rust = (snapshot: CatalogSnapshot) =>
   createRustCodegenTarget(
@@ -290,28 +279,25 @@ describe('the TypeScript schema generator', () => {
   it('reports generated names that collide and array dimensions on a value that is no array', () => {
     expect(codes(typescript(colliding))).toEqual(['generated-name-collision'])
     const dimensioned = typescript(
-      catalog,
-      `      mappings:
-        column:
-          public.notes.body: {dimensions: 2}
-`,
+      withColumnFacts({ 'public.notes.body': { arrayDimensions: [2] } }, catalog),
     )
     expect(dimensioned.diagnostics).toEqual([
       expect.objectContaining({
         code: 'invalid-type-mapping',
-        message: expect.stringContaining('requires a PostgreSQL array'),
+        message: expect.stringContaining('require a PostgreSQL array'),
       }),
     ])
   })
 
   it('reports JSON Schema files that collide', () => {
     const result = typescript(
-      catalog,
-      `      mappings:
-        column:
-          public.notes.payload: {jsonSchema: Payload}
-          public.notes.body: {jsonSchema: PAYLOAD}
-`,
+      withColumnFacts(
+        {
+          'public.notes.payload': { jsonSchema: 'Payload' },
+          'public.notes.body': { jsonSchema: 'PAYLOAD' },
+        },
+        catalog,
+      ),
     )
     expect(result.diagnostics).toEqual([
       expect.objectContaining({
@@ -343,16 +329,12 @@ describe('the Go schema generator', () => {
   it('reports generated names that collide and array dimensions on a value that is no array', () => {
     expect(codes(go(colliding))).toEqual(['generated-name-collision'])
     const dimensioned = go(
-      catalog,
-      `      mappings:
-        column:
-          public.notes.body: {dimensions: 2}
-`,
+      withColumnFacts({ 'public.notes.body': { arrayDimensions: [2] } }, catalog),
     )
     expect(dimensioned.diagnostics).toEqual([
       expect.objectContaining({
         code: 'invalid-type-mapping',
-        message: expect.stringContaining('requires a PostgreSQL array'),
+        message: expect.stringContaining('require a PostgreSQL array'),
       }),
     ])
   })
@@ -481,7 +463,6 @@ sql:
       `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
 `,
     )
     const built = await buildProject({ baseDirectory: root })
@@ -509,7 +490,7 @@ sql:
     expect(render(entry('Flat')).diagnostics).toEqual([
       expect.objectContaining({
         code: 'invalid-type-mapping',
-        message: expect.stringContaining('requires a PostgreSQL array'),
+        message: expect.stringContaining('require a PostgreSQL array'),
       }),
     ])
   })
@@ -551,17 +532,11 @@ describe('the query and expression generators and their targets', () => {
   let expressions: QueryAnalysisItem[]
   const schemas = { Payload: { type: 'object' as const } }
   const config = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Payload: {schema: {type: object}}
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
   codegen:
     typescript:
-      mappings:
-        column:
-          public.notes.payload: {jsonSchema: Payload}
       queries: {out: {queries: {types: gen/ts/types, runtime: gen/ts/runtime}}}
       expressions: {out: {expressions: {types: gen/ts/etypes, runtime: gen/ts/eruntime}}}
     go:
@@ -598,7 +573,6 @@ sql:
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
 `,
     )
     const built = await buildProject({ baseDirectory: root })
@@ -609,6 +583,9 @@ sql:
   afterAll(async () => {
     await rm(root, { recursive: true, force: true })
   })
+
+  const named = () =>
+    withColumnFacts({ 'public.notes.payload': { jsonSchema: 'Payload' } }, catalog)
 
   // Runs the generation with a failure injected and cleared after.
   const injecting =
@@ -636,7 +613,7 @@ sql:
       createTypescriptCodegenTarget(overrides, schemas, {
         baseDirectory: root,
         key: 'typescript',
-        catalog,
+        catalog: named(),
       })!
     const renderQueries = () => {
       const generator = target()
@@ -651,21 +628,15 @@ sql:
     }
     const renderExpression = () =>
       renderTypescriptExpressionArtifacts(expressions[0]!, config, {
-        catalog,
+        catalog: named(),
         typesModuleSpecifier: './types.js',
         checkRustModuleSpecifier: './evaluations.js',
       })
     const shared = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Payload: {schema: {type: object}}
 sql:
   paths: [queries/*.sql]
   codegen:
     typescript:
-      mappings:
-        column:
-          public.notes.payload: {jsonSchema: Payload}
       jsonSchemas: {types: gen/ts/jsonschemas}
       queries: {out: {queries: {types: gen/ts/types, runtime: gen/ts/runtime}}}
 `)
@@ -708,7 +679,7 @@ sql:
       expect(injecting(pgType(injected.defect), renderQueries)).toThrow(injected.defect)
       expect(
         injecting(pgType(injected.defect), () =>
-          renderTypescriptQueryArtifacts(queries, config, schemas, { catalog }),
+          renderTypescriptQueryArtifacts(queries, config, schemas, { catalog: named() }),
         ),
       ).toThrow(injected.defect)
       expect(injecting(pgType(injected.defect), renderExpressions)).toThrow(injected.defect)
@@ -718,7 +689,7 @@ sql:
       expect(
         injecting(fn('typescriptJsonSchemaLineageValidatorDeclaration', injected.defect), () =>
           renderTypescriptQueryArtifacts(queries, config, schemas, {
-            catalog,
+            catalog: named(),
             emitRuntime: true,
           }),
         ),
@@ -745,7 +716,11 @@ sql:
 
   describe('Go', () => {
     const target = (overrides = config) =>
-      createGoCodegenTarget(overrides, schemas, { baseDirectory: root, key: 'go', catalog })!
+      createGoCodegenTarget(overrides, schemas, {
+        baseDirectory: root,
+        key: 'go',
+        catalog: named(),
+      })!
     const renderQueries = () => {
       const generator = target()
       return generator.renderQueries(queries, generator.routeQuery('queries/notes.sql')!)
@@ -762,12 +737,12 @@ sql:
         queries,
         config,
         schemas,
-        catalog,
+        named(),
         'queries',
-        createGoTypeContext('example.com/app/schema', config, catalog),
+        createGoTypeContext('example.com/app/schema', config, named()),
       )
     const renderExpressionPackage = () =>
-      renderGoExpressionPackage(expressions, config, catalog, {
+      renderGoExpressionPackage(expressions, config, named(), {
         packageName: 'expressions',
         importPath: 'example.com/app/expressions',
         valueImportPath: 'example.com/app/expressions/pgsid',
@@ -782,26 +757,6 @@ sql:
       expect(errors(renderPackage())).toEqual([])
       expect(errors(renderExpressions())).toEqual([])
       expect(errors(target().renderSupport!())).toEqual([])
-    })
-
-    it('names query and expression packages after their directories, or after package', () => {
-      // The package clauses of the files in the entry's own directory.
-      const packages = (result: { artifacts: readonly { path: string; content: string }[] }) => [
-        ...new Set(
-          result.artifacts
-            .filter((artifact) => /[/\\](?:notes|values)$/u.test(dirname(artifact.path)))
-            .map((artifact) => /^package (\w+)$/mu.exec(artifact.content)?.[1]),
-        ),
-      ]
-      const named = { ...config, sql: { ...config.sql, codegen: { ...config.sql.codegen } } }
-      named.sql.codegen.go = { ...config.sql.codegen!.go!, package: 'db' }
-      expect(packages(renderQueries())).toEqual(['notes'])
-      expect(packages(renderExpressions())).toEqual(['values'])
-      const generator = target(named)
-      expect(
-        packages(generator.renderQueries(queries, generator.routeQuery('queries/notes.sql')!)),
-      ).toEqual(['db'])
-      expect(packages(renderExpressions(named))).toEqual(['db'])
     })
 
     it('reports generated names that collide and a type mapping it cannot satisfy', () => {

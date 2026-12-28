@@ -42,7 +42,10 @@ CREATE TABLE held (
   CONSTRAINT few_json CHECK (cardinality(js) <> 9),
   CONSTRAINT box_full CHECK (((box).x ->> 'tag') <> 'none')
 );
-CREATE TABLE event (n integer PRIMARY KEY, payload jsonb NOT NULL);
+CREATE TABLE event (
+  n integer PRIMARY KEY,
+  payload jsonb NOT NULL -- @json Event
+);
 `
 const columns = ['j', 'b', 'd', 'box', 'js', 'bs', 'boxes', 'ds'] as const
 const queries = `-- name: InsertHeld :exec
@@ -591,7 +594,7 @@ beforeAll(async () => {
   await writeFile(join(root, 'schema.sql'), schema)
   await writeFile(join(root, 'queries/held.sql'), queries)
   await writeFile(
-    join(root, 'event.json'),
+    join(root, 'Event.json'),
     JSON.stringify({
       type: 'object',
       required: ['kind', 'count'],
@@ -602,15 +605,13 @@ beforeAll(async () => {
   await writeFile(
     join(root, 'pgsid.yaml'),
     `migrations: [{ tool: sql, paths: [schema.sql] }]
-types: { jsonSchemas: { Event: { file: event.json } } }
+jsonSchemas: [Event.json]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       schema: { outDir: generated/ts/schema }
       jsonSchemas: { types: generated/ts/types/jsonschemas, runtime: generated/ts/runtime/jsonschemas }
-      mappings: { column: { public.event.payload: { jsonSchema: Event } } }
       queries:
         out:
           queries:

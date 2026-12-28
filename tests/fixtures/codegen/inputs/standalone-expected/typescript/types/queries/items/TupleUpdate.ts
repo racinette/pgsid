@@ -2,6 +2,6 @@
 import type * as _PgsidPg from "@pgsid/runtime/pg";
 export type TupleUpdateParams = {
     "first": _PgsidPg.Jsonb<import("../../jsonschemas/index.js").Event>;
-    "second": _PgsidPg.Jsonb<import("../../jsonschemas/index.js").Event> | null;
+    "second": _PgsidPg.Jsonb | null;
 };
 export type TupleUpdateRow = Record<string, never>;

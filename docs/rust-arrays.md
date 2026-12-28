@@ -3,7 +3,7 @@
 An array in generated Rust is an immutable value of one type, generic over its
 elements and its number of dimensions: a plain `integer[]` is `PgArray<i32, 1>`.
 PostgreSQL's declaration of an array fixes no number of dimensions, so generated
-types take one unless a mapping or an entry declares another. Where several are
+types take one unless the column or an entry declares another. Where several are
 declared, the type is an enum with a variant for the array of each count. An
 empty array has no dimensions, whatever is declared, and reads as the variant of
 the lowest count.

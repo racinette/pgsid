@@ -6,7 +6,9 @@
 
 1. `migration-discovery.ts` lists the migrations as the project's migration tool orders them, and
    `schema-builder.ts` applies them to an embedded PostgreSQL. An extension that server lacks is
-   created from a stub, by `extensions/`.
+   created from a stub, by `extensions/`. Files that declare what the migrations do not make are applied
+   last, held to that by `stub-declarations.ts`. The notes in the comments of all of them are read and
+   followed by `notes/`.
 2. `catalog/` reads that database into one snapshot. Everything after this step reads the snapshot;
    nothing asks the database what a type or a routine is again.
 3. `query-discovery.ts`, `query-source-loader.ts` and `query-file.ts` find the query files and split
@@ -15,6 +17,7 @@
    derives nullability, value lineage and the other facts with `query/`. `schema-analysis.ts` does
    the same for the relations. What a PL/pgSQL function returns is concluded in `plpgsql/`, which
    `query/` asks for each call and which reads the statements of a body by `query/`.
+   `note-contradictions.ts` finds the notes that a body proves false.
 5. Each target in `codegen/` renders the analyses to artifacts, held in memory.
 6. `artifact-writer.ts` writes the artifacts that changed.
 
@@ -36,18 +39,19 @@ A module imports from its own layer and the layers listed before it, for types a
 3. the TypeScript part of the transpiler, `tools/check-transpiler/typescript/`
 4. `postgres/`
 5. `catalog/`
-6. `sql-semantics/`
-7. the form of what a PL/pgSQL body concludes: `plpgsql/conclusions.ts` and `plpgsql/values.ts`
-8. `query/`
-9. the rest of `plpgsql/`
-10. analysis: `contract-gate.ts`, `query-analysis.ts`, `query-batch.ts`, `schema-analysis.ts`,
-    `schema-builder.ts`, and the target interface, `codegen/target.ts`
-11. `codegen/shared/`
-12. `codegen/go/`, `codegen/rust/` and `codegen/typescript/`, none of which imports another
-13. `codegen/registry.ts` and `codegen/runtime-version.ts`
-14. project: discovery, loading, building, coordinating, watching and writing
-15. `language-server/`
-16. the entry points
+6. `notes/`
+7. `sql-semantics/`
+8. the form of what a PL/pgSQL body concludes: `plpgsql/conclusions.ts` and `plpgsql/values.ts`
+9. `query/`
+10. the rest of `plpgsql/`
+11. analysis: `contract-gate.ts`, `note-contradictions.ts`, `query-analysis.ts`, `query-batch.ts`,
+    `schema-analysis.ts`, `schema-builder.ts`, `stub-declarations.ts`, and the target interface, `codegen/target.ts`
+12. `codegen/shared/`
+13. `codegen/go/`, `codegen/rust/` and `codegen/typescript/`, none of which imports another
+14. `codegen/registry.ts` and `codegen/runtime-version.ts`
+15. project: discovery, loading, building, coordinating, watching and writing
+16. `language-server/`
+17. the entry points
 
 The `module-directions` rule holds this list. An import that goes the other way today carries an
 `espalier-debt` comment that says what would pay it. Such an import is not a precedent. A new one
@@ -62,6 +66,8 @@ says what the reader can change:
 
 - a migration or a function body: `errors.ts` and `schema-builder.ts`
 - a stub of an extension: `extensions/stub-file.ts`, with its place in the stub
+- a declaration of what the migrations do not make: `stub-declarations.ts`
+- a note: `notes/`, and `note-contradictions.ts` where a body proves it false
 - the text of a query file: `query-file.ts` and `query-batch.ts`
 - a statement's description, nullability or lineage: `query-analysis.ts`
 - what a language cannot express: the query or schema module of that target, through the
@@ -108,6 +114,10 @@ example of `README.md`, and test in `tests/unit/migration-discovery.test.ts`.
     │  │
     │  └─ [module@kebab].ts 0+          one feature of the protocol, or the
     │                                   conversion of positions
+    │
+    ├─ notes/                           the notes that comments in SQL give:
+    │                                   reading them, and what each says of its
+    │                                   object
     │
     ├─ plpgsql/                         what a PL/pgSQL function returns,
     │                                   concluded from its body without running
@@ -157,6 +167,9 @@ example of `README.md`, and test in `tests/unit/migration-discovery.test.ts`.
     │                                   order and the part that sets the schema
     │                                   up
     │
+    ├─ note-contradictions.ts           finds the notes that a body or the query
+    │                                   of a view proves false
+    │
     ├─ project-build.ts                 one build: analyses and renders what
     │                                   changed and reports the rest from its
     │                                   cache
@@ -195,8 +208,12 @@ example of `README.md`, and test in `tests/unit/migration-discovery.test.ts`.
     ├─ sql-parser.ts                    loads the parser before its synchronous
     │                                   entry point is used
     │
-    └─ sql-scanner.ts                   PostgreSQL's own scanner over a text,
-                                        with byte positions
+    ├─ sql-scanner.ts                   PostgreSQL's own scanner over a text,
+    │                                   with byte positions
+    │
+    └─ stub-declarations.ts             holds the files that declare what the
+                                        migrations do not make to declaring just
+                                        that
 
 A count after a pattern, such as `0+` or `1+`, is the fewest matching names that must exist.
 
@@ -214,6 +231,9 @@ stays.
 Import `parseSync` from here, never from `libpg-query`: it fails until the parser's module is loaded.
 
 ## `config/` — the project's config file: its schema and its loading
+
+The config says what pgsid reads, where output goes and how it is generated. A fact about one table,
+column, view or function is a note beside it in the SQL, never a key.
 
 A new key goes in `schema.ts` with its default and bounds, and in the page of `docs/` that documents
 its section: `configuration.md`, or the one of its language.

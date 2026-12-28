@@ -7,16 +7,12 @@ import type {
   EnumInfo,
   RangeTypeInfo,
 } from '../../catalog/types.js'
-import type {
-  Config,
-  GoTargetTypeMapping,
-  GoTypeImport,
-  JsonSchemaDocument,
-} from '../../config/schema.js'
+import type { Config, JsonSchemaDocument } from '../../config/schema.js'
+import type { GoTypeImport } from './imports.js'
 import type { DatabaseColumn, ValueLineage } from '../../query/value-lineage.js'
-import { directColumn, type ColumnCollation } from '../shared/column-collations.js'
-import { resolveJsonSchemaLineage } from '../shared/json-schema-lineage.js'
-import { goJsonSchemaBindings } from './json-schema-bindings.js'
+import type { ColumnCollation } from '../shared/column-collations.js'
+import { columnFacts, columnKey, type ColumnFactsByKey } from '../shared/column-facts.js'
+import { jsonSchemaBindings, resolveJsonSchemaLineage } from '../shared/json-schema-lineage.js'
 import type { LiteralSet, SetColumn } from '../shared/literal-sets.js'
 import { go, type GoExpression, type GoField } from './ast.js'
 import {
@@ -36,21 +32,11 @@ import {
   catalogComposites,
   type CatalogComposite,
 } from '../shared/catalog-composites.js'
-import {
-  arrayDimensionsMapping,
-  assertArrayDimensions,
-  resolveArrayDimensions,
-} from '../shared/array-dimensions.js'
-import {
-  declaredExternalTypes,
-  externalTypeReports,
-  type ExternalType,
-} from '../shared/external-types.js'
+import { assertArrayDimensions, resolveArrayDimensions } from '../shared/array-dimensions.js'
+import { declaredExternalTypes, type ExternalType } from '../shared/external-types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
-import { printedTypeName, rangeSupport, type RangeSupport } from '../shared/range-support.js'
 import { goBuiltinRange } from './range-types.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
-import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 // A type of the value package, which a file generated without that package's import path cannot
 // name.
@@ -149,20 +135,16 @@ export const goComposites = (catalog: CatalogSnapshot): readonly CatalogComposit
       ),
   )
 
-const namesOf = new WeakMap<
-  CatalogSnapshot,
-  WeakMap<Config, ReadonlyMap<CatalogComposite, GoCompositeNames>>
->()
+const namesOf = new WeakMap<CatalogSnapshot, ReadonlyMap<CatalogComposite, GoCompositeNames>>()
 
 /** The names of each composite type and row type in the package of its schema. */
 export const goSchemaCompositeNames = (
   catalog: CatalogSnapshot,
-  config: Config,
 ): ReadonlyMap<CatalogComposite, GoCompositeNames> => {
-  const known = namesOf.get(catalog)?.get(config)
+  const known = namesOf.get(catalog)
   if (known) return known
   const composites = goComposites(catalog)
-  const ranges = goProjectRanges(catalog).map((range) => goRangeNames(range, config, catalog))
+  const ranges = goProjectRanges(catalog).map((range) => goRangeNames(range, catalog))
   const names = new Map(
     [...new Set(composites.map(({ schema }) => schema))].flatMap((schema) => {
       const within = (item: { schema: string }) => item.schema === schema
@@ -185,9 +167,7 @@ export const goSchemaCompositeNames = (
       ]
     }),
   )
-  const configured = namesOf.get(catalog) ?? new WeakMap()
-  configured.set(config, names)
-  namesOf.set(catalog, configured)
+  namesOf.set(catalog, names)
   return names
 }
 
@@ -321,29 +301,18 @@ export function resolveGoColumnType(
   config: Config,
   context?: GoTypeContext,
 ): ResolvedGoType {
-  const mapping = config.sql.codegen?.go?.mappings.column[`${schema}.${relation}.${column.name}`]
-  if (mapping) {
-    const dimensions = arrayDimensionsMapping(mapping)
-    if (dimensions) {
-      assertArrayDimensions(column.typeName, `${schema}.${relation}.${column.name}`)
-      return resolveGoPgType(
-        column.typeName,
-        config,
-        catalog,
-        column.typeOid,
-        context,
-        dimensions.dimensions,
-      )
-    }
-    if (typeof mapping === 'object' && 'jsonSchema' in mapping) {
-      return jsonContainer(
-        jsonTypeOf(column.typeName, config, catalog.domains),
-        namedType(mapping.jsonSchema, undefined, context),
-        context,
-      )
-    }
-    return mapped(mapping as GoTargetTypeMapping)
+  const key = columnKey({ schema, relation, column: column.name })
+  const { dimensions, jsonSchema } = columnFacts(catalog)[key] ?? {}
+  if (dimensions) {
+    assertArrayDimensions(column.typeName, key)
+    return resolveGoPgType(column.typeName, config, catalog, column.typeOid, context, dimensions)
   }
+  if (jsonSchema !== undefined)
+    return jsonContainer(
+      jsonTypeOf(column.typeName, catalog.domains),
+      namedType(jsonSchema, undefined, context),
+      context,
+    )
   return goColumnSetType(
     goColumnSet({ schema, relation, column: column.name }, context),
     resolveGoPgType(column.typeName, config, catalog, column.typeOid, context),
@@ -351,10 +320,9 @@ export function resolveGoColumnType(
   )
 }
 
-// How the config maps a type, and the parts of the type's name it is looked up by.
-function goMappingOf(pgType: string, config: Config) {
+// The parts of the name of a type, or of the type of an array's elements.
+function goTypeName(pgType: string) {
   const base = pgType.endsWith('[]') ? pgType.slice(0, -2) : pgType
-  const mappings = config.sql.codegen?.go?.mappings.pgType ?? {}
   const unmodified = base.replace(/\([^)]*\)$/u, '')
   // A name is read as the snapshot prints it: a type of the deployment qualified by its schema,
   // an unqualified one pg_catalog's, whatever a schema of the deployment holds of that name.
@@ -371,12 +339,7 @@ function goMappingOf(pgType: string, config: Config) {
     : /^interval(?: |$)/u.test(builtin)
       ? 'interval'
       : (aliases[builtin] ?? builtin)
-  const mapping =
-    mappings[pgType] ??
-    mappings[base] ??
-    mappings[unmodified] ??
-    (pgCatalog ? mappings[`pg_catalog.${alias}`] : undefined)
-  return { mappings, unmodified, schema, unqualified, alias, mapping }
+  return { unmodified, schema, unqualified, alias }
 }
 
 // The OIDs of the types whose values carry the encoding of the server they were read from: json, xml,
@@ -408,34 +371,9 @@ export const goEncodedReached = (
 const textTypes: ReadonlySet<string> = new Set(['text', 'varchar', 'bpchar', 'name'])
 
 /** Which of the text types a type is. */
-export const goTextType = (pgType: string, config: Config): string | null => {
-  const { alias, schema } = goMappingOf(pgType, config)
+export const goTextType = (pgType: string): string | null => {
+  const { alias, schema } = goTypeName(pgType)
   return (schema === undefined || schema === 'pg_catalog') && textTypes.has(alias) ? alias : null
-}
-
-// Whether the config maps the type, or for an array its elements, to a Go type of its choice.
-export const goTypeIsMapped = (pgType: string, config: Config): boolean =>
-  goMappingOf(pgType, config).mapping !== undefined
-
-/** The reports on the types that nothing is known of, but for those the config maps to a type of its choice. */
-export const goExternalTypeReports = (types: readonly ExternalType[], config: Config) =>
-  externalTypeReports(types.filter((type) => !goTypeIsMapped(printedTypeName(type), config)))
-
-/** Whether a value of a type is, or holds in a composite or an array, one of a Go type the config maps. */
-export const goHoldsMapped = (
-  pgType: string,
-  config: Config,
-  catalog: CatalogSnapshot,
-): boolean => {
-  if (goTypeIsMapped(pgType, config)) return true
-  const { schema, unqualified } = goMappingOf(pgType, config)
-  const domain = domainOf(pgType, config, catalog)
-  if (domain) return goHoldsMapped(domain.baseTypeName, config, catalog)
-  return (
-    catalogComposite(schema, unqualified, catalog)?.fields.some(({ type }) =>
-      goHoldsMapped(type, config, catalog),
-    ) ?? false
-  )
 }
 
 export function resolveGoPgType(
@@ -447,15 +385,7 @@ export function resolveGoPgType(
   dimensions?: number | readonly number[],
 ): ResolvedGoType {
   const array = pgType.endsWith('[]')
-  const { mappings, unmodified, schema, unqualified, alias, mapping } = goMappingOf(pgType, config)
-  if (array && dimensions !== undefined && mappings[pgType])
-    throw new InvalidTypeMappingError(
-      `Array dimensions cannot accompany a complete ${pgType} type mapping; map the element type instead`,
-    )
-  if (mapping) {
-    const resolved = mapped(mapping)
-    return array ? arrayType(resolved, dimensions ?? 1, context) : resolved
-  }
+  const { unmodified, schema, unqualified, alias } = goTypeName(pgType)
   const named = (item: { schema: string; name: string }) =>
     item.schema === schema && item.name === unqualified
   // An extension may be put in pg_catalog, whose types are printed without a schema.
@@ -511,18 +441,14 @@ export function resolveGoPgType(
   } else if (external) {
     resolved = namedType(external.name, external.schema, context)
   } else if (composite) {
-    const names = goSchemaCompositeNames(catalog!, config).get(composite)
+    const names = goSchemaCompositeNames(catalog!).get(composite)
     // A sequence's row type is the only one with no names.
     resolved = names
       ? goSchemaMember(names.type, composite.schema, context)
       : { type: go.any(), imports: [] }
   } else if (projectRange) {
     if (catalog) {
-      const {
-        schema: declaring,
-        range: name,
-        multirange,
-      } = goRangeNames(projectRange, config, catalog)
+      const { schema: declaring, range: name, multirange } = goRangeNames(projectRange, catalog)
       resolved = namedType(range.kind === 'range' ? name : multirange, declaring, context)
     } else {
       if (!context?.nullsImportPath)
@@ -547,7 +473,8 @@ export function resolveGoPgType(
       imports: [{ path: goRuntimeModule, as: 'pgsid' }],
     }
   } else {
-    resolved = mapped(defaultTypes[alias] ?? defaultTypes[unmodified] ?? { type: 'any' })
+    const { type, imports } = defaultTypes[alias] ?? defaultTypes[unmodified] ?? { type: 'any' }
+    resolved = { type: go.parsed(type), imports: [...(imports ?? [])] }
   }
   return array ? arrayType(resolved, dimensions ?? 1, context) : resolved
 }
@@ -558,26 +485,9 @@ const projectType = (name: string, nullsImportPath: string): ResolvedGoType => (
   imports: [{ path: goProjectImportPath(nullsImportPath), as: goProjectAlias }],
 })
 
-const domainOf = (
-  pgType: string,
-  config: Config,
-  { domains }: Pick<CatalogSnapshot, 'domains'>,
-) => {
-  const { schema, unqualified } = goMappingOf(pgType, config)
+const domainOf = (pgType: string, { domains }: Pick<CatalogSnapshot, 'domains'>) => {
+  const { schema, unqualified } = goTypeName(pgType)
   return domains.find((item) => item.schema === schema && item.name === unqualified)
-}
-
-/** Whether the config maps a type a domain is declared over, at whatever depth. */
-export const goDomainIsMapped = (
-  { baseTypeName }: DomainInfo,
-  config: Config,
-  catalog: Pick<CatalogSnapshot, 'domains'>,
-): boolean => {
-  const nested = domainOf(baseTypeName, config, catalog)
-  return (
-    goTypeIsMapped(baseTypeName, config) ||
-    (nested !== undefined && goDomainIsMapped(nested, config, catalog))
-  )
 }
 
 /**
@@ -588,13 +498,11 @@ export const goDomainIsMapped = (
  */
 export const goRangeNames = (
   range: RangeTypeInfo,
-  config: Config,
   catalog: CatalogSnapshot,
 ): { schema: string; range: string; multirange: string } => {
   const schemaOf = (type: string): string | null => {
-    const { schema, unqualified } = goMappingOf(type, config)
-    const domain = domainOf(type, config, catalog)
-    if (domain && goDomainIsMapped(domain, config, catalog)) return schemaOf(domain.baseTypeName)
+    const { schema, unqualified } = goTypeName(type)
+    const domain = domainOf(type, catalog)
     if (
       domain ||
       [...catalog.enums, ...declaredExternalTypes(catalog)].some(
@@ -621,66 +529,6 @@ export const goRangeNames = (
   }
 }
 
-/** What is known of a range type or a multirange type, whose bounds only the server orders where a composite of them holds a mapped type. */
-export const goRangeSupport = (
-  schema: string | undefined,
-  name: string,
-  config: Config,
-  catalog: CatalogSnapshot,
-): RangeSupport | null => {
-  const support = rangeSupport(schema, name, catalog)
-  return support && support.unchecked === null && boundHoldsMapped(support.subtype, config, catalog)
-    ? {
-        ...support,
-        unchecked: `the order of its subtype ${support.subtype}, which holds a mapped type, is not implemented`,
-      }
-    : support
-}
-const boundHoldsMapped = (type: string, config: Config, catalog: CatalogSnapshot): boolean => {
-  const { schema, unqualified } = goMappingOf(type, config)
-  const domain = domainOf(type, config, catalog)
-  if (domain) return boundHoldsMapped(domain.baseTypeName, config, catalog)
-  if (catalogComposite(schema, unqualified, catalog))
-    return goHoldsMapped(printedTypeName({ schema: schema!, name: unqualified }), config, catalog)
-  const range = rangeSubtype(schema, unqualified, catalog)
-  return range !== null && boundHoldsMapped(range.subtype, config, catalog)
-}
-
-/**
- * The type of a range type's bounds. It is the project's or the runtime's own whatever the config maps
- * the subtype to, since a range orders its bounds and writes them itself; a domain over a type the config
- * maps, whose Go type is over the mapped one, gives way to its base.
- */
-export function resolveGoRangeBound(
-  subtype: string,
-  config: Config,
-  // The whole catalog, and the one the types are declared by, where a schema package declares them.
-  catalog: CatalogSnapshot,
-  declaring: CatalogSnapshot | undefined,
-  context: GoTypeContext,
-): ResolvedGoType {
-  const suffix = subtype.endsWith('[]') ? '[]' : ''
-  let item = subtype.slice(0, subtype.length - suffix.length)
-  for (
-    let domain = domainOf(item, config, catalog);
-    domain && goDomainIsMapped(domain, config, catalog);
-    domain = domainOf(item, config, catalog)
-  )
-    item = domain.baseTypeName
-  const target = config.sql.codegen!.go!
-  const unmapped: Config = {
-    ...config,
-    sql: {
-      ...config.sql,
-      codegen: {
-        ...config.sql.codegen,
-        go: { ...target, mappings: { ...target.mappings, pgType: {} } },
-      },
-    },
-  }
-  return resolveGoPgType(`${item}${suffix}`, unmapped, declaring, undefined, context)
-}
-
 /** The text type the bounds of a range type over a subtype are, or are arrays of; null for any other. */
 export const goBoundText = (
   subtype: string,
@@ -688,8 +536,8 @@ export const goBoundText = (
   catalog: Pick<CatalogSnapshot, 'domains'>,
 ): string | null => {
   const item = subtype.replace(/(\[\])+$/u, '')
-  const domain = domainOf(item, config, catalog)
-  return domain ? goBoundText(domain.baseTypeName, config, catalog) : goTextType(item, config)
+  const domain = domainOf(item, catalog)
+  return domain ? goBoundText(domain.baseTypeName, config, catalog) : goTextType(item)
 }
 
 function arrayType(
@@ -770,11 +618,12 @@ export function resolveGoValueType(
   value: ValueLineage | undefined,
   config: Config,
   schemas: Readonly<Record<string, JsonSchemaDocument>>,
+  columns: ColumnFactsByKey,
   catalog?: CatalogSnapshot,
   context?: GoTypeContext,
 ): ResolvedGoType | null {
   if (!value) return null
-  const dimensions = resolveArrayDimensions(value, config.sql.codegen?.go?.mappings.column ?? {})
+  const dimensions = resolveArrayDimensions(value, columns)
   if (dimensions && value.resolvedType)
     return resolveGoPgType(
       value.resolvedType,
@@ -784,7 +633,7 @@ export function resolveGoValueType(
       context,
       dimensions.dimensions,
     )
-  const bindings = goJsonSchemaBindings(config, schemas)
+  const bindings = jsonSchemaBindings(columns, schemas, false)
   const lineage = resolveJsonSchemaLineage(value, bindings)
   const root = lineage.alternatives[0]
   if (
@@ -798,7 +647,7 @@ export function resolveGoValueType(
     )
   ) {
     return jsonContainer(
-      jsonTypeOf(value.resolvedType, config, catalog?.domains ?? context?.baseDomains ?? []),
+      jsonTypeOf(value.resolvedType, catalog?.domains ?? context?.baseDomains ?? []),
       namedType(root.schemaName, undefined, context),
       context,
     )
@@ -815,7 +664,7 @@ export function resolveGoValueType(
     const candidates = lineage.alternatives.map((alternative) => {
       if (alternative.representation === 'text') return go.ident('string')
       const container = jsonContainer(
-        jsonTypeOf(value.resolvedType, config, catalog?.domains ?? context?.baseDomains ?? []),
+        jsonTypeOf(value.resolvedType, catalog?.domains ?? context?.baseDomains ?? []),
         {
           type: types.resolve(alternative.schema, (name) => {
             const resolved = namedType(name, undefined, context)
@@ -832,11 +681,6 @@ export function resolveGoValueType(
     const type = candidates[0]!
     if (candidates.every((candidate) => JSON.stringify(candidate) === JSON.stringify(type)))
       return { type, imports }
-  }
-  const column = directColumn(value)
-  const mapping = column && config.sql.codegen?.go?.mappings.column[columnKey(column)]
-  if (mapping && !(typeof mapping === 'object' && 'jsonSchema' in mapping)) {
-    if (!(typeof mapping === 'object' && 'dimensions' in mapping)) return mapped(mapping)
   }
   return value.resolvedType
     ? resolveGoPgType(value.resolvedType, config, catalog, undefined, context)
@@ -892,13 +736,6 @@ export const addGoNullImport = (
   imports.push({ path: goRuntimeModule, as: 'pgsid' })
 }
 
-const mapped = (
-  mapping: GoTargetTypeMapping | { type: string; imports?: GoTypeImport[] },
-): ResolvedGoType =>
-  typeof mapping === 'string'
-    ? { type: go.parsed(mapping), imports: [] }
-    : { type: go.parsed(mapping.type), imports: [...(mapping.imports ?? [])] }
-
 const findDomain = (
   named: (item: DomainInfo) => boolean,
   domains: readonly DomainInfo[],
@@ -913,9 +750,6 @@ const findEnum = (
 ): EnumInfo | undefined =>
   (oid === undefined ? undefined : enums.find((item) => item.oid === oid)) ?? enums.find(named)
 
-const columnKey = (column: DatabaseColumn): string =>
-  `${column.schema}.${column.relation}.${column.column}`
-
 // The name of the pgsid type of an array of these numbers of dimensions, in order: the array of one
 // number, or the interface the arrays of several share.
 export const goArrayName = (dimensions: readonly number[]): string =>
@@ -924,13 +758,12 @@ export const goArrayName = (dimensions: readonly number[]): string =>
 // Whether a type is json or jsonb, under every domain it is declared over.
 const jsonTypeOf = (
   pgType: string | null | undefined,
-  config: Config,
   domains: readonly DomainInfo[],
 ): 'json' | 'jsonb' => {
   let name = pgType ?? 'jsonb'
   const passed = new Set<DomainInfo>()
   for (;;) {
-    const { schema, unqualified, alias } = goMappingOf(name, config)
+    const { schema, unqualified, alias } = goTypeName(name)
     const domain = domains.find(
       (item) => item.name === unqualified && (schema === undefined || item.schema === schema),
     )
@@ -1006,12 +839,6 @@ export const createGoTypeContext = (
   schema?: string,
   columnSets?: GoColumnSets,
 ): GoTypeContext => {
-  const customImports = [
-    ...Object.values(config.sql.codegen?.go?.mappings.pgType ?? {}),
-    ...Object.values(config.sql.codegen?.go?.mappings.column ?? {}),
-  ].flatMap((mapping) =>
-    typeof mapping === 'object' && 'imports' in mapping ? (mapping.imports ?? []) : [],
-  )
   const occupied = new Set([
     'time',
     'json',
@@ -1027,7 +854,6 @@ export const createGoTypeContext = (
     'value',
     'base',
     'settings',
-    ...customImports.map((item) => item.as ?? item.path.split('/').at(-1)!),
   ])
   const names = [
     ...new Set(
@@ -1037,7 +863,7 @@ export const createGoTypeContext = (
             ...catalog.enums,
             ...declaredExternalTypes(catalog),
             ...catalog.compositeTypes,
-            ...goProjectRanges(catalog).map((range) => goRangeNames(range, config, catalog)),
+            ...goProjectRanges(catalog).map((range) => goRangeNames(range, catalog)),
             ...catalog.tables,
             ...catalog.views,
             ...catalog.materializedViews,

@@ -1,21 +1,6 @@
 import type { DomainInfo } from '../../../catalog/types.js'
-import {
-  checkRustJsonpathTextInput,
-  checkRustTextInput,
-  type TextInput,
-} from '../../shared/check-rust-value-types.js'
 import { go, type GoExpression } from '../ast.js'
-import { goSettingArgument, goSettings } from '../setting-parameter.js'
-
-// An input's arguments beside its text.
-const textInputArguments = ({ args }: TextInput): GoExpression[] =>
-  args.map((value) =>
-    typeof value === 'object'
-      ? goSettingArgument(value.setting)
-      : typeof value === 'string'
-        ? go.string(value)
-        : literal(value),
-  )
+import { goSettings } from '../setting-parameter.js'
 
 // The input adapters that report a supplied value no server input reads, beside the value they
 // read: such a value is malformed, and ends the whole evaluation.
@@ -55,7 +40,7 @@ export const goMalformableAdapter = (expression: GoExpression): boolean =>
 // value pgx sends: a value its input rejects becomes that error, and a value no input reads at
 // all is a malformed input. Converters are fixed per family; the ones a check file uses are
 // emitted with it.
-type GoPublicPackage = 'time' | 'operations' | 'reflect' | 'pgtype' | 'slices'
+type GoPublicPackage = 'operations' | 'reflect' | 'slices'
 // `values` names the value package's types a converter's source names, which the package must
 // then declare.
 const converters: Record<
@@ -452,18 +437,14 @@ func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure chec
   checkPublicRange: {
     values: ['RangeCells', 'RangeForm', 'Bound', 'Inclusive', 'Exclusive'],
     dependencies: ['checkPublicParts'],
-    packages: ['pgtype'],
     source: `// A range's bounds go through the subtype's input, then the evaluator's range constructor orders
-// and canonicalizes them as range input does. A value of the Go type a mapping gives the range type gives
-// them as pgx reads them. A range of this package keeps what was made of it under the name kept, where there
+// and canonicalizes them as range input does. A range keeps what was made of it under the name kept, where there
 // is one, and gives it again under the same settings.
 func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, checkReadNote, bool), empty func() checkruntime.RangeValue, construct func(lower, upper checkruntime.ArrayElement, flags checkruntime.TextValue) checkruntime.RangeValue, kept string, settings pgsid.Settings) (checkruntime.RangeValue, checkReadNote, bool) {
-  _, own := value.(interface{ IsEmpty() bool; MarshalText() ([]byte, error) })
   var parts checkPublicParts
   wellFormed := true
   form := func() (checkruntime.RangeValue, bool) {
     none, lower, upper, ok := pgsid.RangeCells(value)
-    if !own { none, lower, upper, ok = checkPublicMappedRange(value) }
     if !ok { wellFormed = false; return checkruntime.RangeValue{}, false }
     if none { return empty(), true }
     cell := func(end pgsid.Bound[any]) checkruntime.ArrayElement {
@@ -482,7 +463,7 @@ func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, che
     return construct(first, second, checkruntime.MakeTextValue(flags)), true
   }
   var made checkruntime.RangeValue
-  if own && kept != "" { made = pgsid.RangeForm(value, kept, settings, form) } else { made, _ = form() }
+  if kept != "" { made = pgsid.RangeForm(value, kept, settings, form) } else { made, _ = form() }
   if !wellFormed { return checkruntime.RangeValue{}, checkReadNote{}, false }
   if parts.failed {
     if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.RangeUnknown(), parts.note, true }
@@ -490,42 +471,18 @@ func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, che
     return checkruntime.RangeValue{Kind: checkruntime.RangeValueError, Error: parts.failure}, parts.note, true
   }
   return made, checkReadNote{}, true
-}
-func checkPublicMappedRange(value any) (empty bool, lower, upper pgsid.Bound[any], ok bool) {
-  span, ok := value.(interface{ BoundTypes() (pgtype.BoundType, pgtype.BoundType); Bounds() (any, any) })
-  if !ok { return false, lower, upper, false }
-  lowerType, upperType := span.BoundTypes()
-  if lowerType == pgtype.Empty { return true, lower, upper, true }
-  end := func(kind pgtype.BoundType, item any) (bound pgsid.Bound[any]) {
-    switch kind {
-    case pgtype.Inclusive: return pgsid.Inclusive(item)
-    case pgtype.Exclusive: return pgsid.Exclusive(item)
-    case pgtype.Unbounded: return bound
-    }
-    ok = false
-    return bound
-  }
-  lowerValue, upperValue := span.Bounds()
-  lower, upper = end(lowerType, lowerValue), end(upperType, upperValue)
-  return false, lower, upper, ok
 }`,
   },
   checkPublicMultirange: {
     values: ['MultirangeCells', 'MultirangeForm'],
     dependencies: ['checkPublicParts'],
     source: `// The evaluator's multirange constructor sorts, drops empty ranges and merges as multirange input does. A
-// value of the Go type a mapping gives the multirange type gives its ranges as pgx reads them. A multirange
-// of this package keeps what was made of it as a range does.
+// multirange keeps what was made of it as a range does.
 func checkPublicMultirange(value any, rangeType string, span func(any) (checkruntime.RangeValue, checkReadNote, bool), construct func(checkruntime.ArrayValue) checkruntime.MultirangeValue, kept string, settings pgsid.Settings) (checkruntime.MultirangeValue, checkReadNote, bool) {
-  _, own := value.(interface{ IsEmpty() bool; MarshalText() ([]byte, error) })
   var parts checkPublicParts
   wellFormed := true
   form := func() (checkruntime.MultirangeValue, bool) {
     ranges, ok := pgsid.MultirangeCells(value)
-    if items, mapped := value.(interface{ Len() int; Index(int) any }); !own && mapped {
-      ok = true
-      for index := 0; index < items.Len(); index++ { ranges = append(ranges, items.Index(index)) }
-    }
     members := checkruntime.MakeArrayArguments(rangeType, 42)
     for _, item := range ranges {
       member, note, read := span(item)
@@ -537,7 +494,7 @@ func checkPublicMultirange(value any, rangeType string, span func(any) (checkrun
     return construct(checkruntime.FinishArrayConstructor(members)), true
   }
   var made checkruntime.MultirangeValue
-  if own && kept != "" { made = pgsid.MultirangeForm(value, kept, settings, form) } else { made, _ = form() }
+  if kept != "" { made = pgsid.MultirangeForm(value, kept, settings, form) } else { made, _ = form() }
   if !wellFormed { return checkruntime.MultirangeValue{}, checkReadNote{}, false }
   if parts.failed {
     if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.MultirangeUnknown(), parts.note, true }
@@ -550,30 +507,18 @@ func checkPublicMultirange(value any, rangeType string, span func(any) (checkrun
   checkPublicArray: {
     values: ['ArrayCells', 'ArrayForm', 'ArrayDimension', 'NewArrayDimension'],
     dependencies: ['checkPublicParts'],
-    packages: ['reflect', 'slices'],
-    source: `// An array has one of the numbers of dimensions its column declares, or none where it is empty. A
-// slice is a value of the Go type a mapping gives the array type as a whole, which has one. The array
+    packages: ['slices'],
+    source: `// An array has one of the numbers of dimensions its column declares, or none where it is empty. The array
 // keeps what was made of it under the name kept, where there is one, and gives it again under the same
 // settings.
 func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.ArrayValue, checkReadNote, bool) {
   held, own := value.(interface{ DimensionCount() int })
-  native := reflect.ValueOf(value)
-  if own {
-    if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) { return checkruntime.ArrayValue{}, checkReadNote{}, false }
-  } else if native.Kind() != reflect.Slice {
-    return checkruntime.ArrayValue{}, checkReadNote{}, false
-  }
+  if !own { return checkruntime.ArrayValue{}, checkReadNote{}, false }
+  if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) { return checkruntime.ArrayValue{}, checkReadNote{}, false }
   var parts checkPublicParts
   wellFormed := true
   form := func() (checkruntime.ArrayValue, bool) {
-    var dimensions []pgsid.ArrayDimension
-    var cells []any
-    if own {
-      dimensions, cells, _ = pgsid.ArrayCells(value)
-    } else if native.Len() > 0 {
-      dimensions = []pgsid.ArrayDimension{pgsid.NewArrayDimension(1, int32(native.Len()))}
-      for index := 0; index < native.Len(); index++ { cells = append(cells, native.Index(index).Interface()) }
-    }
+    dimensions, cells, _ := pgsid.ArrayCells(value)
     arguments := checkruntime.MakeArrayArguments(elementType, kind)
     for _, dimension := range dimensions { arguments = checkruntime.AppendArrayDimension(arguments, int(dimension.Lower()), int(dimension.Length())) }
     for _, cell := range cells {
@@ -584,7 +529,7 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
     return checkruntime.FinishArrayArguments(arguments), !parts.failed
   }
   var array checkruntime.ArrayValue
-  if own && kept != "" { array = pgsid.ArrayForm(value, kept, settings, form) } else { array, _ = form() }
+  if kept != "" { array = pgsid.ArrayForm(value, kept, settings, form) } else { array, _ = form() }
   if !wellFormed { return checkruntime.ArrayValue{}, checkReadNote{}, false }
   if parts.failed {
     if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.ArrayUnknown(), parts.note, true }
@@ -833,9 +778,6 @@ export const goCallable = (name: string): string =>
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join('')
 
-const literal = (value: boolean | number): GoExpression =>
-  typeof value === 'boolean' ? go.ident(String(value)) : go.number(value)
-
 export interface GoCheckPublicConversion {
   // A function from the public value to the runtime value, and whether the value is one a server
   // input reads where it can be malformed; or, with `message`, to the runtime value with the
@@ -850,155 +792,33 @@ export interface GoCheckPublicConversion {
   packages: readonly GoPublicPackage[]
 }
 
-// A family of this name whose text the type's input reads.
-const ownText = (name: string, type: string) => ({
-  type: { package: 'pgsid' as const, name },
-  input: checkRustTextInput(type),
-})
-
-// The families whose converter is written for the Go type pgsid gives them, by runtime value type:
-// a type of the value package, or a builtin one. With them, the input function reading the text of
-// a value pgx sends as a Go string; none where that input reads session settings or a type
-// modifier the converter does not have.
-const ownTypeFamilies: Readonly<
-  Record<
-    string,
-    {
-      type: { package: 'pgsid' | null; name: string }
-      input: {
-        callable: string
-        args: TextInput['args']
-        module?: TextInput['module']
-      } | null
-    }
-  >
-> = {
-  JsonValue: {
-    type: { package: 'pgsid', name: 'JSON' },
-    input: { callable: 'json_from_text', args: [] },
-  },
-  JsonbValue: {
-    type: { package: 'pgsid', name: 'JSONB' },
-    input: {
-      callable: 'jsonb_from_text_context',
-      args: [{ setting: 'server_utf8' }],
-      module: 'runtime',
-    },
-  },
-  DateValue: { type: { package: 'pgsid', name: 'Date' }, input: null },
-  TimestampValue: { type: { package: 'pgsid', name: 'Timestamp' }, input: null },
-  TimestamptzValue: { type: { package: 'pgsid', name: 'Timestamptz' }, input: null },
-  IntervalValue: { type: { package: 'pgsid', name: 'Interval' }, input: null },
-  TimeValue: { type: { package: 'pgsid', name: 'Time' }, input: null },
-  TimetzValue: { type: { package: 'pgsid', name: 'Timetz' }, input: null },
-  PointValue: {
-    type: { package: 'pgsid', name: 'Point' },
-    input: { callable: 'point_from_text', args: [] },
-  },
-  LineValue: {
-    type: { package: 'pgsid', name: 'Line' },
-    input: { callable: 'line_from_text', args: [] },
-  },
-  LsegValue: {
-    type: { package: 'pgsid', name: 'Lseg' },
-    input: { callable: 'lseg_from_text', args: [] },
-  },
-  BoxValue: {
-    type: { package: 'pgsid', name: 'Box' },
-    input: { callable: 'box_from_text', args: [] },
-  },
-  PathValue: {
-    type: { package: 'pgsid', name: 'Path' },
-    input: { callable: 'path_from_text', args: [] },
-  },
-  PolygonValue: {
-    type: { package: 'pgsid', name: 'Polygon' },
-    input: { callable: 'polygon_from_text', args: [] },
-  },
-  CircleValue: {
-    type: { package: 'pgsid', name: 'Circle' },
-    input: { callable: 'circle_from_text', args: [] },
-  },
-  NumericValue: {
-    type: { package: 'pgsid', name: 'Numeric' },
-    input: { callable: 'scalar_numeric_from_text', args: [] },
-  },
-  TsvectorValue: {
-    type: { package: 'pgsid', name: 'Tsvector' },
-    input: { callable: 'tsvector_from_text_context', args: [{ setting: 'server_utf8' }] },
-  },
-  TsqueryValue: {
-    type: { package: 'pgsid', name: 'Tsquery' },
-    input: { callable: 'tsquery_from_text_context', args: [{ setting: 'server_utf8' }] },
-  },
-  XmlValue: {
-    type: { package: 'pgsid', name: 'XML' },
-    input: {
-      callable: 'xml_from_text_context',
-      args: [{ setting: 'xml_option' }, { setting: 'server_utf8' }],
-    },
-  },
-  XidValue: { type: { package: 'pgsid', name: 'XID' }, input: null },
-  CidValue: { type: { package: 'pgsid', name: 'CID' }, input: null },
-  Xid8Value: { type: { package: 'pgsid', name: 'XID8' }, input: null },
-  UuidValue: {
-    type: { package: 'pgsid', name: 'UUID' },
-    input: { callable: 'uuid_from_text', args: [], module: 'runtime' },
-  },
-  'pg_catalog.inet': {
-    type: { package: 'pgsid', name: 'Inet' },
-    input: { callable: 'network_from_text', args: [], module: 'runtime' },
-  },
-  'pg_catalog.cidr': {
-    type: { package: 'pgsid', name: 'Cidr' },
-    input: { callable: 'cidr_from_text', args: [], module: 'runtime' },
-  },
-  MacaddrValue: {
-    type: { package: 'pgsid', name: 'Macaddr' },
-    input: { callable: 'macaddr_from_text', args: [], module: 'runtime' },
-  },
-  MoneyValue: { type: { package: 'pgsid', name: 'Money' }, input: null },
-  Macaddr8Value: {
-    type: { package: 'pgsid', name: 'Macaddr8' },
-    input: { callable: 'macaddr8_from_text', args: [], module: 'runtime' },
-  },
-  'pg_catalog."bit"': {
-    type: { package: 'pgsid', name: 'Bit' },
-    input: { callable: 'bit_from_text', args: [], module: 'runtime' },
-  },
-  'pg_catalog.varbit': {
-    type: { package: 'pgsid', name: 'Varbit' },
-    input: { callable: 'bit_from_text', args: [], module: 'runtime' },
-  },
-  PgLsnValue: ownText('LSN', 'pg_catalog.pg_lsn'),
-  TidValue: ownText('TID', 'pg_catalog.tid'),
-  InternalCharValue: ownText('Char', 'pg_catalog."char"'),
-  JsonpathValue: {
-    type: { package: 'pgsid', name: 'JSONPath' },
-    input: checkRustJsonpathTextInput(),
-  },
-  AclitemValue: ownText('ACLItem', 'pg_catalog.aclitem'),
-  'pg_catalog.pg_snapshot': ownText('PgSnapshot', 'pg_catalog.pg_snapshot'),
-  'pg_catalog.txid_snapshot': ownText('TxidSnapshot', 'pg_catalog.txid_snapshot'),
-  'pg_catalog.refcursor': { type: { package: 'pgsid', name: 'Refcursor' }, input: null },
-  'pg_catalog.int2vector': ownText('Int2vector', 'pg_catalog.int2vector'),
-  'pg_catalog.oidvector': ownText('OIDVector', 'pg_catalog.oidvector'),
-  'pg_catalog.regproc': ownText('Regproc', 'pg_catalog.regproc'),
-  'pg_catalog.regprocedure': ownText('Regprocedure', 'pg_catalog.regprocedure'),
-  'pg_catalog.regoper': ownText('Regoper', 'pg_catalog.regoper'),
-  'pg_catalog.regoperator': ownText('Regoperator', 'pg_catalog.regoperator'),
-  'pg_catalog.regclass': ownText('Regclass', 'pg_catalog.regclass'),
-  'pg_catalog.regtype': ownText('Regtype', 'pg_catalog.regtype'),
-  'pg_catalog.regconfig': ownText('Regconfig', 'pg_catalog.regconfig'),
-  'pg_catalog.regdictionary': ownText('Regdictionary', 'pg_catalog.regdictionary'),
-  'pg_catalog.regnamespace': ownText('Regnamespace', 'pg_catalog.regnamespace'),
-  'pg_catalog.regrole': ownText('Regrole', 'pg_catalog.regrole'),
-  'pg_catalog.regcollation': ownText('Regcollation', 'pg_catalog.regcollation'),
-}
+// The types that share a value type of the evaluator with another and have a converter of their own.
+const ownFamilies: ReadonlySet<string> = new Set([
+  'pg_catalog.inet',
+  'pg_catalog.cidr',
+  'pg_catalog."bit"',
+  'pg_catalog.varbit',
+  'pg_catalog.pg_snapshot',
+  'pg_catalog.txid_snapshot',
+  'pg_catalog.refcursor',
+  'pg_catalog.int2vector',
+  'pg_catalog.oidvector',
+  'pg_catalog.regproc',
+  'pg_catalog.regprocedure',
+  'pg_catalog.regoper',
+  'pg_catalog.regoperator',
+  'pg_catalog.regclass',
+  'pg_catalog.regtype',
+  'pg_catalog.regconfig',
+  'pg_catalog.regdictionary',
+  'pg_catalog.regnamespace',
+  'pg_catalog.regrole',
+  'pg_catalog.regcollation',
+])
 
 // A family by the evaluator's value type, or by its own type where two types share a value type.
 export const goCheckFamily = (runtimeType: string, type: string | undefined): string =>
-  type !== undefined && Object.hasOwn(ownTypeFamilies, type) ? type : runtimeType
+  type !== undefined && ownFamilies.has(type) ? type : runtimeType
 
 const sharedValueTypes: Readonly<Record<number, string>> = {
   650: 'pg_catalog.cidr',
@@ -1020,64 +840,6 @@ const sharedValueTypes: Readonly<Record<number, string>> = {
   4096: 'pg_catalog.regrole',
   4191: 'pg_catalog.regcollation',
 }
-
-// Whether a Go type is the one named, as pgsid writes it or a type mapping spells it.
-const isGoType = (type: GoExpression, named: { package: 'pgsid' | null; name: string }): boolean =>
-  type.kind === 'index'
-    ? isGoType(type.left, named)
-    : named.package === null
-      ? (type.kind === 'parsed' && type.value.trim() === named.name) ||
-        (type.kind === 'ident' && type.name === named.name)
-      : type.kind === 'selector' &&
-        type.left.kind === 'ident' &&
-        type.left.name === named.package &&
-        type.name === named.name
-
-// Whether the values of a family come in a Go type other than the one its converter is written
-// for, as a type mapping makes them.
-export const goCheckMappedFamily = (familyName: string, publicBase: GoExpression): boolean => {
-  const family = ownTypeFamilies[familyName]
-  return family !== undefined && !isGoType(publicBase, family.type)
-}
-
-// A type sent as text, read through its input function with the server settings given, once
-// the server has validated the text as it validates any, with the server's message for a refusal.
-export const goCheckTextConversion = (
-  runtimeType: string,
-  goBase: GoExpression,
-  read: (value: GoExpression) => GoExpression,
-  call: TextInput,
-): GoCheckPublicConversion => ({
-  convert: {
-    kind: 'function-literal',
-    parameters: [{ names: ['value'], type: goBase }],
-    results: [
-      { type: go.selector(go.ident('checkruntime'), runtimeType) },
-      { type: go.ident('checkReadNote') },
-      { type: go.ident('bool') },
-    ],
-    body: [
-      go.assign(
-        [go.ident('text'), go.ident('message')],
-        [go.call(go.ident('checkPublicTextValue'), [read(go.ident('value')), goSettings()])],
-      ),
-      go.return(
-        go.call(
-          go.selector(
-            go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
-            goCallable(call.callable),
-          ),
-          [go.ident('text'), ...textInputArguments(call)],
-        ),
-        go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
-        go.ident('true'),
-      ),
-    ],
-  },
-  message: true,
-  converters: ['checkPublicTextValue'],
-  packages: call.module === 'operations' ? ['operations'] : [],
-})
 
 // A public value the evaluator does not read: a value of it is unsupported, and NULL stays NULL.
 // A container's converter gives the read note and whether the value is malformed beside it.
@@ -1111,66 +873,48 @@ export const goCheckUnreadConversion = (
 }
 
 // How a catalog vector (oidvector, int2vector) is converted from its public value: pgsid's own is the
-// evaluator's array, and pgx sends a Go string as text, which the type's input reads. Another type's
-// value is one the evaluator does not read.
+// evaluator's array.
 export function goCheckCatalogVectorConversion(
   type: string,
   goBase: GoExpression,
-  publicBase: GoExpression,
 ): GoCheckPublicConversion {
   const own = type === 'pg_catalog.oidvector' ? 'OIDVector' : 'Int2vector'
-  if (isGoType(publicBase, { package: 'pgsid', name: own }))
-    return {
-      convert: {
-        kind: 'function-literal',
-        parameters: [{ names: ['value'], type: goBase }],
-        results: [
-          { type: go.selector(go.ident('checkruntime'), 'ArrayValue') },
-          { type: go.ident('checkReadNote') },
-          { type: go.ident('bool') },
-        ],
-        body: [
-          go.return(
-            go.call(go.ident(`checkPublic${own}`), [go.ident('value')]),
-            go.composite(go.ident('checkReadNote')),
-            go.ident('true'),
-          ),
-        ],
-      },
-      message: true,
-      converters: [`checkPublic${own}`],
-      packages: [],
-    }
-  const input = checkRustTextInput(type)
-  if (input && isGoType(publicBase, { package: null, name: 'string' }))
-    return goCheckTextConversion(
-      'ArrayValue',
-      goBase,
-      (value) => go.call(go.ident('string'), [value]),
-      input,
-    )
-  return goCheckUnreadConversion('ArrayValue', goBase, true)
+  return {
+    convert: {
+      kind: 'function-literal',
+      parameters: [{ names: ['value'], type: goBase }],
+      results: [
+        { type: go.selector(go.ident('checkruntime'), 'ArrayValue') },
+        { type: go.ident('checkReadNote') },
+        { type: go.ident('bool') },
+      ],
+      body: [
+        go.return(
+          go.call(go.ident(`checkPublic${own}`), [go.ident('value')]),
+          go.composite(go.ident('checkReadNote')),
+          go.ident('true'),
+        ),
+      ],
+    },
+    message: true,
+    converters: [`checkPublic${own}`],
+    packages: [],
+  }
 }
 
 /**
  * How an input of a scalar family is converted from its public value, or null where the input
- * still takes the runtime value. `goBase` is the public type, set; `publicBase` the Go type beneath
- * any domain type naming it, which a type mapping may have made another than pgsid's own.
+ * still takes the runtime value. `goBase` is the public type, set.
  */
 export function goCheckPublicConversion(
   runtimeType: string,
   baseOid: number | undefined,
   goBase: GoExpression,
-  publicBase: GoExpression,
 ): GoCheckPublicConversion | null {
   const named = (
     name: string,
     packages: GoCheckPublicConversion['packages'] = [],
   ): GoCheckPublicConversion => ({ convert: go.ident(name), converters: [name], packages })
-  const text = (
-    read: (value: GoExpression) => GoExpression,
-    call: TextInput,
-  ): GoCheckPublicConversion => goCheckTextConversion(runtimeType, goBase, read, call)
   // A type sent as text, whose converter gives the server's message beside its value.
   const noted = (converter: string): GoCheckPublicConversion => ({
     convert: {
@@ -1187,43 +931,10 @@ export function goCheckPublicConversion(
     converters: ['checkPublicTextValue', converter],
     packages: [],
   })
-  const asString = (value: GoExpression) => go.call(go.ident('string'), [value])
-  // A value of a mapped type is sent as pgx encodes that type. pgx sends a Go string as text, which
-  // the type's input reads; how it sends any other type depends on the codecs the application
-  // registers, so the evaluator does not read it.
   const shared = goCheckFamily(
     runtimeType,
     baseOid === undefined ? undefined : sharedValueTypes[baseOid],
   )
-  const family = ownTypeFamilies[shared]
-  const oid = runtimeType === 'OidValue' && !family
-  if (
-    (family && !isGoType(publicBase, family.type)) ||
-    (oid && !isGoType(publicBase, { package: 'pgsid', name: 'OID' }))
-  ) {
-    if (family?.input && isGoType(publicBase, { package: null, name: 'string' }))
-      return text(asString, { module: 'operations', ...family.input })
-    return {
-      convert: {
-        kind: 'function-literal',
-        parameters: [{ names: ['_'], type: goBase }],
-        results: [{ type: go.selector(go.ident('checkruntime'), runtimeType) }],
-        body: [
-          go.return(
-            go.composite(go.selector(go.ident('checkruntime'), runtimeType), [
-              go.keyValue(
-                'Kind',
-                go.selector(go.ident('checkruntime'), `${runtimeType}Unimplemented`),
-              ),
-            ]),
-          ),
-        ],
-      },
-      unread: true,
-      converters: [],
-      packages: [],
-    }
-  }
   switch (runtimeType) {
     case 'DateValue':
       return named('checkPublicDate')
@@ -1290,7 +1001,7 @@ export function goCheckPublicConversion(
       return noted(converter)
     }
     case 'OidValue':
-      return oid ? named('checkPublicOid') : noted('checkPublicOIDAlias')
+      return !ownFamilies.has(shared) ? named('checkPublicOid') : noted('checkPublicOIDAlias')
     case 'PgLsnValue':
       return named('checkPublicLSN')
     case 'TidValue':

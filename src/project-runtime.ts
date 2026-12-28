@@ -21,7 +21,10 @@ import { printQualifiedName } from './catalog/qualified-name.js'
 import type { CatalogSnapshot, FunctionInfo } from './catalog/types.js'
 import { assertRuntimeVersions } from './codegen/runtime-version.js'
 import { createCodegenTargets } from './codegen/registry.js'
-import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
+import {
+  discoverJsonSchemas,
+  loadJsonSchemaDocuments,
+} from './codegen/shared/json-schema-loader.js'
 import { ConfigError, findConfigPath, parseConfigString } from './config/loader.js'
 import {
   deploymentTypeHolder,
@@ -33,10 +36,12 @@ import { DatabaseError, type SqlDiagnostic } from './errors.js'
 import {
   displayPath,
   discoverMigrationFiles,
+  discoverSchemaStubs,
   migrationDirectories,
   migrationUpSection,
   type DiscoveredMigrationFile,
 } from './migration-discovery.js'
+import type { JsonNote, PlacedClaim } from './notes/note-book.js'
 import { ProjectBuildCoordinator, type ProjectBuildRequest } from './project-coordinator.js'
 import {
   type ProjectBuildState,
@@ -49,6 +54,8 @@ import {
   type WatchTree,
 } from './project-watcher.js'
 import { buildNullabilityCatalog } from './query/catalog-adapter.js'
+import type { Contradiction } from './query/claims.js'
+import { noteContradictions } from './note-contradictions.js'
 import { createExpressionEvaluator } from './query/expression-evaluation.js'
 import type { QueryAnalysisCatalog } from './query-analysis.js'
 import type { CheckCaseCatalog } from './query/types.js'
@@ -80,7 +87,7 @@ export class ProjectSchemaError extends Error {
     public readonly path: string,
     public readonly diagnostics: readonly SqlDiagnostic[],
     public readonly content?: Buffer,
-    kind: 'migration' | 'extension stub' = 'migration',
+    kind: 'migration' | 'extension stub' | 'schema stub' = 'migration',
   ) {
     super(
       `Could not apply ${kind} ${JSON.stringify(path)}: ${diagnostics.map((item) => item.message).join('; ')}`,
@@ -106,6 +113,12 @@ interface SchemaGeneration {
   pg: PGlite
   snapshot: CatalogSnapshot
   diagnostics: readonly ProjectSchemaDiagnostic[]
+  jsonNotes: readonly JsonNote[]
+  claims: readonly PlacedClaim[]
+  /** The claims of notes that the bodies of their functions or views prove false. */
+  contradictions: readonly ProjectSchemaDiagnostic[]
+  /** A diagnostic with the file it is in. */
+  placed: (diagnostic: SqlDiagnostic) => ProjectSchemaDiagnostic
   catalogKey?: string
   catalog?: QueryAnalysisCatalog & CheckCaseCatalog
   /** The functions the catalog has met that take too much work to follow. */
@@ -255,27 +268,32 @@ export class ProjectRuntime {
       files: [...new Set([...this.#inputs.files, ...inputs.files])],
     })
     inputs.discovery = { config, found: await discoveredFiles(config, this.baseDirectory) }
-    for (const definition of Object.values(config.types.jsonSchemas))
-      if ('file' in definition) inputs.files.add(resolve(this.baseDirectory, definition.file))
     const migrations = await loadMigrations(config, this.baseDirectory, read)
     const stubs = await loadExtensionStubs(config, this.baseDirectory, read)
+    const declarations = await Promise.all(
+      (await discoverSchemaStubs(config, this.baseDirectory)).map(
+        async ({ path, absolutePath }) => ({
+          path,
+          content: await read(absolutePath),
+        }),
+      ),
+    )
     const schemaKey = hash(
       stableJson([
-        config.sql.typecheck.plpgsql,
         migrations.map((migration) => [migration.path, migration.hash]),
         stubs.map((stub) => [stub.name, stub.path, hash(stub.content)]),
+        declarations.map((file) => [file.path, hash(file.content)]),
       ]),
     )
     if (this.#generation?.key !== schemaKey) {
-      const candidate = await buildGeneration(migrations, stubs, schemaKey, config)
+      const candidate = await buildGeneration(migrations, stubs, declarations, schemaKey)
       const previous = this.#generation
       this.#generation = candidate
       if (previous && !previous.pg.closed) await previous.pg.close()
     }
     const generation = this.#generation!
-    validateMaterializedViewOverrides(config, generation.snapshot)
     validateRoleSchemaNames(config, generation.snapshot)
-    await validateCatalogKeys(config, generation, this.configPath)
+    validateSchemaNames(config, generation.snapshot, this.configPath)
     const catalogKey = hash(stableJson([schemaKey, config.sql.searchPath]))
     await setSearchPath(generation.pg, config.sql.searchPath)
     if (generation.catalogKey !== catalogKey) {
@@ -283,18 +301,36 @@ export class ProjectRuntime {
       await namePrintedDomains(generation)
       const pastLimit = new Set<FunctionInfo>()
       generation.pastLimit = pastLimit
+      const contradicted = new Map<FunctionInfo, Contradiction[]>()
       generation.catalog = await buildNullabilityCatalog(generation.snapshot, {
         searchPath: config.sql.searchPath,
         pastLimit: (fn) => pastLimit.add(fn),
+        contradicted: (fn, contradiction) =>
+          contradicted.set(fn, [...(contradicted.get(fn) ?? []), contradiction]),
       })
+      generation.contradictions = (
+        await noteContradictions(
+          generation.snapshot,
+          generation.catalog,
+          generation.claims,
+          contradicted,
+          { evaluate: createExpressionEvaluator() },
+        )
+      ).map(generation.placed)
       generation.catalogKey = catalogKey
       // A type is named as the search path reaches it.
       generation.typeNames.clear()
     }
-    const schemas = await loadJsonSchemaDocuments(config, {
+    const documents = await loadJsonSchemaDocuments(config, {
       baseDirectory: this.baseDirectory,
       readFile: read,
     })
+    const unknownSchemas = unknownJsonSchemas(generation, documents)
+    // A schema that is not there is reported, and stands as one that takes everything.
+    const schemas = {
+      ...Object.fromEntries(generation.jsonNotes.map(({ name }) => [name, true])),
+      ...documents,
+    }
     const targets = createCodegenTargets(config, schemas, {
       baseDirectory: this.baseDirectory,
       catalog: generation.snapshot,
@@ -344,6 +380,8 @@ export class ProjectRuntime {
         strict: this.#strict,
         schemaDiagnostics: () => [
           ...generation.diagnostics,
+          ...unknownSchemas,
+          ...generation.contradictions,
           ...[...generation.pastLimit].map(pastLimitDiagnostic),
         ],
         schema: targets.some((target) => target.renderSchema)
@@ -431,64 +469,18 @@ const validateRoleSchemaNames = (config: Config, snapshot: CatalogSnapshot): voi
     )
 }
 
-const validateMaterializedViewOverrides = (config: Config, snapshot: CatalogSnapshot): void => {
-  const overrides = config.sql.analysis.nullability.materializedViews.overrides
-  if (Object.keys(overrides).length === 0) return
-  const materializedViews = new Set(
-    snapshot.materializedViews.map((relation) => `${relation.schema}.${relation.name}`),
-  )
-  const ordinaryRelations = new Map<string, string>()
-  for (const relation of snapshot.tables) {
-    ordinaryRelations.set(`${relation.schema}.${relation.name}`, 'a table')
-  }
-  for (const relation of snapshot.views) {
-    ordinaryRelations.set(`${relation.schema}.${relation.name}`, 'an ordinary view')
-  }
-  for (const name of Object.keys(overrides)) {
-    if (materializedViews.has(name)) continue
-    const kind = ordinaryRelations.get(name)
-    throw new ConfigError(
-      kind
-        ? `Materialized-view nullability override ${JSON.stringify(name)} names ${kind}`
-        : `Materialized-view nullability override ${JSON.stringify(name)} names no materialized view`,
-    )
-  }
-}
-
-// The config keys that name a column or a schema, each of which must name one the migrations
-// create.
-const validateCatalogKeys = async (
+// The schemas the config names, each of which must be one of the database.
+const validateSchemaNames = (
   config: Config,
-  generation: SchemaGeneration,
+  snapshot: CatalogSnapshot,
   configPath: string,
-): Promise<void> => {
-  const codegen = config.sql.codegen
-  const columns = (['typescript', 'go', 'rust'] as const).flatMap((target) =>
-    Object.keys(codegen?.[target]?.mappings.column ?? {}).map((key) => ({ target, key })),
+): void => {
+  const schemas = new Set(snapshot.schemas.map((schema) => schema.name))
+  const problems = (['go', 'rust'] as const).flatMap((target) =>
+    Object.keys(config.sql.codegen?.[target]?.schema?.names ?? {})
+      .filter((key) => !schemas.has(key))
+      .map((key) => `  at sql.codegen.${target}.schema.names.${key}: names no schema`),
   )
-  const problems: string[] = []
-  if (columns.length) {
-    const { rows } = await generation.pg.query<{ key: string }>(
-      `SELECT n.nspname || '.' || c.relname || '.' || a.attname AS key
-         FROM pg_catalog.pg_attribute a
-         JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relkind IN ('r', 'p', 'f', 'v', 'm') AND a.attnum > 0 AND NOT a.attisdropped
-          AND n.nspname || '.' || c.relname || '.' || a.attname = ANY($1::text[])`,
-      [[...new Set(columns.map((column) => column.key))]],
-    )
-    const named = new Set(rows.map((row) => row.key))
-    for (const { target, key } of columns)
-      if (!named.has(key))
-        problems.push(
-          `  at sql.codegen.${target}.mappings.column.${key}: names no column of a table, view or materialized view`,
-        )
-  }
-  const schemas = new Set(generation.snapshot.schemas.map((schema) => schema.name))
-  for (const target of ['go', 'rust'] as const)
-    for (const key of Object.keys(codegen?.[target]?.schema?.names ?? {}))
-      if (!schemas.has(key))
-        problems.push(`  at sql.codegen.${target}.schema.names.${key}: names no schema`)
   if (problems.length)
     throw new ConfigError(`Invalid config in ${configPath}:\n${problems.join('\n')}`)
 }
@@ -515,17 +507,21 @@ export async function watchProject(options: WatchProjectOptions = {}): Promise<P
   }
 }
 
-// The files the schema, query and expression globs name, or why they name none, as the build's own
+// The files the config's globs name, or why they name none, as the build's own
 // discovery finds them.
 const discoveredFiles = async (config: Config, baseDirectory: string): Promise<string> => {
   const found = await Promise.allSettled([
     discoverMigrationFiles(config, { baseDirectory }),
     discoverQueryFiles(config, { baseDirectory, targets: [] }),
+    discoverSchemaStubs(config, baseDirectory),
+    discoverJsonSchemas(config, baseDirectory).then((paths) =>
+      paths.map((absolutePath) => ({ absolutePath })),
+    ),
   ])
   return JSON.stringify(
     found.map((result) =>
       result.status === 'fulfilled'
-        ? result.value.map((file) => file.absolutePath).sort(compareText)
+        ? result.value.map((file: { absolutePath: string }) => file.absolutePath).sort(compareText)
         : result.reason instanceof Error
           ? result.reason.message
           : String(result.reason),
@@ -533,7 +529,7 @@ const discoveredFiles = async (config: Config, baseDirectory: string): Promise<s
   )
 }
 
-// The directories the migration sources read, and those the migration, query and expression globs
+// The directories the migration sources read, and those the config's globs
 // can match in, each glob's watched as deep as its pattern reaches below the static base fast-glob
 // starts its walk from.
 const globTrees = (config: Config, baseDirectory: string): WatchTree[] => [
@@ -544,6 +540,8 @@ const globTrees = (config: Config, baseDirectory: string): WatchTree[] => [
     ...config.migrations.flatMap((source) => (source.tool === 'sql' ? source.paths : [])),
     ...config.sql.paths,
     ...config.sql.expressions,
+    ...config.stubs.schema,
+    ...config.jsonSchemas,
   ]
     .filter((entry) => !entry.startsWith('!'))
     .flatMap((entry) =>
@@ -633,19 +631,16 @@ const readStubs = async (sources: readonly ExtensionStubSource[]): Promise<Exten
 const buildGeneration = async (
   migrations: readonly LoadedMigration[],
   stubSources: readonly ExtensionStubSource[],
+  declarations: readonly { path: string; content: Buffer }[],
   key: string,
-  config: Config,
 ): Promise<SchemaGeneration> => {
-  const checkPlpgsql = config.sql.typecheck.plpgsql
   const stubs = await readStubs(stubSources)
   const contents = migrations.map((migration) => migration.content)
-  const pg = await createFreshDatabase(
-    checkPlpgsql ? 'plpgsql-check' : 'plain',
-    await shippedExtensions(contents, stubs),
-  )
+  const files = [...migrations, ...declarations]
+  const pg = await createFreshDatabase('plpgsql-check', await shippedExtensions(contents, stubs))
   try {
     await installExtensionStubs(pg, stubs, contents)
-    const builder = new SchemaBuilder({ checkPlpgsql, stubs })
+    const builder = new SchemaBuilder({ stubs, pathOf: (index) => files[index]!.path })
     await builder.snapshotBeforeMigrations(pg)
     for (const migration of migrations) {
       const result = await builder.applyMigration(pg, migration.content, migration.index)
@@ -669,20 +664,27 @@ const buildGeneration = async (
         )
       }
     }
-    const diagnostics = (await builder.validate(pg)).map((diagnostic) => {
-      const migration =
-        diagnostic.migrationIndex === undefined ? undefined : migrations[diagnostic.migrationIndex]
-      return {
-        path: migration?.path ?? null,
-        ...(migration ? { content: migration.content } : {}),
-        diagnostic,
-      }
-    })
+    for (const [index, file] of declarations.entries()) {
+      const result = await builder.applyDeclarations(pg, file.content, migrations.length + index)
+      if (!result.success)
+        throw new ProjectSchemaError(file.path, result.diagnostics, file.content, 'schema stub')
+    }
+    const placed = (diagnostic: SqlDiagnostic): ProjectSchemaDiagnostic => {
+      const { stub, migrationIndex } = diagnostic
+      const file = stub ?? (migrationIndex === undefined ? undefined : files[migrationIndex])
+      return { path: file?.path ?? null, ...(file ? { content: file.content } : {}), diagnostic }
+    }
+    const diagnostics = (await builder.validate(pg)).map(placed)
+    const noted = builder.noted!
     return {
       key,
       pg,
-      snapshot: await snapshotCatalog(pg, builder.stubObjects),
+      snapshot: await snapshotCatalog(pg, builder.stubObjects, noted.facts),
       diagnostics,
+      jsonNotes: noted.json,
+      claims: noted.claims,
+      contradictions: [],
+      placed,
       pastLimit: new Set(),
       typeNames: new Map(),
       types: new Map(),
@@ -692,6 +694,31 @@ const buildGeneration = async (
     await pg.close()
     throw error
   }
+}
+
+// The `@json` notes that name no schema of the config.
+const unknownJsonSchemas = (
+  generation: SchemaGeneration,
+  schemas: Readonly<Record<string, unknown>>,
+): readonly ProjectSchemaDiagnostic[] => {
+  const names = Object.keys(schemas)
+  const unknown = generation.jsonNotes.filter(({ name }) => !Object.hasOwn(schemas, name))
+  return unknown.map(({ name, column, at }) => {
+    const message = `@json of column ${column}: there is no JSON Schema ${JSON.stringify(name)}; ${
+      names.length
+        ? `the files of jsonSchemas in the config are named ${names.join(', ')}`
+        : 'jsonSchemas in the config names no file'
+    }`
+    return generation.placed({
+      ...at,
+      message,
+      code: 'note',
+      severity: 'error',
+      hint: undefined,
+      detail: undefined,
+      original: { source: 'internal', error: new Error(message) },
+    })
+  })
 }
 
 const pastLimitDiagnostic = (fn: FunctionInfo): ProjectSchemaDiagnostic => ({

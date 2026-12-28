@@ -6,6 +6,7 @@ import { emptyCatalogSnapshot } from '../../src/catalog/diff.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { withColumnFacts } from '../support/column-facts.js'
 import type { QueryAnalysisItem } from '../../src/query-analysis.js'
 import { writeGoModule } from '../support/go-module.js'
 
@@ -24,6 +25,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 const roots: string[] = []
 const payload = { Payload: { type: 'object' as const } }
+const named = withColumnFacts({ 'public.events.payload': { jsonSchema: 'Payload' } })
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
@@ -36,14 +38,12 @@ describe('Go codegen target', () => {
         codegen:
           go:
             queries:
-              exclude: ["**/ignored.sql"]
               out:
                 sql/queries: {outDir: internal/database, importPath: example.com/app/internal/database}
     `)
     const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
     expect(target.id).toBe('go')
     expect(target.outputRoots).toEqual(['/workspace/internal/database'])
-    expect(target.routeQuery('sql/queries/ignored.sql')).toBeUndefined()
     expect(target.routeQuery('sql/queries/events.sql')).toEqual({
       target: 'go',
       outputs: [{ kind: 'types', path: '/workspace/internal/database/events' }],
@@ -176,28 +176,25 @@ describe('Go codegen target', () => {
   it('writes the value and JSON Schema packages inside the schema output, and reserves them', () => {
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [schema.sql] }]
-      types:
-        jsonSchemas:
-          Payload: {schema: {type: object}}
       sql:
         codegen:
           go:
             schema: {outDir: internal/schema, importPath: example.com/app/internal/schema}
-            mappings:
-              column:
-                public.events.payload: {jsonSchema: Payload}
             queries:
               out:
                 queries: {outDir: internal/schema, importPath: example.com/app/internal/schema}
     `)
-    const target = createCodegenTargets(config, payload, { baseDirectory: '/workspace' })[0]!
+    const target = createCodegenTargets(config, payload, {
+      baseDirectory: '/workspace',
+      catalog: named,
+    })[0]!
     expect(target.outputRoots).toEqual(['/workspace/internal/schema'])
     for (const path of ['pgsid.sql', 'jsonschemas.sql'])
       expect(
         target.renderQueries([], target.routeQuery(`queries/${path}`)!).diagnostics,
       ).toMatchObject([{ code: 'reserved-output-path', severity: 'error' }])
     const catalog = {
-      ...emptyCatalogSnapshot(),
+      ...named,
       schemas: [{ name: 'public', owner: 'postgres' }],
       enums: [{ schema: 'public', name: 'mood', values: ['sad', 'ok'] }],
     } as CatalogSnapshot
@@ -218,20 +215,17 @@ describe('Go codegen target', () => {
     (schema, names, directory) => {
       const config = parseConfigString(`
         migrations: [{ tool: sql, paths: [schema.sql] }]
-        types:
-          jsonSchemas:
-            Payload: {schema: {type: object}}
         sql:
           codegen:
             go:
               schema: {outDir: internal/schema, importPath: example.com/app/internal/schema${names}}
-              mappings:
-                column:
-                  public.events.payload: {jsonSchema: Payload}
       `)
-      const target = createCodegenTargets(config, payload, { baseDirectory: '/workspace' })[0]!
+      const target = createCodegenTargets(config, payload, {
+        baseDirectory: '/workspace',
+        catalog: named,
+      })[0]!
       const catalog = {
-        ...emptyCatalogSnapshot(),
+        ...named,
         schemas: [{ name: schema, owner: 'postgres' }],
         enums: [{ schema, name: 'mood', values: ['sad', 'ok'] }],
       } as CatalogSnapshot
@@ -253,15 +247,9 @@ describe('Go codegen target', () => {
   it('emits null and JSON helpers without schema output and reserves their namespaces', () => {
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [schema.sql] }]
-      types:
-        jsonSchemas:
-          Payload: {schema: {type: object, properties: {name: {type: string}}}}
       sql:
         codegen:
           go:
-            mappings:
-              column:
-                public.events.payload: {jsonSchema: Payload}
             queries:
               out:
                 queries: {outDir: internal/queries, importPath: example.com/app/internal/queries}
@@ -271,12 +259,13 @@ describe('Go codegen target', () => {
       {
         Payload: { type: 'object', properties: { name: { type: 'string' } } },
       },
-      { baseDirectory: '/workspace' },
+      { baseDirectory: '/workspace', catalog: named },
     )[0]!
     const support = target.renderSupport!()
     expect(support.diagnostics).toEqual([])
     expect(support.artifacts.map((item) => item.path)).toEqual([
       '/workspace/internal/queries/pgsid/pgx/db.go',
+      '/workspace/internal/queries/pgsid/pgx/register.go',
       '/workspace/internal/queries/jsonschemas/payload.go',
       '/workspace/internal/queries/pgsid/db/version.go',
     ])
@@ -294,15 +283,9 @@ describe('Go codegen target', () => {
   it('emits named JSON schemas for query-only output with the default pointer policy', () => {
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [schema.sql] }]
-      types:
-        jsonSchemas:
-          Payload: {schema: {type: object, properties: {name: {type: string}}}}
       sql:
         codegen:
           go:
-            mappings:
-              column:
-                public.events.payload: {jsonSchema: Payload}
             queries:
               out:
                 queries: {outDir: internal/queries, importPath: example.com/app/internal/queries}
@@ -312,12 +295,13 @@ describe('Go codegen target', () => {
       {
         Payload: { type: 'object', properties: { name: { type: 'string' } } },
       },
-      { baseDirectory: '/workspace' },
+      { baseDirectory: '/workspace', catalog: named },
     )[0]!
     const support = target.renderSupport!()
     expect(support.diagnostics).toEqual([])
     expect(support.artifacts.map((item) => item.path)).toEqual([
       '/workspace/internal/queries/pgsid/pgx/db.go',
+      '/workspace/internal/queries/pgsid/pgx/register.go',
       '/workspace/internal/queries/jsonschemas/payload.go',
       '/workspace/internal/queries/pgsid/db/version.go',
     ])
@@ -329,17 +313,9 @@ describe('Go codegen target', () => {
   it('reports colliding JSON names in query-only support without partial artifacts', () => {
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [schema.sql] }]
-      types:
-        jsonSchemas:
-          PayloadA: {schema: {type: object}}
-          payload_a: {schema: {type: object}}
       sql:
         codegen:
           go:
-            mappings:
-              column:
-                public.events.a: {jsonSchema: PayloadA}
-                public.events.b: {jsonSchema: payload_a}
             queries:
               out:
                 queries: {outDir: internal/queries, importPath: example.com/app/internal/queries}
@@ -350,7 +326,13 @@ describe('Go codegen target', () => {
         PayloadA: { type: 'object' },
         payload_a: { type: 'object' },
       },
-      { baseDirectory: '/workspace' },
+      {
+        baseDirectory: '/workspace',
+        catalog: withColumnFacts({
+          'public.events.a': { jsonSchema: 'PayloadA' },
+          'public.events.b': { jsonSchema: 'payload_a' },
+        }),
+      },
     )[0]!
     const result = target.renderSupport!()
     expect(result.artifacts).toEqual([])

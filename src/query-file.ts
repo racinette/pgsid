@@ -1,7 +1,6 @@
 import { SqlError, type Node } from 'libpg-query'
 import type { ScanToken } from 'libpg-query-scanner'
 import { parseSql, statementHash } from './ast.js'
-import { arrayDimensionsMappingSchema, type ArrayDimensionsMapping } from './config/schema.js'
 import { scanSql } from './sql-scanner.js'
 
 // An expression file's entries are values the generated code computes rather than statements.
@@ -58,9 +57,14 @@ export interface NamedParameterRewrite {
 
 // The array dimensions an entry declares for its parameters, by number, and for its result
 // columns, by name as PostgreSQL folds it.
+/** The numbers of dimensions an array may have. */
+export interface ArrayDimensions {
+  dimensions: number | readonly number[]
+}
+
 export interface DeclaredDimensions {
-  parameters: ReadonlyMap<number, ArrayDimensionsMapping>
-  columns: ReadonlyMap<string, ArrayDimensionsMapping>
+  parameters: ReadonlyMap<number, ArrayDimensions>
+  columns: ReadonlyMap<string, ArrayDimensions>
 }
 
 export interface QueryDefinition {
@@ -419,8 +423,8 @@ const declaredDimensions = (
   end: number,
   named: readonly QueryParameter[],
 ): DeclaredDimensions | { failure: QueryFileFailure } => {
-  const parameters = new Map<number, ArrayDimensionsMapping>()
-  const columns = new Map<string, ArrayDimensionsMapping>()
+  const parameters = new Map<number, ArrayDimensions>()
+  const columns = new Map<string, ArrayDimensions>()
   let header = true
   for (const token of tokens) {
     if (token.start < annotation.end || token.start >= end) continue
@@ -450,24 +454,29 @@ const declaredDimensions = (
           .split(',')
           .map((count) => Number(count.trim()))
       : Number(match[2])
-    const parsed = arrayDimensionsMappingSchema.safeParse({ dimensions: counts })
-    if (!parsed.success) return fail('declares dimensions outside 1 to 6, or one count twice')
+    const listed = typeof counts === 'number' ? [counts] : counts
+    if (
+      new Set(listed).size !== listed.length ||
+      listed.some((count) => !Number.isInteger(count) || count < 1 || count > 6)
+    )
+      return fail('declares dimensions outside 1 to 6, or one count twice')
+    const declared: ArrayDimensions = { dimensions: counts }
     const target = match[1]!
     if (target.startsWith('$')) {
       if (named.length) return fail(`names ${target}, but its parameters are named`)
       const number = Number(target.slice(1))
       if (parameters.has(number)) return fail(`declares ${target}'s dimensions twice`)
-      parameters.set(number, parsed.data)
+      parameters.set(number, declared)
     } else if (target.startsWith('@')) {
       const name = identifierName(target.slice(1))
       const parameter = named.find((item) => item.name === name)
       if (!parameter) return fail(`has no parameter ${target}`)
       if (parameters.has(parameter.index)) return fail(`declares ${target}'s dimensions twice`)
-      parameters.set(parameter.index, parsed.data)
+      parameters.set(parameter.index, declared)
     } else {
       const name = identifierName(target)
       if (columns.has(name)) return fail(`declares ${target}'s dimensions twice`)
-      columns.set(name, parsed.data)
+      columns.set(name, declared)
     }
   }
   return { parameters, columns }

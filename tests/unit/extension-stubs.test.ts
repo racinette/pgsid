@@ -47,8 +47,7 @@ const project = async (
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 stubs: ${JSON.stringify({ extensions })}
 sql:
-  paths: ${files['queries/q.sql'] === undefined ? '[]' : '[queries/*.sql]'}
-  typecheck: { plpgsql: false }${codegen}
+  paths: ${files['queries/q.sql'] === undefined ? '[]' : '[queries/*.sql]'}${codegen}
 `,
   )
   for (const [path, content] of Object.entries(files)) {

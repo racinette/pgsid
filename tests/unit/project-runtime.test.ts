@@ -49,25 +49,11 @@ const project = async (
     join(root, 'pgsid.yaml'),
     `
       migrations: ${options.migrations ?? '[{ tool: sql, paths: [migrations/*.sql] }]'}
-      ${
-        options.jsonSchema
-          ? `types:
-        jsonSchemas:
-          Payload: { file: schemas/payload.json }`
-          : ''
-      }
+      ${options.jsonSchema ? 'jsonSchemas: [schemas/*.json]' : ''}
       sql:
         paths: [queries/*.sql]
-        typecheck: { plpgsql: false }
         codegen:
           typescript:
-            ${
-              options.jsonSchema
-                ? `mappings:
-              column:
-                public.events.payload: { jsonSchema: Payload }`
-                : ''
-            }
             ${options.schemaCodegen ? 'schema: { outDir: generated/schema }' : ''}
             queries:
               out:
@@ -138,14 +124,14 @@ describe('ProjectRuntime', () => {
     await Promise.all([
       writeFile(
         join(root, 'migrations/001.sql'),
-        'CREATE TABLE events (id bigint PRIMARY KEY, payload jsonb NOT NULL);',
+        'CREATE TABLE events (id bigint PRIMARY KEY, \n payload jsonb NOT NULL -- @json Payload\n);',
       ),
       writeFile(
         join(root, 'queries/events.sql'),
         '-- name: GetEvent :one\nSELECT id, payload FROM events WHERE id = @id;',
       ),
       writeFile(
-        join(root, 'schemas/payload.json'),
+        join(root, 'schemas/Payload.json'),
         JSON.stringify({ type: 'object', properties: { actor: { type: 'integer' } } }),
       ),
     ])
@@ -169,7 +155,7 @@ describe('ProjectRuntime', () => {
       })
 
       await writeFile(
-        join(root, 'schemas/payload.json'),
+        join(root, 'schemas/Payload.json'),
         JSON.stringify({ type: 'object', properties: { actor: { type: 'string' } } }),
       )
       const schemaChanged = await runtime.build()
@@ -221,28 +207,28 @@ describe('ProjectRuntime', () => {
     await Promise.all([
       writeFile(
         join(root, 'migrations/001.sql'),
-        'CREATE TABLE events (id bigint PRIMARY KEY, payload jsonb NOT NULL);',
+        'CREATE TABLE events (id bigint PRIMARY KEY, \n payload jsonb NOT NULL -- @json Payload\n);',
       ),
       writeFile(
         join(root, 'queries/events.sql'),
         '-- name: GetEvent :one\nSELECT id, payload FROM events;',
       ),
-      writeFile(join(root, 'schemas/payload.json'), payload('integer')),
+      writeFile(join(root, 'schemas/Payload.json'), payload('integer')),
     ])
     const schemaPath = join(root, 'generated/types/jsonschemas/Payload.ts')
     const runtime = new ProjectRuntime({ baseDirectory: root })
     try {
-      expect(runtime.reads('schemas/payload.json')).toBe(false)
+      expect(runtime.reads('schemas/Payload.json')).toBe(false)
       expect((await runtime.build()).state.diagnostics).toEqual([])
-      expect(runtime.reads('schemas/payload.json')).toBe(true)
+      expect(runtime.reads('schemas/Payload.json')).toBe(true)
       expect(await readFile(schemaPath, 'utf8')).toContain('"actor"?: number;')
 
-      runtime.setFileOverlay('schemas/payload.json', payload('string'))
+      runtime.setFileOverlay('schemas/Payload.json', payload('string'))
       expect((await runtime.build()).state.diagnostics).toEqual([])
       expect(await readFile(schemaPath, 'utf8')).toContain('"actor"?: string;')
-      expect(await readFile(join(root, 'schemas/payload.json'), 'utf8')).toBe(payload('integer'))
+      expect(await readFile(join(root, 'schemas/Payload.json'), 'utf8')).toBe(payload('integer'))
 
-      runtime.setFileOverlay('schemas/payload.json', undefined)
+      runtime.setFileOverlay('schemas/Payload.json', undefined)
       await runtime.build()
       expect(await readFile(schemaPath, 'utf8')).toContain('"actor"?: number;')
     } finally {
@@ -250,21 +236,19 @@ describe('ProjectRuntime', () => {
     }
   })
 
-  it('applies materialized-view nullability defaults and exact overrides', async () => {
+  it('applies the nullability default of materialized views, and what a note says of one', async () => {
     const root = await project()
     const configPath = join(root, 'pgsid.yaml')
     await Promise.all([
       writeFile(
         configPath,
         (await readFile(configPath, 'utf8')).replace(
-          '        typecheck: { plpgsql: false }\n',
-          `        typecheck: { plpgsql: false }
-        analysis:
+          '        codegen:\n',
+          `        analysis:
           nullability:
             materializedViews:
               default: conservative
-              overrides:
-                public.stale_two: definition
+        codegen:
 `,
         ),
       ),
@@ -273,6 +257,7 @@ describe('ProjectRuntime', () => {
         `CREATE TABLE source_rows (payload jsonb);
          INSERT INTO source_rows VALUES (NULL);
          CREATE MATERIALIZED VIEW stale_one AS SELECT payload FROM source_rows;
+         -- @notnull payload
          CREATE MATERIALIZED VIEW stale_two AS SELECT payload FROM source_rows;
          DELETE FROM source_rows;
          ALTER TABLE source_rows ALTER COLUMN payload SET NOT NULL;`,
@@ -313,71 +298,23 @@ describe('ProjectRuntime', () => {
     }
   })
 
-  it('rejects a materialized-view override that names another relation kind', async () => {
-    const root = await project()
-    const configPath = join(root, 'pgsid.yaml')
-    await Promise.all([
-      writeFile(
-        configPath,
-        (await readFile(configPath, 'utf8')).replace(
-          '        typecheck: { plpgsql: false }\n',
-          `        typecheck: { plpgsql: false }
-        analysis:
-          nullability:
-            materializedViews:
-              overrides:
-                public.events: conservative
-`,
-        ),
-      ),
-      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE events (id bigint PRIMARY KEY);'),
-      writeFile(
-        join(root, 'queries/events.sql'),
-        '-- name: ReadEvents :many\nSELECT id FROM events;',
-      ),
-    ])
-
-    await expect(buildProject({ baseDirectory: root })).rejects.toThrow(
-      'Materialized-view nullability override "public.events" names a table',
-    )
-  })
-
-  it('rejects column mappings and schema names that name nothing the migrations create', async () => {
+  it('rejects schema names of schemas the migrations do not create', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-runtime-'))
     roots.push(root)
     await mkdir(join(root, 'migrations'))
     await Promise.all([
-      writeFile(
-        join(root, 'migrations/001.sql'),
-        'CREATE TABLE events (id bigint PRIMARY KEY, tags text[]);\n' +
-          'CREATE VIEW event_tags AS SELECT tags FROM events;\n' +
-          'CREATE SCHEMA billing;',
-      ),
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE SCHEMA billing;'),
       writeFile(
         join(root, 'pgsid.yaml'),
         `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
-  typecheck: { plpgsql: false }
   codegen:
-    typescript:
-      mappings:
-        column:
-          public.events.tags: { dimensions: 1 }
-          public.event_tags.tags: { dimensions: 1 }
-          pg_catalog.pg_class.relacl: { dimensions: 1 }
-          public.events.tag: { dimensions: 1 }
     go:
-      mappings:
-        column:
-          public.event.tags: { dimensions: 1 }
       schema:
         outDir: generated/go
         importPath: example.com/app/generated/go
         names: { billing: bills, accounting: accounts }
     rust:
-      mappings:
-        column:
-          public.events.tags: { dimensions: 1 }
       schema:
         outDir: generated/rust
         names: { public: public_schema, billng: bills }
@@ -388,8 +325,6 @@ sql:
     await expect(failure).rejects.toThrow(
       [
         `Invalid config in ${join(root, 'pgsid.yaml')}:`,
-        '  at sql.codegen.typescript.mappings.column.public.events.tag: names no column of a table, view or materialized view',
-        '  at sql.codegen.go.mappings.column.public.event.tags: names no column of a table, view or materialized view',
         '  at sql.codegen.go.schema.names.accounting: names no schema',
         '  at sql.codegen.rust.schema.names.billng: names no schema',
       ].join('\n'),
@@ -530,14 +465,10 @@ sql:
     expect(described).toBe(true)
   })
 
-  it('resolves project paths from an explicit config and enables PL/pgSQL checks by default', async () => {
+  it('resolves project paths from an explicit config and checks PL/pgSQL bodies', async () => {
     const root = await project()
     const configPath = join(root, 'pgsid.yaml')
     await Promise.all([
-      writeFile(
-        configPath,
-        (await readFile(configPath, 'utf8')).replace('        typecheck: { plpgsql: false }\n', ''),
-      ),
       writeFile(
         join(root, 'migrations/001.sql'),
         `CREATE TABLE events (id integer PRIMARY KEY);
@@ -556,22 +487,6 @@ sql:
     await expect(
       readFile(join(root, 'generated/types/events/ListEvents.ts'), 'utf8'),
     ).resolves.toContain('"id": _PgsidPg.Int4')
-  })
-
-  it('skips PL/pgSQL validation when it is disabled', async () => {
-    const root = await project()
-    await Promise.all([
-      writeFile(
-        join(root, 'migrations/001.sql'),
-        `CREATE FUNCTION broken() RETURNS integer
-         LANGUAGE plpgsql AS $$ BEGIN RETURN missing FROM absent; END $$;`,
-      ),
-      writeFile(join(root, 'queries/empty.sql'), '-- name: Empty :one\nSELECT 1 AS value;'),
-    ])
-
-    const update = await buildProject({ baseDirectory: root })
-
-    expect(update.state.diagnostics).toEqual([])
   })
 
   it('watches migrations, preserves the live generation on failure, and recovers', async () => {
@@ -625,7 +540,7 @@ sql:
         'CREATE TABLE events (id integer, payload jsonb);',
       ),
       writeFile(join(root, 'queries/a.sql'), '-- name: ListA :many\nSELECT id FROM events;'),
-      writeFile(join(root, 'schemas/payload.json'), '{ "type": "object" }'),
+      writeFile(join(root, 'schemas/Payload.json'), '{ "type": "object" }'),
     ])
     const updates: string[][] = []
     const errors: unknown[] = []
@@ -672,7 +587,7 @@ sql:
       await expectRebuild(4, ['queries/a.sql'])
 
       await unrelated()
-      await writeFile(join(root, 'schemas/payload.json'), '{ "type": "array" }')
+      await writeFile(join(root, 'schemas/Payload.json'), '{ "type": "array" }')
       await expectRebuild(5)
 
       await unrelated()
@@ -701,7 +616,6 @@ sql:
     const config = (paths: string) => `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [${paths}]
-  typecheck: { plpgsql: false }
 `
     await Promise.all(
       ['migrations', 'queries/nested/deeper', '../shared'].map((directory) =>
@@ -815,7 +729,6 @@ sql:
         `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
       queries:
@@ -893,13 +806,13 @@ sql:
     await Promise.all([
       writeFile(
         join(root, 'migrations/001.sql'),
-        'CREATE TABLE events (id bigint PRIMARY KEY, payload jsonb NOT NULL);',
+        'CREATE TABLE events (id bigint PRIMARY KEY, \n payload jsonb NOT NULL -- @json Payload\n);',
       ),
       writeFile(
         join(root, 'queries/events.sql'),
         '-- name: GetEvent :one\nSELECT id, payload FROM events WHERE id = @id;',
       ),
-      writeFile(join(root, 'schemas/payload.json'), JSON.stringify({ type: 'object' })),
+      writeFile(join(root, 'schemas/Payload.json'), JSON.stringify({ type: 'object' })),
     ])
     const update = await buildProject({ baseDirectory: root })
     expect(update.state.diagnostics).toEqual([])
@@ -929,7 +842,6 @@ sql:
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       queries:

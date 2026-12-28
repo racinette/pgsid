@@ -17,6 +17,8 @@ interface ByteRange {
 
 /** An extension made of a stub: its script, and what the file says of the extension itself. */
 export interface ExtensionStub extends ExtensionStubSource {
+  /** The file as it is parsed, every byte in its place. */
+  readonly text: Buffer
   /** The file with what only describes the extension blanked, every other byte in its place. */
   readonly script: Buffer
   readonly version: string
@@ -105,6 +107,7 @@ export async function readExtensionStub(source: ExtensionStubSource): Promise<Ex
   }
   return {
     ...source,
+    text: Buffer.from(text),
     script,
     version,
     schema,

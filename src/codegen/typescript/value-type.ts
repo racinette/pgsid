@@ -1,7 +1,7 @@
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
-import type { DatabaseColumn, ValueLineage } from '../../query/value-lineage.js'
-import { directColumn } from '../shared/column-collations.js'
+import { columnFacts } from '../shared/column-facts.js'
+import type { ValueLineage } from '../../query/value-lineage.js'
 import {
   resolveJsonSchemaLineage,
   type JsonSchemaBindings,
@@ -31,10 +31,7 @@ export function resolveTypescriptValueType(
   context?: TypescriptTypeContext,
 ): ResolvedTypescriptValueType | null {
   if (!value) return null
-  const dimensions = resolveArrayDimensions(
-    value,
-    config.sql.codegen?.typescript?.mappings.column ?? {},
-  )
+  const dimensions = resolveArrayDimensions(value, columnFacts(catalog))
   if (dimensions && value.resolvedType)
     return resolveTypescriptPgType(
       value.resolvedType,
@@ -68,16 +65,10 @@ export function resolveTypescriptValueType(
     )
     return {
       type: container ? typescriptJsonContainer(container, type) : type,
-      imports: [],
       lineage,
     }
   }
-  const column = directColumn(value)
-  if (column && config.sql.codegen?.typescript?.mappings.column[columnKey(column)]) return null
   return catalog && value.resolvedType
     ? resolveTypescriptPgType(value.resolvedType, config, catalog, undefined, context)
     : null
 }
-
-const columnKey = (column: DatabaseColumn): string =>
-  `${column.schema}.${column.relation}.${column.column}`

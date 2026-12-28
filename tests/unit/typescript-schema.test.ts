@@ -2,11 +2,21 @@ import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { loadJsonSchemaDocuments } from '../../src/codegen/shared/json-schema-loader.js'
 import { renderTypescriptSchemaArtifacts } from '../../src/codegen/typescript/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { withColumnFacts } from '../support/column-facts.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { analyzeSchemaRelations } from '../../src/schema-analysis.js'
+
+const noted = { 'public.events.payload': { jsonSchema: 'EventPayload' } }
+const schemas = {
+  EventPayload: {
+    type: 'object' as const,
+    required: ['kind'],
+    properties: { kind: { type: 'string' as const } },
+    additionalProperties: false,
+  },
+}
 
 describe('renderTypescriptSchemaArtifacts', () => {
   let pg: PGlite
@@ -43,23 +53,16 @@ describe('renderTypescriptSchemaArtifacts', () => {
   it('reports a PostgreSQL schema whose directory is the JSON Schema types directory', async () => {
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [migrations/*.sql] }]
-      types:
-        jsonSchemas:
-          EventPayload: { schema: { type: object } }
       sql:
         codegen:
           typescript:
-            mappings:
-              column:
-                public.events.payload: { jsonSchema: EventPayload }
             schema: { outDir: generated }
     `)
-    const catalog = await snapshotCatalog(pg)
+    const catalog = withColumnFacts(noted, await snapshotCatalog(pg))
     const colliding = {
       ...catalog,
       enums: [...catalog.enums, { schema: 'jsonschemas', name: 'mood', values: ['ok'] }],
     }
-    const schemas = await loadJsonSchemaDocuments(config)
     expect(renderTypescriptSchemaArtifacts(catalog, config, schemas, '/generated')).toMatchObject({
       diagnostics: [],
     })
@@ -84,15 +87,6 @@ describe('renderTypescriptSchemaArtifacts', () => {
   it('emits helpers, relation operations, enums, domains, and barrels from the catalog', async () => {
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [migrations/*.sql] }]
-      types:
-        jsonSchemas:
-          EventPayload:
-            schema:
-              type: object
-              required: [kind]
-              properties:
-                kind: { type: string }
-              additionalProperties: false
       sql:
         analysis:
           nullability:
@@ -100,15 +94,10 @@ describe('renderTypescriptSchemaArtifacts', () => {
               default: conservative
         codegen:
           typescript:
-            mappings:
-              column:
-                public.events.payload:
-                  jsonSchema: EventPayload
             schema:
               outDir: generated
     `)
-    const catalog = await snapshotCatalog(pg)
-    const schemas = await loadJsonSchemaDocuments(config)
+    const catalog = withColumnFacts(noted, await snapshotCatalog(pg))
     const analysisCatalog = await buildNullabilityCatalog(catalog)
     const relations = await analyzeSchemaRelations(catalog, analysisCatalog, {
       materializedViews: config.sql.analysis.nullability.materializedViews,

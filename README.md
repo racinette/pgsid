@@ -410,15 +410,17 @@ Every key, with its type, default, allowed values and an example (the links
 lead to the repository, since the package holds no `docs/`):
 
 - [The project](https://github.com/racinette/pgsid/blob/main/docs/configuration.md):
-  migrations, query and expression files, search path, PL/pgSQL checks,
+  migrations, stubs, JSON Schemas, query and expression files, search path,
   nullability analysis.
 - [TypeScript](https://github.com/racinette/pgsid/blob/main/docs/configuration-typescript.md)
 - [Go](https://github.com/racinette/pgsid/blob/main/docs/configuration-go.md)
-  and [its type mappings](https://github.com/racinette/pgsid/blob/main/docs/configuration-go-mappings.md)
 - [Rust](https://github.com/racinette/pgsid/blob/main/docs/configuration-rust.md)
 - [Extension stubs](https://github.com/racinette/pgsid/blob/main/docs/extension-stubs.md),
   for a schema with pgvector, PostGIS, TimescaleDB or another extension that
   PostgreSQL does not come with
+- [Notes in SQL](https://github.com/racinette/pgsid/blob/main/docs/notes.md),
+  for what a declaration does not say of one column, view or function: `@check`,
+  `@notnull`, `@json` and `@unchecked`
 
 ## For contributors
 

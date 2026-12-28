@@ -1,47 +1,12 @@
 migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 
-types:
-  jsonSchemas:
-    EventPayload:
-      schema:
-        type: object
-        required: [actor, flags]
-        properties:
-          actor:
-            type: object
-            required: [id]
-            properties:
-              id: { type: integer }
-              displayName: { type: string }
-            additionalProperties: false
-          flags:
-            type: array
-            items: { type: string }
-          score: { type: [number, 'null'] }
-          next: { $ref: '#' }
-        additionalProperties: false
-    EventAudit:
-      schema:
-        type: object
-        properties:
-          source: { type: string }
-        additionalProperties: false
-    UnusedDocument:
-      schema:
-        type: object
-        properties:
-          ignored: { type: boolean }
+jsonSchemas: [schemas/*.json]
 
 sql:
   paths: [queries/**/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
-      mappings:
-        column:
-          public.events.payload: { jsonSchema: EventPayload }
-          public.events.audit: { jsonSchema: EventAudit }
       jsonSchemas:
         types: generated/typescript/types/jsonschemas
         runtime: generated/typescript/runtime/jsonschemas
@@ -58,10 +23,6 @@ sql:
             types: generated/typescript/types/expressions
             runtime: generated/typescript/runtime/expressions
     go:
-      mappings:
-        column:
-          public.events.payload: { jsonSchema: EventPayload }
-          public.events.audit: { jsonSchema: EventAudit }
       schema: { outDir: generated/go/schema }
       queries:
         out:

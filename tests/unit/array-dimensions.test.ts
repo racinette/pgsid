@@ -22,37 +22,10 @@ const column: ValueLineage = {
   column: { schema: 'public', relation: 'arrays', column: 'matrix' },
   resolvedType: 'integer[]',
 }
-const mappings = { 'public.arrays.matrix': { dimensions: 2 } }
+const columns = { 'public.arrays.matrix': { dimensions: [2] } }
 
 describe('array dimensions', () => {
-  it.each([0, -1, 1.5, 7, [], [1, 1], [1, 7]])('rejects invalid dimensions %j', (dimensions) => {
-    for (const target of ['typescript', 'go'])
-      expect(() =>
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    ${target}:\n      mappings:\n        column:\n          public.arrays.matrix: { dimensions: ${JSON.stringify(dimensions)} }`,
-        ),
-      ).toThrow()
-  })
-
-  it.each(['typescript', 'go'])(
-    'accepts dimensions-only mappings for %s and rejects conflicting overrides',
-    (target) => {
-      const yaml = `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    ${target}:\n      mappings:\n        column:\n          public.arrays.matrix: { dimensions: [1, 2] }`
-      expect(
-        parseConfigString(yaml).sql.codegen?.[target as 'go' | 'typescript']?.mappings.column[
-          'public.arrays.matrix'
-        ],
-      ).toEqual({ dimensions: [1, 2] })
-      expect(() =>
-        parseConfigString(yaml.replace('dimensions: [1, 2]', 'dimensions: 2, type: Custom')),
-      ).toThrow()
-      expect(() =>
-        parseConfigString(yaml.replace('dimensions: [1, 2]', 'dimensions: 2, jsonSchema: Custom')),
-      ).toThrow()
-    },
-  )
-
-  it('types an array by each count declared, and has no TypeScript element type mappings', () => {
+  it('types an array by each count declared', () => {
     const type = resolveTypescriptPgType(
       'integer[]',
       config,
@@ -69,12 +42,6 @@ describe('array dimensions', () => {
         resolveTypescriptPgType('integer[]', config, undefined, undefined, undefined, 2).type,
       ),
     ).toBe('_PgsidPg.PgArray<_PgsidPg.Int4, 2>')
-    // TypeScript owns every value representation, so an element can no longer be remapped.
-    expect(() =>
-      parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript:\n      mappings:\n        pgType:\n          pg_catalog.int4: bigint',
-      ),
-    ).toThrow("Unrecognized key(s) in object: 'pgType'")
   })
 
   it('names the Go array type of a fixed depth and a shared pgsid interface for a union', () => {
@@ -91,20 +58,6 @@ describe('array dimensions', () => {
     expect(union.arrayDimensions).toEqual([1, 2])
   })
 
-  it('rejects dimension annotations combined with complete PostgreSQL array type overrides', () => {
-    const overridden = parseConfigString(
-      `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      mappings:\n        pgType:\n          integer[]: CustomArray`,
-    )
-    expect(() =>
-      resolveGoPgType('integer[]', overridden, undefined, undefined, undefined, 2),
-    ).toThrow('map the element type instead')
-    expect(() =>
-      parseConfigString(
-        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript:\n      mappings:\n        pgType:\n          integer[]: CustomArray`,
-      ),
-    ).toThrow("Unrecognized key(s) in object: 'pgType'")
-  })
-
   it('keeps slices dimensioned and scalar subscripts independent of their source dimensions', () => {
     const access = (slice: boolean): ValueLineage => ({
       kind: 'transform',
@@ -112,10 +65,10 @@ describe('array dimensions', () => {
       inputs: [column],
       resolvedType: slice ? 'integer[]' : 'integer',
     })
-    expect(resolveArrayDimensions(access(true), mappings)).toEqual({ dimensions: 2 })
-    expect(resolveArrayDimensions(access(false), mappings)).toBeNull()
-    expect(() => resolveArrayDimensions({ ...column, resolvedType: 'integer' }, mappings)).toThrow(
-      'requires a PostgreSQL array',
+    expect(resolveArrayDimensions(access(true), columns)).toEqual({ dimensions: 2 })
+    expect(resolveArrayDimensions(access(false), columns)).toBeNull()
+    expect(() => resolveArrayDimensions({ ...column, resolvedType: 'integer' }, columns)).toThrow(
+      'require a PostgreSQL array',
     )
   })
 
@@ -127,11 +80,11 @@ describe('array dimensions', () => {
       inputs: [column, ordinary],
       resolvedType: 'integer[]',
     }
-    expect(resolveArrayDimensions(choice, mappings)).toEqual({ dimensions: [1, 2] })
+    expect(resolveArrayDimensions(choice, columns)).toEqual({ dimensions: [1, 2] })
     expect(
       resolveArrayDimensions(
         { ...choice, inputs: [column, { kind: 'unknown', resolvedType: 'integer[]' }] },
-        mappings,
+        columns,
       ),
     ).toBeNull()
   })
@@ -191,20 +144,20 @@ describe('declared dimensions', () => {
         columns: new Map([['matrix', { dimensions: [1, 2] }]]),
       },
     }
-    expect(
-      entryDimensions(definition, { column: 'matrix' }, 'integer[]', column, mappings),
-    ).toEqual({ dimensions: [1, 2] })
-    expect(entryDimensions(definition, { column: 'other' }, 'integer[]', column, mappings)).toEqual(
-      { dimensions: 2 },
+    expect(entryDimensions(definition, { column: 'matrix' }, 'integer[]', column, columns)).toEqual(
+      { dimensions: [1, 2] },
     )
-    expect(entryDimensionsSetting(definition, { parameter: 1 }, undefined, 'typescript')).toBe(
+    expect(entryDimensions(definition, { column: 'other' }, 'integer[]', column, columns)).toEqual({
+      dimensions: 2,
+    })
+    expect(entryDimensionsSetting(definition, { parameter: 1 }, undefined)).toBe(
       'the dimensions declared for parameter $1 of "Entry"',
     )
-    expect(entryDimensionsSetting(definition, { parameter: 2 }, undefined, 'go')).toBe(
+    expect(entryDimensionsSetting(definition, { parameter: 2 }, undefined)).toBe(
       'a dimensions declaration for parameter $2 of "Entry"',
     )
     expect(() => declaredDimensions(definition, { parameter: 1 }, 'integer')).toThrow(
-      'requires a PostgreSQL array',
+      'require a PostgreSQL array',
     )
     expect(() => assertDeclaredDimensionTargets(definition, 0, ['matrix'])).toThrow(
       'declares dimensions for $1, but it takes 0 parameters',

@@ -989,10 +989,13 @@ export interface NullabilityCatalog {
   fnBodyAsts: Map<string, Node>
 
   /**
-   * What the body of a `LANGUAGE plpgsql` function lets one say of the rows it returns, or null for
-   * a body that is not followed and for any other function.
+   * What is known of the rows a function returns: by the body of a `LANGUAGE plpgsql` function that
+   * is followed, and by the notes above any. Null where neither says anything.
    */
-  resolvePlpgsqlConclusions(meta: FunctionInfo): FunctionConclusions | null
+  resolveFunctionConclusions(meta: FunctionInfo): FunctionConclusions | null
+
+  /** What the notes above a view claim, by the view or by the statement of its definition. */
+  resolveViewClaims?(view: { schema: string; name: string } | object): FunctionConclusions | null
 
   /**
    * The statements BEFORE the last one in a multi-statement `LANGUAGE sql`

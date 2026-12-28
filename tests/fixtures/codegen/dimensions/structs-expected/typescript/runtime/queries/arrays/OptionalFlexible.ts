@@ -14,6 +14,6 @@ export async function optionalFlexible(db: pgsid.Connection): globalThis.Promise
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "optional_flexible": _pgsidArrayCodec.decodeArray(values[0], "int4", _pgsidCodecs.decodeInt4, [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions") };
+    const row = { "optional_flexible": _pgsidArrayCodec.decodeArray(values[0], "int4", _pgsidCodecs.decodeInt4, [1, 2], "the `-- @check array_ndims(\u2026)` note or the CHECK of public.arrays.optional_flexible") };
     return { ok: true, value: row as OptionalFlexibleRow };
 }

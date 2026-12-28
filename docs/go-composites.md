@@ -123,10 +123,6 @@ A composite is an element of an array and a bound of a range like any other
 value. A range over one with a field that has no order here is checked by the
 server alone.
 
-A field whose type a mapping gives another Go type is held as it is given, and
-its type modifier is left to the server. Nothing is known of such a value, so a
-composite that holds one has only identity.
-
 ## Checking a composite
 
 A CHECK reads the fields the value holds, already under their type modifiers.

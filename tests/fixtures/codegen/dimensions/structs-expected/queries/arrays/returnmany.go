@@ -26,7 +26,7 @@ func (q *Queries) ReturnMany(ctx context.Context, params ReturnManyParams) ([]Re
 	items := make([]ReturnManyRow, 0)
 	for rows.Next() {
 		var row ReturnManyRow
-		if err := rows.Scan(pgsidpgx.ScanTargets(pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "ReturnMany", Column: "flexible", Setting: "sql.codegen.go.mappings.column[\"public.arrays.flexible\"].dimensions"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{}))); err != nil {
+		if err := rows.Scan(pgsidpgx.ScanTargets(pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "ReturnMany", Column: "flexible", Setting: "the `-- @check array_ndims(…)` note or the CHECK of public.arrays.flexible"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{}))); err != nil {
 			return nil, err
 		}
 		items = append(items, row)

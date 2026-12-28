@@ -126,7 +126,7 @@ func TestValidInputsEncodedOnceAndDriverErrorsPreserved(t *testing.T) {
 		t.Fatal(document)
 	}
 }
-func TestNullsArraysAndOptOut(t *testing.T) {
+func TestNullsArraysAndNoSchema(t *testing.T) {
 	db := &inputDB{}
 	q := New(pgsidtest.Connection(db, pgsid.Settings{}))
 	if err := q.InsertMaybe(context.Background(), InsertMaybeParams{}); err != nil {

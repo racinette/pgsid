@@ -4,7 +4,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
 import { comparableStates, emptyCatalogSnapshot } from '../../src/catalog/diff.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
@@ -17,9 +16,7 @@ const root = process.argv[2]!
 const update = await buildProject({ baseDirectory: root })
 
 const config = loadConfig({ configPath: findConfigPath(root) })
-const plpgsql = config.sql.typecheck.plpgsql
-const pg = plpgsql ? await PGlite.create({ extensions: { plpgsql_check } }) : await PGlite.create()
-if (plpgsql) await pg.exec('CREATE EXTENSION plpgsql_check')
+const pg = await PGlite.create()
 await installExtensionStubs(
   pg,
   await Promise.all(

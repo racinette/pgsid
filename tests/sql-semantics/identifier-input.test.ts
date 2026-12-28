@@ -167,7 +167,6 @@ beforeAll(async () => {
 sql:
   expressions: [expressions/*.sql]
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       schema: { outDir: generated/schema }

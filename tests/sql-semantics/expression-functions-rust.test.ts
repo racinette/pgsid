@@ -690,7 +690,6 @@ it.skipIf(!cargoAvailable)(
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     rust:
       schema: { outDir: src/db }

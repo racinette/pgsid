@@ -1,0 +1,9 @@
+{
+  "type": ["object", "null"],
+  "properties": {
+    "value": {
+      "type": "integer"
+    }
+  },
+  "additionalProperties": false
+}

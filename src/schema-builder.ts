@@ -13,6 +13,9 @@ import {
   type ParsedStatement,
 } from './ast.js'
 import type { StubObjects } from './catalog/snapshot.js'
+import { NoteBook, type SettledNotes } from './notes/note-book.js'
+import type { StatementNotes } from './notes/read-notes.js'
+import { Declarations } from './stub-declarations.js'
 import { createTemporaryRelations } from './plpgsql/temporary-relations.js'
 import {
   type SqlDiagnostic,
@@ -94,6 +97,7 @@ interface StmtContext {
   stmtEnd: number
   stmtText: string
   stmtBytes: Buffer
+  notes: StatementNotes | undefined
 }
 
 /**
@@ -157,6 +161,20 @@ async function undone<T>(pg: PGlite, read: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * The table function that checks a PL/pgSQL body, whose extension is made for the transaction where
+ * the database has none: among the migrations' objects, `DROP SCHEMA public CASCADE` would take it
+ * along and `DROP EXTENSION plpgsql` would fail.
+ */
+async function plpgsqlChecker(pg: PGlite): Promise<string> {
+  await pg.exec('CREATE EXTENSION IF NOT EXISTS plpgsql_check SCHEMA pg_catalog')
+  const { rows } = await pg.query<{ schema: string }>(
+    `SELECT pg_catalog.quote_ident(n.nspname) AS schema FROM pg_catalog.pg_extension e
+     JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'plpgsql_check'`,
+  )
+  return `${rows[0]!.schema}.plpgsql_check_function_tb`
+}
+
+/**
  * Manages schema state across multiple migration files and validates
  * surviving functions after all migrations are applied.
  *
@@ -174,12 +192,33 @@ async function undone<T>(pg: PGlite, read: () => Promise<T>): Promise<T> {
  * `validate()` via the stored `removals` per migration.
  */
 export class SchemaBuilder {
+  // Per-migration files (mutable — re-parsed on edit). Keyed by migration index.
+  private migrations = new Map<number, MigrationFile>()
+
   private readonly checkPlpgsql: boolean
   private readonly stubs: readonly ExtensionStub[]
+  private readonly notes: NoteBook
+  private readonly declarations: Declarations
+  private settled: SettledNotes | undefined
 
-  constructor(options: { checkPlpgsql?: boolean; stubs?: readonly ExtensionStub[] } = {}) {
+  constructor(
+    options: {
+      /** False for a database without plpgsql_check. */
+      checkPlpgsql?: boolean
+      stubs?: readonly ExtensionStub[]
+      /** The path of the file with an index, for a message about two files. */
+      pathOf?: (index: number) => string
+    } = {},
+  ) {
     this.checkPlpgsql = options.checkPlpgsql ?? true
     this.stubs = options.stubs ?? []
+    this.notes = new NoteBook(this.stubs)
+    this.declarations = new Declarations(this.migrations, options.pathOf)
+  }
+
+  /** What the notes of the files say, once the schema is validated. */
+  get noted(): SettledNotes | undefined {
+    return this.settled
   }
 
   // The options taken out of the migrations' statements, reported where each stands.
@@ -198,9 +237,6 @@ export class SchemaBuilder {
 
   // oid → trigger provenance. Updated during apply; read during validate.
   private triggerProvenance = new Map<number, TriggerProvenance>()
-
-  // Per-migration files (mutable — re-parsed on edit). Keyed by migration index.
-  private migrations = new Map<number, MigrationFile>()
 
   // OIDs of functions that existed before any migration was applied.
   // Populated by `snapshotBeforeMigrations()`. At validate() time,
@@ -270,6 +306,35 @@ export class SchemaBuilder {
     source: Buffer,
     migrationIndex: number,
   ): Promise<{ success: boolean; diagnostics: SqlDiagnostic[] }> {
+    return this.applyFile(pg, source, migrationIndex, false)
+  }
+
+  /**
+   * Applies a file that declares what a database has and the migrations do not make, after the last
+   * of them. A temporary table it declares is there in every session, so those the migrations made,
+   * which end with theirs, go first. What a body here says is no fact.
+   */
+  async applyDeclarations(
+    pg: PGlite,
+    source: Buffer,
+    index: number,
+  ): Promise<{ success: boolean; diagnostics: SqlDiagnostic[] }> {
+    this.cascaded ??= await this.discardTemporaryObjects(pg)
+    const result = await this.applyFile(pg, source, index, true)
+    if (result.success)
+      for (const [kind, oids] of Object.entries(await this.declarations.made(pg)))
+        for (const oid of oids) this.stubMembers[kind as keyof typeof this.stubMembers].add(oid)
+    return result
+  }
+
+  private cascaded: SqlDiagnostic[] | undefined
+
+  private async applyFile(
+    pg: PGlite,
+    source: Buffer,
+    migrationIndex: number,
+    declaring: boolean,
+  ): Promise<{ success: boolean; diagnostics: SqlDiagnostic[] }> {
     // 1. Parse the migration file into a statement chain with hashes.
     let migration: MigrationFile
     try {
@@ -282,13 +347,23 @@ export class SchemaBuilder {
 
     // 2. Store the migration file (mutable — re-parsed on edit).
     this.migrations.set(migrationIndex, migration)
+    const notes = await this.notes.read(
+      source,
+      migration.statements.map((stmt) => ({
+        stmt: stmt.stmt,
+        start: mapStrippedToOriginal(migration.removals, stmt.stmtStart),
+        end: mapStrippedToOriginal(migration.removals, stmt.stmtEnd),
+      })),
+      { migrationIndex },
+    )
 
     // 3. Begin transaction. Disable function body validation for the whole txn.
     await pg.query('BEGIN')
     await pg.query('SET LOCAL check_function_bodies TO off')
 
     try {
-      for (const stmt of migration.statements) {
+      if (declaring) await this.declarations.begin(pg)
+      for (const [index, stmt] of migration.statements.entries()) {
         const ctx: StmtContext = {
           pg,
           migration,
@@ -299,11 +374,14 @@ export class SchemaBuilder {
           stmtEnd: stmt.stmtEnd,
           stmtText: stmt.text,
           stmtBytes: stmt.bytes,
+          notes: notes.get(index),
         }
 
         // --- Before: pre-checks, snapshots ---
         let before: BeforeState
         try {
+          const refused = declaring ? await this.declarations.refusal(pg, ctx) : null
+          if (refused) throw new StmtDiagnosticsError([refused])
           before = await this.onBeforeStatementApplied(ctx)
         } catch (err) {
           if (err instanceof StmtDiagnosticsError) {
@@ -316,10 +394,14 @@ export class SchemaBuilder {
         // --- Execute ---
         try {
           const text = await this.withoutStubOptions(ctx)
+          await this.notes.beforeStatement(pg, ctx.stmt, ctx.notes)
           if (text !== null) await pg.exec(text)
         } catch (err) {
           // Exec failed — wrap into StmtDiagnosticsError (always throws).
           try {
+            const code = (err as { code?: string }).code
+            const clash = declaring ? this.declarations.duplicate(ctx, code) : null
+            if (clash) throw new StmtDiagnosticsError([clash])
             await this.onStatementApplicationFailed(ctx, err)
           } catch (e) {
             if (e instanceof StmtDiagnosticsError) {
@@ -330,9 +412,13 @@ export class SchemaBuilder {
           }
         }
 
+        const replaced = declaring ? await this.declarations.replaced(pg, ctx) : null
+        if (replaced) throw new StmtDiagnosticsError([replaced])
+
         // --- After: diff pg_proc, record provenance ---
         await this.onAfterStatementApplied(ctx, before)
         if (this.stubs.length > 0) await this.recordStubMembers(pg)
+        await this.notes.afterStatement(pg, ctx.stmt, ctx.notes, { migrationIndex })
       }
 
       await pg.query('COMMIT')
@@ -384,7 +470,8 @@ export class SchemaBuilder {
    * the snapshot is broad (all user functions).
    */
   async onBeforeStatementApplied(ctx: StmtContext): Promise<BeforeState> {
-    if (ctx.kind === 'DoStmt' && this.checkPlpgsql) {
+    const unchecked = ctx.notes?.above.some((note) => note.word === 'unchecked') ?? false
+    if (ctx.kind === 'DoStmt' && this.checkPlpgsql && !unchecked) {
       await this.validateDoBlock(ctx)
     }
 
@@ -575,14 +662,13 @@ export class SchemaBuilder {
    * Returns all diagnostics (collect-all, no halt).
    */
   async validate(pg: PGlite): Promise<SqlDiagnostic[]> {
-    const cascaded = await this.discardTemporaryObjects(pg)
+    const cascaded = this.cascaded ?? (await this.discardTemporaryObjects(pg))
     // Wrap in a transaction: validateSqlFunction uses SAVEPOINT for
     // isolation, which requires a transaction block.
     // Don't override search_path — a migration may have done
     // `SET search_path TO s1` (non-LOCAL) which persists into the session.
     // The function bodies may reference unqualified tables that need that
-    // search_path to resolve. Instead, we qualify plpgsql_check_function_tb
-    // with its schema (public) in the query strings.
+    // search_path to resolve.
     await pg.query('BEGIN')
     try {
       // Query surviving user functions (exclude aggregates — no body to validate).
@@ -612,8 +698,13 @@ export class SchemaBuilder {
       `)
 
       const allDiagnostics: SqlDiagnostic[] = [...this.takenOptions, ...cascaded]
+      const checker =
+        this.checkPlpgsql && surviving.rows.some((row) => row.lanname === 'plpgsql')
+          ? await plpgsqlChecker(pg)
+          : null
 
       for (const row of surviving.rows) {
+        if (this.stubMembers.functions.has(row.oid) || this.notes.unchecked(row.oid)) continue
         const prov = this.provenance.get(row.oid)
         if (!prov) {
           // No provenance. Check if it's pre-existing (before our migrations).
@@ -636,8 +727,15 @@ export class SchemaBuilder {
           continue
         }
 
-        if (row.lanname === 'plpgsql' && this.checkPlpgsql) {
-          const diags = await this.validatePlpgsqlFunction(pg, row.oid, prov, row.is_trigger)
+        if (row.lanname === 'plpgsql') {
+          if (checker === null) continue
+          const diags = await this.validatePlpgsqlFunction(
+            pg,
+            checker,
+            row.oid,
+            prov,
+            row.is_trigger,
+          )
           allDiagnostics.push(
             ...diags.map((diagnostic) => ({
               ...diagnostic,
@@ -655,7 +753,8 @@ export class SchemaBuilder {
         }
       }
 
-      return allDiagnostics
+      this.settled = await this.notes.settle(pg)
+      return [...allDiagnostics, ...this.settled.diagnostics]
     } finally {
       await pg.query('ROLLBACK')
     }
@@ -1011,7 +1110,7 @@ export class SchemaBuilder {
         )
         await createTemporaryRelations(ctx.pg, { oid: null, body: bodyText })
         const checked = await ctx.pg.query<PlpgsqlCheckRow>(
-          `SELECT * FROM public.plpgsql_check_function_tb('${tempName}()');`,
+          `SELECT * FROM ${await plpgsqlChecker(ctx.pg)}('${tempName}()');`,
         )
         return checked.rows
       })
@@ -1068,6 +1167,7 @@ export class SchemaBuilder {
    */
   private async validatePlpgsqlFunction(
     pg: PGlite,
+    checker: string,
     oid: number,
     prov: FunctionProvenance,
     isTrigger: boolean,
@@ -1145,7 +1245,7 @@ export class SchemaBuilder {
     const checkCalls: { query: string; triggerOid: number | null }[] = (
       isTrigger ? triggerBindings : [null]
     ).map((binding) => ({
-      query: `SELECT * FROM public.plpgsql_check_function_tb(${[
+      query: `SELECT * FROM ${checker}(${[
         `${oid}::oid::regprocedure`,
         ...(binding ? [`${binding.relation}::oid::regclass`] : []),
         ...(binding?.newTable ? [`newtable := ${name(binding.newTable)}`] : []),

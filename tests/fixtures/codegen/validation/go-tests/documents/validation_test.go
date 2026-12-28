@@ -165,7 +165,7 @@ func TestValidationWhenRead(t *testing.T) {
 	}
 }
 
-func TestSuccessfulDecodingOptOutAndDefaults(t *testing.T) {
+func TestSuccessfulDecodingNoSchemaAndDefaults(t *testing.T) {
 	row, err := New(pgsidtest.Connection(&fakeDB{getDocument(valid)}, pgsid.Settings{})).GetDocument(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -174,11 +174,10 @@ func TestSuccessfulDecodingOptOutAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unchecked, err := read(t, row.Unchecked)
-	if err != nil {
+	if _, err := read(t, row.Unchecked); err != nil {
 		t.Fatal(err)
 	}
-	if payload.(jsonschemas.Document).Id != 9007199254740992 || unchecked.(jsonschemas.Document).Id != 0 {
+	if payload.(jsonschemas.Document).Id != 9007199254740992 {
 		t.Fatalf("wrong row: %+v", row)
 	}
 	data, err := json.Marshal(row.Payload)

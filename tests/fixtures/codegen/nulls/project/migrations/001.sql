@@ -5,8 +5,8 @@ CREATE TABLE public.items (
  id bigint PRIMARY KEY,
  user_id public.user_id,
  state public.state,
- payload jsonb,
- maybe_payload jsonb NOT NULL,
+ payload jsonb, -- @json Document
+ maybe_payload jsonb NOT NULL, -- @json MaybeDocument
  numbers bigint[],
  metadata public.profile
 );

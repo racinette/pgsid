@@ -5,14 +5,13 @@ package items
 import (
 	"context"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
-	jsonschemas "example.com/pgsid-validation/generated/schema/jsonschemas"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
 const InsertUncheckedSQL = "INSERT INTO items (payload, unchecked) VALUES ('{\"actor\":1}', $1);"
 
 type InsertUncheckedParams struct {
-	Payload pgsid.Null[pgsid.JSONB[jsonschemas.Event]] `db:"payload"`
+	Payload pgsid.Null[pgsid.JSONB[any]] `db:"payload"`
 }
 
 func (q *Queries) InsertUnchecked(ctx context.Context, params InsertUncheckedParams) error {

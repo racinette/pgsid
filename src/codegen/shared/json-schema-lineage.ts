@@ -1,4 +1,5 @@
 import type { JsonSchemaDocument, JsonValue } from '../../config/schema.js'
+import { columnKey, type ColumnFactsByKey } from './column-facts.js'
 import { typeBeneath, type DatabaseColumn, type ValueLineage } from '../../query/value-lineage.js'
 
 export interface ColumnJsonSchemaBinding {
@@ -10,6 +11,20 @@ export interface JsonSchemaBindings {
   schemas: Readonly<Record<string, JsonSchemaDocument>>
   columns: Readonly<Record<string, ColumnJsonSchemaBinding>>
 }
+
+/** What the columns that name a schema are bound to; the schemas nobody has are left out. */
+export const jsonSchemaBindings = (
+  columns: ColumnFactsByKey,
+  schemas: Readonly<Record<string, JsonSchemaDocument>>,
+  runtimeValidation: boolean,
+): JsonSchemaBindings => ({
+  schemas,
+  columns: Object.fromEntries(
+    Object.entries(columns).flatMap(([column, { jsonSchema }]) =>
+      jsonSchema === undefined ? [] : [[column, { schemaName: jsonSchema, runtimeValidation }]],
+    ),
+  ),
+})
 
 export interface JsonSchemaAlternative {
   schemaName: string
@@ -26,9 +41,6 @@ export interface JsonSchemaLineage {
   /** False when at least one runtime value flows through an unsupported or unmapped path. */
   complete: boolean
 }
-
-const columnKey = (column: DatabaseColumn): string =>
-  `${column.schema}.${column.relation}.${column.column}`
 
 export function resolveJsonSchemaLineage(
   value: ValueLineage,

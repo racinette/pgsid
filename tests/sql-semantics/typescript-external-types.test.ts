@@ -83,7 +83,6 @@ const over = async <T>(work: (client: Client) => Promise<T>, name?: string): Pro
 const config = (output: string) => `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
 ${output}`

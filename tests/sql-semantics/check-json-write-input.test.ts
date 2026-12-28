@@ -35,7 +35,6 @@ it('validates JSON query parameters before sending and validates SQL-coerced Go 
       `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
       schema: { outDir: generated/schema }

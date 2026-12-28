@@ -44,7 +44,7 @@ CREATE TABLE boxes (
   id int PRIMARY KEY,
   nums int[] CHECK (cardinality(nums) < 4),
   grid int[] CHECK (array_ndims(grid) = 2),
-  either int[] CHECK (cardinality(either) < 3),
+  either int[] CHECK (cardinality(either) < 3), -- @check array_ndims(either) IN (1, 2)
   pos positive[] CHECK (cardinality(pos) < 9),
   span int4range CHECK (NOT isempty(span)),
   days daterange CHECK (lower(days) > '2000-01-01'),
@@ -285,7 +285,7 @@ it.skipIf(!cargoAvailable)(
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n      mappings:\n        column:\n          public.boxes.grid: { dimensions: 2 }\n          public.boxes.either: { dimensions: [1, 2] }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n',
     )
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])

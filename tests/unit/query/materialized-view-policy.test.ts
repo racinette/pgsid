@@ -42,30 +42,18 @@ describe('materialized-view nullability policy', () => {
     expect(outputs.map((output) => output.notNull)).toEqual([true])
   })
 
-  it('a relation override can stop nullability at one materialized view', async () => {
+  it('a note on a materialized view holds under a conservative default', async () => {
+    const snapshot = await snapshotCatalog(pg)
+    const noted = await buildNullabilityCatalog({
+      ...snapshot,
+      materializedViews: snapshot.materializedViews.map((view) =>
+        view.name === 'stale_two' ? { ...view, claims: ['payload IS NOT NULL'] } : view,
+      ),
+    })
     const outputs = await inferNullability(
       await statement('SELECT a.payload, b.payload FROM stale_one a, stale_two b'),
-      catalog,
-      {
-        materializedViews: {
-          default: 'definition',
-          overrides: { 'public.stale_one': 'conservative' },
-        },
-      },
-    )
-    expect(outputs.map((output) => output.notNull)).toEqual([false, true])
-  })
-
-  it('a relation override wins over a conservative global default', async () => {
-    const outputs = await inferNullability(
-      await statement('SELECT a.payload, b.payload FROM stale_one a, stale_two b'),
-      catalog,
-      {
-        materializedViews: {
-          default: 'conservative',
-          overrides: { 'public.stale_two': 'definition' },
-        },
-      },
+      noted,
+      { materializedViews: { default: 'conservative' } },
     )
     expect(outputs.map((output) => output.notNull)).toEqual([false, true])
   })

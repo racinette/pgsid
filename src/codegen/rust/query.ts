@@ -1,5 +1,6 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
+import { columnFacts } from '../shared/column-facts.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import {
@@ -147,12 +148,10 @@ export function renderRustQueryModule(
   const taken = new Set<string>()
   const items: RustItem[] = []
   const sets = checkCases ? columnTypes(catalog, context, checkCases) : undefined
-  const inputs = checkCases && sets ? checkInputs(catalog, config, context, sets) : undefined
+  const inputs = checkCases && sets ? checkInputs(catalog, context, sets) : undefined
   for (const analysis of ordered) {
     try {
-      items.push(
-        ...queryItems(analysis, catalog, config, context, taken, diagnostics, sets, inputs, reads),
-      )
+      items.push(...queryItems(analysis, catalog, context, taken, diagnostics, sets, inputs, reads))
     } catch (error) {
       if (!(
         error instanceof GeneratedRustNameCollisionError ||
@@ -263,7 +262,6 @@ const values = (context: RustTypeContext, name: string): string[] =>
 function queryItems(
   analysis: QueryAnalysisItem,
   catalog: CatalogSnapshot,
-  config: Config,
   context: RustTypeContext,
   taken: Set<string>,
   diagnostics: RustQueryDiagnostic[],
@@ -271,7 +269,7 @@ function queryItems(
   inputs: CheckInputs | undefined,
   reads: Map<number, ParameterType> | undefined,
 ): RustItem[] {
-  const mappings = config.sql.codegen?.rust?.mappings.column ?? {}
+  const columnsSaid = columnFacts(catalog)
   const name = rustTypeName(analysis.query.name)
   const items: RustItem[] = []
   refuseWithoutBinary(analysis, catalog)
@@ -304,7 +302,7 @@ function queryItems(
   const named = new Map(
     analysis.query.definition.parameters.map((parameter) => [parameter.index, parameter.name]),
   )
-  const arrayInputs = planArrayDimensionInputs(analysis.writeLineage ?? [], mappings, catalog)
+  const arrayInputs = planArrayDimensionInputs(analysis.writeLineage ?? [], columnsSaid, catalog)
   const definition = analysis.query.definition
   assertDeclaredDimensionTargets(
     definition,
@@ -322,14 +320,14 @@ function queryItems(
   const parameters = analysis.contract.params.map((parameter, index) => {
     const type = parameterTypes[index] ?? 'unknown'
     const destinations = arrayInputs.get(index + 1) ?? []
-    let dimensions: number | number[] | undefined = declaredDimensions(
+    let dimensions: number | readonly number[] | undefined = declaredDimensions(
       definition,
       { parameter: index + 1 },
       parameterTypes[index],
     )?.dimensions
     if (dimensions === undefined && destinations.length) {
       const counts = destinations.map((destination) => {
-        const declared = resolveArrayDimensions(destination, mappings)!.dimensions
+        const declared = resolveArrayDimensions(destination, columnsSaid)!.dimensions
         return typeof declared === 'number' ? [declared] : declared
       })
       const common = [...counts[0]!]
@@ -337,7 +335,7 @@ function queryItems(
         .sort((a, b) => a - b)
       if (!common.length)
         throw new InvalidTypeMappingError(
-          `Conflicting array dimension mappings for parameter $${index + 1}`,
+          `Conflicting array dimensions declared for the columns of parameter $${index + 1}`,
         )
       dimensions = common.length > 1 ? common : common[0]!
     }
@@ -490,14 +488,14 @@ function queryItems(
   const notNull = outputNames.map((_, index) => outputs[index]?.notNull ?? false)
   // The columns that hold one of a list, each with its type's path.
   const listed = new Map<number, { set: LiteralSet; path: readonly string[] }>()
-  const traced = outputValues(analysis, outputNames, outputTypes, mappings, catalog)
+  const traced = outputValues(analysis, outputNames, outputTypes, columnsSaid, catalog)
   const setTypes = outputNames.map((column, index): RustType => {
     const dimensions = entryDimensions(
       definition,
       { column },
       outputTypes[index],
       traced[index],
-      mappings,
+      columnsSaid,
     )?.dimensions
     const type = resolveRustColumnType(
       { typeName: traced[index]?.resolvedType ?? 'unknown', typeOid: 0 },
@@ -912,11 +910,10 @@ const writePlans = (
 
 const checkInputs = (
   catalog: CatalogSnapshot,
-  config: Config,
   context: RustTypeContext,
   sets: ColumnTypes,
 ): CheckInputs => {
-  const mappings = config.sql.codegen?.rust?.mappings.column ?? {}
+  const columnsSaid = columnFacts(catalog)
   const found = new Map<TableInfo, CheckInput | null>()
   const copy = rustDeclaredCopy(catalog, context)
   return (table) => {
@@ -924,7 +921,7 @@ const checkInputs = (
     const types = table.columns.map((column) =>
       resolveRustColumnType(
         column,
-        mappings[`${table.schema}.${table.name}.${column.name}`]?.dimensions,
+        columnsSaid[`${table.schema}.${table.name}.${column.name}`]?.dimensions,
         catalog,
         context,
       ),
@@ -1249,15 +1246,15 @@ const positional = (
   return Array.from({ length }, () => 'unknown')
 }
 
-// Every set of dimension counts a query may name: the sets the mappings and the entries declare,
+// Every set of dimension counts a query may name: the sets the columns and the entries declare,
 // and the counts shared between them, which a parameter written to several columns takes.
 export const rustDimensionUnions = (
-  config: Config,
+  catalog: CatalogSnapshot,
   entries: readonly (number | readonly number[])[] = [],
 ): string[] => {
   const declared = [
-    ...Object.values(config.sql.codegen?.rust?.mappings.column ?? {}).map(
-      (mapping) => mapping.dimensions,
+    ...Object.values(columnFacts(catalog)).flatMap(({ dimensions }) =>
+      dimensions ? [dimensions] : [],
     ),
     ...entries,
   ].flatMap((dimensions) =>

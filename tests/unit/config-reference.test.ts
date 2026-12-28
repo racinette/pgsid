@@ -10,7 +10,6 @@ const references = [
   'docs/configuration.md',
   'docs/configuration-typescript.md',
   'docs/configuration-go.md',
-  'docs/configuration-go-mappings.md',
   'docs/configuration-rust.md',
 ]
 

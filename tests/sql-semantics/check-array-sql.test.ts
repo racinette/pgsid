@@ -176,7 +176,7 @@ it('binds public arrays, metadata and owned composition through Rust, Go and Typ
       await mkdir(dirname(artifact.path), { recursive: true })
       await writeFile(artifact.path, artifact.content)
     }
-    // The typed bundle declares two dimensions for family_2's array, as a column mapping does.
+    // The typed bundle declares two dimensions for family_2's array, as a note beside the column does.
     const typed = renderTypescriptSchemaCheckArtifacts(
       catalog.tables.filter((table) => table.name === 'family_2'),
       [],
@@ -185,7 +185,7 @@ it('binds public arrays, metadata and owned composition through Rust, Go and Typ
         enums: catalog.enums,
         typedInputs: true,
         rustModuleSpecifier: '../checks-rust/checks.js',
-        columnMappings: { 'public.family_2.value': { dimensions: 2 } },
+        columns: { 'public.family_2.value': { dimensions: [2] } },
       },
     )
     await mkdir(join(root, 'typed'), { recursive: true })

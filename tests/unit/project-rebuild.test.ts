@@ -24,7 +24,6 @@ const initial: Inputs = {
       migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         paths: [queries/*.sql]
-        typecheck: { plpgsql: false }
         searchPath: [public]
         codegen:
           typescript:

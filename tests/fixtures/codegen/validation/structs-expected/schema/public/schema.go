@@ -83,7 +83,7 @@ func DocumentsRowTypeKey(value DocumentsRowType) string {
 
 type Documents struct {
 	Payload   pgsid.JSONB[jsonschemas.Document]                  `db:"payload"`
-	Unchecked pgsid.JSONB[jsonschemas.Document]                  `db:"unchecked"`
+	Unchecked pgsid.JSONB[any]                                   `db:"unchecked"`
 	Forced    pgsid.JSONB[jsonschemas.Document]                  `db:"forced"`
 	Maybe     pgsid.Null[pgsid.JSONB[jsonschemas.MaybeDocument]] `db:"maybe"`
 	Strict    pgsid.Null[pgsid.JSONB[jsonschemas.Document]]      `db:"strict"`

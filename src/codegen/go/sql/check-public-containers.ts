@@ -1,4 +1,4 @@
-import type { CompositeTypeDefinition, DomainInfo, EnumInfo } from '../../../catalog/types.js'
+import type { DomainInfo, EnumInfo } from '../../../catalog/types.js'
 import {
   compositeFieldType,
   compositePhysicalType,
@@ -129,15 +129,6 @@ export interface GoCheckPublicContainerOptions {
   domainGroup: (
     domain: DomainInfo,
   ) => { name: string; owners: readonly string[]; planned: number } | undefined
-  // Whether a type's values come in a Go type a type mapping gives them, which its family's
-  // converter is not written for.
-  mapped: (type: string, valueType: string) => boolean
-  // Whether a type mapping gives a type beneath the domain, whose range types are then over its base.
-  mappedDomain: (domain: DomainInfo) => boolean
-  // Whether a type mapping gives a composite type itself, whose values then tell no fields.
-  mappedComposite: (type: { schema: string; name: string }) => boolean
-  // Whether a value of a type is or holds one of a Go type a type mapping gives.
-  holdsMapped: (type: { schema: string; name: string }) => boolean
 }
 
 /**
@@ -299,7 +290,6 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     }
     // An identifier of pgsid's type for it; any other value is malformed.
     const identifier = (converter: string, name: string) => {
-      if (options.mapped(type, valueType)) return null
       helpers.add('checkPublicCell')
       helpers.add(converter)
       values = true
@@ -312,9 +302,6 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       ])
     }
     const typed = typedConverters[goCheckFamily(valueType, type)]
-    // How pgx sends a value of a mapped type inside a container depends on the codecs the
-    // application registers.
-    if (typed && options.mapped(type, valueType)) return null
     if (typed) {
       values = true
       helpers.add(typed.name)
@@ -530,21 +517,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     const profile = compositeProfile(type)
     const definition = profile && compositePhysicalType(profile, profile.identity)
     if (!definition) return null
-    const named = (identity: string): CompositeTypeDefinition | undefined => {
-      const found = profile.graph.definitions.find((item) => item.identity === identity)
-      return found?.element ? named(found.element) : found
-    }
     return [...definition.fields]
       .sort((left, right) => left.position - right.position)
-      .map((field) => {
-        const holder = named(field.type)
-        return {
-          type: compositeFieldType(profile, field.type, true),
-          // A composite was made of its fields as they are under their modifiers, where their Go types
-          // are this package's.
-          typeMod: holder && options.holdsMapped(holder) ? field.typeMod : -1,
-        }
-      })
+      .map((field) => ({ type: compositeFieldType(profile, field.type, true) }))
   }
   // The labels the enums a type reaches are read among, which tell apart the enums of one name.
   const enumLabels = (type: string): string => {
@@ -614,10 +589,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       const definition = profile?.graph.definitions.find(
         (item) => item.identity === profile.identity,
       )
-      if (!fields || !root || !definition || options.mappedComposite(definition))
-        return undecidedFor('CompositeValue')
+      if (!fields || !root || !definition) return undecidedFor('CompositeValue')
       const converters = fields.map((field) =>
-        field.type ? elementConverter(field.type, field.typeMod) : undecidedFor('ArrayElement'),
+        field.type ? elementConverter(field.type) : undecidedFor('ArrayElement'),
       )
       if (converters.some(undecided)) return undecidedFor('CompositeValue')
       helpers.add('checkPublicComposite')
@@ -692,7 +666,6 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         return undecidedFor('RangeValue')
       const labels = profile.subtypeEnum?.values
       const subtypeDomain = domainNamed(profile.subtype)
-      if (subtypeDomain && options.mappedDomain(subtypeDomain)) return undecidedFor('RangeValue')
       const bound = subtypeDomain
         ? domainElement(subtypeDomain, profile.elementType)
         : elementConverter(profile.elementType)

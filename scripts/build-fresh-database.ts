@@ -16,7 +16,6 @@ import {
   freshDatabaseOriginFile,
   freshDatabaseVersionQuery,
   installedVersion,
-  prepareFreshDatabase,
   startPrebuiltDatabase,
   type FreshDatabaseOrigin,
 } from '../src/postgres/fresh-database.js'
@@ -42,14 +41,13 @@ mkdirSync(freshDatabaseDirectory, { recursive: true })
   )
 }
 
-// PostgreSQL's built-in catalog as a snapshot reads it from each of those databases once generation
-// has prepared it, named by the digest of everything the read consults. Kinds whose databases give
+// PostgreSQL's built-in catalog as a snapshot reads it from each of those databases, named by the
+// digest of everything the read consults. Kinds whose databases give
 // the same digest share the file, and must have read the same catalog.
 for (const kind of freshDatabaseKinds) {
   const pg = await startPrebuiltDatabase(kind)
   if (!pg) throw new Error(`The prebuilt ${kind} database just written does not start`)
   try {
-    await prepareFreshDatabase(pg, kind)
     const read = await readSnapshotBuiltinCatalog(pg)
     const prebuilt: PrebuiltBuiltinCatalog = {
       pglite: installedVersion('@electric-sql/pglite'),

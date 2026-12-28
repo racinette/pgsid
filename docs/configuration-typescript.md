@@ -24,9 +24,6 @@ sql:
       queries:
         out:
           queries: { types: src/db/types, runtime: src/db/queries }
-      mappings:
-        column:
-          public.events.payload: { jsonSchema: Payload }
       jsonSchemas: { runtime: src/db/jsonschemas }
 ```
 
@@ -57,58 +54,6 @@ Type: object. Optional.
 
 Present, even empty, generates TypeScript. Example: `typescript: {}`.
 
-### `sql.codegen.typescript.mappings`
-
-Type: object. Optional.
-
-Refinements of how columns are represented.
-
-### `sql.codegen.typescript.mappings.column`
-
-Type: map from a column to a mapping. Optional.
-
-Per-column refinements. A query parameter written to the column and a result
-read from it take the refinement too.
-
-### `sql.codegen.typescript.mappings.column.<column>`
-
-Type: object with either `dimensions`, or `jsonSchema` and `runtime`.
-
-A column of a table, view or materialized view, keyed `schema.table.column`
-with the schema always given. A key naming no column is an error. Example:
-`public.events.payload: { jsonSchema: Payload }`.
-
-### `sql.codegen.typescript.mappings.column.<column>.dimensions`
-
-Type: integer from `1` to `6`, or a list of distinct ones. Required in this form.
-
-The array column's dimension count: PostgreSQL types do not record it. A list
-types the column as a union of those depths. The column must be an array.
-Example: `public.grids.cells: { dimensions: 2 }`.
-
-### `sql.codegen.typescript.mappings.column.<column>.jsonSchema`
-
-Type: name of a `types.jsonSchemas` entry. Required in this form.
-
-Types a `json` or `jsonb` column's value as the schema's generated type. An
-unknown name is an error. Example: `jsonSchema: Payload`.
-
-### `sql.codegen.typescript.mappings.column.<column>.runtime`
-
-Type: object. Optional.
-
-Runtime handling of the mapped JSON value. Example: `runtime: { validate: false }`.
-
-### `sql.codegen.typescript.mappings.column.<column>.runtime.validate`
-
-Type: boolean. Optional.
-
-Whether query functions validate this column's JSON against its schema, on the
-way in and out; a failure is a `validation` error. Unset, it follows
-`jsonSchemas.runtime.validate`. Setting it `true` without `jsonSchemas.runtime`
-is an error.
-Example: `validate: true`.
-
 ### `sql.codegen.typescript.jsonSchemas`
 
 Type: object. Optional.
@@ -128,7 +73,7 @@ Example: `types: src/db/jsonschemas-types`.
 
 Type: path, or object of `outDir` and `validate`. Optional.
 
-Generates validators for the mapped JSON Schemas, which need no schema library,
+Generates validators for the JSON Schemas that columns name, which need no schema library,
 with constructors that check a json or jsonb value as they make it, and turns on
 validation in query functions. A path is short for `{ outDir: <path>, validate:
 true }`. Unset, no column is validated. Example: `runtime: src/db/jsonschemas`.
@@ -144,8 +89,8 @@ The validators' directory, which must differ from `jsonSchemas.types`. Example:
 
 Type: boolean. Default: `true`.
 
-Whether query functions validate mapped columns that do not set their own
-`runtime.validate`. Example: `validate: false`.
+Whether query functions validate the JSON of a column that names a schema, on the way
+in and out; a failure is a `validation` error. Example: `validate: false`.
 
 ### `sql.codegen.typescript.schema`
 
@@ -175,13 +120,6 @@ CHECK validators. Example: `zod: true`.
 Type: object. Optional.
 
 Which query files generate code, and where.
-
-### `sql.codegen.typescript.queries.exclude`
-
-Type: list of globs. Default: `[]`.
-
-Query files, by path relative to the config file, that generate no TypeScript.
-They are still analyzed. Example: `exclude: [queries/legacy/**]`.
 
 ### `sql.codegen.typescript.queries.out`
 

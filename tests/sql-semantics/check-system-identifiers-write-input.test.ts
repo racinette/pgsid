@@ -35,7 +35,6 @@ describe('raw oid query parameters and portable CHECK inputs', () => {
         `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
       schema: { outDir: generated/schema }

@@ -26,7 +26,6 @@ it('preserves raw range query arguments and database rejection while exposing ty
       `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: {plpgsql: false}
   codegen:
     go:
       schema: {outDir: generated/schema}

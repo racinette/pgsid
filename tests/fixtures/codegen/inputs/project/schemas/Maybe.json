@@ -1,0 +1,10 @@
+{
+  "type": ["object", "null"],
+  "properties": {
+    "actor": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "additionalProperties": false
+}

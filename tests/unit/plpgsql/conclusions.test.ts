@@ -640,7 +640,7 @@ describe('what a body is seen to return', () => {
     for (const fn of snapshot.functions) {
       const what = names.get(fn.name)
       if (what !== undefined)
-        read.set(what, { fn, conclusions: catalog.resolvePlpgsqlConclusions(fn) })
+        read.set(what, { fn, conclusions: catalog.resolveFunctionConclusions(fn) })
     }
   })
   afterAll(() => pg.close())
@@ -656,7 +656,7 @@ describe('what a body is seen to return', () => {
       pastLimit: ({ schema, name }) => named.push(`${schema}.${name}`),
     })
     const fn = snapshot.functions.find(({ schema }) => schema === 'long')!
-    expect(catalog.resolvePlpgsqlConclusions(fn)).toBeNull()
+    expect(catalog.resolveFunctionConclusions(fn)).toBeNull()
     expect(named).toEqual(['long.sum'])
     await pg.exec('DROP SCHEMA long CASCADE')
   })

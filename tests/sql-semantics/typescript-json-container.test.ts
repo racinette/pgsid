@@ -12,7 +12,7 @@ import { buildProject } from '../support/declared-settings.js'
 // apart from SQL NULL, and a column's JSON Schema checked when the value is read.
 const schema = `CREATE TABLE events (
   id integer PRIMARY KEY,
-  payload jsonb,
+  payload jsonb, -- @json Payload
   raw json CHECK (raw IS NULL OR length(raw::text) < 20)
 );
 `
@@ -66,7 +66,7 @@ beforeAll(async () => {
   await writeFile(join(root, 'schema.sql'), schema)
   await writeFile(join(root, 'queries/events.sql'), queries)
   await writeFile(
-    join(root, 'schemas/payload.json'),
+    join(root, 'schemas/Payload.json'),
     JSON.stringify({
       type: 'object',
       required: ['name'],
@@ -77,17 +77,11 @@ beforeAll(async () => {
   await writeFile(
     join(root, 'pgsid.yaml'),
     `migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Payload: { file: schemas/payload.json }
+jsonSchemas: [schemas/*.json]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
-      mappings:
-        column:
-          public.events.payload: { jsonSchema: Payload }
       jsonSchemas: { runtime: generated/jsonschemas }
       queries:
         out:

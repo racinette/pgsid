@@ -8,7 +8,8 @@ import type {
   TableInfo,
   ViewInfo,
 } from '../../catalog/types.js'
-import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
+import { columnFacts, columnKey, namedJsonSchemas } from '../shared/column-facts.js'
+import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { unreadCasesCode, unreadCasesMessages } from '../shared/unread-cases.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
@@ -33,10 +34,9 @@ import {
   goNullsOutDir,
   goNullsImportPath,
 } from './nulls.js'
-import { setChecks, setColumns, type LiteralSet } from '../shared/literal-sets.js'
+import { domainSet, setChecks, setColumns, type LiteralSet } from '../shared/literal-sets.js'
 import {
   goCompositeFunctions,
-  goDomainSet,
   goSchemaNames,
   goSchemaRelations,
   type GoSchemaNames,
@@ -55,7 +55,7 @@ import {
 } from '../shared/type-operators.js'
 import { domainMessageName } from '../shared/check-inputs.js'
 import { goMessageName, goSettingsParameter } from './setting-parameter.js'
-import { normalizeGoImports } from './imports.js'
+import { normalizeGoImports, type GoTypeImport } from './imports.js'
 import { goRuntimeModule } from './runtime-source.js'
 import { goCompositeDeclarations, type GoCompositeNames } from './composite-types.js'
 import { goExternalDeclarations } from './external-types.js'
@@ -86,12 +86,10 @@ import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { enumType } from '../../sql-semantics/expressions.js'
 import { formatSqlTypeBe } from '../shared/check-rust-evaluator.js'
 import { goRangeDeclarations } from './range-types.js'
-import { printedTypeName, uncheckedRangeMessage } from '../shared/range-support.js'
+import { printedTypeName, rangeSupport, uncheckedRangeMessage } from '../shared/range-support.js'
 import {
   goJsonSchemasOutDir,
-  referencedGoJsonSchemas,
   renderGoJsonSchemaArtifacts,
-  runtimeGoJsonSchemas,
   goJsonSchemasImportPath,
 } from './jsonschemas.js'
 import {
@@ -115,20 +113,15 @@ import {
   goSchemaMember,
   type GoColumnSets,
   goComposites,
-  goDomainIsMapped,
-  goHoldsMapped,
   goProjectRanges,
   goRangeNames,
-  goRangeSupport,
   goSchemaCompositeNames,
-  goTypeIsMapped,
   nullableGoType,
   addGoNullImport,
   resolveGoColumnType,
   resolveGoDomainBase,
   goBeneathDomains,
   resolveGoPgType,
-  resolveGoRangeBound,
   resolveGoValueType,
   goValueTypes,
   type GoValueType,
@@ -252,12 +245,11 @@ const domainDeclarations = (
   const base = resolveGoDomainBase(domain, catalog, config, context)
   const bottom = goBeneathDomains(base)
   imports.push(...base.imports, ...bottom.imports, { path: goRuntimeModule, as: 'pgsid' })
-  const mapped = goDomainIsMapped(domain, config, catalog)
   const { evaluate, input } = domainConstraints(domain)
   const settings = functions(domain.schema)?.get(evaluate)
   const { untranslated } = checks
   const rules = goTypeRules(catalog, functions)
-  const set = goDomainSet(domain, config, catalog)
+  const set = domainSet(domain, catalog)
   const memberValue = (set: LiteralSet, value: string) =>
     bottom.enumeration ? enumLabel(chain.at(-1)!, value) : goMemberValue(set, value)
   const decided = domainConstructor(
@@ -267,15 +259,12 @@ const domainDeclarations = (
     rules.textArrays,
   )
   const unmade = unmadeChecking(chain.at(-1)!.baseTypeName, catalog, rules, true)
-  // The modifier of a type the application chose the Go type of is the server's alone to apply.
   const constructor = {
-    constructed: mapped ? untranslated.length === 0 : decided.constructed,
-    refuses: mapped ? checks.translated > 0 : decided.refuses || unmade.refuses,
-    settings: mapped
-      ? checks.translated > 0 && checks.settings.length > 0
-      : decided.settings || unmade.settings,
+    constructed: decided.constructed,
+    refuses: decided.refuses || unmade.refuses,
+    settings: decided.settings || unmade.settings,
   }
-  const text = mapped ? null : goBoundText(domain.baseTypeName, config, catalog)
+  const text = goBoundText(domain.baseTypeName, config, catalog)
   // The variable the package of an enum has for a label.
   const enumLabel = ({ baseTypeName }: DomainInfo, label: string): GoExpression => {
     const { schema, name } = splitQualifiedName(baseTypeName)
@@ -294,7 +283,7 @@ const domainDeclarations = (
         quoted: domainMessageName(domain, true),
         base: base.type,
         bottom: bottom.type,
-        of: mapped ? { kind: 'other' } : domainBottom(chain.at(-1)!, bottom, config, catalog),
+        of: domainBottom(chain.at(-1)!, bottom, catalog),
         text: text
           ? {
               type: text,
@@ -303,8 +292,7 @@ const domainDeclarations = (
               ),
             }
           : null,
-        modifier: mapped ? null : (domainModifier(domain, catalog)?.typeMod ?? null),
-        mapped,
+        modifier: domainModifier(domain, catalog)?.typeMod ?? null,
         null: domainNullAnswer(domain, catalog, functions),
         planned: settings !== undefined && domainPlanningMayFail(domain, catalog),
         constraints: settings === undefined ? null : { evaluate, input, settings },
@@ -325,7 +313,7 @@ const domainDeclarations = (
       },
       runtimeType,
     ),
-    unchecked: uncheckedDomainMessages(domain, catalog, untranslated, set !== null, mapped),
+    unchecked: uncheckedDomainMessages(domain, catalog, untranslated, set !== null),
   }
 }
 
@@ -351,7 +339,6 @@ export const goListDeclarations = (
       of: { kind: 'plain' },
       text: null,
       modifier: null,
-      mapped: false,
       null: 'accepts',
       planned: false,
       constraints: null,
@@ -370,13 +357,12 @@ export const goListDeclarations = (
 /** The types of the columns with a list of values, told what each table's CHECKs admit, with all a package's names. */
 export function goColumnSets(
   catalog: CatalogSnapshot,
-  config: Config,
   casesOf: Parameters<typeof setColumns>[1],
 ): GoColumnSets & { names: (schema: string) => GoSchemaNames } {
   const columns = setColumns(catalog, casesOf)
   const known = new Map<string, GoSchemaNames>()
   const names = (schema: string): GoSchemaNames => {
-    const found = known.get(schema) ?? goSchemaNames(schema, catalog, config, columns)
+    const found = known.get(schema) ?? goSchemaNames(schema, catalog, columns)
     known.set(schema, found)
     return found
   }
@@ -387,17 +373,15 @@ export function goColumnSets(
 const domainBottom = (
   { baseTypeName }: DomainInfo,
   { type, enumeration, arrayDimensions }: ResolvedGoType,
-  config: Config,
   catalog: CatalogSnapshot,
 ): GoDomainBottom => {
   if (enumeration) return { kind: 'enum' }
-  if (externalType(baseTypeName, catalog) && !goTypeIsMapped(baseTypeName, config))
-    return { kind: 'external' }
+  if (externalType(baseTypeName, catalog)) return { kind: 'external' }
   if (arrayDimensions) return { kind: 'array' }
   if (goComposites(catalog).some((item) => printedTypeName(item) === baseTypeName))
     return { kind: 'composite' }
   const { schema, name } = splitQualifiedName(baseTypeName)
-  const range = goRangeSupport(schema, name, config, catalog)
+  const range = rangeSupport(schema, name, catalog)
   if (range) return { kind: 'range', checked: range.unchecked === null }
   const held = type.kind === 'index' ? type.left : type
   if (held.kind === 'selector') return { kind: 'runtime', name: held.name }
@@ -463,7 +447,7 @@ const goCompositeTypeDeclarations = (
       settings: fields.some(({ checking }) => checking.settings),
       parsedUnderSettings: parsingReadsSettings(printed, rules),
       parses: parsesHere(printed, catalog),
-      operators: goHoldsMapped(printed, config, catalog) ? 'none' : typeOperators(printed, rules),
+      operators: typeOperators(printed, rules),
     },
     runtimeType,
   )
@@ -482,18 +466,14 @@ const goFieldDeclaration = (
     catalog.domains.find((item) => item.oid === field.typeOid) ??
     catalog.domains.find((item) => printedTypeName(item) === field.type)
   const chain = domain ? domainChain(domain, catalog) : []
-  const mapped =
-    goTypeIsMapped(field.type, config) ||
-    (domain !== undefined && goDomainIsMapped(domain, config, catalog))
   // A domain with a Go type of its own refuses a NULL by that type, as an array's elements do, and its values
   // are not checked again.
-  const typed =
-    domain !== undefined && declaring !== undefined && !goTypeIsMapped(field.type, config)
+  const typed = domain !== undefined && declaring !== undefined
   let declaration = go.call(go.index(runtimeType('FieldOf'), type), [go.string(field.name)])
   const told = (method: string, ...given: GoExpression[]): void => {
     declaration = go.call(go.selector(declaration, method), given)
   }
-  const text = mapped ? null : goBoundText(field.type, config, catalog)
+  const text = goBoundText(field.type, config, catalog)
   if (text)
     told(
       'Text',
@@ -504,13 +484,10 @@ const goFieldDeclaration = (
   const modifier = base
     ? appliedModifier(base.baseTypeName, base.baseTypeMod)
     : appliedModifier(field.type, field.typeMod)
-  if (modifier !== null && !mapped && !typed) told('Modified', go.number(modifier))
+  if (modifier !== null && !typed) told('Modified', go.number(modifier))
   const refusal = domain && !typed ? nullRefusal(domain, catalog) : null
   if (refusal) told('Constrained', refusalFunction(type, refusal))
-  if (mapped) told('Mapped')
-  const checking = mapped
-    ? { refuses: refusal !== null, settings: typed && rules.domainReadsSettings(domain) }
-    : fieldChecking(field.type, field.typeMod, rules, typed ? 'own' : 'base')
+  const checking = fieldChecking(field.type, field.typeMod, rules, typed ? 'own' : 'base')
   const unmade = unmadeChecking(field.type, catalog, rules, typed)
   return {
     declaration,
@@ -564,11 +541,11 @@ const goRangeTypeDeclarations = (
   imports: GoTypeImport[],
   functions: GoCheckFunctions,
 ): GoDeclaration[] => {
-  const of = goRangeSupport(range.schema, range.name, config, catalog)!
-  const bound = resolveGoRangeBound(of.subtype, config, catalog, declaring, context)
+  const of = rangeSupport(range.schema, range.name, catalog)!
+  const bound = resolveGoPgType(of.subtype, config, declaring, undefined, context)
   imports.push(...bound.imports, { path: goRuntimeModule, as: 'pgsid' })
   const names = declaring
-    ? goRangeNames(range, config, declaring)
+    ? goRangeNames(range, declaring)
     : { range: range.name, multirange: range.multirangeName }
   const text = of.collation === null ? null : goBoundText(of.subtype, config, catalog)
   return goRangeDeclarations(
@@ -812,16 +789,12 @@ export function renderGoSchemaArtifacts(
   const target = config.sql.codegen?.go
   if (!target?.schema) return { artifacts: [], diagnostics: [] }
   try {
-    const jsonArtifacts = renderGoJsonSchemaArtifacts(
-      referencedGoJsonSchemas(config),
-      schemas,
-      goJsonSchemasOutDir(outDir),
-      {
-        nullsImportPath: goNullsImportPath(importPath),
-        validationNames: runtimeGoJsonSchemas(config),
-        validationImportPath: `${goJsonSchemasImportPath(importPath)}/pgsid`,
-      },
-    )
+    const named = namedJsonSchemas(columnFacts(catalog))
+    const jsonArtifacts = renderGoJsonSchemaArtifacts(named, schemas, goJsonSchemasOutDir(outDir), {
+      nullsImportPath: goNullsImportPath(importPath),
+      validationNames: target.jsonSchemas.runtime ? named : [],
+      validationImportPath: `${goJsonSchemasImportPath(importPath)}/pgsid`,
+    })
     const artifacts: { path: string; content: string }[] = []
     const evaluatorUses: GoEvaluatorUse[] = []
     // The pgsid value package's types the schema's files name.
@@ -829,7 +802,7 @@ export function renderGoSchemaArtifacts(
     const dependencies = new Map<string, string[]>()
     const unchecked: string[] = []
     const ranges = goProjectRanges(catalog)
-      .map((range) => ({ ...goRangeNames(range, config, catalog), type: range }))
+      .map((range) => ({ ...goRangeNames(range, catalog), type: range }))
       .sort((left, right) => byQualifiedName(left.type, right.type))
     const externals = declaredExternalTypes(catalog)
     const scopes: string[] = [
@@ -848,10 +821,9 @@ export function renderGoSchemaArtifacts(
       pgsid: 'values',
       ...(jsonArtifacts.length ? { jsonschemas: 'JSON Schema types' } : {}),
     })
-    const composites = goSchemaCompositeNames(catalog, config)
+    const composites = goSchemaCompositeNames(catalog)
     const columnSets = goColumnSets(
       catalog,
-      config,
       (table) => relations[`${table.schema}.${table.name}`]?.outputCases,
     )
     const namesOf = columnSets.names
@@ -1028,7 +1000,7 @@ export function renderGoSchemaArtifacts(
     for (const message of unreadCasesMessages(relations))
       diagnostics.push({ code: unreadCasesCode, severity: 'warning', message })
     for (const { schema, name } of goProjectRanges(catalog)) {
-      const { range, unchecked } = goRangeSupport(schema, name, config, catalog)!
+      const { range, unchecked } = rangeSupport(schema, name, catalog)!
       if (unchecked !== null)
         diagnostics.push({
           code: 'unchecked-range-type',
@@ -1104,14 +1076,16 @@ const viewFields = (
   assertUniqueFields(view.columns, `${view.schema}.${view.name}`)
   const analysis = relations[`${view.schema}.${view.name}`]
   return view.columns.map((column, index) => {
-    const mapped =
-      config.sql.codegen?.go?.mappings.column[`${view.schema}.${view.name}.${column.name}`]
+    const columns = columnFacts(catalog)
+    const said =
+      columns[columnKey({ schema: view.schema, relation: view.name, column: column.name })]
     const inferred =
-      mapped === undefined && analysis?.columns[index]?.value
+      said === undefined && analysis?.columns[index]?.value
         ? resolveGoValueType(
             interpretValueLineage(analysis.columns[index]!.value!),
             config,
             schemas,
+            columns,
             catalog,
             context,
           )

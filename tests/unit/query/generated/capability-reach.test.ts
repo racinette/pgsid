@@ -152,7 +152,9 @@ const FLOOR: string[] = [
   // totality question from the bare-name allowlist
   // a call that no earlier rule decides: the question is asked of every user
   // function and answered for a plpgsql one
-  'resolvePlpgsqlConclusions',
+  'resolveFunctionConclusions',
+  // asked of every statement that may be a view's definition, for the notes above the view
+  'resolveViewClaims',
   'resolveOperatorTotality',
   // the catalog-dispatch projection's WHERE predicate deliberately compares
   // two scalar sublinks: both operand type sets are unreadable, so typed

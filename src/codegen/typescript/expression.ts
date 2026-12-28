@@ -1,6 +1,6 @@
 import ts from 'typescript'
 import type { CatalogSnapshot } from '../../catalog/types.js'
-import type { Config, TypeImport } from '../../config/schema.js'
+import type { Config } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
   assertDeclaredDimensionTargets,
@@ -38,7 +38,6 @@ import {
   exportModifier,
   factory,
   globalValue,
-  importDeclarations,
   nullableType,
   printFile,
   printUsedFile,
@@ -439,7 +438,6 @@ export function renderTypescriptExpressionArtifacts(
       ? { nativeModuleSpecifier: options.nativeModuleSpecifier }
       : { inlineNative: declaredEnums }),
   }
-  const imports: TypeImport[] = []
   const parameterTypes = analysis.description?.parameterTypes ?? []
   const named = new Map(
     analysis.query.definition.parameters.map((parameter) => [parameter.index, parameter.name]),
@@ -460,7 +458,6 @@ export function renderTypescriptExpressionArtifacts(
       context,
       dimensions,
     )
-    imports.push(...resolved.imports)
     return {
       number: index + 1,
       key: named.get(index + 1),
@@ -468,7 +465,7 @@ export function renderTypescriptExpressionArtifacts(
       codec: typescriptArrayDimensions(
         typescriptCodec(type, options.catalog),
         dimensions,
-        entryDimensionsSetting(definition, target, undefined, 'typescript'),
+        entryDimensionsSetting(definition, target, undefined),
       ),
     }
   })
@@ -483,11 +480,10 @@ export function renderTypescriptExpressionArtifacts(
     context,
     valueDimensions,
   )
-  imports.push(...resolvedValue.imports)
   const valueCodec = typescriptArrayDimensions(
     typescriptCodec(valueType, options.catalog),
     valueDimensions,
-    entryDimensionsSetting(definition, valueTarget, undefined, 'typescript'),
+    entryDimensionsSetting(definition, valueTarget, undefined),
   )
   const claim = analysis.contract.outputs[0]
   const value = claim?.alwaysNull
@@ -573,7 +569,6 @@ export function renderTypescriptExpressionArtifacts(
   const types = withTypescriptValueTypes(
     printFile([
       ...(fallible ? [typesNamespaceImport('pgsid', typescriptQueryableModule)] : []),
-      ...importDeclarations(imports),
       ...enumDeclarations(declaredEnums, name),
       factory.createTypeAliasDeclaration([exportModifier], paramsName, undefined, paramsType),
       factory.createTypeAliasDeclaration([exportModifier], valueTypeName, undefined, value),

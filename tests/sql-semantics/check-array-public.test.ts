@@ -15,7 +15,7 @@ const schema = `CREATE TYPE mood AS ENUM ('low', 'mid', 'high');
 CREATE TABLE notes (
   id integer PRIMARY KEY,
   counts int4[] CONSTRAINT few_counts CHECK (cardinality(counts) <= 3),
-  grid int4[] CONSTRAINT corner_one CHECK (grid[1][1] = 1),
+  grid int4[] CONSTRAINT corner_one CHECK (grid[1][1] = 1), -- @check array_ndims(grid) = 2
   tags text[] CONSTRAINT tagged_x CHECK ('x' = ANY (tags)),
   days date[] CONSTRAINT modern_days CHECK (days[1] >= '2000-01-01'),
   spans int4range[] CONSTRAINT short_spans CHECK (upper(spans[1]) <= 10),
@@ -120,12 +120,8 @@ beforeAll(async () => {
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
-      mappings:
-        column:
-          public.notes.grid: { dimensions: 2 }
       schema: { outDir: generated/schema }
       queries:
         out:

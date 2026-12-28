@@ -548,7 +548,6 @@ const project = async (root: string, sql: string, queries: string, codegen: stri
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
 ${codegen}`,
@@ -678,25 +677,14 @@ ${body}
   it('are declared beside the type of their bounds, so that no two packages import each other', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-go-ranges-schemas-'))
     try {
-      expect(
-        await project(
-          root,
-          scattered,
-          scatteredQueries,
-          `${withSchema}      mappings:
-        pgType:
-          pg_catalog.numeric: string
-`,
-        ),
-      ).toEqual([])
+      expect(await project(root, scattered, scatteredQueries, withSchema)).toEqual([])
       const imports = `	"example.com/pgsid-ranges/generated/queries/held"
 	"example.com/pgsid-ranges/generated/schema/a"
 	"example.com/pgsid-ranges/generated/schema/b"
 	pgsid "github.com/racinette/pgsid/go"`
-      // The bounds are of the types the ranges order, whatever a mapping gives their columns.
       const uses = `	counts := b.MustNewACounts(pgsid.Inclusive(b.MustNewTally(1)), pgsid.Exclusive(b.MustNewTally(3)))
 	nested := b.MustNewNested(pgsid.Inclusive(counts), pgsid.Unbounded[b.ACounts]())
-	prices := b.MustNewPrices(pgsid.Inclusive(pgsid.MustParseNumeric("1.50")), pgsid.Unbounded[pgsid.Numeric]())
+	prices := b.MustNewPrices(pgsid.Inclusive(b.MustNewPrice(pgsid.MustParseNumeric("1.50"))), pgsid.Unbounded[b.Price]())
 	first := a.Held{Counts: some(counts), Sets: some(b.NewCountsets([]b.ACounts{counts})), Nested: some(nested),
 		Nests: some(b.NewANests([]b.Nested{nested})), Sizes: some(a.MustParseSizes("[1,5)"))}
 	second := b.Held{Counts: first.Counts, Sets: first.Sets, Nested: first.Nested, Prices: some(prices), Exact: some(pgsid.MustParseNumRange("[1,2]"))}

@@ -111,7 +111,6 @@ beforeAll(async () => {
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       schema: { outDir: generated/schema }

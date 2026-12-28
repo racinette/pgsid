@@ -711,7 +711,6 @@ it('preserves raw ACL query parameters and database rejections while validating 
       `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
  paths: [queries/*.sql]
- typecheck: {plpgsql: false}
  codegen:
   typescript:
    schema: {outDir: generated/typescript/types/schema}

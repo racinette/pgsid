@@ -66,26 +66,22 @@ sorts differently could diverge.
 is to gate text-ORDER facts on a declared host default; distinctness needs
 only that the host default is deterministic, which is the overwhelming case.
 
-### Declaring relations a session creates before it calls
+### Queries over a declared temporary table
 
-A temporary table that a function body creates, or a function it calls, is
-known to the check of that body. One that the application's session creates
-first, and a function only reads, is not: the checker reports it as missing.
-The same holds for a function that reads what its caller created, which is
-checked by itself.
+A temporary table that a file of declarations holds is known to the check of every
+PL/pgSQL body, and not to the analysis of queries: the catalog that queries are
+read against has no temporary schema. A query over one is planned and typed by the
+server, all its columns can be NULL, and a warning says so.
 
-**The shape.** A configuration key naming a file of ordinary DDL, run inside
-the validation transaction after temporary objects are discarded. A relation
-declared so is checked against rather than ignored: a wrong column name is
-still an error.
+**Trigger.** A project whose application queries a table its session creates.
 
-**Cost.** It is visible to every function checked in that run, so it hides a
-relation that is truly missing in an unrelated function that uses the name.
-The diagnostic does not mention the key, because a missing relation is most
-often a table nobody created or a typo.
+### Dimensions of a domain over an array
 
-**Trigger.** The consumer's config slice, which is when a configuration key
-can exist at all.
+A domain's CHECK over `array_ndims(VALUE)` is not read for the number of
+dimensions, and a note beside a column of such a domain is refused, since the
+column's type is no array. The domain's values are typed with one dimension.
+
+**Trigger.** A project with a domain over an array of several dimensions.
 
 ### Where the search path comes from
 

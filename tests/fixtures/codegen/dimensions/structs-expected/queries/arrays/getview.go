@@ -19,6 +19,6 @@ type GetViewRow struct {
 
 func (q *Queries) GetView(ctx context.Context) (GetViewRow, error) {
 	var row GetViewRow
-	err := q.db.QueryRow(ctx, GetViewSQL).Scan(pgsidpgx.ScanTargets(pgsid.ArrayTarget(&row.Matrix, pgsid.ArrayColumn{Query: "GetView", Column: "matrix", Setting: "sql.codegen.go.mappings.column[\"public.arrays.matrix\"].dimensions"}), pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "GetView", Column: "flexible", Setting: "sql.codegen.go.mappings.column[\"public.arrays.flexible\"].dimensions"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
+	err := q.db.QueryRow(ctx, GetViewSQL).Scan(pgsidpgx.ScanTargets(pgsid.ArrayTarget(&row.Matrix, pgsid.ArrayColumn{Query: "GetView", Column: "matrix", Setting: "the `-- @check array_ndims(…)` note or the CHECK of public.arrays.matrix"}), pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "GetView", Column: "flexible", Setting: "the `-- @check array_ndims(…)` note or the CHECK of public.arrays.flexible"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
 	return row, err
 }

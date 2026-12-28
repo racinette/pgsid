@@ -3,7 +3,7 @@
 An array in generated TypeScript is a frozen value of one class, typed by its
 elements and by its number of dimensions, `PgArray<Int4, 1>` for a plain
 `integer[]`. PostgreSQL's declaration of an array fixes no number of dimensions,
-so generated types take one unless a mapping or an entry declares another; where
+so generated types take one unless the column or an entry declares another; where
 several are declared, the type is the union of the class at each count, which
 the value's own count tells apart. An empty array has no dimensions, whatever is
 declared.

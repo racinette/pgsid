@@ -32,7 +32,7 @@ CREATE TABLE coded (
   id integer,
   codes code[],
   stricts strict_code[],
-  grid code[],
+  grid code[], -- @check array_ndims(grid) = 2
   h holder,
   hs holder[],
   span amount_range,
@@ -305,29 +305,24 @@ beforeAll(async () => {
   await mkdir(join(root, 'queries'))
   await writeFile(join(root, 'schema.sql'), schema)
   await writeFile(join(root, 'queries/coded.sql'), queries)
-  const grid = `      mappings:
-        column:
-          public.coded.grid: { dimensions: 2 }
-`
   await writeFile(
     join(root, 'pgsid.yaml'),
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
-${grid}      schema: { outDir: generated/schema }
+      schema: { outDir: generated/schema }
       queries:
         out:
           queries: { types: generated/types, runtime: generated/runtime }
     go:
-${grid}      schema: { outDir: generated/go/schema }
+      schema: { outDir: generated/go/schema }
       queries:
         out:
           queries: generated/go/queries
     rust:
-${grid}      schema: { outDir: src/db }
+      schema: { outDir: src/db }
       queries:
         out:
           queries: src/queries

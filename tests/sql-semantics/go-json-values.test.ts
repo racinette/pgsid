@@ -1,3 +1,4 @@
+import { writeJsonSchemas } from '../support/json-schemas.js'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -12,7 +13,9 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { goArrays } from '../support/go-arrays.js'
 
 const schema = `CREATE TABLE documents (
-  id integer PRIMARY KEY, exact json, normal jsonb, typed jsonb, list jsonb[],
+  id integer PRIMARY KEY, exact json, normal jsonb,
+  typed jsonb, -- @json Doc
+  list jsonb[],
   required jsonb NOT NULL DEFAULT '{}'
 );
 `
@@ -176,28 +179,23 @@ let server: Awaited<ReturnType<typeof servePglite>>
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-go-json-'))
   await mkdir(join(root, 'queries'))
+  await writeJsonSchemas(root, {
+    Doc: {
+      type: 'object',
+      required: ['id', 'label'],
+      properties: { id: { type: 'integer' }, label: { type: 'string' } },
+    },
+  })
   await writeFile(join(root, 'schema.sql'), schema)
   await writeFile(join(root, 'queries/documents.sql'), queries)
   await writeFile(
     join(root, 'pgsid.yaml'),
     `migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Doc:
-      schema:
-        type: object
-        required: [id, label]
-        properties:
-          id: { type: integer }
-          label: { type: string }
+jsonSchemas: [schemas/*.json]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
-      mappings:
-        column:
-          public.documents.typed: { jsonSchema: Doc }
       schema: { outDir: generated/go/schema }
       queries:
         out:

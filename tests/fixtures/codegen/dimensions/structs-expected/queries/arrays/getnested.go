@@ -19,6 +19,6 @@ type GetNestedRow struct {
 
 func (q *Queries) GetNested(ctx context.Context) (GetNestedRow, error) {
 	var row GetNestedRow
-	err := q.db.QueryRow(ctx, GetNestedSQL).Scan(pgsidpgx.ScanTargets(pgsid.ArrayTarget(&row.Renamed, pgsid.ArrayColumn{Query: "GetNested", Column: "renamed", Setting: "sql.codegen.go.mappings.column[\"public.arrays.matrix\"].dimensions"}), pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "GetNested", Column: "flexible", Setting: "sql.codegen.go.mappings.column[\"public.arrays.flexible\"].dimensions"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
+	err := q.db.QueryRow(ctx, GetNestedSQL).Scan(pgsidpgx.ScanTargets(pgsid.ArrayTarget(&row.Renamed, pgsid.ArrayColumn{Query: "GetNested", Column: "renamed", Setting: "the `-- @check array_ndims(…)` note or the CHECK of public.arrays.matrix"}), pgsid.ArrayChoiceTarget[pgsid.Array1Or2[int32]](&row.Flexible, pgsid.ArrayColumn{Query: "GetNested", Column: "flexible", Setting: "the `-- @check array_ndims(…)` note or the CHECK of public.arrays.flexible"}, pgsid.Array1[int32]{}, pgsid.Array2[int32]{})))
 	return row, err
 }

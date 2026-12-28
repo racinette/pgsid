@@ -3,7 +3,7 @@
 Validation checks are generated ahead of time. The application executes ordinary
 TypeScript functions without a runtime schema compiler or schema loader.
 
-Each mapped document produces a graph of reusable checks indexed by JSON pointer.
+Each schema a column names produces a graph of reusable checks indexed by JSON pointer.
 Named type guards, standalone diagnostic validators, and query projections call
 those checks. Scalar projections share checks as well as objects and arrays.
 Query choices compose source contracts rather than copying their assertions.
@@ -25,7 +25,7 @@ the query error. Standalone callers can request diagnostics directly.
 
 Runtime modules and type declarations have separate output destinations.
 Requesting JSON Schema runtime output enables automatic query validation unless
-disabled globally or for an individual column mapping. Standalone validators
+it is disabled. Standalone validators
 remain available when automatic checking is disabled.
 
 ## Generated functions

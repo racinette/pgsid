@@ -20,6 +20,6 @@ export async function returnFlexible(db: pgsid.Connection, params: ReturnFlexibl
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "flexible": _pgsidArrayCodec.decodeArray(values[0], "int4", _pgsidCodecs.decodeInt4, [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
+    const row = { "flexible": _pgsidArrayCodec.decodeArray(values[0], "int4", _pgsidCodecs.decodeInt4, [1, 2], "the `-- @check array_ndims(\u2026)` note or the CHECK of public.arrays.flexible") };
     return { ok: true, value: row as ReturnFlexibleRow };
 }

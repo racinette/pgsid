@@ -218,7 +218,6 @@ export interface GoDomainType {
   /** The text type of the values, or of their elements, with their collation. */
   readonly text: { readonly type: string; readonly collation: GoExpression } | null
   readonly modifier: number | null
-  readonly mapped: boolean
   readonly null: DomainNull
   /** Whether the server may fail as it plans the checks. */
   readonly planned: boolean
@@ -267,7 +266,6 @@ export function goDomainDeclarations(
   }
   if (domain.text) told('Text', go.string(domain.text.type), domain.text.collation)
   if (domain.modifier !== null) told('Modified', go.number(domain.modifier))
-  if (domain.mapped) told('Mapped')
   const nulls = {
     accepts: 'DomainAcceptsNull',
     refuses: 'DomainRefusesNull',

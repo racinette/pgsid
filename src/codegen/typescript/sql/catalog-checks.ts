@@ -6,7 +6,7 @@ import {
   compositeProfile,
 } from '../../../sql-semantics/composite-profiles.js'
 import { compositeNodes } from '../../shared/check-composite-types.js'
-import { arrayDimensionsMapping } from '../../shared/array-dimensions.js'
+import { columnKey, type ColumnFactsByKey } from '../../shared/column-facts.js'
 import {
   multirangeTypeProfile,
   rangeContainerKind,
@@ -174,8 +174,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     enums?: readonly EnumInfo[]
     // The deployment's routines, which a CHECK calls and planning reads.
     functions?: readonly FunctionInfo[]
-    // The project's column mappings, which declare array dimensions.
-    columnMappings?: Readonly<Record<string, unknown>>
+    // What is said of the columns, among it the dimensions of arrays.
+    columns?: ColumnFactsByKey
     // The evaluator's source is returned to be translated with others' rather than translated here.
     deferRust?: boolean
     // The schema whose types module sits beside typed inputs, and the module of each other
@@ -267,15 +267,11 @@ export function renderTypescriptSchemaCheckArtifacts(
   if (!groups.length) return { checks: '', rust: null, rustFiles: null, undecidedColumns: [] }
   // The dimension counts a group's array input has: a table column's declared ones, else one.
   const columnDimensions = (group: (typeof groups)[number], name: string): readonly number[] => {
-    const mapping =
-      group.kind === 'table'
-        ? arrayDimensionsMapping(
-            options.columnMappings?.[`${group.source.schema}.${group.source.name}.${name}`],
-          )
-        : null
-    const dimensions = mapping?.dimensions ?? 1
-    return [...new Set(typeof dimensions === 'number' ? [dimensions] : dimensions)].sort(
-      (left, right) => left - right,
+    const { schema, name: relation } = group.source
+    return (
+      (group.kind === 'table'
+        ? options.columns?.[columnKey({ schema, relation, column: name })]?.dimensions
+        : undefined) ?? [1]
     )
   }
   // The type modifier the server applies as it reads a group's input: the column's own or the one

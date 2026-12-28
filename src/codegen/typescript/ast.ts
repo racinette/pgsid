@@ -1,5 +1,4 @@
 import ts from 'typescript'
-import type { TypeImport } from '../../config/schema.js'
 import { generatedHeader } from '../generated-header.js'
 import { withTypescriptEvaluatorModules } from './evaluator-modules.js'
 
@@ -137,42 +136,30 @@ export const nullableType = (type: ts.TypeNode, notNull: boolean): ts.TypeNode =
     ? type
     : unionType([type, factory.createLiteralTypeNode(factory.createNull())])
 
-export const importDeclarations = (imports: readonly TypeImport[]): ts.ImportDeclaration[] => {
-  const unique = new Map<string, TypeImport>()
-  for (const value of imports) unique.set(JSON.stringify(value), value)
-  return [...unique.values()]
+/** A name a module exports, and the one it has here. */
+export interface NamedImport {
+  readonly from: string
+  readonly name: string
+  readonly as: string
+}
+
+export const importDeclarations = (imports: readonly NamedImport[]): ts.ImportDeclaration[] =>
+  [...imports]
     .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)))
-    .map((value) => {
-      let clause: ts.ImportClause
-      if ('default' in value) {
-        clause = factory.createImportClause(false, identifier(value.default), undefined)
-      } else if ('namespace' in value) {
-        clause = factory.createImportClause(
-          false,
-          undefined,
-          factory.createNamespaceImport(identifier(value.namespace)),
-        )
-      } else {
-        clause = factory.createImportClause(
+    .map((value) =>
+      factory.createImportDeclaration(
+        undefined,
+        factory.createImportClause(
           false,
           undefined,
           factory.createNamedImports([
-            factory.createImportSpecifier(
-              false,
-              value.as ? identifier(value.name) : undefined,
-              identifier(value.as ?? value.name),
-            ),
+            factory.createImportSpecifier(false, identifier(value.name), identifier(value.as)),
           ]),
-        )
-      }
-      return factory.createImportDeclaration(
-        undefined,
-        clause,
+        ),
         factory.createStringLiteral(value.from),
         undefined,
-      )
-    })
-}
+      ),
+    )
 
 const uniqueTypes = (members: readonly ts.TypeNode[]): ts.TypeNode[] => {
   const unique = new Map<string, ts.TypeNode>()

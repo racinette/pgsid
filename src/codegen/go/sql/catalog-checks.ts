@@ -18,7 +18,7 @@ import {
   arrayInputPlan,
 } from '../../shared/check-array-types.js'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../../catalog/types.js'
-import type { Config, GoTypeImport } from '../../../config/schema.js'
+import type { Config } from '../../../config/schema.js'
 import {
   catalogRoutedEntries,
   type CatalogCheckGroup,
@@ -77,7 +77,7 @@ import {
 } from '../../shared/check-rust-source.js'
 import { checkRustValueTypeOrNull } from '../../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
-import { arrayDimensionsMapping } from '../../shared/array-dimensions.js'
+import { columnFacts, columnKey } from '../../shared/column-facts.js'
 import { goDeclaredNames, translateGoEvaluatorChecks } from '../../shared/check-rust-transpile.js'
 import { combineCheckRustParts } from '../../typescript/sql/check-rust-parts.js' // espalier-debt: import_against_direction (joining the checks' Rust knows nothing of TypeScript; it belongs in the shared part)
 import { shippedGoEvaluator } from '../evaluator.js'
@@ -91,7 +91,7 @@ import {
   type GoField,
   type GoStatement,
 } from '../ast.js'
-import { normalizeGoImports } from '../imports.js'
+import { normalizeGoImports, type GoTypeImport } from '../imports.js'
 import {
   goAbsentSettings,
   goOrdered,
@@ -105,9 +105,6 @@ import { goCheckValueTypes } from '../nulls.js'
 import { assertUniqueGoNames, goName } from '../names.js'
 import {
   addGoNullImport,
-  goDomainIsMapped,
-  goHoldsMapped,
-  goTypeIsMapped,
   GoValuePackageError,
   nullableGoType,
   resolveGoColumnType,
@@ -143,14 +140,11 @@ import {
   goCheckPublicConversion,
   goCheckCatalogVectorConversion,
   goCheckUnreadConversion,
-  goCheckFamily,
-  goCheckMappedFamily,
   goCallable,
   goCheckPublicSource,
   goMalformableAdapter,
   type GoCheckPublicConversion,
 } from './check-public-inputs.js'
-import { printedTypeName } from '../../shared/range-support.js'
 import { createGoCheckPublicContainers } from './check-public-containers.js'
 
 // Whether CHECK inputs name the schema packages' types: without them a domain is its base type and
@@ -208,25 +202,14 @@ export const goCheckDomainType = (
     goCheckSchemaTypes(config, context) ? context : goCheckLocalContext(context, catalog),
   )
 
-// The Go type a table's CHECK input holds a column's value in beneath any domain type naming it:
-// the type a mapping gives the column, its type or its domain's base type, or else pgsid's own.
+// The Go type a table's CHECK input holds a column's value in beneath any domain type naming it.
 const goCheckColumnBase = (
-  table: TableInfo,
   column: ColumnInfo,
   catalog: CatalogSnapshot,
   config: Config,
   context: GoTypeContext | undefined,
 ): ResolvedGoType => {
   const schemaTypes = goCheckSchemaTypes(config, context)
-  const mapping = schemaTypes
-    ? config.sql.codegen?.go?.mappings.column[`${table.schema}.${table.name}.${column.name}`]
-    : undefined
-  if (
-    mapping &&
-    !arrayDimensionsMapping(mapping) &&
-    !(typeof mapping === 'object' && 'jsonSchema' in mapping)
-  )
-    return resolveGoColumnType(table.schema, table.name, column, catalog, config, context)
   return goBeneathDomains(
     resolveGoPgType(
       column.typeName,
@@ -837,30 +820,6 @@ export function renderGoSchemaCheckArtifacts(
         enums: catalog.enums,
         boundContext,
         compositeContext,
-        mapped: (type, valueType) => {
-          let base: GoExpression
-          try {
-            base = goBeneathDomains(
-              resolveGoPgType(
-                type,
-                config,
-                goCheckTypeCatalog(catalog, context),
-                undefined,
-                goCheckSchemaTypes(config, context)
-                  ? context
-                  : goCheckLocalContext(context, catalog),
-              ),
-            ).type
-          } catch (error) {
-            // Without the value package a value of its types is not named, so none is mapped.
-            if (error instanceof GoValuePackageError) return false
-            throw error
-          }
-          return goCheckMappedFamily(goCheckFamily(valueType, type), base)
-        },
-        mappedDomain: (domain) => goDomainIsMapped(domain, config, catalog),
-        mappedComposite: (type) => goTypeIsMapped(printedTypeName(type), config),
-        holdsMapped: (type) => goHoldsMapped(printedTypeName(type), config, catalog),
         domainGroup: (domain) => {
           const group = groups.find(
             (item) =>
@@ -925,17 +884,11 @@ export function renderGoSchemaCheckArtifacts(
   const unreadUnsupportedColumns = new Map<string, Set<string>>()
   // The dimension counts a group's array input has: a table column's declared ones, else one.
   const columnDimensions = (group: (typeof groups)[number], name: string): readonly number[] => {
-    const mapping =
-      group.kind === 'table'
-        ? arrayDimensionsMapping(
-            config.sql.codegen?.go?.mappings.column[
-              `${group.source.schema}.${group.source.name}.${name}`
-            ],
-          )
-        : null
-    const dimensions = mapping?.dimensions ?? 1
-    return [...new Set(typeof dimensions === 'number' ? [dimensions] : dimensions)].sort(
-      (left, right) => left - right,
+    const { schema, name: relation } = group.source
+    return (
+      (group.kind === 'table'
+        ? columnFacts(catalog)[columnKey({ schema, relation, column: name })]?.dimensions
+        : undefined) ?? [1]
     )
   }
   // The type modifier the server applies as it reads a group's input: the column's own or the one
@@ -1026,14 +979,13 @@ export function renderGoSchemaCheckArtifacts(
       name: string,
       portable: string,
       goBase: GoExpression,
-      publicBase: GoExpression,
     ): GoCheckPublicConversion | 'unread' | null => {
       // Without a type context a check file cannot name a record's type, or a range's.
       if (!context) return null
       const type =
         inputTypes.get(group)?.get(name) ?? unreadReadSpecs.get(group.name)?.get(name)?.type
       if (!type || !containers) return 'unread'
-      if (isCatalogVectorType(type)) return goCheckCatalogVectorConversion(type, goBase, publicBase)
+      if (isCatalogVectorType(type)) return goCheckCatalogVectorConversion(type, goBase)
       const converter =
         portable === 'RangeValue'
           ? containers.rangeConverter(type)
@@ -1130,8 +1082,8 @@ export function renderGoSchemaCheckArtifacts(
           !isChecked && !isUnreadRead
             ? 'unread'
             : containerTypes.has(portable)
-              ? containerConversion(name, portable, given, resolveBase().type)
-              : goCheckPublicConversion(portable, baseOid, given, resolveBase().type)
+              ? containerConversion(name, portable, given)
+              : goCheckPublicConversion(portable, baseOid, given)
         if (!conversion || (isUnreadRead && conversion === 'unread')) {
           if (isUnreadRead) {
             unreadReadSpecs.get(group.name)?.delete(name)
@@ -1202,7 +1154,7 @@ export function renderGoSchemaCheckArtifacts(
             goCheckBaseOid(column.typeOid, domains),
             writtenGoColumnNotNull(column, catalog),
             () => goCheckColumnType(table, column, catalog, config, context),
-            () => goCheckColumnBase(table, column, catalog, config, context),
+            () => goCheckColumnBase(column, catalog, config, context),
           ),
         )
       : domain
@@ -2061,7 +2013,7 @@ export function renderGoSchemaCheckArtifacts(
   // Each group's validator: the first check that rejects the input, in the order the server checks
   // them; a table's after its domain columns', which the server checks first. A domain column is
   // given to its domain's checks in the domain's Go type: the column's own, or that made nullable
-  // where only the column is NOT NULL; a column mapped to another type is not.
+  // where only the column is NOT NULL.
   const failureType = go.selector(go.ident('pgsid'), 'CheckValidationFailure')
   // One evaluation the validator walks, with what a violation names: the domain a value it checks
   // is read as, qualified, or the relation whose row it checks.
@@ -2112,8 +2064,6 @@ export function renderGoSchemaCheckArtifacts(
         const from = optionalType(group.fields.find((field) => field.name === column))
         const to = optionalType(domain?.fields[0])
         if (!domain || !from || !to) return []
-        // A column mapped to another type than its domain's is not given to the domain's checks.
-        if (JSON.stringify(from) !== JSON.stringify(to)) return []
         const field = go.selector(input, goName(column))
         return [
           evaluation(
@@ -3105,7 +3055,6 @@ export function renderGoSchemaCheckArtifacts(
             { path: 'reflect' },
             { path: 'strconv' },
             { path: 'strings' },
-            { path: 'time' },
             { path: 'unicode/utf8' },
             { path: 'github.com/jackc/pgx/v5/pgtype' },
           ]
@@ -3129,8 +3078,6 @@ export function renderGoSchemaCheckArtifacts(
       ...(rustInputAdapters.has('checkRustFloat4') ? [{ path: 'math' }, { path: 'reflect' }] : []),
       ...(publicPackages.has('reflect') ? [{ path: 'reflect' }] : []),
       ...(publicPackages.has('slices') ? [{ path: 'slices' }] : []),
-      ...(publicPackages.has('pgtype') ? [{ path: 'github.com/jackc/pgx/v5/pgtype' }] : []),
-      ...(publicPackages.has('time') ? [{ path: 'time' }] : []),
       ...(publicPackages.has('operations')
         ? [{ path: `${evaluator}/pg_catalog`, as: 'pg_catalog' }]
         : []),
@@ -4044,15 +3991,6 @@ func parameterBound(bound pgsid.Bound[any]) (pgtype.BoundType, any) {
   }
   return pgtype.Exclusive, value
 }
-// Whether the part is read from a Go slice, so that an array's slice of slices holds its
-// dimensions only above parts that are not.
-func (p ParameterPart) slices() bool {
-  switch p.kind {
-  case 't', 'e', 'r', 'D', 'T', 'M', 'Z', 'I', 'N', 'L', 'C', 'P', 'G', 'U', 'W', 'X', 'B', 'R': return false
-  case 'c', 'd': return p.parts[0].slices()
-  }
-  return true
-}
 // The first of a domain's checks that rejects its value, in order: one that is false, or one whose
 // evaluation raises an error, which is the value's own where reading it raises; false where one is
 // undecided before that.
@@ -4071,39 +4009,14 @@ func parameterDomainFailure(checks []checkEvaluation, printed string) (error, bo
   }
   return nil, true
 }
-// The days from 2000-01-01 pgx sends for a date, whether date_recv takes them, and whether they are
-// read here, as those of a value a type mapping makes may not be.
+// The days from 2000-01-01 pgx sends for a date, whether date_recv takes them, and whether the value
+// is a date.
 func parameterDateDays(value any) (int32, bool, bool) {
-  switch raw := value.(type) {
-  case pgsid.Date:
+  if raw, ok := value.(pgsid.Date); ok {
     days := int32(pgsid.WrapDate(raw).Value)
     return days, days >= -2451545 || !raw.IsFinite(), true
-  case pgtype.DateValuer:
-    d, err := raw.DateValue()
-    if err != nil || !d.Valid { return 0, false, false }
-    switch d.InfinityModifier {
-    case pgtype.Infinity: return 2147483647, true, true
-    case pgtype.NegativeInfinity: return -2147483648, true, true
-    }
-    tUnix := time.Date(d.Time.Year(), d.Time.Month(), d.Time.Day(), 0, 0, 0, 0, time.UTC).Unix()
-    days := int32((tUnix - 946684800) / 86400)
-    if days == 2147483647 || days == -2147483648 { return days, true, true }
-    return days, days >= -2451545 && days <= 2145031948, true
-  case time.Time:
-    tUnix := time.Date(raw.Year(), raw.Month(), raw.Day(), 0, 0, 0, 0, time.UTC).Unix()
-    days := int32((tUnix - 946684800) / 86400)
-    if days == 2147483647 || days == -2147483648 { return days, true, true }
-    return days, days >= -2451545 && days <= 2145031948, true
   }
   return 0, false, false
-}
-func parameterInstantMicros(instant time.Time, discardZone bool) (int64, bool) {
-  if discardZone {
-    instant = time.Date(instant.Year(), instant.Month(), instant.Day(), instant.Hour(), instant.Minute(), instant.Second(), instant.Nanosecond(), time.UTC)
-  }
-  micros := instant.Unix()*1000000 + int64(instant.Nanosecond())/1000 - 946684800000000
-  if micros == 9223372036854775807 || micros == -9223372036854775808 { return micros, true }
-  return micros, micros >= -211813488000000000 && micros < 9223371331200000000
 }
 // The microseconds from 2000-01-01 pgx sends for a timestamp, whether the server takes them, and
 // whether they are read here, as for a date.
@@ -4119,33 +4032,6 @@ func parameterTimestampMicros(value any, discardZone bool) (int64, bool, bool) {
       micros := pgsid.WrapTimestamptz(raw).Value
       return micros, checkruntime.MakeTimestamptzValue(micros).Kind == checkruntime.TimestamptzValueValue, true
     }
-  }
-  if discardZone {
-    if valuer, ok := value.(pgtype.TimestampValuer); ok {
-      v, err := valuer.TimestampValue()
-      if err != nil || !v.Valid { return 0, false, false }
-      switch v.InfinityModifier {
-      case pgtype.Infinity: return 9223372036854775807, true, true
-      case pgtype.NegativeInfinity: return -9223372036854775808, true, true
-      }
-      m, ok := parameterInstantMicros(v.Time, true)
-      return m, ok, true
-    }
-  } else {
-    if valuer, ok := value.(pgtype.TimestamptzValuer); ok {
-      v, err := valuer.TimestamptzValue()
-      if err != nil || !v.Valid { return 0, false, false }
-      switch v.InfinityModifier {
-      case pgtype.Infinity: return 9223372036854775807, true, true
-      case pgtype.NegativeInfinity: return -9223372036854775808, true, true
-      }
-      m, ok := parameterInstantMicros(v.Time, false)
-      return m, ok, true
-    }
-  }
-  if instant, ok := value.(time.Time); ok {
-    m, valid := parameterInstantMicros(instant, discardZone)
-    return m, valid, true
   }
   return 0, false, false
 }
@@ -4342,27 +4228,11 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
   case 'R':
     var loType, hiType pgtype.BoundType
     var loVal, hiVal any
-    empty, lower, upper, own := pgsid.RangeCells(rawVal)
-    if own {
-      if empty { return nil, true }
-      loType, loVal = parameterBound(lower)
-      hiType, hiVal = parameterBound(upper)
-    } else {
-      // The Go type a mapping gives the range type.
-      valuer, ok := rawVal.(pgtype.RangeValuer)
-      if !ok { return nil, false }
-      if valuer.IsNull() { return nil, true }
-      loType, hiType = valuer.BoundTypes()
-      if loType == pgtype.Empty || hiType == pgtype.Empty {
-        if loType != hiType { return nil, false }
-        return nil, true
-      }
-      if (loType != pgtype.Unbounded && loType != pgtype.Inclusive && loType != pgtype.Exclusive) ||
-        (hiType != pgtype.Unbounded && hiType != pgtype.Inclusive && hiType != pgtype.Exclusive) {
-        return nil, false
-      }
-      loVal, hiVal = valuer.Bounds()
-    }
+    empty, lower, upper, ok := pgsid.RangeCells(rawVal)
+    if !ok { return nil, false }
+    if empty { return nil, true }
+    loType, loVal = parameterBound(lower)
+    hiType, hiVal = parameterBound(upper)
     if loType != pgtype.Unbounded {
       if _, set := parameterValue(loVal); !set { return nil, false }
       if failure, decided := p.parts[0].read(loVal, binary, true, settings); failure != nil || !decided { return failure, decided }
@@ -4374,7 +4244,7 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     switch p.compare {
     case "own":
       // The bounds were ordered as the range was made.
-      return nil, own
+      return nil, true
     case "int4":
       var lo, hi int32
       if loType != pgtype.Unbounded {
@@ -4456,47 +4326,21 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     }
     return nil, false
   case 'm':
-    if ranges, ok := pgsid.MultirangeCells(rawVal); ok {
-      for _, item := range ranges {
-        if failure, _ := p.parts[0].read(item, binary, true, settings); failure != nil { return failure, true }
-      }
-      return nil, true
-    }
-    valuer, ok := rawVal.(pgtype.MultirangeGetter)
+    ranges, ok := pgsid.MultirangeCells(rawVal)
     if !ok { return nil, false }
-    if valuer.IsNull() { return nil, true }
-    for i := 0; i < valuer.Len(); i++ {
-      if failure, _ := p.parts[0].read(valuer.Index(i), binary, true, settings); failure != nil { return failure, true }
+    for _, item := range ranges {
+      if failure, _ := p.parts[0].read(item, binary, true, settings); failure != nil { return failure, true }
     }
     return nil, true
   case 'a':
     element := p.parts[0]
     if element.kind == 'f' { return nil, true }
-    if _, cells, ok := pgsid.ArrayCells(rawVal); ok {
-      for _, cell := range cells {
-        if failure, _ := element.read(cell, binary, true, settings); failure != nil { return failure, true }
-      }
-      return nil, true
+    _, cells, ok := pgsid.ArrayCells(rawVal)
+    if !ok { return nil, false }
+    for _, cell := range cells {
+      if failure, _ := element.read(cell, binary, true, settings); failure != nil { return failure, true }
     }
-    // The Go type a mapping gives the array type as a whole.
-    lengths := []int{}
-    var walk func(items reflect.Value, depth int) (error, bool)
-    walk = func(items reflect.Value, depth int) (error, bool) {
-      if items.Kind() != reflect.Slice && items.Kind() != reflect.Array || !parameterPlain(items) { return nil, false }
-      if len(lengths) == depth { lengths = append(lengths, items.Len()) } else if lengths[depth] != items.Len() { return nil, false }
-      inner := items.Type().Elem().Kind()
-      for index := 0; index < items.Len(); index++ {
-        item := items.Index(index)
-        if !item.CanInterface() { return nil, false }
-        if (inner == reflect.Slice || inner == reflect.Array) && !element.slices() {
-          if failure, _ := walk(item, depth+1); failure != nil { return failure, true }
-          continue
-        }
-        if failure, _ := element.read(item.Interface(), binary, true, settings); failure != nil { return failure, true }
-      }
-      return nil, true
-    }
-    return walk(native, 0)
+    return nil, true
   case 'r':
     fields, ok := pgsid.CompositeCells(rawVal)
     if !ok || len(fields) != len(p.parts) { return nil, false }
@@ -5645,7 +5489,7 @@ func checkRustEnum[T any](field checkOptional[T], clientUtf8 bool, labels []stri
       return checkruntime.MakeEnumValue(order)
     }
   }
-  // A value of a mapped type may be a label the type was given since the catalog was read.
+  // The type may have been given the label since the catalog was read.
   return checkruntime.EnumUnknown()
 }
 func checkRustInt8[T any](field checkOptional[T]) (checkruntime.Int8Value, bool) {

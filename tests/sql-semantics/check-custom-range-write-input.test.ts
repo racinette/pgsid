@@ -28,7 +28,6 @@ CREATE TABLE custom_writes(v write_span,w saved_write,m write_span_multirange,ex
       `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: {plpgsql: false}
   codegen:
     go:
       schema: {outDir: generated/schema}

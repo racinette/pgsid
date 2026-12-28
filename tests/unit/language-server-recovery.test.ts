@@ -32,7 +32,6 @@ describe('language-server project recovery', () => {
 migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
 `
     const validMigration = 'CREATE TABLE values_ (value integer NOT NULL);'
     await writeProject(root, {

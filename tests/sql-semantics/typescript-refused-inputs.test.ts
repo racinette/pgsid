@@ -1,3 +1,4 @@
+import { writeJsonSchemas } from '../support/json-schemas.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -29,7 +30,7 @@ CREATE TABLE items (
   counts integer[],
   amount positive,
   cells grid,
-  body doc,
+  body doc, -- @json Body
   CONSTRAINT short_label CHECK (length(label) < 10),
   CONSTRAINT modern_day CHECK (day > '2000-01-01'),
   CONSTRAINT morning CHECK (clock < '12:00'),
@@ -60,20 +61,21 @@ SELECT @amount::integer * 2;
 type Outcome = { ok: boolean; value?: unknown; error?: Record<string, unknown> }
 type Query = (db: unknown, params: Record<string, unknown>) => Promise<Outcome>
 
-const build = async (types: string, codegen: string) => {
+const build = async (sql: string, codegen: string) => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-refused-inputs-'))
   await mkdir(join(root, 'queries'))
   await mkdir(join(root, 'expressions'))
-  await writeFile(join(root, 'schema.sql'), schema)
+  await writeJsonSchemas(root, { Body: { type: 'object' } })
+  await writeFile(join(root, 'schema.sql'), sql)
   await writeFile(join(root, 'queries/items.sql'), queries)
   await writeFile(join(root, 'expressions/values.sql'), expressions)
   await writeFile(
     join(root, 'pgsid.yaml'),
     `migrations: [{ tool: sql, paths: [schema.sql] }]
-${types}sql:
+jsonSchemas: [schemas/*.json]
+sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
 ${codegen}      queries:
@@ -113,19 +115,12 @@ let unmapped: string
 let db: PGlite
 beforeAll(async () => {
   root = await build(
-    `types:
-  jsonSchemas:
-    Body:
-      schema: { type: object }
-`,
-    `      mappings:
-        column:
-          public.items.body: { jsonSchema: Body }
-      jsonSchemas: { types: generated/jsonschemas/types, runtime: generated/jsonschemas/runtime }
+    schema,
+    `      jsonSchemas: { types: generated/jsonschemas/types, runtime: generated/jsonschemas/runtime }
       schema: { outDir: generated/schema }
 `,
   )
-  unmapped = await build('', '')
+  unmapped = await build(schema.replace(' -- @json Body', ''), '')
   db = new PGlite()
   await db.exec(schema)
 }, 600_000)

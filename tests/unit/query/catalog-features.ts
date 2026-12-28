@@ -557,8 +557,8 @@ export const FEATURES: Record<string, Feature> = {
   },
   'language-plpgsql-body': {
     category: 'handled',
-    reads: 'resolvePlpgsqlConclusions',
-    why: 'resolvePlpgsqlConclusions — what every way through the body returns, read as the catalog is built; a body that is not followed leaves only the declared type to speak',
+    reads: 'resolveFunctionConclusions',
+    why: 'resolveFunctionConclusions — what every way through the body returns, read as the catalog is built, with what a note on the function says; a body that is not followed leaves the note and the declared type to speak',
     detect: (s) => s.functions.some((f) => f.language === 'plpgsql'),
   },
   'user-operator-strict': {

@@ -308,7 +308,6 @@ const generated = async (schemaOutput: string): Promise<string> => {
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
 ${schemaOutput}      queries:

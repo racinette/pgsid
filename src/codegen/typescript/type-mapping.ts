@@ -1,10 +1,11 @@
 import ts from 'typescript'
-import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
+import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo } from '../../catalog/types.js'
 import { factory, parseType, propertyName, unionType } from './ast.js'
 import { typescriptTypeFromJsonSchema } from './json-schema.js'
 import type { TypescriptJsonSchemaTypes } from './json-schema-types.js'
-import { arrayDimensionsMapping, assertArrayDimensions } from '../shared/array-dimensions.js'
+import { assertArrayDimensions } from '../shared/array-dimensions.js'
+import { columnFacts, columnKey } from '../shared/column-facts.js'
 import { catalogComposite, type CatalogComposite } from '../shared/catalog-composites.js'
 import {
   typescriptCodec,
@@ -46,7 +47,6 @@ export const importedTypescriptType = (module: string, name: string): ts.TypeNod
 
 export interface ResolvedTypescriptType {
   type: ts.TypeNode
-  imports: TypeImport[]
   reference?: { kind: 'domain' | 'enum'; schema: string; name: string }
   // The type as that of an enum's labels, which those of a domain over an enum are too.
   labels?: LabelsType
@@ -63,29 +63,26 @@ export function resolveTypescriptColumnType(
   schemas: Readonly<Record<string, JsonSchemaDocument>>,
   context?: TypescriptTypeContext,
 ): ResolvedTypescriptType {
-  const mapping =
-    config.sql.codegen?.typescript?.mappings.column[`${schema}.${relation}.${column.name}`]
-  if (mapping) {
-    const arrayMapping = arrayDimensionsMapping(mapping)
-    if (arrayMapping) {
-      assertArrayDimensions(column.typeName, `${schema}.${relation}.${column.name}`)
-      return resolveTypescriptPgType(
-        column.typeName,
-        config,
-        catalog,
-        column.typeOid,
-        context,
-        arrayMapping.dimensions,
-      )
-    }
-    if ('jsonSchema' in mapping) {
-      const type =
-        context?.jsonSchemaReference?.(typeName(mapping.jsonSchema)) ??
-        typescriptTypeFromJsonSchema(schemas[mapping.jsonSchema]!)
-      // A json or jsonb column holds a document of its schema's type.
-      const container = typescriptJsonClass(typescriptCodec(column.typeName, catalog))
-      return { type: container ? typescriptJsonContainer(container, type) : type, imports: [] }
-    }
+  const key = columnKey({ schema, relation, column: column.name })
+  const { dimensions, jsonSchema } = columnFacts(catalog)[key] ?? {}
+  if (dimensions) {
+    assertArrayDimensions(column.typeName, key)
+    return resolveTypescriptPgType(
+      column.typeName,
+      config,
+      catalog,
+      column.typeOid,
+      context,
+      dimensions,
+    )
+  }
+  if (jsonSchema !== undefined) {
+    const type =
+      context?.jsonSchemaReference?.(typeName(jsonSchema)) ??
+      typescriptTypeFromJsonSchema(schemas[jsonSchema]!)
+    // A json or jsonb column holds a document of its schema's type.
+    const container = typescriptJsonClass(typescriptCodec(column.typeName, catalog))
+    return { type: container ? typescriptJsonContainer(container, type) : type }
   }
   return resolveTypescriptPgType(column.typeName, config, catalog, column.typeOid, context)
 }
@@ -146,7 +143,6 @@ export function resolveTypescriptPgType(
               typeName(composite.name),
             )
           : typescriptCompositeType(composite, config, catalog!, context),
-        imports: [],
       },
       array,
       dimensions ?? 1,
@@ -159,7 +155,6 @@ export function resolveTypescriptPgType(
           context.nativeModuleSpecifier(external.schema, 'external'),
           typeName(external.name),
         ),
-        imports: [],
       },
       array,
       dimensions ?? 1,
@@ -172,7 +167,7 @@ export function resolveTypescriptPgType(
   const resolved =
     native && catalog
       ? contextualReference(native, domain, enumeration, catalog, config, context)
-      : { type: parseType(typescriptCodecType(typescriptCodec(unmodified, catalog))), imports: [] }
+      : { type: parseType(typescriptCodecType(typescriptCodec(unmodified, catalog))) }
   return arrayReference(resolved, array, dimensions ?? 1)
 }
 
@@ -230,11 +225,10 @@ const contextualReference = (
         context.nativeModuleSpecifier(native.reference.schema, native.reference.kind),
         typeName(native.reference.name),
       ),
-      imports: [],
     })
   if (context?.inlineNative)
     return listed
-      ? named({ type: declaredEnumType(listed, context.inlineNative), imports: [] })
+      ? named({ type: declaredEnumType(listed, context.inlineNative) })
       : resolveTypescriptDomainBase(domain!, catalog, config, context)
   return named(native)
 }
@@ -282,7 +276,7 @@ export function resolveTypescriptDomainBase(
       : writtenOut
         ? over(beneath)
         : beneath.schema === layer.schema
-          ? { type: factory.createTypeReferenceNode(typeName(beneath.name)), imports: [] }
+          ? { type: factory.createTypeReferenceNode(typeName(beneath.name)) }
           : contextualReference(
               domainReference(beneath),
               beneath,
@@ -305,13 +299,11 @@ export function resolveTypescriptDomainBase(
 
 const domainReference = (domain: DomainInfo): ResolvedTypescriptType => ({
   type: factory.createTypeReferenceNode(typeName(domain.name)),
-  imports: [],
   reference: { kind: 'domain', schema: domain.schema, name: domain.name },
 })
 
 const enumReference = (enumeration: EnumInfo): ResolvedTypescriptType => ({
   type: factory.createTypeReferenceNode(typeName(enumeration.name)),
-  imports: [],
   reference: { kind: 'enum', schema: enumeration.schema, name: enumeration.name },
 })
 

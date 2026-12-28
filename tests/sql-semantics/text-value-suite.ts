@@ -487,7 +487,6 @@ export function textValueSuite(family: TextValueFamily): void {
       `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
       schema: { outDir: generated/ts/schema }

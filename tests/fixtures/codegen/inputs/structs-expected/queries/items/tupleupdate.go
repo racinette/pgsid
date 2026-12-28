@@ -12,8 +12,8 @@ import (
 const TupleUpdateSQL = "UPDATE items SET (payload, unchecked) = ($1, $2);"
 
 type TupleUpdateParams struct {
-	First  pgsid.JSONB[jsonschemas.Event]             `db:"first"`
-	Second pgsid.Null[pgsid.JSONB[jsonschemas.Event]] `db:"second"`
+	First  pgsid.JSONB[jsonschemas.Event] `db:"first"`
+	Second pgsid.Null[pgsid.JSONB[any]]   `db:"second"`
 }
 
 func (q *Queries) TupleUpdate(ctx context.Context, params TupleUpdateParams) error {

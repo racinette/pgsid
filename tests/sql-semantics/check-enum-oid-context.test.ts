@@ -133,7 +133,6 @@ describe('enum OIDs without deployment catalog access', () => {
         `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
       schema: { outDir: generated/schema }

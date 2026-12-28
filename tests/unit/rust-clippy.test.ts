@@ -94,8 +94,8 @@ CREATE TABLE things (
   t time,
   money_amount money,
   b bytea CHECK (length(b) > 0),
-  grid int4[] CHECK (cardinality(grid) < 9),
-  cube int4[],
+  grid int4[] CHECK (cardinality(grid) < 9), -- @check array_ndims(grid) IN (1, 2)
+  cube int4[], -- @check array_ndims(cube) = 3
   f float8 CHECK (f > 0),
   flag boolean CHECK (flag),
   nums int8[] CHECK (cardinality(nums) < 5),
@@ -164,13 +164,8 @@ SELECT @d::date + 1;
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     rust:
-      mappings:
-        column:
-          public.things.grid: { dimensions: [1, 2] }
-          public.things.cube: { dimensions: 3 }
       schema: { outDir: src/db }
       queries:
         out:

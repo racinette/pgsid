@@ -3,7 +3,8 @@ import type { CatalogSnapshot, ColumnInfo, TableInfo } from '../../catalog/types
 import type { Config } from '../../config/schema.js'
 import type { OutputCheckCases, CheckLiterals } from '../../query/check-cases.js'
 import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
-import { arrayDimensionsMapping } from '../shared/array-dimensions.js'
+import { columnDimensionsSetting } from '../shared/array-dimensions.js'
+import { columnFacts } from '../shared/column-facts.js'
 import { literalsWithin } from '../shared/literal-sets.js'
 import { notNullColumns } from '../shared/check-inputs.js'
 import { exportModifier, factory, globalType, identifier, printUsedFile, unionType } from './ast.js'
@@ -130,7 +131,7 @@ export function renderTypescriptZodSchemas(input: {
   }[]
 }): string {
   if (input.tables.length === 0) return ''
-  const mappings = input.config.sql.codegen?.typescript?.mappings.column ?? {}
+  const columnsSaid = columnFacts(input.catalog)
   const domainEvaluators = new Set<string>()
   let settingsNamed = false
   let tableTypes = false
@@ -165,7 +166,6 @@ export function renderTypescriptZodSchemas(input: {
       operation: 'select' | 'insert' | 'update',
     ): ts.Expression => {
       const key = `${table.schema}.${table.name}.${column.name}`
-      const mapping = mappings[key]
       const domain = input.catalog.domains.find((item) => item.oid === column.typeOid)
       const literals = literalsWithin(cases?.literals[index], domain, input.catalog)
       // A domain's own CHECKs decide its values, as domain input does.
@@ -183,8 +183,8 @@ export function renderTypescriptZodSchemas(input: {
       const enumType = input.catalog.enums.find((item) => item.oid === column.typeOid)
       const codec = typescriptArrayDimensions(
         typescriptCodec(column.typeName, input.catalog),
-        arrayDimensionsMapping(mapping)?.dimensions,
-        `sql.codegen.typescript.mappings.column[${JSON.stringify(key)}].dimensions`,
+        columnsSaid[key]?.dimensions,
+        columnDimensionsSetting(key),
       )
       const helper = { select: 'InferSelect', insert: 'InferInsert', update: 'InferUpdate' }[
         operation

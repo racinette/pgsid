@@ -8,6 +8,10 @@ Every object is strict: a key it does not define is an error, so a misspelt key
 fails loudly. An optional object written with an empty YAML value (`rust:`) is
 `null`, which is also an error; write `rust: {}` instead.
 
+The file says what pgsid reads, where output goes and how it is generated. A
+fact about one table, column, view or function stands beside it in the SQL, as a
+note, and has no key here.
+
 These are the keys that describe the project, and `sql.codegen`, which holds
 the generated targets.
 
@@ -17,19 +21,16 @@ migrations:
 stubs:
   extensions:
     vector: stubs/vector.sql
-types:
-  jsonSchemas:
-    Payload: { file: schemas/payload.json }
+  schema: [stubs/schema/*.sql]
+jsonSchemas: [schemas/*.json]
 sql:
   paths: [queries/**/*.sql]
   expressions: [expressions/*.sql]
   searchPath: [public]
-  typecheck: { plpgsql: true }
   analysis:
     nullability:
       materializedViews:
         default: definition
-        overrides: { public.daily_totals: conservative }
   codegen:
     typescript: {}
 ```
@@ -132,46 +133,42 @@ runs where a migration creates it. `pgsid stub <name> --from <url>` writes one t
 `stubs/<name>.sql` from a database that has the extension. Example:
 `vector: stubs/vector.sql`.
 
-### `types`
+### `stubs.schema`
 
-Type: object. Optional.
+Type: list of globs. Default: `[]`.
 
-Definitions shared by the targets.
+SQL files that declare what a database has beside what the migrations make, such
+as a function made by hand or a table that a session creates. They are applied
+after the last migration, in the order migrations of globs are, and entries read
+as those of `migrations[].paths` do. Example: `schema: [stubs/schema/*.sql]`.
 
-### `types.jsonSchemas`
+A file declares and does nothing else: schemas, types, domains, sequences, tables,
+views, functions, aggregates, operators, collations and casts, with changes to
+tables such files declare. What the body of a declared function or view says is not
+read, as in the stub of an extension: a note says more. Any other statement is an error, and so is an object
+that the migrations make too, with both places. A temporary table is known to the
+check of every PL/pgSQL body, so a body that reads one its caller creates is
+checked against its columns.
 
-Type: map from a name to a JSON Schema. Optional.
+### `jsonSchemas`
 
-JSON Schemas that a column mapping can name. Code is generated only for those a
-mapping names, but every one is loaded and must be valid. Example: see
-`types.jsonSchemas.<name>`.
+Type: list of globs. Default: `[]`.
 
-### `types.jsonSchemas.<name>`
-
-Type: object with exactly one of `file` or `schema`.
-
-A JSON Schema, named by its key. The name becomes the generated type's name.
-Example: `Payload: { file: schemas/payload.json }`.
-
-### `types.jsonSchemas.<name>.file`
-
-Type: path. Required in this form.
-
-A JSON file holding the schema. It must be JSON, not YAML. Example:
-`file: schemas/payload.json`.
-
-### `types.jsonSchemas.<name>.schema`
-
-Type: JSON Schema, as a YAML object or boolean. Required in this form.
-
-The schema written inline. Example: `schema: { type: object, required: [id] }`.
+The JSON Schemas that a column's `-- @json <Name>` can name. A schema is a JSON
+file, and its name is the file's without `.json`: `schemas/Payload.json` is
+`Payload`, whatever its `title` says. The name becomes the generated type's. Two
+files of one name are an error. An entry starting with `!` excludes its matches;
+every other entry must match at least one file. Code is generated only for the
+schemas a note names, but every one must be valid. Example:
+`jsonSchemas: [schemas/*.json]`.
 
 ### `sql`
 
 Type: object. Optional.
 
 Queries, their analysis and code generation. With `migrations` alone, pgsid applies
-the migrations, checks PL/pgSQL functions and reports what it finds.
+the migrations, checks every PL/pgSQL function and `DO` block with
+`plpgsql_check` and reports what it finds.
 
 ### `sql.paths`
 
@@ -214,20 +211,6 @@ names in them resolve and how types print in generated code. Migrations do not
 use it: they run under the embedded server's default and their own `SET`
 statements. Example: `searchPath: [app, public]`.
 
-### `sql.typecheck`
-
-Type: object. Optional.
-
-Static checks of the migrations.
-
-### `sql.typecheck.plpgsql`
-
-Type: boolean. Default: `true`.
-
-Runs `plpgsql_check` over every PL/pgSQL function and `DO` block of the
-migrations and reports what it finds against the migration file. Example:
-`typecheck: { plpgsql: false }`.
-
 ### `sql.analysis`
 
 Type: object. Optional.
@@ -245,7 +228,8 @@ How the nullability of result columns is inferred.
 Type: object. Optional.
 
 How a query reading a materialized view infers nullability. Ordinary views are
-always analyzed through their definitions.
+always analyzed through their definitions. A note above one materialized view says
+what holds of its rows in either mode.
 
 ### `sql.analysis.nullability.materializedViews.default`
 
@@ -256,20 +240,6 @@ view is refreshed after every schema change. `conservative` infers nothing from
 the definition, treating the view as stored rows that may predate it: use it
 for snapshots that can outlive a change to their sources. Example:
 `default: conservative`.
-
-### `sql.analysis.nullability.materializedViews.overrides`
-
-Type: map from a materialized view to a mode. Optional.
-
-Per-view exceptions to `default`.
-
-### `sql.analysis.nullability.materializedViews.overrides.<view>`
-
-Values: `definition`, `conservative`.
-
-The mode for one view, keyed `schema.view` with the schema always given. A key
-that names no materialized view is an error. Example:
-`public.daily_totals: conservative`.
 
 ### `sql.codegen`
 

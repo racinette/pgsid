@@ -15,17 +15,22 @@ the default, matching projects that refresh materialized views after relevant
 schema changes. Conservative analysis treats the materialized relation as a
 storage boundary. It makes no nullability claim inherited from the definition.
 
-The default applies to every materialized view and an exact, fully qualified
-override takes precedence:
+The choice is one for the project:
 
 ```yaml
 sql:
   analysis:
     nullability:
       materializedViews:
-        default: definition
-        overrides:
-          reporting.historical_rollup: conservative
+        default: conservative
+```
+
+What holds of one materialized view is said above its statement, and holds under
+either choice:
+
+```sql
+-- @notnull day, total
+CREATE MATERIALIZED VIEW daily_totals AS SELECT …
 ```
 
 Use `definition` when the project maintains the refresh invariant. Use

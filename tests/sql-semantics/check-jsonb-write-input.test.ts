@@ -87,7 +87,6 @@ it('validates SQL-coerced Go JSONB graphs and checks JSONB query parameters befo
       `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
       schema: { outDir: generated/schema }

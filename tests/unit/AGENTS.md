@@ -26,6 +26,9 @@ the names of a target's. A case that compares results with PostgreSQL in every l
     │  │
     │  └─ witnesses.test.ts           runs every witness
     │
+    ├─ notes/                         suites of the notes that comments in SQL
+    │                                 give
+    │
     ├─ plpgsql/                       what is concluded of PL/pgSQL bodies,
     │                                 against the rows they return
     │  │

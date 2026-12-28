@@ -15,6 +15,8 @@ export interface ReturnedColumn {
 
 /** One way for the function to return a row. */
 export interface Outcome {
+  /** Set for the NULLs a call of a STRICT function gives without running it. */
+  readonly notRun?: true
   /** What this way tells of the call's arguments, by position. */
   readonly arguments: readonly { readonly argument: number; readonly is: ArgumentFact }[]
   readonly columns: readonly {
@@ -24,7 +26,9 @@ export interface Outcome {
   }[]
 }
 
-/** What holds of every row a function returns. A STRICT one that is not run returns NULLs. */
+/**
+ * What holds of every row a function returns, the NULLs of a STRICT one that is not run among them.
+ */
 export interface FunctionConclusions {
   readonly columns: readonly ReturnedColumn[]
   /** Every returned row is of one of these ways; none where the function returns no row. */
@@ -91,12 +95,15 @@ export function concluded(
   columns: readonly ReturnedColumn[],
   cases: readonly Case[],
   options: {
+    /** Those of the cases that are of a STRICT function that is not run. */
+    readonly notRun: readonly Case[]
     readonly single: boolean
     readonly argumentNames: readonly string[]
     readonly literal: Literal
   },
 ): FunctionConclusions {
   const outcomes = cases.map((item): Outcome => ({
+    ...(options.notRun.includes(item) ? { notRun: true as const } : {}),
     arguments: [...item.arguments]
       .sort(([left], [right]) => left - right)
       .map(([argument, is]) => ({ argument, is })),

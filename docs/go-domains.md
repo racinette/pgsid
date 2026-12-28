@@ -117,8 +117,8 @@ inputs of no domain, and make the result one of the type beneath.
 
 Where generation does not know the type of an expression, the column has the
 type the server describes, which is the one beneath, and a cast to the domain in
-the query makes it one of the domain. A declared mapping, a JSON Schema and
-declared array dimensions come before the domain. Reading a column evaluates no
+the query makes it one of the domain. A JSON Schema that a note names comes
+before the domain. Reading a column evaluates no
 check.
 
 Without a schema output no type is generated for a domain, nor for a column of a

@@ -22,7 +22,7 @@ CREATE TABLE containers (
   moods moodrange,
   many int4multirange,
   items integer[],
-  grid integer[],
+  grid integer[], -- @check array_ndims(grid) IN (1, 2)
   positives positive[],
   pairs pair[],
   one pair,
@@ -312,12 +312,8 @@ beforeAll(async () => {
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
-      mappings:
-        column:
-          public.containers.grid: { dimensions: [1, 2] }
       schema: { outDir: generated/schema }
       queries:
         out:

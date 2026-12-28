@@ -10,7 +10,12 @@ CREATE DOMAIN corner AS box;
 CREATE DOMAIN tags AS text[] COLLATE "C";
 CREATE TYPE pair AS (n digit, "a word" text, words text[] COLLATE "C");
 CREATE TYPE span AS RANGE (subtype = numeric);
-CREATE TABLE grids (id integer PRIMARY KEY, one integer[], two integer[], either integer[], cube text[]);
+CREATE TABLE grids (
+  id integer PRIMARY KEY, one integer[],
+  two integer[], -- @check array_ndims(two) = 2
+  either integer[], -- @check array_ndims(either) IN (1, 2)
+  cube text[] -- @check array_ndims(cube) = 3
+);
 CREATE TABLE things (
   id integer PRIMARY KEY, levels level[], digits digit[], sizes size[], labels label[], corners corner[],
   tag tags, pairs pair[], spans span[], multi int4multirange[], names name[], padded char(3)[],
@@ -30,12 +35,4 @@ INSERT INTO bounded (id, counts, words, level) VALUES (@id, @counts, @words, @le
 SELECT two, either, cube, string_to_array(cube[1][1][1], ',') AS computed FROM grids WHERE id = @id;
 -- name: Regrid :exec
 UPDATE grids SET either = @either, two = @two WHERE id = @id;
-`
-
-/** The dimensions its columns declare, in a target of a configuration. */
-export const arrayMappings = `      mappings:
-        column:
-          public.grids.two: { dimensions: 2 }
-          public.grids.either: { dimensions: [1, 2] }
-          public.grids.cube: { dimensions: 3 }
 `

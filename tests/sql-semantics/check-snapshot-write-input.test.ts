@@ -32,7 +32,6 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
         `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     go:
       schema: { outDir: generated/schema }

@@ -54,14 +54,13 @@ const projects: {
     nativeTests: false,
     inputTests: true,
   },
-  ...[undefined, 'overrides.yaml'].map((config) => ({
-    name: `Go runtime validation ${config ?? 'for every mapping'}`,
+  {
+    name: 'Go runtime validation',
     source: 'validation/project',
-    expected: `validation/${config?.replace('.yaml', '') ?? 'structs'}-expected`,
+    expected: 'validation/structs-expected',
     nativeTests: false,
-    config,
     validationTests: true,
-  })),
+  },
   {
     name: 'Go nulls without schema output',
     source: 'nulls/project',

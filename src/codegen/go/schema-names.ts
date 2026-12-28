@@ -1,6 +1,5 @@
 import type { CatalogSnapshot, DomainInfo, EnumInfo } from '../../catalog/types.js'
-import type { Config } from '../../config/schema.js'
-import { domainSet, type LiteralSet, type SetColumn } from '../shared/literal-sets.js'
+import { domainSet, type SetColumn } from '../shared/literal-sets.js'
 import { declaredExternalTypes } from '../shared/external-types.js'
 import { goCompositeOperations, type GoCompositeNames } from './composite-types.js'
 import {
@@ -13,12 +12,7 @@ import {
 import { goEnumNames, type GoEnumNames } from './enum-types.js'
 import { assertUniqueGoNames, byQualifiedName, goName } from './names.js'
 import { goRangeFunctions } from './range-types.js'
-import {
-  goDomainIsMapped,
-  goProjectRanges,
-  goRangeNames,
-  goSchemaCompositeNames,
-} from './type-mapping.js'
+import { goProjectRanges, goRangeNames, goSchemaCompositeNames } from './type-mapping.js'
 
 /** The names the package of a schema declares for the types of the schema and what belongs to them. */
 export interface GoSchemaNames {
@@ -26,14 +20,6 @@ export interface GoSchemaNames {
   readonly domains: ReadonlyMap<DomainInfo, GoDomainNames>
   readonly columns: ReadonlyMap<SetColumn, GoColumnSetNames>
 }
-
-/** The list of values a domain has in Go, where one over a type the configuration maps has none. */
-export const goDomainSet = (
-  domain: DomainInfo,
-  config: Config,
-  catalog: CatalogSnapshot,
-): LiteralSet | null =>
-  goDomainIsMapped(domain, config, catalog) ? null : domainSet(domain, catalog)
 
 /** The functions the composite types of a package declare beside their types. */
 export const goCompositeFunctions = (composites: Iterable<GoCompositeNames>): string[] =>
@@ -49,12 +35,11 @@ export const goSchemaRelations = (catalog: CatalogSnapshot): { schema: string; n
 export function goSchemaNames(
   scope: string,
   catalog: CatalogSnapshot,
-  config: Config,
   columns: readonly SetColumn[],
 ): GoSchemaNames {
   const within = (item: { schema: string }) => item.schema === scope
   const ranges = goProjectRanges(catalog)
-    .map((range) => ({ ...goRangeNames(range, config, catalog), type: range }))
+    .map((range) => ({ ...goRangeNames(range, catalog), type: range }))
     .sort((left, right) => byQualifiedName(left.type, right.type))
     .filter(within)
   const sourced = (kind: string, items: readonly { schema: string; name: string }[]) =>
@@ -79,7 +64,7 @@ export function goSchemaNames(
   assertUniqueGoNames(named, 'generated Go type')
   const taken = [
     ...named.map(({ generated }) => generated),
-    ...[...goSchemaCompositeNames(catalog, config)].flatMap(([{ schema }, names]) =>
+    ...[...goSchemaCompositeNames(catalog)].flatMap(([{ schema }, names]) =>
       schema === scope ? [names.type, ...goCompositeFunctions([names])] : [],
     ),
   ]
@@ -93,7 +78,7 @@ export function goSchemaNames(
     ]),
   ]
   const domains = goDomainNames(catalog.domains.filter(within), beside, (domain) =>
-    goDomainSet(domain, config, catalog),
+    domainSet(domain, catalog),
   )
   return {
     enums,

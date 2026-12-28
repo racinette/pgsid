@@ -3,6 +3,7 @@ import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import { interpretValueLineage, type ValueLineage } from '../../query/value-lineage.js'
 import { entryDimensions } from './array-dimensions.js'
+import type { ColumnFactsByKey } from './column-facts.js'
 import { domainChain } from './type-operators.js'
 
 const withoutModifier = (type: string): string => type.replace(/\(\d+(?:,-?\d+)?\)/u, '')
@@ -33,7 +34,7 @@ export function outputValues(
   analysis: QueryAnalysisItem,
   names: readonly string[],
   described: readonly string[],
-  mappings: Readonly<Record<string, unknown>>,
+  columns: ColumnFactsByKey,
   catalog: Pick<CatalogSnapshot, 'domains'> | undefined,
 ): readonly ValueLineage[] {
   return names.map((column, index) => {
@@ -44,7 +45,7 @@ export function outputValues(
     const type = described[index]
     if (type === undefined || type === 'unknown') return value
     const { definition } = analysis.query
-    const resolvedType = entryDimensions(definition, { column }, type, value, mappings)
+    const resolvedType = entryDimensions(definition, { column }, type, value, columns)
       ? type
       : outputType(value, type, catalog)
     return { ...value, resolvedType }

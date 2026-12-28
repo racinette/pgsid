@@ -143,7 +143,7 @@ describe('the extensions of a project', () => {
     await writeFile(join(root, 'migrations/001.sql'), 'CREATE EXTENSION vector;\n')
     await writeFile(
       join(root, 'pgsid.yaml'),
-      'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql: { typecheck: { plpgsql: false } }\n',
+      'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql: { }\n',
     )
     const failure = await buildProject({ baseDirectory: root }).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ProjectSchemaError)

@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "required": ["actor", "label"],
+  "properties": {
+    "actor": {
+      "type": "integer",
+      "maximum": 10
+    },
+    "label": {
+      "type": "string"
+    },
+    "next": {
+      "$ref": "#"
+    }
+  },
+  "additionalProperties": false
+}

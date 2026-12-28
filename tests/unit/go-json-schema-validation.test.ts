@@ -24,34 +24,28 @@ const bindings = (document: JsonSchemaDocument): JsonSchemaBindings => ({
 
 describe('Go JSON Schema validation', () => {
   it.each([
-    [undefined, undefined, false],
-    [false, undefined, false],
-    [true, undefined, true],
-    [true, false, false],
-    [false, true, true],
-    [undefined, true, true],
-  ])('resolves global %s and column %s as %s', (global, override, expected) => {
-    const config = parseConfigString(`
+    [undefined, false],
+    [false, false],
+    [true, true],
+  ])(
+    'validates every column that names a schema where the target asks for it: %s',
+    (global, expected) => {
+      const config = parseConfigString(`
 migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Document: {schema: {type: object}}
 sql:
   codegen:
     go:
-      ${global === undefined ? '' : `jsonSchemas: {runtime: {validate: ${global}}}`}
-      mappings:
-        column:
-          public.documents.payload:
-            jsonSchema: Document
-            ${override === undefined ? '' : `runtime: {validate: ${override}}`}
+      jsonSchemas: ${global === undefined ? '{}' : `{runtime: {validate: ${global}}}`}
 `)
-    expect(
-      goJsonSchemaBindings(config, { Document: { type: 'object' } }).columns[
-        'public.documents.payload'
-      ]?.runtimeValidation,
-    ).toBe(expected)
-  })
+      expect(
+        goJsonSchemaBindings(
+          config,
+          { 'public.documents.payload': { jsonSchema: 'Document' } },
+          { Document: { type: 'object' } },
+        ).columns['public.documents.payload']?.runtimeValidation,
+      ).toBe(expected)
+    },
+  )
 
   it('enables validation when the runtime object is requested', () => {
     const config = parseConfigString(
@@ -121,7 +115,7 @@ sql:
     })
   })
 
-  it('skips text, missing lineage, unmapped columns, and partially opted-out choices', () => {
+  it('skips text, missing lineage, columns without a schema, and choices with one', () => {
     const binding = bindings({ type: 'object' })
     expect(goValidationSchema(undefined, binding)).toBeUndefined()
     expect(goValidationSchema(column('unknown'), binding)).toBeUndefined()

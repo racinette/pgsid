@@ -130,6 +130,13 @@ export interface ColumnInfo {
   collation?: CollationName | null
   /** Identity column: `attidentity` 'a'→always, 'd'→byDefault, ''→null. */
   identity: 'always' | 'byDefault' | null
+  /**
+   * The numbers of dimensions an array of the column may have, in order, by a note beside it or by
+   * a CHECK; absent where neither says.
+   */
+  arrayDimensions?: readonly number[]
+  /** The name of the JSON Schema a note gives the column's documents. */
+  jsonSchema?: string
 }
 
 export type ConstraintType = 'primaryKey' | 'unique' | 'foreign' | 'check' | 'exclusion'
@@ -499,6 +506,8 @@ export interface ViewInfo {
   /** Definition text from `pg_views.definition` / `pg_matviews.definition`. */
   definition: string
   writeRewrites: WriteRewriteInfo
+  /** What a note claims of every row, as a function's `claims` are. */
+  claims?: readonly string[]
 }
 
 // ---------------------------------------------------------------------------
@@ -691,6 +700,18 @@ export interface FunctionArgInfo {
 
 export type Volatility = 'immutable' | 'stable' | 'volatile'
 
+/** What notes in a project's SQL say of its objects, by their OIDs. */
+export interface NotedFacts {
+  /** The claims of functions, and those of views. */
+  readonly functions: ReadonlyMap<number, readonly string[]>
+  readonly relations: ReadonlyMap<number, readonly string[]>
+  /** By the OID of the relation and the column's number in it, `oid.number`. */
+  readonly columns: ReadonlyMap<
+    string,
+    { readonly arrayDimensions?: readonly number[]; readonly jsonSchema?: string }
+  >
+}
+
 export interface FunctionInfo {
   schema: string
   name: string
@@ -757,6 +778,12 @@ export interface FunctionInfo {
   identity: string
   /** pg_proc.prosupport: the planner support function's identity, null for none. */
   support: string | null
+  /**
+   * What notes claim of every row a call returns, each written as the server writes a CHECK
+   * constraint: over the result's columns by name, VALUE for the result of a function that returns
+   * one value, and the arguments by name, `$n` for one without a name or with a column's.
+   */
+  claims?: readonly string[]
   /** Function body (`prosrc`) — for future dependency extraction. */
   body: string
   /** Full definition from `pg_get_functiondef`. */

@@ -27,7 +27,6 @@ describe('pgsid-language-server executable', () => {
 migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
 `,
       'migrations/001.sql': '',
       'queries/value.sql': '-- name: Value :one\nSELECT 1 AS value;',

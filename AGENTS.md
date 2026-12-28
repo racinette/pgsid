@@ -44,6 +44,7 @@ and a runtime package imports nothing of the compiler.
 | what a PL/pgSQL function returns | `src/plpgsql/` | `tests/unit/plpgsql/` |
 | what a stub of an extension declares | `src/extensions/` | `docs/extension-stubs.md`, and its two suites |
 | a source or a version of character types | `docs/character-types.md` | `tools/character-types/` |
+| a note in a comment of SQL | `src/notes/` | `docs/notes.md`, `tests/unit/notes/` |
 | a migration tool | `src/` | `src/config/schema.ts`, `src/migration-discovery.ts` |
 | a config key | `src/config/schema.ts`, whose rules are in the document of `src/` | its page in `docs/` |
 

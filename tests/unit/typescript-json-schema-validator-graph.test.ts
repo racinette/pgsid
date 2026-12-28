@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import type { JsonSchemaDocument } from '../../src/config/schema.js'
-import { parseConfigString } from '../../src/config/loader.js'
 import {
   renderTypescriptJsonSchemaArtifacts,
   renderTypescriptJsonSchemaRuntimeArtifacts,
@@ -22,11 +21,9 @@ const cases = JSON.parse(await readFile(new URL('cases.json', fixture), 'utf8'))
   valid: unknown[]
   invalid: { value: unknown; issues: { path: (string | number)[]; keyword: string }[] }[]
 }
-const config = parseConfigString(
-  `migrations: [{ tool: sql, paths: [schema.sql] }]\ntypes: {jsonSchemas: {Graph: {schema: ${JSON.stringify(document)}}}}\nsql: {codegen: {typescript: {mappings: {column: {public.events.payload: {jsonSchema: Graph}}}}}}`,
-)
+const columns = { 'public.events.payload': { jsonSchema: 'Graph' } }
 const schemas = { Graph: document }
-const artifacts = renderTypescriptJsonSchemaRuntimeArtifacts(config, schemas, '/types', '/runtime')
+const artifacts = renderTypescriptJsonSchemaRuntimeArtifacts(columns, schemas, '/types', '/runtime')
 const source = artifacts.find((artifact) => artifact.path === '/runtime/Graph.ts')!.content
 const helpers = artifacts.find(
   (artifact) => artifact.path === '/runtime/pgsid/json-schema.ts',
@@ -152,7 +149,7 @@ describe('shared TypeScript JSON Schema validators', () => {
 
   it('compiles the generated modules with strict and unused-symbol checks', () => {
     const sources = new Map(
-      [...artifacts, ...renderTypescriptJsonSchemaArtifacts(config, schemas, '/types')].map(
+      [...artifacts, ...renderTypescriptJsonSchemaArtifacts(columns, schemas, '/types')].map(
         (artifact) => [artifact.path, artifact.content],
       ),
     )

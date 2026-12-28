@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import pg from 'pg'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
-import { arrayMappings, arrayQueries, arraySchema, thingColumns } from '../support/array-project.js'
+import { arrayQueries, arraySchema, thingColumns } from '../support/array-project.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -193,13 +193,13 @@ func TestGrids(t *testing.T) {
 		}()
 		_, _ = row.Computed.V.Equal(row.Computed.V)
 	}()
-	// An array of a count the column does not declare is an error naming the mapping.
+	// An array of a count the column does not declare is an error naming the note.
 	if _, err := conn.Exec(ctx, "INSERT INTO grids (id, two) VALUES (3, '{1,2}')"); err != nil {
 		t.Fatal(err)
 	}
 	_, err = q.Grid(ctx, GridParams{Id: some[int32](3)})
 	var dimensions *pgsid.ArrayDimensionError
-	if !errors.As(err, &dimensions) || !strings.Contains(err.Error(), \`Grid.two: the server returned an array of 1 dimensions where sql.codegen.go.mappings.column["public.grids.two"].dimensions allows 2\`) {
+	if !errors.As(err, &dimensions) || !strings.Contains(err.Error(), "note or the CHECK of public.grids.two allows 2") {
 		t.Errorf("an undeclared count: %v", err)
 	}
 }
@@ -516,7 +516,7 @@ sql:
       queries:
         out:
           queries: generated/queries
-${arrayMappings}`,
+`,
   )
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])

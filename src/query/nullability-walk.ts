@@ -255,7 +255,6 @@ export type MaterializedViewNullabilityMode = 'definition' | 'conservative'
 
 export interface MaterializedViewNullabilityPolicy {
   default?: MaterializedViewNullabilityMode
-  overrides?: Readonly<Record<string, MaterializedViewNullabilityMode>>
 }
 
 interface StatementEvaluation {
@@ -1095,11 +1094,8 @@ class NullabilityEngine {
     this.materializedViews = materializedViews
   }
 
-  private materializedViewMode(table: ResolvedTable): MaterializedViewNullabilityMode {
-    const key = `${table.schema}.${table.name}`
-    return (
-      this.materializedViews?.overrides?.[key] ?? this.materializedViews?.default ?? 'definition'
-    )
+  private materializedViewMode(): MaterializedViewNullabilityMode {
+    return this.materializedViews?.default ?? 'definition'
   }
 
   /**
@@ -1500,15 +1496,17 @@ class NullabilityEngine {
           e.kind !== 'view' &&
           e.kind !== 'materialized-view' &&
           e.kind !== 'function') ||
-        (e.kind === 'function' ? this.functionEntryGroups(e).length === 0 : !e.ast)
+        ((e.kind === 'function' || !e.ast) && this.entryGroups(e).length === 0)
       )
         continue
       const innerResults =
         e.kind === 'function'
           ? this.resolveTableFunctionColumns(e, scope, depth)
-          : e.kind === 'view' || e.kind === 'materialized-view'
-            ? this.analyzeStatement(e.ast!, scope, depth + 1)
-            : this.innerRelationColumns(e, scope, depth)
+          : !e.ast
+            ? e.table!.columns.map((name) => ({ name, notNull: false }))
+            : e.kind === 'view' || e.kind === 'materialized-view'
+              ? this.analyzeStatement(e.ast, scope, depth + 1)
+              : this.innerRelationColumns(e, scope, depth)
       // Star-expanded producers carry their position; a name lookup would
       // first-match the wrong column when the entry exports duplicates.
       const j = p.ordinal ?? innerIndexOf(e, p.column, innerResults)
@@ -1527,7 +1525,7 @@ class NullabilityEngine {
     )
     for (const [e, map] of byEntry) {
       const inner =
-        e.kind === 'function' ? this.functionEntryGroups(e) : this.groupsOfStatement(e.ast!)
+        e.kind === 'function' || !e.ast ? this.entryGroups(e) : this.groupsOfStatement(e.ast)
       for (const g of inner) {
         const cols: number[] = []
         const discs: number[] = []
@@ -1634,16 +1632,21 @@ class NullabilityEngine {
   }
 
   /**
-   * The columns a PL/pgSQL function returns NULL together, where it is the FROM item's only
+   * The columns NULL together that are known without a statement: of a view whose definition is not
+   * read, by its notes, and of a function by its body or notes, where it is the FROM item's only
    * function and its call names one function.
    */
-  private functionEntryGroups(entry: RelationEntry): readonly OutputPresenceGroup[] {
+  private entryGroups(entry: RelationEntry): readonly OutputPresenceGroup[] {
+    if (entry.kind !== 'function') {
+      const claims = entry.table && this.catalog.resolveViewClaims?.(entry.table)
+      return claims ? presenceGroupsOf(claims) : []
+    }
     const functions = entry.rangeFunction?.functions ?? []
     const call = (functions[0] as { List?: { items?: Node[] } } | undefined)?.List?.items?.[0]
     const fc = (call as { FuncCall?: FuncCall } | undefined)?.FuncCall
     if (functions.length !== 1 || !fc) return []
     const meta = this.catalog.resolveFunctionMetadata(funcSchema(fc), funcName(fc))
-    const body = meta && this.catalog.resolvePlpgsqlConclusions(meta)
+    const body = meta && this.catalog.resolveFunctionConclusions(meta)
     return body ? presenceGroupsOf(body) : []
   }
 
@@ -1744,7 +1747,8 @@ class NullabilityEngine {
     try {
       const node = stmt as Record<string, unknown>
       if ('SelectStmt' in node) {
-        return this.analyzeSelect(node['SelectStmt'] as SelectStmt, outerScope, depth)
+        const select = node['SelectStmt'] as SelectStmt
+        return this.withViewClaims(select, this.analyzeSelect(select, outerScope, depth))
       }
       if ('InsertStmt' in node) {
         return this.analyzeInsert(node['InsertStmt'] as InsertStmt, outerScope, depth)
@@ -1767,6 +1771,21 @@ class NullabilityEngine {
     } finally {
       this.guards = saved
     }
+  }
+
+  /** The columns of a view's definition, with what the notes above the view say of them. */
+  private withViewClaims(select: SelectStmt, columns: OutputNullability[]): OutputNullability[] {
+    const claims = this.catalog.resolveViewClaims?.(select)
+    if (!claims || claims.columns.length !== columns.length) return columns
+    const notNull = columnsNotNull(claims, [])
+    const result = columns.map((column, index) =>
+      notNull[index] && !column.alwaysNull ? { ...column, notNull: true } : column,
+    )
+    const groups = [...(this.groupCache.get(select) ?? []), ...presenceGroupsOf(claims)]
+    this.groupCache.set(select, [
+      ...new Map(groups.map((group) => [JSON.stringify(group), group])).values(),
+    ])
+    return result
   }
 
   /**
@@ -2855,7 +2874,7 @@ class NullabilityEngine {
       // its parsed definition when we have one and analyze it as a subquery.
       const definitionAst = this.catalog.viewAsts.get(`${table.schema}.${table.name}`)
       const ast =
-        table.kind !== 'materialized-view' || this.materializedViewMode(table) === 'definition'
+        table.kind !== 'materialized-view' || this.materializedViewMode() === 'definition'
           ? definitionAst
           : undefined
       const entry: RelationEntry = {
@@ -4120,7 +4139,7 @@ class NullabilityEngine {
           // match the shape column for column. A PL/pgSQL body's reading has
           // the NULL composite among what the body returns, so it speaks for a
           // scalar call too.
-          return meta.returnsSet || meta.language === 'plpgsql'
+          return meta.returnsSet || meta.language === 'plpgsql' || meta.claims
             ? this.refineColumnsFromBody(declared, meta, depth, this.bodyArguments(fc, meta, scope))
             : declared.map(({ name: column }) => ({ name: column, notNull: false }))
         }
@@ -10153,6 +10172,7 @@ class NullabilityEngine {
       !!meta?.isAggregate || (!meta && this.catalog.isAggregateBuiltin(name) && name !== 'count')
     if (isAggregate) {
       trace.addFact('priority', meta ? '3 (aggregate)' : '3 (aggregate by name, not in catalog)')
+      if (meta?.claims && this.resolveConclusionsTraced(meta, [], trace)) return true
       return this.resolveAggregateTraced(fc, name, argResults, meta, scope, depth, trace)
     }
 
@@ -10186,7 +10206,7 @@ class NullabilityEngine {
 
     // Priority 5: what the body returns, of a function in SQL or PL/pgSQL.
     const isRead = (fn: FunctionInfo): boolean =>
-      (fn.language === 'sql' || fn.language === 'plpgsql') && !fn.isAggregate
+      (fn.language === 'sql' || fn.language === 'plpgsql' || !!fn.claims) && !fn.isAggregate
     if (meta && isRead(meta)) {
       trace.addFact('priority', `5 (LANGUAGE ${meta.language} body)`)
       return this.resolveFunctionBodyTraced(meta, orderedArgs, scope, depth, trace)
@@ -10888,17 +10908,24 @@ class NullabilityEngine {
     depth: number,
     trace: ITrace,
   ): boolean {
-    if (meta.language === 'sql')
-      return this.resolveSqlFunctionBodyTraced(meta, argResults, scope, depth, trace)
-    const body = this.catalog.resolvePlpgsqlConclusions(meta)
-    // The value of a row type is not one of its columns.
-    const result =
-      body?.columns.length === 1 &&
-      !this.functionReturnIsRowType(meta) &&
-      columnsNotNull(body, argResults)[0]!
+    if (meta.language === 'sql') {
+      const proved = this.resolveSqlFunctionBodyTraced(meta, argResults, scope, depth, trace)
+      if (proved || !meta.claims) return proved
+    }
+    return this.resolveConclusionsTraced(meta, argResults, trace)
+  }
+
+  private resolveConclusionsTraced(
+    meta: FunctionInfo,
+    argResults: boolean[],
+    trace: ITrace,
+  ): boolean {
+    const body = this.catalog.resolveFunctionConclusions(meta)
+    // A row with a field that is not NULL is no NULL itself.
+    const result = !!body && columnsNotNull(body, argResults).some(Boolean)
     trace.conclude(
       result,
-      result ? 'no way through the body returns NULL' : 'the body may return NULL → nullable',
+      result ? 'no way of returning gives NULL' : 'a way of returning may give NULL → nullable',
     )
     return result
   }
@@ -11124,7 +11151,7 @@ class NullabilityEngine {
     declared: readonly DeclaredColumn[],
   ): { columns: boolean[]; rowFields: boolean[] | null } | null {
     if (meta.language === 'plpgsql') {
-      const body = this.catalog.resolvePlpgsqlConclusions(meta)
+      const body = this.catalog.resolveFunctionConclusions(meta)
       return body && { columns: columnsNotNull(body, argNotNull ?? []), rowFields: null }
     }
     if (meta.language !== 'sql' || meta.isAggregate) return null
@@ -11560,9 +11587,37 @@ class NullabilityEngine {
   // Which arguments of the call are not NULL, as the body's reading numbers them: a PL/pgSQL body's
   // by their positions among all the function's arguments, a SQL body's among its inputs.
   private bodyArguments(fc: FuncCall, meta: FunctionInfo, scope: Scope | null): boolean[] | null {
-    return meta.language === 'plpgsql'
+    return meta.language !== 'sql'
       ? this.callArgumentResults(meta, fc, scope, 0)
       : this.literalArgumentResults(fc, meta)
+  }
+
+  // What a function's body and its notes say of the columns of its rows.
+  private functionShape(
+    meta: FunctionInfo,
+    depth: number,
+    argNotNull: boolean[] | null,
+    declared: readonly DeclaredColumn[],
+  ): ReturnType<NullabilityEngine['functionBodyShape']> {
+    const shape = this.functionBodyShape(meta, depth, argNotNull, declared)
+    const claims = meta.claims && this.catalog.resolveFunctionConclusions(meta)
+    if (!claims) return shape
+    // The arguments of a SQL body are its inputs, and those of a note all there are.
+    const inputs = meta.language === 'sql' ? [...(argNotNull ?? [])] : null
+    const args = inputs
+      ? meta.args.map((arg) =>
+          ['out', 'table'].includes(arg.mode) ? false : (inputs.shift() ?? false),
+        )
+      : (argNotNull ?? [])
+    const said = columnsNotNull(claims, args)
+    if (!shape) return { columns: said, rowFields: null }
+    const either = (flags: boolean[]) => flags.map((flag, index) => flag || said[index]!)
+    return shape.columns.length === said.length
+      ? { ...shape, columns: either(shape.columns) }
+      : {
+          ...shape,
+          rowFields: shape.rowFields?.length === said.length ? either(shape.rowFields) : null,
+        }
   }
 
   private refineColumnsFromBody(
@@ -11573,7 +11628,7 @@ class NullabilityEngine {
   ): { name: string; notNull: boolean }[] {
     const declared = columns.map(({ name }) => ({ name, notNull: false }))
     if (declared.length === 0) return declared
-    const shape = this.functionBodyShape(meta, depth, argNotNull, columns)
+    const shape = this.functionShape(meta, depth, argNotNull, columns)
     if (!shape) return declared
 
     let flags: boolean[] | null = null

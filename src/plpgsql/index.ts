@@ -1,6 +1,7 @@
 import type { CatalogSnapshot, FunctionInfo } from '../catalog/types.js'
+import { claimedOfFunction, together, type Contradiction } from '../query/claims.js'
 import { functionOutputColumns } from '../query/function-columns.js'
-import type { NullabilityCatalog } from '../query/types.js'
+import type { CheckCaseCatalog, NullabilityCatalog } from '../query/types.js'
 import { routineSettings } from '../sql-semantics/sql-function-bodies.js'
 import { analyseFunction, isAnalysed, readFunction, type ReadFunction } from './analysis.js'
 import type { FunctionConclusions } from './conclusions.js'
@@ -29,19 +30,23 @@ const returnsNothing = (read: ReadFunction, catalog: NullabilityCatalog): Functi
 
 const keyOf = (fn: FunctionInfo): string => `${fn.schema}.${fn.name}(${fn.argTypes})`
 
+type Catalog = NullabilityCatalog & CheckCaseCatalog
+
 /**
- * What each PL/pgSQL function of a snapshot returns, asked by function. `catalogOf` gives the
+ * What each function of a snapshot returns by its PL/pgSQL body and by its notes, asked by function. `catalogOf` gives the
  * catalog in which names are read under a search path. `pastLimit` is told of each function that is
- * not followed to its end because that takes more work than one is given.
+ * not followed to its end because that takes more work than one is given, and `contradicted` of
+ * each whose body is against a note.
  */
 export async function plpgsqlConclusions(
   snapshot: CatalogSnapshot,
   searchPath: readonly string[],
-  catalogOf: (searchPath: readonly string[]) => Promise<NullabilityCatalog>,
+  catalogOf: (searchPath: readonly string[]) => Promise<Catalog>,
   pastLimit: (fn: FunctionInfo) => void,
+  contradicted: (fn: FunctionInfo, contradiction: Contradiction) => void,
 ): Promise<(fn: FunctionInfo) => FunctionConclusions | null> {
   const analysed = snapshot.functions.filter(isAnalysed)
-  if (analysed.length === 0) return () => null
+  if (analysed.length === 0 && !snapshot.functions.some((fn) => fn.claims)) return () => null
 
   const created = createdRelations(snapshot)
   const answers = new Map<string, FunctionConclusions | null>()
@@ -55,8 +60,8 @@ export async function plpgsqlConclusions(
       running.asked = true
       return running.returns
     }
-    const known = answers.get(key)
-    if (known !== undefined) return known
+    const answer = answers.get(key)
+    if (answer !== undefined) return answer
     const entry = prepared.get(key)
     if (!entry) return null
     const { read, catalog, types } = entry
@@ -95,7 +100,27 @@ export async function plpgsqlConclusions(
     answers.set(key, conclusions)
     return conclusions
   }
+  const known = new Map<string, FunctionConclusions | null>()
   const resolve = (fn: FunctionInfo): FunctionConclusions | null => {
+    if (!fn.claims) return ofBody(fn)
+    const key = keyOf(fn)
+    const before = known.get(key)
+    if (before !== undefined) return before
+    const claims = claimedOfFunction(snapshot, base, fn)!
+    // A function that calls itself is read with what its notes say of it.
+    known.set(key, claims)
+    const body = ofBody(fn)
+    if (!body) return claims
+    const alone = fn.claims.map((claim) => ({
+      claim,
+      conclusions: claimedOfFunction(snapshot, base, fn, [claim])!,
+    }))
+    const { conclusions, contradictions } = together(body, fn.strict, alone, claims)
+    for (const contradiction of contradictions) contradicted(fn, contradiction)
+    known.set(key, conclusions)
+    return conclusions
+  }
+  const ofBody = (fn: FunctionInfo): FunctionConclusions | null => {
     if (fn.language !== 'plpgsql') return null
     if (!started) {
       // In the snapshot's order whoever asks first, so that an answer that depends on which of two
@@ -106,14 +131,14 @@ export async function plpgsqlConclusions(
     return conclude(keyOf(fn))
   }
 
+  const base = await catalogOf(searchPath)
   const catalogs = new Map<string, { catalog: NullabilityCatalog; types: TypeReader }>()
   const under = async (path: readonly string[]) => {
     const key = JSON.stringify(path)
     const known = catalogs.get(key)
     if (known) return known
-    const base = await catalogOf(path)
-    const catalog = Object.assign(Object.create(base) as NullabilityCatalog, {
-      resolvePlpgsqlConclusions: resolve,
+    const catalog = Object.assign(Object.create(await catalogOf(path)) as NullabilityCatalog, {
+      resolveFunctionConclusions: resolve,
     })
     const made = { catalog, types: new TypeReader(snapshot, path, catalog) }
     catalogs.set(key, made)

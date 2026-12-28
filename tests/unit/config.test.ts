@@ -2,15 +2,19 @@ import { describe, it, expect } from 'vitest'
 import { findConfigPath, parseConfigString } from '../../src/config/loader.js'
 
 describe('config schema', () => {
-  it('takes the file of an extension under its name, and nothing else', () => {
+  it('takes the file of an extension under its name, and the files of further declarations', () => {
     const stubs = (text: string) =>
       parseConfigString(`migrations: [{ tool: sql, paths: [m.sql] }]\nstubs: ${text}`).stubs
     expect(stubs('{ extensions: { vector: ./v.sql, "a-b": b.sql } }')).toEqual({
       extensions: { vector: './v.sql', 'a-b': 'b.sql' },
+      schema: [],
     })
-    expect(stubs('{}')).toEqual({ extensions: {} })
+    expect(stubs('{ schema: [stubs/*.sql] }')).toEqual({ extensions: {}, schema: ['stubs/*.sql'] })
+    expect(stubs('{}')).toEqual({ extensions: {}, schema: [] })
     for (const refused of [
       '{ other: {} }',
+      '{ schema: stubs/a.sql }',
+      '{ schema: [""] }',
       '{ extensions: { v: "" } }',
       '{ extensions: { v: { stub: v.sql } } }',
       '{ extensions: { "a--b": v.sql } }',
@@ -24,12 +28,10 @@ describe('config schema', () => {
       migrations: [{ tool: sql, paths: [migrations/*.up.sql] }]
     `)
     expect(cfg.migrations).toEqual([{ tool: 'sql', paths: ['migrations/*.up.sql'] }])
-    expect(cfg.types.jsonSchemas).toEqual({})
+    expect(cfg.jsonSchemas).toEqual([])
     expect(cfg.sql.searchPath).toEqual(['public'])
-    expect(cfg.sql.typecheck.plpgsql).toBe(true)
     expect(cfg.sql.analysis.nullability.materializedViews).toEqual({
       default: 'definition',
-      overrides: {},
     })
   })
 
@@ -37,20 +39,10 @@ describe('config schema', () => {
     const cfg = parseConfigString(`
       migrations: [{ tool: sql, paths: [migrations/*.up.sql, "!migrations/*_test.up.sql"] }]
 
-      types:
-        jsonSchemas:
-          EventPayload:
-            file: schemas/event-payload.schema.json
-          AuditContext:
-            schema:
-              type: object
-              required: [actorId]
-              properties:
-                actorId:
-                  type: integer
-              additionalProperties: false
-          Anything:
-            schema: true
+      jsonSchemas: [schemas/*.json]
+
+      stubs:
+        schema: [stubs/schema/*.sql]
 
       sql:
         paths:
@@ -58,101 +50,45 @@ describe('config schema', () => {
         searchPath:
           - public
           - app
-        typecheck:
-          plpgsql: false
         analysis:
           nullability:
             materializedViews:
               default: conservative
-              overrides:
-                public.current_rollup: definition
-                reporting.stale_rollup: conservative
 
         codegen:
           typescript:
-            mappings:
-              column:
-                public.events.payload:
-                  jsonSchema: EventPayload
-                  runtime: {validate: false}
-                public.audit_log.context:
-                  jsonSchema: AuditContext
             jsonSchemas:
               runtime: {outDir: generated/validation, validate: true}
             schema:
               outDir: packages/db-types/src/schema
             queries:
-              exclude:
-                - "**/*_test.sql"
               out:
                 sql/queries/reporting: packages/db-types/src/queries/reporting
                 sql/queries/accounts:
                   types: packages/db-types/src/queries/accounts
                   runtime: apps/api/src/db/queries/accounts
           go:
-            package: db
-            mappings:
-              pgType:
-                pg_catalog.numeric:
-                  type: decimal.Decimal
-                  imports:
-                    - path: github.com/shopspring/decimal
-                      as: decimal
-              column:
-                public.events.payload:
-                  jsonSchema: EventPayload
             schema:
               outDir: internal/db
             queries:
-              exclude: ["**/*_test.sql"]
               out:
                 sql/queries: internal/db
     `)
     expect(cfg.migrations).toEqual([
       { tool: 'sql', paths: ['migrations/*.up.sql', '!migrations/*_test.up.sql'] },
     ])
-    expect(cfg.types.jsonSchemas.EventPayload).toEqual({
-      file: 'schemas/event-payload.schema.json',
-    })
-    expect(cfg.types.jsonSchemas.AuditContext).toEqual({
-      schema: {
-        type: 'object',
-        required: ['actorId'],
-        properties: { actorId: { type: 'integer' } },
-        additionalProperties: false,
-      },
-    })
+    expect(cfg.jsonSchemas).toEqual(['schemas/*.json'])
+    expect(cfg.stubs.schema).toEqual(['stubs/schema/*.sql'])
     expect(cfg.sql.paths).toEqual(['sql/queries/**/*.sql'])
     expect(cfg.sql.searchPath).toEqual(['public', 'app'])
-    expect(cfg.sql.typecheck.plpgsql).toBe(false)
     expect(cfg.sql.analysis.nullability.materializedViews).toEqual({
       default: 'conservative',
-      overrides: {
-        'public.current_rollup': 'definition',
-        'reporting.stale_rollup': 'conservative',
-      },
-    })
-    expect(cfg.sql.codegen?.typescript?.mappings.column['public.events.payload']).toEqual({
-      jsonSchema: 'EventPayload',
-      runtime: { validate: false },
     })
     expect(cfg.sql.codegen?.typescript?.jsonSchemas.runtime?.validate).toBe(true)
     expect(cfg.sql.codegen?.typescript?.schema?.outDir).toBe('packages/db-types/src/schema')
-    expect(cfg.sql.codegen?.typescript?.queries.exclude).toEqual(['**/*_test.sql'])
     expect(cfg.sql.codegen?.go).toMatchObject({
-      package: 'db',
-      mappings: {
-        pgType: {
-          'pg_catalog.numeric': {
-            type: 'decimal.Decimal',
-            imports: [{ path: 'github.com/shopspring/decimal', as: 'decimal' }],
-          },
-        },
-        column: { 'public.events.payload': { jsonSchema: 'EventPayload' } },
-      },
       schema: { outDir: 'internal/db' },
       queries: {
-        exclude: ['**/*_test.sql'],
         out: { 'sql/queries': 'internal/db' },
       },
     })
@@ -201,53 +137,37 @@ describe('config schema', () => {
           typescript:
             queries: {}
     `)
-    expect(cfg.sql.codegen?.typescript?.mappings).toEqual({ column: {} })
-    expect(cfg.sql.codegen?.typescript?.jsonSchemas.runtime).toBeUndefined()
-  })
-
-  it('refuses the setting that made a Go domain another name for its base type, saying what it is', () => {
-    for (const domains of [true, false])
-      expect(() =>
-        parseConfigString(`
-          migrations: [{ tool: sql, paths: [schema.sql] }]
-          sql:
-            paths: [queries/*.sql]
-            codegen:
-              go:
-                domains: ${domains}
-      `),
-      ).toThrow(/sql\.codegen\.go\.domains.*a domain is always a type of its own/su)
-  })
-
-  it("refuses the setting of a domain's brands, saying what is in its place", () => {
-    for (const brands of ['[__brand]', '[]'])
-      expect(() =>
-        parseConfigString(`
-          migrations: [{ tool: sql, paths: [schema.sql] }]
-          sql:
-            paths: [queries/*.sql]
-            codegen:
-              typescript:
-                brands: ${brands}
-                queries: {}
-      `),
-      ).toThrow(/sql\.codegen\.typescript\.brands.*a domain is always a type of its own/su)
+    expect(cfg.sql.codegen?.typescript?.jsonSchemas).toEqual({})
   })
 
   it.each([
-    ['a PostgreSQL type', 'pgType:\n                pg_catalog.int8: bigint'],
-    ['a column type', 'column:\n                public.users.external_id: string'],
-  ])('rejects a TypeScript mapping that replaces %s', (_name, mapping) => {
+    ['typescript', 'mappings: {}'],
+    ['go', 'mappings: {}'],
+    ['rust', 'mappings: {}'],
+    ['go', 'package: db'],
+    ['typescript', 'queries: { exclude: [a.sql] }'],
+    ['go', 'queries: { exclude: [a.sql] }'],
+  ])('has no %s key %s', (target, option) => {
     expect(() =>
       parseConfigString(`
         migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
-            typescript:
-              mappings:
-                ${mapping}
+            ${target}:
+              ${option}
       `),
-    ).toThrow()
+    ).toThrow('Unrecognized key')
+  })
+
+  it.each([
+    'types: { jsonSchemas: {} }',
+    'jsonSchemas: { Payload: { file: payload.json } }',
+    'sql: { typecheck: { plpgsql: false } }',
+    'sql: { analysis: { nullability: { materializedViews: { overrides: {} } } } }',
+  ])('leaves what is said of one object to the SQL: %s', (section) => {
+    expect(() =>
+      parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]\n${section}`),
+    ).toThrow(/Unrecognized key|jsonSchemas/u)
   })
 
   it('fills in the settings of Go', () => {
@@ -259,61 +179,9 @@ describe('config schema', () => {
     `)
     expect(cfg.sql.codegen?.go).toEqual({
       jsonSchemas: {},
-      mappings: { pgType: {}, column: {} },
-      queries: { exclude: [], out: {} },
+      queries: { out: {} },
       expressions: { out: {} },
     })
-  })
-
-  it.each([
-    ['nulls: pointers', 'sql.codegen.go.nulls'],
-    ['nulls: structs', 'sql.codegen.go.nulls'],
-    ['jsonSchemas: {nulls: pointers}', 'sql.codegen.go.jsonSchemas.nulls'],
-    ['jsonSchemas: {nulls: structs}', 'sql.codegen.go.jsonSchemas.nulls'],
-  ])('refuses the removed Go setting %s, saying it is gone', (option, path) => {
-    const parse = (): unknown =>
-      parseConfigString(`
-      migrations: [{ tool: sql, paths: [schema.sql] }]
-      sql:
-        codegen:
-          go:
-            ${option}
-    `)
-    expect(parse).toThrow(
-      `Invalid config in <string>:\n  at ${path}: The nulls setting is removed: a nullable value is always a pgsid.Null[T], whose Ptr method gives the pointer; delete the setting`,
-    )
-    expect(parse).not.toThrow(/Unrecognized/u)
-  })
-
-  it.each(['{ defaultCollation: C, timeZone: UTC }', '{ role: writer }', '{}', ''])(
-    'refuses the removed section of settings, saying where they come from: checks: %s',
-    (checks) => {
-      const parse = (): unknown =>
-        parseConfigString(`
-      migrations: [{ tool: sql, paths: [schema.sql] }]
-      sql:
-        codegen:
-          checks: ${checks}
-          go: {}
-    `)
-      expect(parse).toThrow(
-        'Invalid config in <string>:\n  at sql.codegen.checks: The checks section is removed: generated code states no server or session setting. A connection asks the server for its settings, and validators and expression functions take them as their Settings argument; delete the section, and give a value the server cannot report in the Settings the connection is made with',
-      )
-      expect(parse).not.toThrow(/Unrecognized/u)
-    },
-  )
-
-  it('still reports a key it does not know beside a removed one', () => {
-    expect(() =>
-      parseConfigString(`
-      migrations: [{ tool: sql, paths: [schema.sql] }]
-      sql:
-        codegen:
-          go: { nulls: structs, nils: true }
-    `),
-    ).toThrow(
-      /at sql\.codegen\.go\.nulls: The nulls setting is removed[^\n]*\n {2}at sql\.codegen\.go: Unrecognized key/u,
-    )
   })
 
   it.each(['driver: postgres', 'executor: false'])(
@@ -348,18 +216,6 @@ describe('config schema', () => {
     },
   )
 
-  it('rejects Go keywords as package names', () => {
-    expect(() =>
-      parseConfigString(`
-        migrations: [{ tool: sql, paths: [schema.sql] }]
-        sql:
-          codegen:
-            go:
-              package: type
-      `),
-    ).toThrow('Go package name cannot be a keyword')
-  })
-
   it.each([
     ['typescript', 'driver: pg', 'sql.codegen.typescript', 'driver'],
     ['typescript', 'convention: sqlc', 'sql.codegen.typescript', 'convention'],
@@ -386,52 +242,6 @@ describe('config schema', () => {
             typescript:
               target: pg
               typeMappings: {}
-      `),
-    ).toThrow()
-  })
-
-  it('rejects references to undefined JSON Schemas', () => {
-    expect(() =>
-      parseConfigString(`
-        migrations: [{ tool: sql, paths: [schema.sql] }]
-        sql:
-          codegen:
-            typescript:
-              mappings:
-                column:
-                  public.events.payload:
-                    jsonSchema: Missing
-      `),
-    ).toThrow('Unknown JSON Schema "Missing"')
-  })
-
-  it('validates Go JSON Schema references', () => {
-    expect(() =>
-      parseConfigString(`
-        migrations: [{ tool: sql, paths: [schema.sql] }]
-        sql:
-          codegen:
-            go:
-              mappings:
-                column:
-                  public.events.payload:
-                    jsonSchema: Missing
-      `),
-    ).toThrow('Unknown JSON Schema "Missing"')
-  })
-
-  it('only accepts runtime validation on JSON Schema column mappings', () => {
-    expect(() =>
-      parseConfigString(`
-        migrations: [{ tool: sql, paths: [schema.sql] }]
-        sql:
-          codegen:
-            typescript:
-              mappings:
-                column:
-                  public.events.payload:
-                    type: EventPayload
-                    runtime: {outDir: generated/validation, validate: true}
       `),
     ).toThrow()
   })
@@ -466,25 +276,6 @@ describe('config schema', () => {
                 queries: {types: generated/types, runtime: generated/runtime}
     `)
     expect(config.sql.codegen?.typescript?.queries.zod).toBe(true)
-  })
-
-  it('rejects column validation without validators, whatever the routes', () => {
-    expect(() =>
-      parseConfigString(`
-        migrations: [{ tool: sql, paths: [schema.sql] }]
-        types:
-          jsonSchemas:
-            Payload: {schema: true}
-        sql:
-          codegen:
-            typescript:
-              mappings:
-                column:
-                  public.events.payload: {jsonSchema: Payload, runtime: {validate: true}}
-      `),
-    ).toThrow(
-      'at sql.codegen.typescript.mappings.column.public.events.payload.runtime.validate: Automatic JSON Schema validation requires jsonSchemas.runtime output',
-    )
   })
 
   it.each([

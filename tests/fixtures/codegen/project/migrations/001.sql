@@ -23,8 +23,8 @@ CREATE TABLE public.events (
   account_id bigint REFERENCES public.accounts(id),
   state public.event_state NOT NULL DEFAULT 'ready',
   states public.event_state[],
-  payload jsonb NOT NULL,
-  audit jsonb,
+  payload jsonb NOT NULL, -- @json EventPayload
+  audit jsonb, -- @json EventAudit
   metadata public.event_metadata,
   note text,
   created_at timestamptz NOT NULL DEFAULT now()

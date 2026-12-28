@@ -1,24 +1,20 @@
 # JSON Schema validation in generated Go
 
-JSON Schema mappings describe JSON values read from and written to mapped columns.
-Validation is opt-in for a target, with an override on each column mapping.
-Requesting runtime support enables validation unless explicitly disabled.
+A column of `json` or `jsonb` takes a JSON Schema by a note, `-- @json EventPayload`
+beside its definition, and its values are then read and written as the schema's
+generated type. Validation is opt-in for a target: requesting runtime support
+enables it unless `validate` is false.
 
 ```yaml
+jsonSchemas: [schemas/*.json]
 sql:
   codegen:
     go:
       jsonSchemas:
         runtime: { validate: true }
-      mappings:
-        column:
-          public.events.payload: { jsonSchema: EventPayload }
-          public.events.audit:
-            jsonSchema: EventAudit
-            runtime: { validate: false }
 ```
 
-Write inputs receive the mapped schema's generated type when a parameter flows
+Write inputs receive the column's schema's generated type when a parameter flows
 unchanged into the column. Enabled validation runs before the database call,
 including writes without returned rows. The value keeps which schemas its
 document was checked against, so sending it again checks nothing. Repeated
@@ -52,13 +48,12 @@ Defaults are annotations; validation does not insert them into results. Integer
 bounds are checked without converting numbers to floating point.
 
 SQL NULL bypasses JSON validation. The JSON literal `null` is a JSON value and
-must satisfy the mapped schema. The null wrappers keep the two apart.
+must satisfy the column's schema. The null wrappers keep the two apart.
 
 A JSON projection is checked against the selected part of its source schema.
 References resolve within the original document, including recursive definitions.
-Text projections use the database driver's string decoding. Unsupported or
-unmapped transformations do not receive automatic JSON validation. A choice
-that includes an opted-out alternative also bypasses automatic validation.
+Text projections use the database driver's string decoding. Unsupported
+transformations do not receive automatic JSON validation.
 
 Each embedded schema is registered in a shared compiler. Standalone validators,
 query inputs, and query outputs reuse compiled schemas by resource and path.

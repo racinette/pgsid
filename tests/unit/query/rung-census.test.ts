@@ -383,7 +383,7 @@ const FLOOR: Record<string, Outcome> = {
   'no derivation reaches `col IS NOT NULL`': 'false',
   'no derivation reaches the origin column': 'false',
   'no schema on the analysis search path exists → CURRENT_SCHEMA is NULL': 'false',
-  'no way through the body returns NULL': 'true',
+  'no way of returning gives NULL': 'true',
   'non-empty group, non-null sort input and direct args → notNull': 'true',
   "operand of '⟨*⟩' is nullable → nullable": 'false',
   "operator '⟨*⟩' keeps a non-total or unvouched candidate for these operand types → nullable":
@@ -403,7 +403,7 @@ const FLOOR: Record<string, Outcome> = {
   'strict: at least one arg nullable': 'false',
   "table-function column '⟨*⟩' notNull (domain) + join ⟨*⟩": 'both',
   "table-function column '⟨*⟩' nullable (row type carries no constraints) + join ⟨*⟩": 'false',
-  'the body may return NULL → nullable': 'false',
+  'a way of returning may give NULL → nullable': 'false',
   'the cast to ⟨*⟩ can return NULL for non-null input': 'false',
   "the origin table's validated CHECK plus this scope's evidence entails non-null": 'true',
   'the written value is non-null → notNull in RETURNING': 'true',

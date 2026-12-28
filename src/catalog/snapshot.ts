@@ -45,7 +45,10 @@ import {
   readPrebuiltBuiltinCatalog,
 } from '../postgres/builtins/prebuilt-catalog.js'
 import type { PGlite } from '@electric-sql/pglite'
+import { parseSql } from '../ast.js'
+import { admittedDimensions } from './array-dimensions.js'
 import type {
+  NotedFacts,
   BuiltinSignature,
   ImplicitCastInfo,
   BuiltinCast,
@@ -582,6 +585,47 @@ export interface StubObjects {
   readonly relations: ReadonlySet<number>
 }
 
+const claimsOf = (
+  claims: ReadonlyMap<number, readonly string[]> | undefined,
+  oid: number | undefined,
+): { claims?: readonly string[] } => {
+  const own = oid === undefined ? undefined : claims?.get(oid)
+  return own ? { claims: own } : {}
+}
+
+/** The numbers of dimensions that CHECK constraints leave the arrays of a relation's columns. */
+export async function checkedDimensions(
+  column: string,
+  checks: readonly string[],
+): Promise<readonly number[] | null> {
+  let admitted: readonly number[] | undefined
+  for (const check of checks) {
+    if (!check.includes('array_ndims')) continue
+    const parsed = await parseSql(`ALTER TABLE t ADD ${check}`)
+    const stmt = parsed.stmts?.[0]?.stmt
+    const command = stmt && 'AlterTableStmt' in stmt ? stmt.AlterTableStmt.cmds?.[0] : undefined
+    const constraint = command && 'AlterTableCmd' in command ? command.AlterTableCmd.def : undefined
+    const condition =
+      constraint && 'Constraint' in constraint ? constraint.Constraint.raw_expr : undefined
+    const own = condition ? admittedDimensions(condition, column) : null
+    if (own) admitted = admitted ? admitted.filter((count) => own.includes(count)) : own
+  }
+  return admitted?.length ? admitted : null
+}
+
+async function readArrayDimensions(
+  columns: readonly ColumnInfo[],
+  checks: readonly string[],
+): Promise<void> {
+  for (const column of columns) {
+    if (!column.typeName.endsWith('[]')) continue
+    const checked = await checkedDimensions(column.name, checks)
+    if (!checked) continue
+    const both = column.arrayDimensions?.filter((count) => checked.includes(count))
+    column.arrayDimensions = both?.length ? both : checked
+  }
+}
+
 /**
  * Capture the full catalog state from a PGlite instance's system catalogs.
  *
@@ -594,8 +638,12 @@ export interface StubObjects {
  * state is known-good). The snapshot is the single source of truth for
  * query typechecking, codegen, selective re-typecheck, and future linting.
  */
-export async function snapshotCatalog(pg: PGlite, stubs?: StubObjects): Promise<CatalogSnapshot> {
-  return withCatalogRendering(pg, (utf8) => readCatalog(pg, utf8, stubs))
+export async function snapshotCatalog(
+  pg: PGlite,
+  stubs?: StubObjects,
+  noted?: NotedFacts,
+): Promise<CatalogSnapshot> {
+  return withCatalogRendering(pg, (utf8) => readCatalog(pg, utf8, stubs, noted))
 }
 
 /**
@@ -668,6 +716,7 @@ async function readCatalog(
   pg: PGlite,
   utf8: boolean,
   stubs: StubObjects | undefined,
+  noted: NotedFacts | undefined,
 ): Promise<CatalogSnapshot> {
   const builtinCatalog = (await readPrebuiltBuiltinCatalog(pg)) ?? (await readBuiltinCatalog(pg))
   const functionSignatures = builtinCatalog.functions.map((row) => row.signature)
@@ -833,6 +882,7 @@ async function readCatalog(
       collationIsDefault: c.collation_is_default,
       collationByCodePoint: c.collation_by_code_point,
     }
+    Object.assign(ci, noted?.columns.get(`${c.attrelid}.${c.attnum}`))
     const arr = columnsByRel.get(c.attrelid)
     if (arr) arr.push(ci)
     else columnsByRel.set(c.attrelid, [ci])
@@ -845,6 +895,23 @@ async function readCatalog(
     const arr = childrenOf.get(ih.inhparent)
     if (arr) arr.push(ih.inhrelid)
     else childrenOf.set(ih.inhparent, [ih.inhrelid])
+  }
+
+  // What a note says of a column holds of the rows of the relations that inherit it.
+  if (noted?.columns.size) {
+    const pass = (parent: number): void => {
+      for (const child of childrenOf.get(parent) ?? []) {
+        for (const { name, arrayDimensions, jsonSchema } of columnsByRel.get(parent) ?? []) {
+          const column = columnsByRel.get(child)?.find((item) => item.name === name)
+          if (!column) continue
+          if (arrayDimensions) column.arrayDimensions ??= arrayDimensions
+          if (jsonSchema !== undefined) column.jsonSchema ??= jsonSchema
+        }
+        pass(child)
+      }
+    }
+    const children = new Set([...childrenOf.values()].flat())
+    for (const parent of childrenOf.keys()) if (!children.has(parent)) pass(parent)
   }
 
   // --- The inheritance-tree conjunction for attnotnull. ---
@@ -1342,6 +1409,17 @@ async function readCatalog(
     }))
     .sort(bySchemaName)
 
+  for (const table of tables)
+    await readArrayDimensions(
+      table.columns,
+      table.constraints
+        .filter(
+          (item) =>
+            item.type === 'check' && item.validated && !(item.noInherit && table.hasDescendants),
+        )
+        .map((item) => item.definition),
+    )
+
   // For views/matviews we need their column lists. The view-definition
   // queries (pg_views/pg_matviews) don't expose the OID, so look up the
   // relid per (schema, name, relkind) in a single query each.
@@ -1357,6 +1435,7 @@ async function readCatalog(
         columns: relid !== undefined ? (columnsByRel.get(relid) ?? []) : [],
         definition: relid !== undefined && stubs?.relations.has(relid) ? '' : v.definition,
         writeRewrites: writeRewritesFor(relid),
+        ...claimsOf(noted?.relations, relid),
       }
     })
     .sort(bySchemaName)
@@ -1370,9 +1449,16 @@ async function readCatalog(
         columns: relid !== undefined ? (columnsByRel.get(relid) ?? []) : [],
         definition: relid !== undefined && stubs?.relations.has(relid) ? '' : v.definition,
         writeRewrites: writeRewritesFor(relid),
+        ...claimsOf(noted?.relations, relid),
       }
     })
     .sort(bySchemaName)
+
+  for (const view of [...views, ...materializedViews])
+    await readArrayDimensions(
+      view.columns,
+      (view.claims ?? []).map((claim) => `CHECK (${claim})`),
+    )
 
   // --- Indexes. ---
   const indexes: IndexInfo[] = indexRows
@@ -1451,6 +1537,7 @@ async function readCatalog(
       returnType: f.return_type ?? '',
       returnTypeOid: f.return_type_oid,
       returnsSet: f.proretset,
+      ...claimsOf(noted?.functions, f.oid),
       language: f.language,
       isProcedure: f.prokind === 'p',
       isAggregate: f.prokind === 'a',

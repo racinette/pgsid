@@ -3,7 +3,7 @@
 An array in generated Go is an immutable value of one of six types, one for each
 number of dimensions, generic over its elements: a plain `integer[]` is
 `pgsid.Array1[int32]`. PostgreSQL's declaration of an array fixes no number of
-dimensions, so generated types take one unless a mapping or an entry declares
+dimensions, so generated types take one unless the column or an entry declares
 another. Where several are declared, the type is a sealed interface the array of
 each count implements, so an array of any other count, or of other elements,
 does not compile. The zero value is the empty array, which has no dimensions
@@ -74,8 +74,7 @@ by a query carries none, since the catalog does not tell it, and comparing it
 panics. So does comparing arrays of two encodings or of two collations other
 than the default, under a collation that is not deterministic, or in order under
 a collation whose order is not implemented. Ranges whose order is not
-implemented are not compared in an array, nor are composites that hold a value
-of a mapped type, and doing so panics too; arrays of them have only identity.
+implemented are not compared in an array, and doing so panics too; arrays of them have only identity.
 
 ## Sending and checking
 

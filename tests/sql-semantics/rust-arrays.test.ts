@@ -8,7 +8,6 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import {
-  arrayMappings,
   arrayQueries as queries,
   arraySchema as schema,
   thingColumns,
@@ -104,7 +103,7 @@ async fn grids(failures: &mut Failures, client: &Client<Db>, settings: &Settings
     let row = client.query_one("SELECT * FROM grids WHERE id = 3", &[]).await.unwrap();
     let error = Grids::from_row(client, &row).unwrap_err();
     let cause = std::error::Error::source(&error).unwrap().to_string();
-    check(failures, "undeclared", cause.as_str(), "array has 1 dimensions, but the column's dimensions mapping declares [2]");
+    check(failures, "undeclared", cause.as_str(), "array has 1 dimensions, but its column is declared to have [2]");
 }
 
 ${rustDecoded}
@@ -366,7 +365,7 @@ sql:
       queries:
         out:
           queries: src/queries
-${arrayMappings}`,
+`,
     )
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])

@@ -260,7 +260,7 @@ describe('binding an expression function', () => {
     )
     await writeFile(
       join(root, 'pgsid.yaml'),
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  expressions: [expressions/*.sql]\n  typecheck: { plpgsql: false }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  expressions: [expressions/*.sql]\n',
     )
     const built = await buildProject({ baseDirectory: root })
     const analysis = Object.values(built.state.queryAnalysis.analyses).find(

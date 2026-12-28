@@ -158,7 +158,7 @@ export function tableCheckCases(
 }
 
 /** What derivation reads of one column. */
-interface CaseColumnFacts {
+export interface CaseColumnFacts {
   typeName: string
   /** The type modifier the type's name does not tell. */
   typeMod?: number | null
@@ -193,12 +193,7 @@ function deriveCases(
           : (catalog.resolveDomainCheckFacts(printed.schema, printed.name) ?? null)
       if (domain)
         return {
-          typeName: domain.baseTypeName,
-          typeMod: domain.baseTypeMod,
-          labels: domain.labels,
-          admitted: domainCheckLiterals(domain),
-          distinctText: domain.distinctColumnText,
-          nullTest: catalog.nullTestKind(typeName),
+          ...domainFacts(catalog, typeName, domain),
           notNull:
             reading === 'stored'
               ? catalog.resolveColumnNotNullTree(schema, table, column)
@@ -217,6 +212,38 @@ function deriveCases(
     },
   )
 }
+
+/** What is known of a column of a domain by the domain. */
+export const domainFacts = (
+  catalog: Pick<CheckCaseCatalog, 'nullTestKind'>,
+  typeName: string,
+  domain: DomainCheckFacts,
+): Omit<CaseColumnFacts, 'notNull'> => ({
+  typeName: domain.baseTypeName,
+  typeMod: domain.baseTypeMod,
+  labels: domain.labels,
+  admitted: domainCheckLiterals(domain),
+  distinctText: domain.distinctColumnText,
+  nullTest: catalog.nullTestKind(typeName),
+})
+
+/** The combinations conditions admit of the columns they tie together, each a tuple of states. */
+export const readCheckRows = (
+  checks: readonly Node[],
+  facts: (column: string) => CaseColumnFacts | null,
+): readonly {
+  readonly columns: readonly string[]
+  readonly tuples: readonly Tuple[]
+  readonly isNull: (state: number) => boolean
+  /** The one value a state is of, or null where it may be any. */
+  readonly literal: (column: number, state: number) => string | null
+}[] =>
+  deriveFrom(checks, facts).rows.map(({ columns, spaces, tuples }) => ({
+    columns,
+    tuples,
+    isNull: (state) => state === NULL_STATE,
+    literal: (column, state) => (state >= 0 ? spaces[column]!.literals[state]! : null),
+  }))
 
 /**
  * The literals a domain's values hold: its validated CHECKs and its base

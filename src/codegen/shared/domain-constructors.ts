@@ -262,8 +262,6 @@ export const uncheckedDomainMessages = (
   untranslated: readonly UntranslatedDomainCheck[],
   // Whether it has a list of values, which are read of their texts and not constructed.
   listed: boolean,
-  // Whether the application chose the type the domain is over, whose modifier it leaves to the server.
-  mapped = false,
 ): readonly string[] => {
   const bottom = domainChain(domain, catalog).at(-1)!.baseTypeName
   const element = bottom.replace(/(?:\[\])+$/u, '')
@@ -271,7 +269,7 @@ export const uncheckedDomainMessages = (
   // An explicit cast applies the domain's type modifier as one, which cuts what the domain's input refuses.
   const cuts = lengthModifiers.has(domainModifier(domain, catalog)?.type ?? '')
   const cast = `${quotedIdentifier(domain.schema)}.${quotedIdentifier(domain.name)}`
-  const modifier = mapped ? null : externalModifier(domain, catalog)
+  const modifier = externalModifier(domain, catalog)
   return [
     ...untranslated.map(
       ({ constraint, reason }) =>

@@ -109,6 +109,4 @@ are not part of the generated API: they live in an internal package beneath the
 output's root, which Go lets only that output's packages import.
 
 A domain column gives its value to the domain's checks in the domain's Go type,
-which its input takes as the column's does. A column mapped to another Go type
-than its domain's meets only the table's checks, and its parameter only the
-row's.
+which its input takes as the column's does.

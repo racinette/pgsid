@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { ProjectRuntime } from '../../src/project-runtime.js'
 import { buildProject } from '../support/declared-settings.js'
+import { writeJsonSchemas } from '../support/json-schemas.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 const roots: string[] = []
@@ -19,6 +20,14 @@ describe('generated TypeScript project', () => {
   it('compiles schema declarations, query runtime, validators, and narrowing together', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-project-'))
     roots.push(root)
+    await writeJsonSchemas(root, {
+      EventPayload: {
+        type: 'object',
+        required: ['actor'],
+        properties: { actor: { type: 'integer' } },
+        additionalProperties: false,
+      },
+    })
     await Promise.all([
       mkdir(join(root, 'migrations'), { recursive: true }),
       mkdir(join(root, 'queries'), { recursive: true }),
@@ -28,23 +37,11 @@ describe('generated TypeScript project', () => {
         join(root, 'pgsid.yaml'),
         `
           migrations: [{ tool: sql, paths: [migrations/*.sql] }]
-          types:
-            jsonSchemas:
-              EventPayload:
-                schema:
-                  type: object
-                  required: [actor]
-                  properties:
-                    actor: { type: integer }
-                  additionalProperties: false
+          jsonSchemas: [schemas/*.json]
           sql:
             paths: [queries/*.sql]
-            typecheck: { plpgsql: false }
             codegen:
               typescript:
-                mappings:
-                  column:
-                    public.events.payload: { jsonSchema: EventPayload }
                 jsonSchemas:
                   runtime: {outDir: generated/validation, validate: true}
                 schema: { outDir: generated/schema }
@@ -60,7 +57,7 @@ describe('generated TypeScript project', () => {
         `
           CREATE TABLE events (
             id integer PRIMARY KEY,
-            payload jsonb NOT NULL
+            payload jsonb NOT NULL -- @json EventPayload
           );
           CREATE TABLE actors (
             id integer PRIMARY KEY,
@@ -154,23 +151,20 @@ describe('generated TypeScript project', () => {
   it('builds into a library whose emitted declarations a consumer compiles against', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-library-'))
     roots.push(root)
+    await writeJsonSchemas(root, {
+      Document: { type: 'object', properties: { id: { type: 'integer' } } },
+    })
     await mkdir(join(root, 'queries'))
     await Promise.all([
       writeFile(
         join(root, 'pgsid.yaml'),
         `
         migrations: [{ tool: sql, paths: [schema.sql] }]
-        types:
-          jsonSchemas:
-            Document: {schema: {type: object, properties: {id: {type: integer}}}}
+        jsonSchemas: [schemas/*.json]
         sql:
           paths: [queries/*.sql]
-          typecheck: {plpgsql: false}
           codegen:
             typescript:
-              mappings:
-                column:
-                  public.events.payload: {jsonSchema: Document}
               schema: {outDir: src/generated/schema}
               queries:
                 out:
@@ -182,7 +176,9 @@ describe('generated TypeScript project', () => {
         `
         CREATE TYPE state AS ENUM ('ready', 'done');
         CREATE DOMAIN event_id AS bigint NOT NULL;
-        CREATE TABLE events(id event_id PRIMARY KEY, state state NOT NULL, payload jsonb NOT NULL);
+        CREATE TABLE events(id event_id PRIMARY KEY, state state NOT NULL,
+          payload jsonb NOT NULL -- @json Document
+        );
       `,
       ),
       writeFile(
@@ -237,30 +233,25 @@ describe('generated TypeScript project', () => {
   it('compiles catalog types and recursive JSON schemas with query-only output', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-query-only-'))
     roots.push(root)
+    await writeJsonSchemas(root, {
+      Document: {
+        type: 'object',
+        required: ['id'],
+        properties: { id: { type: 'integer' }, next: { $ref: '#' } },
+        additionalProperties: false,
+      },
+    })
     await mkdir(join(root, 'queries'))
     await Promise.all([
       writeFile(
         join(root, 'pgsid.yaml'),
         `
         migrations: [{ tool: sql, paths: [schema.sql] }]
-        types:
-          jsonSchemas:
-            Document:
-              schema:
-                type: object
-                required: [id]
-                properties:
-                  id: {type: integer}
-                  next: {$ref: '#'}
-                additionalProperties: false
+        jsonSchemas: [schemas/*.json]
         sql:
           paths: [queries/*.sql]
-          typecheck: {plpgsql: false}
           codegen:
             typescript:
-              mappings:
-                column:
-                  public.events.payload: {jsonSchema: Document}
               jsonSchemas: {types: generated/jsonschemas}
               queries:
                 out:
@@ -273,7 +264,9 @@ describe('generated TypeScript project', () => {
         CREATE TYPE state AS ENUM ('ready', 'done');
         CREATE DOMAIN event_id AS bigint NOT NULL;
         CREATE DOMAIN child_id AS event_id;
-        CREATE TABLE events(id event_id PRIMARY KEY, child child_id, state state NOT NULL, payload jsonb NOT NULL);
+        CREATE TABLE events(id event_id PRIMARY KEY, child child_id, state state NOT NULL,
+          payload jsonb NOT NULL -- @json Document
+        );
       `,
       ),
       writeFile(
@@ -322,15 +315,31 @@ describe('generated TypeScript project', () => {
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
     expect(strictestDiagnostics(await typescriptFiles(join(root, 'generated')))).toEqual([])
   })
-  it('executes separately generated validators and honors checking defaults, overrides, and output removal', async () => {
+  it('executes separately generated validators and honors whether they check, and output removal', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-runtime-layout-'))
     roots.push(root)
+    await writeJsonSchemas(root, {
+      Document: {
+        type: 'object',
+        required: ['actor'],
+        properties: {
+          actor: {
+            type: 'object',
+            required: ['id'],
+            properties: { id: { type: 'integer' } },
+            additionalProperties: false,
+          },
+          next: { $ref: '#' },
+        },
+        additionalProperties: false,
+      },
+    })
     await mkdir(join(root, 'queries'))
     await Promise.all([
       writeFile(join(root, 'package.json'), '{"type":"module"}'),
       writeFile(
         join(root, 'schema.sql'),
-        'CREATE TABLE events(id integer PRIMARY KEY, payload jsonb NOT NULL, audit jsonb NOT NULL);',
+        'CREATE TABLE events(id integer PRIMARY KEY,\n payload jsonb NOT NULL, -- @json Document\n audit jsonb NOT NULL -- @json Document\n);',
       ),
       writeFile(
         join(root, 'queries/events.sql'),
@@ -342,52 +351,29 @@ describe('generated TypeScript project', () => {
       ),
     ])
     const configPath = join(root, 'pgsid.yaml')
-    const configure = async (automatic: boolean, override: boolean) =>
+    const configure = async (automatic: boolean) =>
       writeFile(
         configPath,
         `
       migrations: [{ tool: sql, paths: [schema.sql] }]
-      types:
-        jsonSchemas:
-          Document:
-            schema:
-              type: object
-              required: [actor]
-              properties:
-                actor:
-                  type: object
-                  required: [id]
-                  properties:
-                    id: {type: integer}
-                  additionalProperties: false
-                next: {$ref: '#'}
-              additionalProperties: false
+      jsonSchemas: [schemas/*.json]
       sql:
         paths: [queries/*.sql]
-        typecheck: {plpgsql: false}
         codegen:
           typescript:
             jsonSchemas:
               types: packages/types/jsonschemas
               runtime: ${automatic ? 'packages/validation' : '{outDir: packages/validation, validate: false}'}
-            mappings:
-              column:
-                public.events.payload: {jsonSchema: Document, runtime: {validate: ${override}}}
-                public.events.audit: {jsonSchema: Document}
             queries:
               out:
                 queries: {types: packages/types/queries, runtime: backend/queries}
     `,
       )
-    await configure(false, false)
+    await configure(false)
     const runtime = new ProjectRuntime({ baseDirectory: root })
     try {
-      for (const [automatic, override] of [
-        [false, false],
-        [true, false],
-        [false, true],
-      ]) {
-        await configure(automatic!, override!)
+      for (const automatic of [false, true]) {
+        await configure(automatic)
         const update = await runtime.build()
         expect(update.state.diagnostics).toEqual([])
         const declarations = await typescriptFiles(join(root, 'packages/types'))
@@ -420,7 +406,7 @@ describe('generated TypeScript project', () => {
         const queryFile = await readFile(join(root, 'backend/queries/events/GetEvent.ts'), 'utf8')
         expect(queryFile).toContain('export const getEventSql')
         expect(queryFile).toContain('import type')
-        if (automatic || override) {
+        if (automatic) {
           expect(queryFile).toContain('_jsonSchemas.isDocument(value)')
           expect(queryFile).toContain(
             '_jsonSchemas.jsonSchemaValidators["Document"][""].validate(value)',
@@ -440,7 +426,7 @@ describe('generated TypeScript project', () => {
           import {QueryValidationError} from '@pgsid/runtime/queryable';
           import {isDocument, isDocumentActor, validateDocument, validateDocumentActor} from './packages/validation/Document.js';
           const {getEvent} = query;
-          if (${automatic || override}) {
+          if (${automatic}) {
             assert.equal(query.QueryValidationError, QueryValidationError);
             assert.equal(reports.QueryValidationError, QueryValidationError);
           }
@@ -490,7 +476,7 @@ describe('generated TypeScript project', () => {
           await check(valid, valid, false);
           // A row of other columns than the query's is output its decoders cannot read.
           await assert.rejects(getEvent({queryText: async () => ({rows: [['1', '{}']], rowCount: 1})}), /The server returned 2 columns where the query returns 3/);
-          await check(invalid, valid, ${override ? "'payload'" : 'false'});
+          await check(invalid, valid, ${automatic ? "'payload'" : 'false'});
           await check(valid, invalid, ${automatic ? "'audit'" : 'false'});
         `
         await writeFile(join(root, 'check.mjs'), script)

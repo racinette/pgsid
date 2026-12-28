@@ -315,24 +315,22 @@ CREATE SCHEMA billing;
 CREATE TABLE pgsid.items (id integer PRIMARY KEY, n integer CHECK (n > 0), price numeric CHECK (price > 0));
 CREATE TYPE public.pair AS (a integer, b text);
 CREATE DOMAIN public.positive AS integer CHECK (VALUE > 0);
-CREATE TABLE billing.invoices (id integer PRIMARY KEY, amount integer CHECK (amount > 0), payload jsonb, pair public.pair CHECK ((pair).a > 0), counts public.positive[] CHECK (cardinality(counts) < 4));
+CREATE TABLE billing.invoices (id integer PRIMARY KEY, amount integer CHECK (amount > 0),
+  payload jsonb, -- @json Payload
+  pair public.pair CHECK ((pair).a > 0), counts public.positive[] CHECK (cardinality(counts) < 4));
 CREATE TABLE public.users (id integer PRIMARY KEY, email text CHECK (email LIKE '%@%'), pair public.pair CHECK ((pair).a > 0), counts public.positive[] CHECK (cardinality(counts) < 4));
 `,
   )
   await writeFile(join(root, 'package.json'), '{ "type": "module" }\n')
   await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'))
   const config = (json: string) => `migrations: [{ tool: sql, paths: [schema.sql] }]
-types:
-  jsonSchemas:
-    Payload: {schema: {type: object}}
+jsonSchemas: [Payload.json]
 sql:
   codegen:
     typescript:
       schema: { outDir: gen/schema, zod: true }
-      mappings:
-        column:
-          billing.invoices.payload: { jsonSchema: Payload }
 ${json}`
+  await writeFile(join(root, 'Payload.json'), '{"type":"object"}')
   await writeFile(join(root, 'pgsid.yaml'), config(''))
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])

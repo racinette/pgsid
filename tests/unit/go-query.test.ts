@@ -4,6 +4,7 @@ import type { JsonSchemaDocument } from '../../src/config/schema.js'
 import { renderGoQueryArtifacts } from '../../src/codegen/go/query.js'
 import { createGoTypeContext, localGoTypeContext } from '../../src/codegen/go/type-mapping.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { withColumnFacts } from '../support/column-facts.js'
 import type { QueryAnalysisItem } from '../../src/query-analysis.js'
 import type { QueryParameter } from '../../src/query-file.js'
 import type { OutputValueLineage } from '../../src/query/value-lineage.js'
@@ -83,6 +84,11 @@ const column = (name: string, type: string) => ({
   resolvedType: type,
 })
 
+const named = withColumnFacts({
+  'public.events.payload': { jsonSchema: 'Payload' },
+  'public.events.copy': { jsonSchema: 'Payload' },
+})
+
 describe('renderGoQueryArtifacts', () => {
   it('emits named params, native domains, and JSON Schema lineage types', () => {
     const eventPayload: JsonSchemaDocument = {
@@ -92,21 +98,9 @@ describe('renderGoQueryArtifacts', () => {
     }
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [migrations/*.sql] }]
-      types:
-        jsonSchemas:
-          EventPayload:
-            schema:
-              type: object
-              required: [actor]
-              properties:
-                actor: { type: integer }
       sql:
         codegen:
-          go:
-            mappings:
-              column:
-                public.events.payload:
-                  jsonSchema: EventPayload
+          go: {}
     `)
     const payload = column('payload', 'jsonb')
     const lineage: OutputValueLineage[] = [
@@ -164,7 +158,7 @@ describe('renderGoQueryArtifacts', () => {
       ],
       config,
       { EventPayload: eventPayload },
-      catalog,
+      withColumnFacts({ 'public.events.payload': { jsonSchema: 'EventPayload' } }, catalog),
       'db',
       localGoTypeContext(createGoTypeContext('example.com/app/schema', config)),
     )
@@ -180,16 +174,9 @@ describe('renderGoQueryArtifacts', () => {
   it('reuses named JSON schemas through direct columns, row absence, casts, and choices', () => {
     const config = parseConfigString(`
         migrations: [{ tool: sql, paths: [schema.sql] }]
-        types:
-          jsonSchemas:
-            Payload: {schema: {type: object, properties: {name: {type: string}}}}
         sql:
           codegen:
-            go:
-              mappings:
-                column:
-                  public.events.payload: {jsonSchema: Payload}
-                  public.events.copy: {jsonSchema: Payload}
+            go: {}
       `)
     const payload = column('payload', 'jsonb')
     const values: OutputValueLineage[] = [
@@ -228,7 +215,7 @@ describe('renderGoQueryArtifacts', () => {
       ],
       config,
       { Payload: { type: 'object', properties: { name: { type: 'string' } } } },
-      undefined,
+      named,
       'events',
       createGoTypeContext('example.com/app/schema', config),
     )
@@ -267,16 +254,9 @@ describe('renderGoQueryArtifacts', () => {
     }
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [schema.sql] }]
-      types:
-        jsonSchemas:
-          Payload: {schema: ${JSON.stringify(schema)}}
       sql:
         codegen:
-          go:
-            mappings:
-              column:
-                public.events.payload: {jsonSchema: Payload}
-                public.events.copy: {jsonSchema: Payload}
+          go: {}
     `)
     const access = (
       path: readonly (string | number)[],
@@ -319,7 +299,7 @@ describe('renderGoQueryArtifacts', () => {
       ],
       config,
       { Payload: schema },
-      undefined,
+      named,
       'events',
       createGoTypeContext('example.com/app/schema', config),
     )

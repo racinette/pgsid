@@ -55,24 +55,27 @@ describe('analyzeSchemaRelations', () => {
     })
   })
 
-  it('applies materialized-view defaults and exact overrides', async () => {
+  it('applies the default of materialized views, and what a note says of one', async () => {
     const conservative = await analyzeSchemaRelations(snapshot, catalog, {
-      materializedViews: { default: 'conservative', overrides: {} },
+      materializedViews: { default: 'conservative' },
     })
-    const overridden = await analyzeSchemaRelations(snapshot, catalog, {
-      materializedViews: {
-        default: 'conservative',
-        overrides: { 'public.event_snapshot': 'definition' },
-      },
+    const noted = {
+      ...snapshot,
+      materializedViews: snapshot.materializedViews.map((view) =>
+        view.name === 'event_snapshot' ? { ...view, claims: ['id IS NOT NULL'] } : view,
+      ),
+    }
+    const claimed = await analyzeSchemaRelations(noted, await buildNullabilityCatalog(noted), {
+      materializedViews: { default: 'conservative' },
     })
 
     expect(conservative['public.event_snapshot']?.columns.map((column) => column.notNull)).toEqual([
       false,
       false,
     ])
-    expect(overridden['public.event_snapshot']?.columns.map((column) => column.notNull)).toEqual([
+    expect(claimed['public.event_snapshot']?.columns.map((column) => column.notNull)).toEqual([
       true,
-      true,
+      false,
     ])
   })
 })

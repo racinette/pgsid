@@ -1,5 +1,5 @@
 import { join, posix } from 'node:path'
-import type { Config, JsonSchemaDocument } from '../../config/schema.js'
+import type { JsonSchemaDocument } from '../../config/schema.js'
 import { normalizeQueryName } from '../../query-file.js'
 import { go, goValueNames, printGoFile, type GoDeclaration, type GoExpression } from './ast.js'
 import { createGoJsonSchemaTypes } from './json-schema-types.js'
@@ -13,30 +13,6 @@ export const goJsonSchemasOutDir = (schemaOutDir: string): string =>
 
 export const goJsonSchemasImportPath = (schemaImportPath: string): string =>
   posix.join(schemaImportPath.replace(/\/$/u, ''), 'jsonschemas')
-
-export const referencedGoJsonSchemas = (config: Config): string[] =>
-  [
-    ...new Set(
-      Object.values(config.sql.codegen?.go?.mappings.column ?? {}).flatMap((mapping) =>
-        typeof mapping === 'object' && 'jsonSchema' in mapping ? [mapping.jsonSchema] : [],
-      ),
-    ),
-  ].sort()
-
-export const runtimeGoJsonSchemas = (config: Config): string[] =>
-  config.sql.codegen?.go?.jsonSchemas.runtime
-    ? referencedGoJsonSchemas(config)
-    : referencedGoJsonSchemas(config).filter((name) =>
-        Object.values(config.sql.codegen?.go?.mappings.column ?? {}).some(
-          (mapping) =>
-            typeof mapping === 'object' &&
-            'jsonSchema' in mapping &&
-            mapping.jsonSchema === name &&
-            (mapping.runtime?.validate ??
-              config.sql.codegen?.go?.jsonSchemas.runtime?.validate ??
-              false),
-        ),
-      )
 
 export function renderGoJsonSchemaArtifacts(
   names: readonly string[],

@@ -205,27 +205,16 @@ func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure chec
 }
 func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool), kept string, settings pgsid.Settings) (checkruntime.ArrayValue, checkReadNote, bool) {
 	held, own := value.(interface{ DimensionCount() int })
-	native := reflect.ValueOf(value)
-	if own {
-		if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) {
-			return checkruntime.ArrayValue{}, checkReadNote{}, false
-		}
-	} else if native.Kind() != reflect.Slice {
+	if !own {
+		return checkruntime.ArrayValue{}, checkReadNote{}, false
+	}
+	if count := held.DimensionCount(); count > 0 && !slices.Contains(counts, count) {
 		return checkruntime.ArrayValue{}, checkReadNote{}, false
 	}
 	var parts checkPublicParts
 	wellFormed := true
 	form := func() (checkruntime.ArrayValue, bool) {
-		var dimensions []pgsid.ArrayDimension
-		var cells []any
-		if own {
-			dimensions, cells, _ = pgsid.ArrayCells(value)
-		} else if native.Len() > 0 {
-			dimensions = []pgsid.ArrayDimension{pgsid.NewArrayDimension(1, int32(native.Len()))}
-			for index := 0; index < native.Len(); index++ {
-				cells = append(cells, native.Index(index).Interface())
-			}
-		}
+		dimensions, cells, _ := pgsid.ArrayCells(value)
 		arguments := checkruntime.MakeArrayArguments(elementType, kind)
 		for _, dimension := range dimensions {
 			arguments = checkruntime.AppendArrayDimension(arguments, int(dimension.Lower()), int(dimension.Length()))
@@ -241,7 +230,7 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
 		return checkruntime.FinishArrayArguments(arguments), !parts.failed
 	}
 	var array checkruntime.ArrayValue
-	if own && kept != "" {
+	if kept != "" {
 		array = pgsid.ArrayForm(value, kept, settings, form)
 	} else {
 		array, _ = form()

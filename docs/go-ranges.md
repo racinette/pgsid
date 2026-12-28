@@ -61,10 +61,6 @@ of a range of arrays of text are ordered under the range type's collation,
 whatever the arrays' own is. Reading a range from text takes the settings
 wherever its subtype's reader does.
 
-A mapping of a PostgreSQL type to a Go type does not reach a range's bounds,
-which are of pgsid's own type for it, and of the base type of a domain over a
-mapped type. The range type itself may be mapped.
-
 ## Range types that only the server orders
 
 A project's range type is unchecked where its bounds have no order here, or its
@@ -109,4 +105,4 @@ format alone, and fails with an error naming a type that has none.
 A CHECK reads the range's own bounds. The evaluator's form is made of them once
 and kept with the value for the settings it was read under, so checking a value
 again converts nothing, unless its subtype is a domain. A range type whose order is not implemented leaves such a
-CHECK to the database, and so does one over a domain whose base type is mapped.
+CHECK to the database.

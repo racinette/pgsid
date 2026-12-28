@@ -19,7 +19,9 @@ CREATE TABLE wire (
   id integer PRIMARY KEY,
   flag boolean, small smallint, regular integer, wide bigint, single real, double double precision,
   exact numeric, label text, bytes bytea, document json, binary_document jsonb, seats int8range,
-  counts integer[], labels text[], grid integer[], boxes box[], feeling mood, amount positive, ident oid
+  counts integer[], labels text[],
+  grid integer[], -- @check array_ndims(grid) = 2
+  boxes box[], feeling mood, amount positive, ident oid
 );
 `
 const columns =
@@ -169,12 +171,8 @@ beforeAll(async () => {
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
-  typecheck: { plpgsql: false }
   codegen:
     typescript:
-      mappings:
-        column:
-          public.wire.grid: { dimensions: 2 }
       schema: { outDir: generated/schema }
       queries:
         out:

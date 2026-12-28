@@ -1155,7 +1155,7 @@ describe('world CHECK INSERT parity', () => {
     // records them.
     const undecidedColumns = new Set(
       checkSources.flatMap(({ schema }) =>
-        renderTypescriptSchemaChecks(schema, catalog, config).undecidedColumns.map(
+        renderTypescriptSchemaChecks(schema, catalog).undecidedColumns.map(
           ({ owner, column }) => `${owner}\0${column}`,
         ),
       ),

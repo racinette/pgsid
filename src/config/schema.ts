@@ -22,11 +22,6 @@ export const jsonSchemaDocumentSchema = z.union([
   z.record(z.string(), jsonValueSchema),
 ])
 
-export const jsonSchemaDefinitionSchema = z.union([
-  z.object({ file: z.string().min(1) }).strict(),
-  z.object({ schema: jsonSchemaDocumentSchema }).strict(),
-])
-
 // A directory a target writes under, relative to the config file's. One that is or holds the
 // project directory would make every input an output.
 export const outputPathSchema = z
@@ -36,26 +31,11 @@ export const outputPathSchema = z
     'An output path cannot be empty, the project directory or a directory holding it',
   )
 
-export const typesSchema = z
-  .object({
-    jsonSchemas: z.record(z.string().min(1), jsonSchemaDefinitionSchema).default({}),
-  })
-  .strict()
-  .default({})
-
-export const typecheckSchema = z
-  .object({
-    plpgsql: z.boolean().default(true),
-  })
-  .strict()
-  .default({})
-
 export const materializedViewNullabilityModeSchema = z.enum(['definition', 'conservative'])
 
 export const materializedViewsNullabilitySchema = z
   .object({
     default: materializedViewNullabilityModeSchema.default('definition'),
-    overrides: z.record(z.string().min(1), materializedViewNullabilityModeSchema).default({}),
   })
   .strict()
   .default({})
@@ -70,52 +50,6 @@ export const nullabilityAnalysisSchema = z
 export const analysisSchema = z
   .object({
     nullability: nullabilityAnalysisSchema,
-  })
-  .strict()
-  .default({})
-
-export const typeImportSchema = z.union([
-  z.object({ from: z.string().min(1), default: z.string().min(1) }).strict(),
-  z
-    .object({
-      from: z.string().min(1),
-      name: z.string().min(1),
-      as: z.string().min(1).optional(),
-    })
-    .strict(),
-  z.object({ from: z.string().min(1), namespace: z.string().min(1) }).strict(),
-])
-
-export const arrayDimensionsMappingSchema = z
-  .object({
-    dimensions: z.union([
-      z.number().int().positive().max(6),
-      z
-        .array(z.number().int().positive().max(6))
-        .min(1)
-        .refine(
-          (values) => new Set(values).size === values.length,
-          'Array dimensions must be unique',
-        ),
-    ]),
-  })
-  .strict()
-
-export const columnMappingSchema = z.union([
-  arrayDimensionsMappingSchema,
-  z
-    .object({
-      jsonSchema: z.string().min(1),
-      runtime: z.object({ validate: z.boolean().optional() }).strict().optional(),
-    })
-    .strict(),
-])
-
-// TypeScript owns the representation of every PostgreSQL type, so a column mapping only refines
-// one: array dimensions or a JSON Schema for a JSON value.
-export const mappingsSchema = z
-  .object({
-    column: z.record(z.string(), columnMappingSchema).default({}),
   })
   .strict()
   .default({})
@@ -156,7 +90,6 @@ export const queryOutEntrySchema = z.union([
 
 export const queriesCodegenSchema = z
   .object({
-    exclude: z.array(z.string()).default([]),
     out: z.record(z.string(), queryOutEntrySchema).default({}),
     // zod v4 schemas of each query's parameters and rows, in its runtime module.
     zod: z.boolean().default(false),
@@ -176,47 +109,10 @@ export const typescriptExpressionsCodegenSchema = z
 
 export const typescriptCodegenSchema = z
   .object({
-    mappings: mappingsSchema,
     jsonSchemas: typescriptJsonSchemasSchema,
     schema: typescriptSchemaCodegenSchema.optional(),
     queries: queriesCodegenSchema,
     expressions: typescriptExpressionsCodegenSchema,
-  })
-  .strict()
-  .default({})
-
-export const goTypeImportSchema = z
-  .object({
-    path: z.string().min(1),
-    as: z.string().min(1).optional(),
-  })
-  .strict()
-
-export const goTargetTypeMappingSchema = z.union([
-  z.string().min(1),
-  z
-    .object({
-      type: z.string().min(1),
-      imports: z.array(goTypeImportSchema).min(1).optional(),
-    })
-    .strict(),
-])
-
-export const goColumnMappingSchema = z.union([
-  goTargetTypeMappingSchema,
-  arrayDimensionsMappingSchema,
-  z
-    .object({
-      jsonSchema: z.string().min(1),
-      runtime: z.object({ validate: z.boolean().optional() }).strict().optional(),
-    })
-    .strict(),
-])
-
-export const goMappingsSchema = z
-  .object({
-    pgType: z.record(z.string(), goTargetTypeMappingSchema).default({}),
-    column: z.record(z.string(), goColumnMappingSchema).default({}),
   })
   .strict()
   .default({})
@@ -233,7 +129,6 @@ const goOutRoutesSchema = z
 
 export const goQueriesCodegenSchema = z
   .object({
-    exclude: z.array(z.string()).default([]),
     out: goOutRoutesSchema,
   })
   .strict()
@@ -241,59 +136,8 @@ export const goQueriesCodegenSchema = z
 
 export const goExpressionsCodegenSchema = z.object({ out: goOutRoutesSchema }).strict().default({})
 
-const goKeywords = new Set([
-  'break',
-  'case',
-  'chan',
-  'const',
-  'continue',
-  'default',
-  'defer',
-  'else',
-  'fallthrough',
-  'for',
-  'func',
-  'go',
-  'goto',
-  'if',
-  'import',
-  'interface',
-  'map',
-  'package',
-  'range',
-  'return',
-  'select',
-  'struct',
-  'switch',
-  'type',
-  'var',
-])
-
-const goPackageSchema = z
-  .string()
-  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u)
-  .refine((name) => !goKeywords.has(name), 'Go package name cannot be a keyword')
-
-// The settings that are gone, by path, each with what a configuration still naming it is told.
-// The nulls settings chose between a pointer and the null wrapper; the checks section stated a
-// server's and its sessions' settings.
-const removedGoNulls =
-  'The nulls setting is removed: a nullable value is always a pgsid.Null[T], whose Ptr method gives the pointer; delete the setting'
-const removedChecks =
-  'The checks section is removed: generated code states no server or session setting. A connection asks the server for its settings, and validators and expression functions take them as their Settings argument; delete the section, and give a value the server cannot report in the Settings the connection is made with'
-export const removedSettings: Readonly<Record<string, string>> = {
-  'sql.codegen.checks': removedChecks,
-  'sql.codegen.typescript.brands':
-    'The brands setting is removed: a domain is always a type of its own, a value of which its constructor makes; delete the setting',
-  'sql.codegen.go.domains':
-    'The domains setting is removed: a domain is always a type of its own, a value of which its constructor makes; delete the setting',
-  'sql.codegen.go.nulls': removedGoNulls,
-  'sql.codegen.go.jsonSchemas.nulls': removedGoNulls,
-}
-
 export const goCodegenSchema = z
   .object({
-    package: goPackageSchema.optional(),
     jsonSchemas: z
       .object({
         runtime: z
@@ -303,7 +147,6 @@ export const goCodegenSchema = z
       })
       .strict()
       .default({}),
-    mappings: goMappingsSchema,
     schema: z
       .object({
         outDir: outputPathSchema,
@@ -362,7 +205,6 @@ export const rustCodegenSchema = z
       .optional(),
     queries: z
       .object({
-        exclude: z.array(z.string()).default([]),
         out: z.record(z.string(), outputPathSchema).default({}),
       })
       .strict()
@@ -370,10 +212,6 @@ export const rustCodegenSchema = z
     // Expression files routed to Rust module files, as queries are.
     expressions: z
       .object({ out: z.record(z.string(), outputPathSchema).default({}) })
-      .strict()
-      .default({}),
-    mappings: z
-      .object({ column: z.record(z.string(), arrayDimensionsMappingSchema).default({}) })
       .strict()
       .default({}),
   })
@@ -394,7 +232,6 @@ export const sqlSchema = z
     // Files of expressions the generated code evaluates, never sent to the database.
     expressions: z.array(z.string()).default([]),
     searchPath: z.array(z.string()).default(['public']),
-    typecheck: typecheckSchema,
     analysis: analysisSchema,
     codegen: codegenSchema.optional(),
   })
@@ -434,6 +271,8 @@ const stubsSchema = z
         z.string().min(1),
       )
       .default({}),
+    // Declarations of what the migrations do not hold.
+    schema: z.array(z.string().min(1)).default([]),
   })
   .strict()
 
@@ -441,7 +280,8 @@ export const configSchema = z
   .object({
     migrations: z.array(migrationSourceSchema).min(1),
     stubs: stubsSchema.default({}),
-    types: typesSchema,
+    // The files of JSON Schemas, each named by its file's name.
+    jsonSchemas: z.array(z.string().min(1)).default([]),
     sql: sqlSchema.default({}),
   })
   .strict()
@@ -458,64 +298,16 @@ export const configSchema = z
         message: 'Query zod schemas go in runtime modules, and no queries.out route has a runtime',
         path: ['sql', 'codegen', 'typescript', 'queries', 'zod'],
       })
-    if (typescript && !typescript.jsonSchemas.runtime) {
-      for (const [column, mapping] of Object.entries(typescript.mappings.column)) {
-        if (
-          typeof mapping === 'object' &&
-          'jsonSchema' in mapping &&
-          mapping.runtime?.validate === true
-        )
-          context.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: 'Automatic JSON Schema validation requires jsonSchemas.runtime output',
-            path: [
-              'sql',
-              'codegen',
-              'typescript',
-              'mappings',
-              'column',
-              column,
-              'runtime',
-              'validate',
-            ],
-          })
-      }
-    }
-    for (const target of ['typescript', 'go'] as const) {
-      const columns = config.sql.codegen?.[target]?.mappings.column ?? {}
-      for (const [column, mapping] of Object.entries(columns)) {
-        if (typeof mapping === 'string' || !('jsonSchema' in mapping)) continue
-        if (Object.prototype.hasOwnProperty.call(config.types.jsonSchemas, mapping.jsonSchema))
-          continue
-
-        context.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `Unknown JSON Schema ${JSON.stringify(mapping.jsonSchema)}`,
-          path: ['sql', 'codegen', target, 'mappings', 'column', column, 'jsonSchema'],
-        })
-      }
-    }
   })
 
 export type Config = z.infer<typeof configSchema>
-export type TypesConfig = z.infer<typeof typesSchema>
-export type JsonSchemaDefinition = z.infer<typeof jsonSchemaDefinitionSchema>
 export type JsonSchemaDocument = z.infer<typeof jsonSchemaDocumentSchema>
-export type TypecheckConfig = z.infer<typeof typecheckSchema>
 export type MaterializedViewNullabilityMode = z.infer<typeof materializedViewNullabilityModeSchema>
 export type MaterializedViewsNullabilityConfig = z.infer<typeof materializedViewsNullabilitySchema>
 export type NullabilityAnalysisConfig = z.infer<typeof nullabilityAnalysisSchema>
 export type AnalysisConfig = z.infer<typeof analysisSchema>
-export type TypeImport = z.infer<typeof typeImportSchema>
-export type ColumnMapping = z.infer<typeof columnMappingSchema>
-export type ArrayDimensionsMapping = z.infer<typeof arrayDimensionsMappingSchema>
-export type MappingsConfig = z.infer<typeof mappingsSchema>
 export type TypescriptJsonSchemasConfig = z.infer<typeof typescriptJsonSchemasSchema>
 export type TypescriptCodegenConfig = z.infer<typeof typescriptCodegenSchema>
-export type GoTypeImport = z.infer<typeof goTypeImportSchema>
-export type GoTargetTypeMapping = z.infer<typeof goTargetTypeMappingSchema>
-export type GoColumnMapping = z.infer<typeof goColumnMappingSchema>
-export type GoMappingsConfig = z.infer<typeof goMappingsSchema>
 export type GoCodegenConfig = z.infer<typeof goCodegenSchema>
 export type CodegenConfig = z.infer<typeof codegenSchema>
 export type SqlConfig = z.infer<typeof sqlSchema>

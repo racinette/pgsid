@@ -4,6 +4,7 @@ import { describeThrough } from '../../src/contract-gate.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { withColumnFacts } from '../support/column-facts.js'
 import type { JsonSchemaDocument } from '../../src/config/schema.js'
 import {
   reconcileProjectBuild,
@@ -100,24 +101,23 @@ describe('project build parity', () => {
   const options = (payload: JsonSchemaDocument): ReconcileProjectBuildOptions => {
     const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [migrations/*.sql] }]
-      types:
-        jsonSchemas:
-          Payload:
-            schema: true
       sql:
         codegen:
           typescript:
-            mappings:
-              column:
-                public.events.payload:
-                  jsonSchema: Payload
             jsonSchemas:
               types: /generated/shared/jsonschemas
               runtime: {outDir: generated/validation, validate: true}
     `)
     return {
       analysis,
-      targets: createCodegenTargets(config, { Payload: payload }, { baseDirectory: '/' }),
+      targets: createCodegenTargets(
+        config,
+        { Payload: payload },
+        {
+          baseDirectory: '/',
+          catalog: withColumnFacts({ 'public.events.payload': { jsonSchema: 'Payload' } }),
+        },
+      ),
     }
   }
 

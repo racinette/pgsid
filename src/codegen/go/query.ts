@@ -14,13 +14,18 @@ import {
 } from './type-mapping.js'
 import { goListNames } from './domain-types.js'
 import { goListDeclarations } from './schema.js'
-import { goDomainSet } from './schema-names.js'
-import { listedSet, outputSetOwner, parameterSetColumns } from '../shared/literal-sets.js'
+import {
+  domainSet,
+  listedSet,
+  outputSetOwner,
+  parameterSetColumns,
+} from '../shared/literal-sets.js'
 import { printedTypeName } from '../shared/range-support.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
 import { domainChainTypeMod } from '../shared/check-type-modifiers.js'
-import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
+import { columnFacts } from '../shared/column-facts.js'
+import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
   catalogBaseScalarType,
@@ -70,11 +75,15 @@ import { outputCollation } from '../shared/column-collations.js'
 import { outputValues } from '../shared/output-types.js'
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import { renderGoRowGroups } from './row-groups.js'
-import { normalizeGoImports } from './imports.js'
+import { normalizeGoImports, type GoTypeImport } from './imports.js'
 import { goRuntimeModule } from './runtime-source.js'
 import { goCheckReadingImportPath } from './nulls.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
-import { queryExternalTypes, type externalTypeCode } from '../shared/external-types.js'
+import {
+  externalTypeReports,
+  queryExternalTypes,
+  type externalTypeCode,
+} from '../shared/external-types.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import {
   addGoNullImport,
@@ -82,7 +91,6 @@ import {
   nullableGoType,
   resolveGoPgType,
   resolveGoValueType,
-  goExternalTypeReports,
   type ResolvedGoType,
 } from './type-mapping.js'
 
@@ -251,7 +259,7 @@ const renderQuery = (
   checkCases: CheckCaseCatalog | undefined,
 ): void => {
   const queryName = goName(analysis.query.name)
-  diagnostics.push(...goExternalTypeReports(queryExternalTypes(analysis, checkCatalog), config))
+  diagnostics.push(...externalTypeReports(queryExternalTypes(analysis, checkCatalog)))
   declarations.push(go.const(`${queryName}SQL`, go.string(analysis.query.definition.sql)))
 
   const parameterTypes = positionalTypes(
@@ -264,14 +272,11 @@ const renderQuery = (
   const named = new Map(
     analysis.query.definition.parameters.map((parameter) => [parameter.index, parameter.name]),
   )
-  const bindings = goJsonSchemaBindings(config, schemas)
-  const inputPlan = planJsonSchemaInputs(analysis.writeLineage ?? [], bindings, parameterTypes)
   // The columns' types are the catalog's whether or not a schema package declares them.
-  const arrayInputs = planArrayDimensionInputs(
-    analysis.writeLineage ?? [],
-    config.sql.codegen?.go?.mappings.column ?? {},
-    checkCatalog,
-  )
+  const columns = columnFacts(checkCatalog)
+  const bindings = goJsonSchemaBindings(config, columns, schemas)
+  const inputPlan = planJsonSchemaInputs(analysis.writeLineage ?? [], bindings, parameterTypes)
+  const arrayInputs = planArrayDimensionInputs(analysis.writeLineage ?? [], columns, checkCatalog)
   const checkInputs = executor
     ? planCheckInputs(
         analysis.query.definition.stmt,
@@ -447,7 +452,7 @@ const renderQuery = (
       ? []
       : (inputPlan.parameters.get(index + 1) ?? arrayInputs.get(index + 1) ?? [])
     const destinationTypes = destinations.map((destination) =>
-      resolveGoValueType(destination, config, schemas, catalog, context)!,
+      resolveGoValueType(destination, config, schemas, columns, catalog, context)!,
     )
     const destinationType = destinationTypes[0]
     let resolved: ResolvedGoType = declared
@@ -468,9 +473,7 @@ const renderQuery = (
         : resolveGoPgType(parameterTypes[index] ?? 'unknown', config, catalog, undefined, context)
     if (arrayInputs.has(index + 1) && destinations.length > 1) {
       const constraints = destinations.map(
-        (destination) =>
-          resolveArrayDimensions(destination, config.sql.codegen?.go?.mappings.column ?? {})!
-            .dimensions,
+        (destination) => resolveArrayDimensions(destination, columns)!.dimensions,
       )
       const depths = constraints.map((dimensions) =>
         typeof dimensions === 'number' ? [dimensions] : dimensions,
@@ -480,7 +483,7 @@ const renderQuery = (
         .sort((a, b) => a - b)
       if (!common.length)
         throw new InvalidTypeMappingError(
-          `Conflicting array dimension mappings for parameter $${index + 1}`,
+          `Conflicting array dimensions declared for the columns of parameter $${index + 1}`,
         )
       resolved = resolveGoPgType(
         parameterTypes[index] ?? 'unknown',
@@ -677,13 +680,7 @@ const renderQuery = (
     'output-type-shape',
     diagnostics,
   )
-  const values = outputValues(
-    analysis,
-    outputNames,
-    outputTypes,
-    config.sql.codegen?.go?.mappings.column ?? {},
-    catalog,
-  )
+  const values = outputValues(analysis, outputNames, outputTypes, columns, catalog)
   // The type of a column that holds one of a list: that of the column or the domain that has the list, and its own
   // where none has.
   const listed = (name: string, index: number, type: ResolvedGoType): ResolvedGoType => {
@@ -700,7 +697,7 @@ const renderQuery = (
       context.columnSets.columns,
     )
     if (owner?.kind === 'column') return goColumnSetType(owner.column, type, context)
-    if (owner && goDomainSet(owner.domain, config, catalog))
+    if (owner && domainSet(owner.domain, catalog))
       return resolveGoPgType(
         printedTypeName(owner.domain),
         config,
@@ -731,7 +728,7 @@ const renderQuery = (
             declared.dimensions,
           )
         : null) ??
-      resolveGoValueType(values[index], config, schemas, catalog, context) ??
+      resolveGoValueType(values[index], config, schemas, columns, catalog, context) ??
       resolveGoPgType(outputTypes[index] ?? 'unknown', config, catalog, undefined, context)
     const resolved = declared ? own : listed(name, index, own)
     setTypes[index] = resolved.type
@@ -756,8 +753,7 @@ const renderQuery = (
                   definition,
                   { column: name },
                   values[index],
-                  'go',
-                  config.sql.codegen?.go?.mappings.column ?? {},
+                  columns,
                 ),
               },
               outputCollation(values[index], checkCatalog),

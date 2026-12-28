@@ -2,6 +2,7 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { renderTypescriptQueryArtifacts } from '../../src/codegen/typescript/query.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { withColumnFacts } from '../support/column-facts.js'
 import type { JsonSchemaDocument } from '../../src/config/schema.js'
 import type { QueryAnalysisItem } from '../../src/query-analysis.js'
 import type { QueryCommand, QueryParameter } from '../../src/query-file.js'
@@ -83,22 +84,9 @@ const analysis = (options: {
 
 const config = parseConfigString(`
   migrations: [{ tool: sql, paths: [migrations/*.sql] }]
-  types:
-    jsonSchemas:
-      EventPayload:
-        schema:
-          type: object
-          required: [actor]
-          properties:
-            actor: { type: integer, minimum: 1 }
-          additionalProperties: false
   sql:
     codegen:
       typescript:
-        mappings:
-          column:
-            public.events.payload:
-              jsonSchema: EventPayload
         jsonSchemas:
           runtime: {outDir: generated/validation, validate: true}
 `)
@@ -109,6 +97,8 @@ const eventPayloadSchema: JsonSchemaDocument = {
   properties: { actor: { type: 'integer', minimum: 1 } },
   additionalProperties: false,
 }
+
+const catalog = withColumnFacts({ 'public.events.payload': { jsonSchema: 'EventPayload' } })
 
 const column = (name: string, type: string) => ({
   kind: 'column' as const,
@@ -142,7 +132,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(types).toContain('export type TouchRow = Record<string, never>;')
   })
 
-  it('renders mappings, JSON Schema paths, validators, named parameters, and a one-row wrapper', () => {
+  it('renders JSON Schema paths, validators, named parameters, and a one-row wrapper', () => {
     const payload = column('payload', 'jsonb')
     const lineage: OutputValueLineage[] = [
       { name: 'id', value: column('id', 'bigint') },
@@ -181,7 +171,7 @@ describe('renderTypescriptQueryArtifacts', () => {
       ],
       config,
       { EventPayload: eventPayloadSchema },
-      { typesModuleSpecifier: './queries.js' },
+      { catalog, typesModuleSpecifier: './queries.js' },
     )
 
     expect(rendered.diagnostics).toEqual([])
@@ -244,6 +234,7 @@ describe('renderTypescriptQueryArtifacts', () => {
       ],
       config,
       { EventPayload: eventPayloadSchema },
+      { catalog },
     )
     expect(rendered.diagnostics).toEqual([])
     const file = ts.createSourceFile(
@@ -281,6 +272,7 @@ describe('renderTypescriptQueryArtifacts', () => {
       ],
       config,
       { EventPayload: eventPayloadSchema },
+      { catalog },
     )
     expect(reordered.runtime).toContain('function isGetEventPayload(')
     expect(reordered.runtime).toContain('function isOtherPayload(')
@@ -303,6 +295,7 @@ describe('renderTypescriptQueryArtifacts', () => {
       ],
       config,
       { EventPayload: eventPayloadSchema },
+      { catalog },
     )
 
     const types = compact(rendered.types!)
