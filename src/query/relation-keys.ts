@@ -252,7 +252,8 @@ export function rowWitnessEntailedAlias(j: JoinPredicate, scope: Scope): string 
     ] as const) {
       if (!optional.includes(mine.alias) || !other.includes(outer.alias)) continue
       const entry = scope.aliases.get(mine.alias)
-      if (!entry) continue
+      // The witness was found by the key the outer row had before it was read again.
+      if (!entry || scope.aliases.get(outer.alias)?.reread) continue
       const src = groupedRelationKey(entry, mine.column)
       if (!src) continue
       const witnessed = scope.rowWitnesses.some(
@@ -464,6 +465,7 @@ function keyedRelation(entry: RelationEntry): KeyedRelation | null {
   // the rows the join sees. Refusing both is what the flag buys — and it
   // costs nothing real, since no codegen query writes TABLESAMPLE.
   if (entry.sampled) return null
+  if (entry.reread) return null
   return {
     schema: entry.table.schema,
     name: entry.table.name,

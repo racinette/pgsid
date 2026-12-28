@@ -667,6 +667,12 @@ export const FEATURES: Record<string, Feature> = {
     why: 'viewAsts — PostgreSQL does not propagate attnotnull to view columns, so reading the catalog flag alone would make every view column nullable; the walk analyses the stored definition instead',
     detect: (s) => s.views.length > 0,
   },
+  'view-check-option': {
+    category: 'handled',
+    reads: 'resolveViewCheckOption',
+    why: "resolveViewCheckOption — a write may leave a row that the view's WHERE does not show, so the WHERE holds of the NEW row only where a check option refuses such a row (measured for each nesting)",
+    detect: (s) => s.views.some((v) => v.checkOption !== undefined),
+  },
   'materialized-view': {
     category: 'handled',
     reads: 'viewAsts',

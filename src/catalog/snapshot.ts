@@ -205,6 +205,7 @@ interface ViewRow {
   schemaname: string
   viewname: string
   definition: string
+  check_option: 'local' | 'cascaded' | null
 }
 
 interface IndexRow {
@@ -1352,6 +1353,7 @@ async function readCatalog(
         columns: relid !== undefined ? (columnsByRel.get(relid) ?? []) : [],
         definition: relid !== undefined && stubs?.relations.has(relid) ? '' : v.definition,
         writeRewrites: writeRewritesFor(relid),
+        ...(v.check_option ? { checkOption: v.check_option } : {}),
       }
     })
     .sort(bySchemaName)
@@ -2041,7 +2043,13 @@ async function queryConstraints(pg: PGlite): Promise<ConstraintRow[]> {
 
 async function queryViews(pg: PGlite): Promise<ViewRow[]> {
   const res = await pg.query<ViewRow>(
-    `SELECT schemaname, viewname, definition
+    `SELECT schemaname, viewname, definition,
+            (SELECT lower(option_value)
+             FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace,
+             LATERAL pg_options_to_table(c.reloptions)
+             WHERE n.nspname = schemaname AND c.relname = viewname
+               AND option_name = 'check_option') AS check_option
      FROM pg_views
      WHERE schemaname NOT IN ${USER_SCHEMA_EXCLUDE}
        AND schemaname NOT LIKE 'pg_temp_%'

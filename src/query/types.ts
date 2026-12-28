@@ -905,6 +905,12 @@ export interface NullabilityCatalog {
   resolveIsPartitioned(schema: string | undefined, table: string): boolean
 
   /**
+   * A view's WITH CHECK OPTION, null without one. A row written through the view meets its WHERE
+   * then alone, and with `cascaded` that of the views beneath.
+   */
+  resolveViewCheckOption(schema: string, name: string): 'local' | 'cascaded' | null
+
+  /**
    * Domain metadata: whether the type identified by `typeOid` is a domain with
    * a NOT NULL constraint. Used for the priority-1 function dispatch rule
    * (a function returning a NOT NULL domain is guaranteed non-null).

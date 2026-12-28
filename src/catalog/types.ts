@@ -499,6 +499,8 @@ export interface ViewInfo {
   /** Definition text from `pg_views.definition` / `pg_matviews.definition`. */
   definition: string
   writeRewrites: WriteRewriteInfo
+  /** WITH CHECK OPTION, absent without one: whether it asks the views beneath as well. */
+  checkOption?: 'local' | 'cascaded'
 }
 
 // ---------------------------------------------------------------------------

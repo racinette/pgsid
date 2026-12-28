@@ -871,6 +871,12 @@ async function catalogUnderPath(
     return !!t && partitionedRels.has(`${t.schema}.${t.name}`)
   }
 
+  const checkOptions = new Map(
+    snapshot.views.map((v) => [`${v.schema}.${v.name}`, v.checkOption ?? null]),
+  )
+  const resolveViewCheckOption = (schema: string, name: string) =>
+    checkOptions.get(`${schema}.${name}`) ?? null
+
   const compositeTypes = new Map<
     string,
     { fields: { name: string; typeOid: number; typeName: string }[] }
@@ -2386,6 +2392,7 @@ async function catalogUnderPath(
     resolveWriteRewrites,
     resolveWriteRewritesTree,
     resolveIsPartitioned,
+    resolveViewCheckOption,
     resolveColumnTypeOid,
     resolveColumnTypeName,
     resolveLiteralDistinctnessSound,

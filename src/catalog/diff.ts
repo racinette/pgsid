@@ -145,12 +145,14 @@ function viewState(v: ViewInfo): {
   name: string
   definition: string
   writeRewrites: ViewInfo['writeRewrites']
+  checkOption: ViewInfo['checkOption']
 } {
   return {
     schema: v.schema,
     name: v.name,
     definition: v.definition,
     writeRewrites: v.writeRewrites,
+    checkOption: v.checkOption,
   }
 }
 

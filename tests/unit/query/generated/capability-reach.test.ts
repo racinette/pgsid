@@ -205,11 +205,16 @@ const FLOOR: string[] = [
 ]
 
 /**
- * Outstanding generated-corpus gaps. Empty since the catalog-dispatch axis
- * closed the last four; the converse assertions below keep it honest if a new
- * catalog member lands cold or a future query shape makes an entry stale.
+ * Outstanding generated-corpus gaps. The converse assertions below keep it
+ * honest if a new catalog member lands cold or a future query shape makes an
+ * entry stale.
  */
-const COLD_TRIAGE: Record<string, { needs: string; witness: string }> = {}
+const COLD_TRIAGE: Record<string, { needs: string; witness: string }> = {
+  resolveViewCheckOption: {
+    needs: 'a write through a view, and the generator writes to tables only',
+    witness: 'view-check-option-written-row.sql',
+  },
+}
 
 const FIXTURES_DIR = join(__dirname, '..', 'fixtures')
 
